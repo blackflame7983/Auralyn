@@ -5,6 +5,7 @@ mod deferred_drop;
 pub mod devices;
 pub mod editors;
 pub mod frame_timing;
+pub mod input_clock;
 pub mod loopback_probe;
 pub mod plugins;
 pub mod queue_diagnostics;

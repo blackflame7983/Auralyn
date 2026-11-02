@@ -39,6 +39,11 @@ impl Recovery {
             exhausted: false,
         }
     }
+    /// 意図した入力reserveを滞留と誤認しない。開始前の制御側からだけ設定する。
+    pub fn with_minimum_block(mut self, frames: usize) -> Self {
+        self.block = frames;
+        self
+    }
     /// 読出し前の完全frame数。burstは入力側が観測した最大生成量。
     /// 返却した破棄量はconsumerだけが、gain=0の境界で実行する。
     pub fn begin_block(

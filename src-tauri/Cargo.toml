@@ -74,6 +74,8 @@ assert_cmd = "2"
 default = ["obs-source"]
 obs-source = ["windows/Win32_Security_Authorization"]
 obs-bridge-poc = ["obs-source"]
+# WASAPI 48kHz入力の独立clock補正。検証用ビルドでだけ有効にする。
+input-clock-poc = []
 dsp-verification = ["dep:nnnoiseless_reference"]
 
 [[example]]

@@ -16,6 +16,9 @@ pub enum QueueState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QueueSnapshot {
+    /// 可変比率の試作補正。固定ratioのframe対応や物理遅延の保証とは分ける。
+    #[serde(default)]
+    pub input_clock: Option<super::input_clock::Snapshot>,
     #[serde(default)]
     pub recovery_discarded_frames: Option<u64>,
     #[serde(default)]
@@ -93,6 +96,7 @@ struct OutputCounters {
 }
 
 pub struct QueueDiagnostics {
+    input_clock: Option<std::sync::Arc<super::input_clock::Shared>>,
     epoch: String,
     input_rate: u32,
     output_rate: u32,
@@ -114,6 +118,7 @@ impl QueueDiagnostics {
         capacity_slots: usize,
     ) -> Self {
         Self {
+            input_clock: None,
             epoch,
             input_rate,
             output_rate,
@@ -144,6 +149,15 @@ impl QueueDiagnostics {
         );
         result.queue_channels = input_channels;
         result
+    }
+
+    /// 最後の制御側所有権を保持し、callback内で共有状態を解放しない。
+    pub fn with_input_clock(
+        mut self,
+        shared: Option<std::sync::Arc<super::input_clock::Shared>>,
+    ) -> Self {
+        self.input_clock = shared;
+        self
     }
 
     /// 1入力callback分をまとめて記録する。音声queueの受入判断には使わない。
@@ -252,6 +266,7 @@ impl QueueDiagnostics {
             (self.output_rate > 0).then(|| frames as f64 * 1000.0 / f64::from(self.output_rate))
         };
         QueueSnapshot {
+            input_clock: self.input_clock.as_ref().map(|clock| clock.snapshot()),
             recovery_discarded_frames: Some(self.output.recovery_discarded.load(Ordering::Relaxed)),
             recovery_count: Some(self.output.recoveries.load(Ordering::Relaxed)),
             recovery_status: Some(self.output.recovery_status.load(Ordering::Relaxed)),

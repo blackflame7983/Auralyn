@@ -417,22 +417,42 @@ impl Engine {
         let audio_rb = Arc::new(HeapRb::<f32>::new(
             audio_rb_frames * self.current_input_channels,
         ));
+        // 従来経路は既定のまま。独立clockの試作は対象を明示したビルドに限定する。
+        let input_clock = if crate::audio_engine::input_clock::supported(
+            cfg!(feature = "input-clock-poc"),
+            host_name_str,
+            in_stream_config.sample_rate,
+            out_stream_config.sample_rate,
+            in_stream_config.channels as usize,
+            self.live_output_config.split_processing,
+        ) {
+            Some(crate::audio_engine::input_clock::InputClock::new(
+                in_stream_config.sample_rate as usize,
+                in_stream_config.channels as usize,
+            )?)
+        } else {
+            None
+        };
+        let clock_shared = input_clock.as_ref().map(|clock| clock.shared());
         self.queue_attempt = self
             .queue_attempt
             .checked_add(1)
             .ok_or_else(|| anyhow!("queue観測世代の上限です"))?;
-        let queue_diagnostics = Arc::new(QueueDiagnostics::new_input_queue(
-            format!(
-                "{}:queue:{}",
-                self.builtin.snapshot(false).epoch,
-                self.queue_attempt
-            ),
-            in_stream_config.sample_rate,
-            out_stream_config.sample_rate,
-            in_stream_config.channels,
-            out_stream_config.channels,
-            audio_rb.capacity().get(),
-        ));
+        let queue_diagnostics = Arc::new(
+            QueueDiagnostics::new_input_queue(
+                format!(
+                    "{}:queue:{}",
+                    self.builtin.snapshot(false).epoch,
+                    self.queue_attempt
+                ),
+                in_stream_config.sample_rate,
+                out_stream_config.sample_rate,
+                in_stream_config.channels,
+                out_stream_config.channels,
+                audio_rb.capacity().get(),
+            )
+            .with_input_clock(clock_shared.clone()),
+        );
         self.queue_diagnostics = Some(queue_diagnostics.clone());
         self.queue_observer = Some(audio_rb.clone());
         self.queue_state = QueueState::Preparing;
@@ -447,7 +467,7 @@ impl Engine {
                         self.queue_attempt
                     ),
                     self.queue_attempt,
-                    true,
+                    input_clock.is_none(),
                 );
                 self.frame_timing = Some(timing);
                 (input, output)
@@ -462,6 +482,11 @@ impl Engine {
             out_stream_config.sample_rate as usize,
             1,
             3,
+        )
+        .with_minimum_block(
+            clock_shared
+                .as_ref()
+                .map_or(0, |clock| clock.snapshot().target_frames),
         );
         let (audio_prod, mut audio_cons) = audio_rb.split();
 
@@ -988,7 +1013,17 @@ impl Engine {
                         );
                     }
                     let to_read = frames * queue_input_channels;
-                    let (consumed_frames, timing_read) = if let Some(timing) = &output_timing {
+                    let clock_ready = clock_shared.as_ref().is_none_or(|clock| {
+                        clock.allow_output(audio_cons.occupied_len() / queue_input_channels, frames)
+                    });
+                    let (consumed_frames, timing_read) = if !clock_ready {
+                        // 開始時だけ実入力を保持して待つ。継続中の不足は通常counterへ残す。
+                        input_buf[..to_read].fill(0.0);
+                        if let Some(clock) = &clock_shared {
+                            clock.note_prefill(frames);
+                        }
+                        (0, 0)
+                    } else if let Some(timing) = &output_timing {
                         queue_diagnostics::read_complete_frames_observed(
                             &mut audio_cons,
                             &mut input_buf[..to_read],
@@ -1005,7 +1040,9 @@ impl Engine {
                             0,
                         )
                     };
-                    output_queue_diagnostics.record_output(frames, consumed_frames);
+                    if clock_ready {
+                        output_queue_diagnostics.record_output(frames, consumed_frames);
+                    }
 
                     let ([in_max_l, in_max_r], record_block_start) = route_and_meter_input(
                         frames,
@@ -1483,6 +1520,7 @@ impl Engine {
             input_silence,
             input_silence_reset: 0,
             resampler,
+            input_clock,
             input_timing,
             input_process_failed,
             input_resampling_failed,

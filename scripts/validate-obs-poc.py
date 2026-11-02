@@ -41,11 +41,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sdk', type=Path, help='ASIO SDK root; defaults to CPAL_ASIO_DIR')
     parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--input-clock', action='store_true', help='Explicitly enable the input clock correction prototype in the validation build')
     parser.add_argument('--validation-config', type=Path, help='Use isolated test Tauri configuration for test/check/clippy without requiring packaged sidecars')
     builds = parser.add_mutually_exclusive_group()
     builds.add_argument('--build-engine-only', action='store_true', help='Build the native PoC engine without replacing normal sidecars')
+    builds.add_argument('--build-example', choices=['input_clock_quality'], help='Build the selected offline measurement example')
     builds.add_argument('--build-host-config', type=Path, help='Build isolated debug Host and sidecars with this test-only Tauri config')
     builds.add_argument('--check-without-obs', action='store_true', help='Verify the explicitly disabled OBS capability build')
+    builds.add_argument('--checks-only', action='store_true', help='Run clippy and all-target check after already completed tests/example build')
+    builds.add_argument('--input-clock-tests-only', action='store_true', help='Run changed input-clock and queue-recovery library tests')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     configured = args.sdk or os.environ.get('CPAL_ASIO_DIR')
@@ -71,8 +75,15 @@ def main():
         ['cargo', 'clippy', '--locked', '--all-targets', '--features', 'obs-bridge-poc', '--', '-D', 'warnings'],
         ['cargo', 'check', '--locked', '--all-targets'],
     ]
+    if args.checks_only:
+        commands = commands[2:]
+    if args.input_clock_tests_only:
+        commands = [['cargo', 'test', '--locked', '--features', 'obs-bridge-poc', '--lib', name]
+                    for name in ['audio_engine::input_clock::tests', 'audio_engine::queue_recovery::tests']]
     if args.build_engine_only:
         commands = [['cargo', 'build', '--locked', '--features', 'obs-bridge-poc', '--bin', 'audio_engine']]
+    if args.build_example:
+        commands = [['cargo', 'build', '--locked', '--features', 'obs-bridge-poc', '--example', args.build_example]]
     if args.check_without_obs:
         commands = [['cargo', 'check', '--locked', '--all-targets', '--no-default-features']]
     config_path = args.build_host_config or args.validation_config
@@ -86,7 +97,22 @@ def main():
         child_env['TAURI_CONFIG'] = json.dumps(config)
     if args.build_host_config:
         commands = [['cargo', 'build', '--locked', '--features', 'obs-bridge-poc', '--bin', 'AuralynHost', '--bin', 'audio_engine', '--bin', 'plugin_scanner']]
+    if args.input_clock:
+        for command in commands:
+            if '--features' in command:
+                index = command.index('--features') + 1
+                command[index] += ',input-clock-poc'
+            else:
+                command.extend(['--features', 'input-clock-poc'])
     log_name = 'no-obs-check.log' if args.check_without_obs else 'host-build.log' if args.build_host_config else 'engine-build.log' if args.build_engine_only else 'rust-validation.log'
+    if args.build_example:
+        log_name = args.build_example + '-build.log'
+    if args.input_clock:
+        log_name = 'input-clock-' + log_name
+    if args.checks_only:
+        log_name = 'checks-only-' + log_name
+    if args.input_clock_tests_only:
+        log_name = 'scoped-tests-' + log_name
     log_path = root / 'test-results/issue223' / log_name
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open('w', encoding='utf-8') as log:

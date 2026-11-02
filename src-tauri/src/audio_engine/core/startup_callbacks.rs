@@ -157,6 +157,7 @@ pub(super) struct InputCallback {
     pub(super) input_silence: Arc<crate::audio_engine::mode_silence::Shared>,
     pub(super) input_silence_reset: u64,
     pub(super) resampler: Option<crate::audio_engine::resampling::StreamResampler>,
+    pub(super) input_clock: Option<crate::audio_engine::input_clock::InputClock>,
     pub(super) input_timing: Option<crate::audio_engine::frame_timing::InputRecorder>,
     pub(super) input_process_failed: Arc<AtomicBool>,
     pub(super) input_resampling_failed: Arc<AtomicBool>,
@@ -176,6 +177,7 @@ impl InputCallback {
             input_silence,
             input_silence_reset,
             resampler,
+            input_clock,
             input_timing,
             input_process_failed,
             input_resampling_failed,
@@ -197,6 +199,9 @@ impl InputCallback {
             if *input_silence_reset != input_silence.ticket() {
                 if let Some(resampler) = &mut *resampler {
                     resampler.discard_history();
+                }
+                if let Some(clock) = &mut *input_clock {
+                    clock.reset();
                 }
                 if let Some(timing) = &mut *input_timing {
                     timing.invalidate();
@@ -234,6 +239,7 @@ impl InputCallback {
 
         // Push interleaved samples as full frames to preserve channel alignment.
         // 分割された出力でも、このコールバックの転送上限は1回だけ決める。
+        let queued_before = audio_prod.occupied_len() / *channels;
         let mut remaining_frames = None;
         let mut accepted_prefix = crate::audio_engine::frame_timing::AcceptedPrefix::default();
         let mut generated_frames = 0;
@@ -266,7 +272,17 @@ impl InputCallback {
             };
 
         // If resampler is active, process
-        if let Some(res) = &mut *resampler {
+        if let Some(clock) = &mut *input_clock {
+            if clock
+                .process(data, queued_before, |output| {
+                    push_frames(output, *channels, None)
+                })
+                .is_err()
+            {
+                input_process_failed.store(true, Ordering::Release);
+                input_resampling_failed.store(true, Ordering::Release);
+            }
+        } else if let Some(res) = &mut *resampler {
             // We assume input data matches configured channels
             // エラーは固定サイズのenum。RT側で文字列化・ログ出力しない。
             res.process_realtime_observed(

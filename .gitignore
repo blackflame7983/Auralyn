@@ -11,6 +11,7 @@ node_modules
 dist
 dist-ssr
 test-results/
+/scripts/__pycache__/
 playwright-report/
 *.local
 .env
