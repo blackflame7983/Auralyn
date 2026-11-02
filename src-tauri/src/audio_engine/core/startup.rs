@@ -626,6 +626,40 @@ impl Engine {
         }
 
         let monitor_levels = self.monitor_levels.clone();
+        // 送信枝の準備失敗は既存出力へ伝播させない。確保・解放は制御側で行う。
+        self.obs_output_error = None;
+        #[cfg(feature = "obs-source")]
+        let mut obs_sender = {
+            let config = self.obs_output_config();
+            if config.enabled {
+                match config.validate().and_then(|()| {
+                    let publisher = super::super::obs_bridge::Publisher::create(
+                        &config.endpoint,
+                        self.current_sample_rate as u32,
+                    )?;
+                    let sender = publisher.gated_sender(
+                        self.mode_silence.shared.clone(),
+                        vec![
+                            self.stream_failed.clone(),
+                            output_nr_failed.clone(),
+                            output_resampling_failed.clone(),
+                            output_capacity_failed.clone(),
+                        ],
+                    )?;
+                    self.obs_bridge = Some(publisher);
+                    Ok(sender)
+                }) {
+                    Ok(sender) => Some(sender),
+                    Err(error) => {
+                        log::warn!("OBS直接送信を開始できません: {error}");
+                        self.obs_output_error = Some("OBSへの送信を準備できませんでした。接続名と音声レートを確認してください".into());
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        };
         let mut live_sender = None;
         self.live_output_error = None;
         if let Some(device) = self.live_output_config.device_id.as_deref() {
@@ -741,6 +775,8 @@ impl Engine {
             let output_build_started = Instant::now();
             let mut process_output =
                 move |data: &mut [f32], info: Option<&cpal::OutputCallbackInfo>| {
+                    #[cfg(feature = "obs-source")]
+                    let mut obs_block = obs_sender.as_mut().map(|sender| sender.block());
                     if dsp_silence.drain_worker() {
                         audio_cons.skip(
                             audio_cons.occupied_len() / queue_input_channels * queue_input_channels,
@@ -1280,6 +1316,11 @@ impl Engine {
                             let main_r = main_r * recovery_gain;
                             let [main_l, main_r] = rt_peak.process([main_l, main_r]);
 
+                            #[cfg(feature = "obs-source")]
+                            if let Some(block) = &mut obs_block {
+                                block.push([main_l, main_r]);
+                            }
+
                             if let Some(sender) = &mut live_sender {
                                 sender.get_mut().send([main_l, main_r]);
                             }
@@ -1307,6 +1348,10 @@ impl Engine {
                             input: [in_max_l, in_max_r],
                             output: [out_max_l, out_max_r],
                         });
+                        #[cfg(feature = "obs-source")]
+                        if let Some(block) = &mut obs_block {
+                            block.complete();
+                        }
                     }
                     rt_peak.report(&peak_shared, 0);
                     measure_output_loudness(

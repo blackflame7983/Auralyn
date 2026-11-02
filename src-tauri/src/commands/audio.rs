@@ -113,6 +113,22 @@ pub(crate) async fn peak_protection(
 }
 
 #[tauri::command]
+pub(crate) async fn obs_output(
+    state: State<'_, audio::AudioState>,
+    config: Option<audio_engine::obs_output::Config>,
+) -> Result<audio_engine::obs_output::Status, String> {
+    let state = state.0.clone();
+    super::run_blocking(move || {
+        state
+            .lock()
+            .map_err(|_| "音声状態を取得できません")?
+            .obs_output(config)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn live_output(
     state: State<'_, audio::AudioState>,
     config: Option<audio_engine::live_output::Config>,

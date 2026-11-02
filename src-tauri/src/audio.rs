@@ -2,6 +2,7 @@ pub(crate) mod conditions;
 pub(crate) mod frontend_bootstrap;
 mod live_modes;
 mod mode_vst;
+mod obs_output;
 mod replies;
 mod session_rack;
 use anyhow::{anyhow, Result};
@@ -1238,6 +1239,7 @@ impl AudioHost {
             }
         }
         let muted = self.is_global_muted;
+        self.prepare_obs_output();
         validate_start_generation(generation, self.engine_generation)?;
         let response = if initial_controls.is_some() {
             self.start_on_existing_generation(generation, cmd)?

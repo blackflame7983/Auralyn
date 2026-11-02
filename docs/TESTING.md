@@ -20,6 +20,16 @@ WASAPIは入力を先に開始し、制御スレッドで要求バッファ2個�
 
 ## 自動テストの層と実行方法
 
+### OBSソース送信試作（Issue #223）
+
+直接送信の保存設定と、旧単体検証用 `obs-bridge-poc` featureの試験は `docs/BUILD_GUIDE.md` を参照する。`obs-source` は既定でコンパイルするが送信設定はOFF。
+`obs_bridge` のRust試験は共通fixture、frame番号wrap、非有限値、静音/停止、無音ゲート変更、二重Sender拒否、RT割当/解放0を確認する。
+別リポジトリ `Auralyn-OBS` は同じfixture・仕様ハッシュを照合し、44100/48000/96000Hzと±1000ppm、未完了tag、不正ヘッダー、100ms進行停止、上書き、render中の無割当を検証する。
+実共有メモリとインストール済みlibobsの最終mixは、合成音送信プロセスの正常終了/再起動・異常終了を隔離して確認する。
+通常OBSのソース・collection・設定は変更しない。これは実マイク/VST、実OBSアプリでの録画・聴感・1時間の実機合格を意味しない。
+試作時点の結果と残件は `docs/plans/OBS_SOURCE_PLUGIN_223_VALIDATION.md`、実マイク/VSTと実OBS録画は `docs/plans/OBS_SOURCE_PLUGIN_223_NATIVE_VALIDATION.md` に記録する。
+ミュート・再起動・HostのVST一体切替と機器スキャン負荷は `docs/plans/OBS_SOURCE_PLUGIN_223_BEHAVIOR_VALIDATION.md` に記録する。
+
 ### Pull Requestの自動チェック
 
 `.github/workflows/rustsec-audit.yml` は PR・main 更新・週次・手動で `src-tauri/Cargo.lock` を最新の RustSec DB と照合する。ローカルでも依存更新時とリリース前に `cargo audit --file src-tauri/Cargo.lock` を実行する。導入と例外の扱いは [DEPENDENCY_MAINTENANCE.md](DEPENDENCY_MAINTENANCE.md) を参照する。これは署名、実機、Rustビルドの検証とは別であり、GitHub 上の実行結果と branch protection 設定は別途確認する。

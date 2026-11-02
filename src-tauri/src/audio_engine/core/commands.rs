@@ -2,6 +2,51 @@
 use super::*;
 
 impl Engine {
+    fn update_auto_gain_history(&mut self, cmd: &Command) {
+        if !matches!(
+            cmd,
+            Command::PeakProtection { config: None }
+                | Command::LiveOutput { config: None }
+                | Command::ObsOutput { .. }
+                | Command::LiveMode { .. }
+                | Command::ModeSilence { .. }
+                | Command::ModeMonitor { .. }
+                | Command::ConfigureLiveModes { .. }
+                | Command::GetDevices
+                | Command::StartIdentityCapability
+                | Command::BeginDeviceScan
+                | Command::PollDeviceScan { .. }
+                | Command::CancelDeviceScan { .. }
+                | Command::GetRuntimeStats
+                | Command::NoiseMeasurement {
+                    request: noise_learning::Request::Snapshot
+                }
+                | Command::GetFrameTimingTrace { .. }
+                | Command::GetPluginState { .. }
+                | Command::CaptureBundleState
+                | Command::GetPluginRack
+                | Command::AutoGain { .. }
+                | Command::SetOutputGain { .. }
+                | Command::SetLoudnessMeasurement { .. }
+                | Command::SetChannelScan { .. }
+                | Command::StopVoiceCheckPlayback
+                | Command::StopVoiceCheckRecording
+                | Command::VoiceCheckPreview { .. }
+                | Command::BuiltinEffects {
+                    request: crate::audio_engine::builtin::Request::Snapshot
+                }
+        ) {
+            self.invalidate_auto_gain_with_reason(match cmd {
+                Command::Start { .. } | Command::Stop => {
+                    crate::audio_engine::history::Reason::StreamChanged
+                }
+                Command::SetInputGain { .. } | Command::SetInputChannels { .. } => {
+                    crate::audio_engine::history::Reason::InputChanged
+                }
+                _ => crate::audio_engine::history::Reason::ConditionsChanged,
+            });
+        }
+    }
     pub(super) fn handle_command<T>(
         &mut self,
         cmd: Command,
@@ -156,48 +201,7 @@ impl Engine {
                 }
             }
         }
-        if !matches!(
-            &cmd,
-            Command::PeakProtection { config: None }
-                | Command::LiveOutput { config: None }
-                | Command::LiveMode { .. }
-                | Command::ModeSilence { .. }
-                | Command::ModeMonitor { .. }
-                | Command::ConfigureLiveModes { .. }
-                | Command::GetDevices
-                | Command::StartIdentityCapability
-                | Command::BeginDeviceScan
-                | Command::PollDeviceScan { .. }
-                | Command::CancelDeviceScan { .. }
-                | Command::GetRuntimeStats
-                | Command::NoiseMeasurement {
-                    request: noise_learning::Request::Snapshot
-                }
-                | Command::GetFrameTimingTrace { .. }
-                | Command::GetPluginState { .. }
-                | Command::CaptureBundleState
-                | Command::GetPluginRack
-                | Command::AutoGain { .. }
-                | Command::SetOutputGain { .. }
-                | Command::SetLoudnessMeasurement { .. }
-                | Command::SetChannelScan { .. }
-                | Command::StopVoiceCheckPlayback
-                | Command::StopVoiceCheckRecording
-                | Command::VoiceCheckPreview { .. }
-                | Command::BuiltinEffects {
-                    request: crate::audio_engine::builtin::Request::Snapshot
-                }
-        ) {
-            self.invalidate_auto_gain_with_reason(match &cmd {
-                Command::Start { .. } | Command::Stop => {
-                    crate::audio_engine::history::Reason::StreamChanged
-                }
-                Command::SetInputGain { .. } | Command::SetInputChannels { .. } => {
-                    crate::audio_engine::history::Reason::InputChanged
-                }
-                _ => crate::audio_engine::history::Reason::ConditionsChanged,
-            });
-        }
+        self.update_auto_gain_history(&cmd);
         if self.peak_config.enabled
             && matches!(
                 &cmd,
@@ -210,23 +214,33 @@ impl Engine {
             return;
         }
         match cmd {
+            Command::ObsOutput { config } => {
+                if let Some(next) = config {
+                    if let Err(error) = next.validate() {
+                        self.send_error(error.to_string());
+                        return;
+                    }
+                    if self.output_stream.is_some() {
+                        self.send_error(
+                            "音声を停止してからOBS直接送信の設定を変更してください".into(),
+                        );
+                        return;
+                    }
+                    if next.enabled && !super::super::obs_output::supported() {
+                        self.send_error("この実行環境はOBS直接送信に対応していません".into());
+                        return;
+                    }
+                    self.obs_output_config = Some(next);
+                    self.obs_output_error = None;
+                }
+                self.send_response(Response::ObsOutput(self.obs_output_status()));
+            }
             Command::ModeMonitor { request } => match self.mode_monitor_command(request) {
                 Ok(snapshot) => self.send_response(Response::ModeMonitor(Box::new(snapshot))),
                 Err(error) => self.send_error(error),
             },
             Command::ModeSilence { request } => {
-                let failed = self.stream_failed.load(Ordering::Acquire)
-                    || self.nr_failed.load(Ordering::Acquire)
-                    || self.resampling_failed.load(Ordering::Acquire)
-                    || self.block_capacity_failed.load(Ordering::Acquire)
-                    || self
-                        .live_output
-                        .as_ref()
-                        .is_some_and(|sink| sink.snapshot().failed)
-                    || self
-                        .split_monitor
-                        .as_ref()
-                        .is_some_and(|m| m.shared.failed.load(Ordering::Acquire));
+                let failed = self.outputs_failed();
                 match self.mode_silence.request(
                     request,
                     self.queue_attempt,
@@ -1085,5 +1099,26 @@ impl Engine {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod obs_poll_tests {
+    use super::*;
+    #[test]
+    fn obs_poll_preserves_measurement_while_input_change_cancels_it() {
+        let mut engine = Engine::new();
+        engine.gain_shared.active.store(7, Ordering::Release);
+        engine.gain_shared.requested.store(7, Ordering::Release);
+        let revision = engine.gain_revision;
+        for _ in 0..10 {
+            engine.update_auto_gain_history(&Command::ObsOutput { config: None });
+        }
+        assert_eq!(engine.gain_revision, revision);
+        assert_eq!(engine.gain_shared.active.load(Ordering::Acquire), 7);
+        assert_eq!(engine.gain_shared.requested.load(Ordering::Acquire), 7);
+        engine.update_auto_gain_history(&Command::SetInputGain { value: 0.5 });
+        assert_eq!(engine.gain_shared.active.load(Ordering::Acquire), 0);
+        assert!(engine.gain_revision > revision);
     }
 }

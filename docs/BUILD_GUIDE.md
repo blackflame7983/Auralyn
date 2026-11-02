@@ -57,6 +57,25 @@ cargo clippy --locked --all-targets
 
 上記は音声入力を開始しない対象のテスト。実機録音・OTT GUI・実OTTの寿命試験は理由付きignoreとし、`--ignored` で対象を明示したときだけ実行する。範囲別の前提・手動確認は `docs/TESTING.md` を参照する。
 
+## OBS送信のローカル試作（#223）
+
+別プラグイン・通信仕様・未確認事項は [設計](plans/OBS_SOURCE_PLUGIN_223.md) を参照する。
+リポジトリルートで次を実行する。通常ビルドではfeatureを指定しない。
+
+```powershell
+python scripts/validate-obs-poc.py
+```
+
+合成音exampleは実機器を開かず、別リポジトリ `Auralyn-OBS` の隔離libobs試験へ送る。
+このスクリプトは有効な `CPAL_ASIO_DIR` を確認し、専用Cargo出力・必要な環境変数だけでtest、example build、clippy、通常featureのcheckを行う。
+配布用sidecarをまだ用意していない隔離作業ツリーでは `--validation-config <試験用Tauri設定JSON>` を併用できる。試験用identifier・appDirectoriesOverride・`bundle.externalBin: []` を指定し、通常版の保存先と配布物を使わずに検証する。正式な配布ビルドの検証とは分ける。
+ASIO依存が失敗時に環境全体を表示する場合にも資格情報を渡さず、検証ログを `test-results/issue223/` へ保存する。
+現在の本体は `obs-source` を既定でコンパイルするが、送信設定はOFF。OBS設定の直接送信から有効にする。
+旧 `obs-bridge-poc` と `AURALYN_OBS_POC_ENDPOINT` は単体engine検証の互換用で、製品UIの設定保存とは区別する。
+`python scripts/validate-obs-poc.py --check-without-obs` は機能を明示的に除いたビルドを確認する。
+試作sidecarを通常配布用の `src-tauri/bin/` へ上書きしない。OBSプラグインのビルドは本体のビルド条件へ追加しない。
+Hostの正規APIまで検証する場合は `python scripts/validate-obs-poc.py --build-host-config <隔離Tauri設定JSON>` を使う。試験用identifierと保存先の分離を必須とし、Host・engine・scannerを同じfeatureでビルドする。準備・起動・操作は別プラグインrepoの `tools/native_host_session.py` / `tools/native_host_modes.py` を参照する。製品画面の操作試験とは区別する。
+
 ## 配布ビルド
 
 ```powershell

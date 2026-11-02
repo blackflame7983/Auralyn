@@ -90,7 +90,7 @@ pub fn complete_review(root: &Path) -> anyhow::Result<()> {
 }
 
 fn plain_path(root: &Path, name: &str) -> Result<std::path::PathBuf, String> {
-    let allowed = ["vst_blacklist.json", "shortcuts.json"].contains(&name)
+    let allowed = ["vst_blacklist.json", "shortcuts.json", "obs_output.json"].contains(&name)
         || name.strip_prefix("presets/").is_some_and(|n| {
             n.ends_with(".json")
                 && n.len() > 5
@@ -184,6 +184,10 @@ fn validate(bundle: &Bundle) -> Result<(), String> {
         if name == "vst_blacklist.json" {
             serde_json::from_value::<crate::vst_host::blacklist::Blacklist>(value.clone())
                 .map_err(|_| "除外リストの形式が正しくありません")?;
+        } else if name == "obs_output.json" {
+            let config: crate::audio_engine::obs_output::Config =
+                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            config.validate().map_err(|e| e.to_string())?;
         } else if name == "shortcuts.json" {
             let bindings: Vec<crate::shortcuts::Binding> =
                 serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
@@ -248,7 +252,11 @@ fn valid_plugin(value: &serde_json::Value) -> bool {
 
 fn snapshot(root: &Path, ui: BTreeMap<String, String>) -> Result<Bundle, String> {
     let mut files = BTreeMap::new();
-    let mut names = vec!["vst_blacklist.json".to_owned(), "shortcuts.json".to_owned()];
+    let mut names = vec![
+        "vst_blacklist.json".to_owned(),
+        "shortcuts.json".to_owned(),
+        "obs_output.json".to_owned(),
+    ];
     if root.join("presets").is_dir() {
         for entry in fs::read_dir(root.join("presets")).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
@@ -537,6 +545,38 @@ fn bootstrap(root: &Path, acknowledge: bool) -> Result<Pending, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn obs_connection_and_opt_in_survive_settings_transfer() {
+        let root = std::env::temp_dir().join(format!(
+            "auralyn-obs-transfer-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let source = root.join("source");
+        let target = root.join("target");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&target).unwrap();
+        let config = crate::audio_engine::obs_output::Config {
+            enabled: true,
+            endpoint: "auralyn-transfer".into(),
+            ..Default::default()
+        };
+        write_json(&source.join("obs_output.json"), &config).unwrap();
+        let bundle = snapshot(&source, BTreeMap::new()).unwrap();
+        let previous = snapshot(&target, BTreeMap::new()).unwrap();
+        apply_files(&target, &bundle, &previous).unwrap();
+        let restored: crate::audio_engine::obs_output::Config =
+            serde_json::from_slice(&fs::read(target.join("obs_output.json")).unwrap()).unwrap();
+        assert_eq!(restored, config);
+        let mut invalid = bundle;
+        invalid.files.get_mut("obs_output.json").unwrap()["endpoint"] =
+            serde_json::json!("../escape");
+        assert!(validate(&invalid).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn confirmation_survives_repeated_bootstrap_until_explicit_completion() {
         let root = std::env::temp_dir().join(format!(

@@ -37,3 +37,8 @@ pub(crate) mod split_monitor;
 pub mod noise_candidate;
 
 pub mod peak_protection;
+
+pub mod obs_output;
+
+#[cfg(feature = "obs-source")]
+pub mod obs_bridge;

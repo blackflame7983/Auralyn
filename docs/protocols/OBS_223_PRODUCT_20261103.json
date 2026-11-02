@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "pairId": "issue223-product-ui-20261103",
+  "localOnly": true,
+  "releaseCompatibilityDeclared": false,
+  "auralynBaseCommit": "a69c75d3de15f5b3f8f8ab09def8b8b2b1f50a26",
+  "auralynState": "base commit plus exact overlay; not a released version",
+  "minimumAuralynVersion": null,
+  "obsVersion": "32.2.2",
+  "platform": "windows-x64",
+  "testedAudioBackend": "WASAPI",
+  "protocol": {
+    "major": 1,
+    "minor": 0,
+    "sha256": "0d45cb7dbbf78421547c984e5252fcdc4728e7acd9b261a0a0dc535ea538a20b"
+  },
+  "dllSha256": "10969303fe666daf137e95400b287cb431085db19b580217176e16f461b30a60",
+  "localPairManifest": "test-results/issue223/product-20261103/pair-manifest.json",
+  "pairManifestSha256": "b484eed0a63b44b827dc75934a32e4f4d126143691c3d46f584cb81204332bab",
+  "archivesSha256": {
+    "auralyn-obs-0.1.0-poc-source.zip": "616965d73cf770a1d2ee2978349f89a70df69784471e096fbc3d46f2c1d47221",
+    "auralyn-obs-0.1.0-poc-windows-x64.zip": "8305d7eefac7caeac2a54fb414f119ca0bae5b04b6275219a215277b094dd0f9",
+    "auralyn-overlay.zip": "0c2c206b22d5f001f66a2b85d5896cf58b348e5eb0804763b18b09efa32b52df",
+    "manifest.json": "c7fa255bf83eac774d6e56fdba2b22a803b5d37ae49b4eec4f47c70a5682295c",
+    "SHA256SUMS.txt": "85e7fc3a3dab22b85ae787c1ba8d4f4fbd64b24dba4e5c2e6764088ff7bd8f5f"
+  },
+  "runtimeManifest": {
+    "path": "D:\\Programming\\App\\Auralyn-OBS\\build\\native-20261103-002526\\runs\\ui-20261103-002703\\code-manifest.json",
+    "sha256": "84d8fa5d7a448bc64e09926d8761b4395f87b1d2313c54f18bcda046c6cb9fe3"
+  },
+  "acceptedRun": {
+    "path": "D:\\Programming\\App\\Auralyn-OBS\\build\\native-20261103-002526\\runs\\ui-20261103-002703",
+    "resultSha256": "1282c6dba0522fe179b6eca2c2c854210b7bddac928f45c43ce3019a7ecd9204",
+    "analysisSha256": "cf677b83c97b0e91b4eba0e89e9ec2d6c2c4e25771d23e83e496ed01bc4b927f"
+  },
+  "elapsedSeconds": 3600.0310000000172,
+  "checks": {
+    "requestedDurationReached": true,
+    "recordingContinuousAtSamples": true,
+    "recordingDurationWithinOneSecond": true,
+    "audioPacketTimestampsContinuous": true,
+    "audioDurationWithinOneSecond": true,
+    "bridgeErrorsZero": true,
+    "referenceCaptureComplete": true,
+    "obsAddedBufferZero": true,
+    "normalObsPreserved": true,
+    "physicalMonitorSilent": true,
+    "codeManifestUnchanged": true,
+    "recordedAudioMatchesReference": true
+  },
+  "remaining": [
+    "Input clock drift / zero filling is separate work",
+    "ASIO and split monitor acceptance",
+    "Level matched listening / quality and physical latency / AV sync",
+    "Other OBS versions",
+    "Release source provenance / signing / normal OBS installation and update"
+  ]
+}

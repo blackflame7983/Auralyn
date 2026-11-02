@@ -8,6 +8,7 @@ import { message } from '@/i18n/messages';
 import { obsConnectionFailure, obsConnectionFailureNotice } from '@/lib/obsConnectionPreferences';
 import { toast } from 'sonner';
 vi.mock('../ObsSafeSetup', () => ({ ObsSafeSetup: () => null }));
+vi.mock('../ObsPcmOutputSettings', () => ({ ObsPcmOutputSettings: () => null }));
 vi.mock('sonner',()=>({toast:{info:vi.fn(),success:vi.fn(),error:vi.fn()}}));
 afterEach(async () => { cleanup(); await act(async () => {}); vi.restoreAllMocks(); vi.mocked(invoke).mockReset(); localStorage.clear(); });
 const open = () => render(<ObsConnectionSettings showConfirm={vi.fn()} onClose={vi.fn()} />);

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "baselineId": "issue223-20261102-before-settings-api",
+  "auralynBaseCommit": "a69c75d3de15f5b3f8f8ab09def8b8b2b1f50a26",
+  "obsVersion": "32.2.2",
+  "protocol": {
+    "major": 1,
+    "minor": 0
+  },
+  "dllSha256": "10969303fe666daf137e95400b287cb431085db19b580217176e16f461b30a60",
+  "scope": "Local immutable source snapshots; no published commits or releases; input clock issue remains separate.",
+  "localManifest": "test-results/issue223/baseline-20261102/manifest.json",
+  "manifestSha256": "934b95993df8d2b95a85d346cc586082d2e6f6f55552b376ae3a7973ce27f996",
+  "archives": {
+    "auralynOverlay": {
+      "archive": "test-results\\issue223\\baseline-20261102\\auralyn-overlay.zip",
+      "archiveSha256": "e6865ad414efa5c8c5ad82f02d48a349d9941d5145e499db359677eaa851ecfa"
+    },
+    "pluginSources": {
+      "archive": "test-results\\issue223\\baseline-20261102\\plugin-sources.zip",
+      "archiveSha256": "3959528d95724b08d03eb9a7249779306d9762d682bd89c564365c8375642f31"
+    }
+  }
+}

@@ -69,9 +69,16 @@ serde_json = "1"
 assert_cmd = "2"
 # assert_cmd = "2" # Optional, if we want easier process testing, but std::process is fine for now to avoid extra deps download time
 
-# 検証用exampleだけで参照版と割当計測器を有効にする。通常の配布では指定しない。
+# 直接送信はコンパイル済みでも保存設定は既定OFF。旧feature名は検証用env/exampleの互換用。
 [features]
+default = ["obs-source"]
+obs-source = ["windows/Win32_Security_Authorization"]
+obs-bridge-poc = ["obs-source"]
 dsp-verification = ["dep:nnnoiseless_reference"]
+
+[[example]]
+name = "obs_pcm_sender"
+required-features = ["obs-bridge-poc"]
 
 [dependencies.nnnoiseless_reference]
 package = "nnnoiseless"

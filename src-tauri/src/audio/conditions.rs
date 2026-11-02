@@ -183,6 +183,7 @@ pub(super) fn command_changes(command: &Command) -> bool {
         Command::NoiseMeasurement { request } => !matches!(request, crate::audio_engine::core::noise_learning::Request::Snapshot),
         Command::VoiceCheckPreview { request } => matches!(request.action, crate::audio_engine::voice_check::preview::Action::ApplyNoise { .. } | crate::audio_engine::voice_check::preview::Action::UndoNoise { .. } | crate::audio_engine::voice_check::preview::Action::RedoNoise { .. }),
         Command::LiveOutput { config } => config.is_some(),
+        Command::ObsOutput { config } => config.is_some(),
         Command::AutoGain { request } => matches!(
             request,
             Request::Initialize { .. } | Request::Apply { .. } | Request::Restore { .. } | Request::UndoHistory { .. } | Request::RedoHistory { .. }
@@ -194,6 +195,38 @@ pub(super) fn command_changes(command: &Command) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn obs_reads_preserve_control_witness_and_writes_invalidate_it() {
+        let conditions = Arc::new(Conditions::default());
+        let witness = conditions.control_snapshot().unwrap();
+        let notices = std::sync::atomic::AtomicUsize::new(0);
+        for _ in 0..10 {
+            conditions
+                .dispatch(
+                    command_changes(&Command::ObsOutput { config: None }),
+                    || Ok::<_, ()>(()),
+                    || {
+                        notices.fetch_add(1, Ordering::SeqCst);
+                    },
+                )
+                .unwrap();
+        }
+        assert!(witness.validate().is_ok());
+        assert_eq!(notices.load(Ordering::SeqCst), 0);
+        conditions
+            .dispatch(
+                command_changes(&Command::ObsOutput {
+                    config: Some(Default::default()),
+                }),
+                || Ok::<_, ()>(()),
+                || {
+                    notices.fetch_add(1, Ordering::SeqCst);
+                },
+            )
+            .unwrap();
+        assert!(witness.validate().is_err());
+        assert_eq!(notices.load(Ordering::SeqCst), 2);
+    }
     #[test]
     fn nr_measurement_and_peak_reads_preserve_witness_but_explicit_adoption_invalidates_it() {
         use crate::audio_engine::core::noise_learning::Request as Noise;

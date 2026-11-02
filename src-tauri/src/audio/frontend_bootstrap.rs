@@ -506,7 +506,7 @@ pub(super) mod tests {
                 host.frontend_bootstrap.warmup_seen = true; // native config無しでchildだけ準備済み。
                 host.frontend_bootstrap.input_gain = Some(0.6);
                 host.frontend_bootstrap.output_gain = Some(0.4);
-                host.last_config_path = std::env::temp_dir().join(format!(
+                host.last_config_path = host.last_config_path.with_file_name(format!(
                     "bootstrap-{}-{}.json",
                     std::process::id(),
                     crate::audio_engine::restoration::unix_ms()
@@ -567,7 +567,7 @@ pub(super) mod tests {
                 _ => panic!("旧設定は先に再生やチャンネル変更をしない"),
             },
             |host, calls| {
-                host.last_config_path = std::env::temp_dir().join(format!(
+                host.last_config_path = host.last_config_path.with_file_name(format!(
                     "legacy-warmup-{}-{}.json",
                     std::process::id(),
                     crate::audio_engine::restoration::unix_ms()
@@ -885,7 +885,7 @@ mod warmup_failure_tests {
                 _ => panic!("unexpected IPC"),
             },
             |host, calls| {
-                host.last_config_path = std::env::temp_dir().join(format!(
+                host.last_config_path = host.last_config_path.with_file_name(format!(
                     "warmup-failure-{}-{}.json",
                     std::process::id(),
                     crate::audio_engine::restoration::unix_ms()

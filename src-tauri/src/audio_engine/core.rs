@@ -305,6 +305,10 @@ pub struct Engine {
     gain_main_device: Option<String>,
     stream_failed: Arc<AtomicBool>,
     live_output: Option<super::live_output::Sink>,
+    #[cfg(feature = "obs-source")]
+    obs_bridge: Option<super::obs_bridge::Publisher>,
+    obs_output_config: Option<super::obs_output::Config>,
+    obs_output_error: Option<String>,
     live_output_config: super::live_output::Config,
     live_output_error: Option<String>,
     monitor_levels: Arc<AtomicU64>,
@@ -401,12 +405,76 @@ impl Default for Engine {
 }
 
 impl Engine {
+    fn outputs_failed(&self) -> bool {
+        self.stream_failed.load(Ordering::Acquire)
+            || self.nr_failed.load(Ordering::Acquire)
+            || self.resampling_failed.load(Ordering::Acquire)
+            || self.block_capacity_failed.load(Ordering::Acquire)
+            || self
+                .live_output
+                .as_ref()
+                .is_some_and(|sink| sink.snapshot().failed)
+            || self
+                .split_monitor
+                .as_ref()
+                .is_some_and(|m| m.shared.failed.load(Ordering::Acquire))
+    }
+    fn obs_output_config(&self) -> super::obs_output::Config {
+        if let Some(config) = &self.obs_output_config {
+            return config.clone();
+        }
+        // 旧検証ハーネス用。通常のHostは保存設定を明示的に渡す。
+        #[cfg(feature = "obs-bridge-poc")]
+        if let Ok(endpoint) = std::env::var("AURALYN_OBS_POC_ENDPOINT") {
+            return super::obs_output::Config {
+                enabled: true,
+                endpoint,
+                ..Default::default()
+            };
+        }
+        Default::default()
+    }
+    fn obs_output_status(&self) -> super::obs_output::Status {
+        use super::obs_output::{State, Status};
+        let config = self.obs_output_config();
+        let mut status = Status::idle(config);
+        status.editable = self.output_stream.is_none();
+        if !status.supported || !status.config.enabled {
+            return status;
+        }
+        if let Some(error) = &self.obs_output_error {
+            status.state = State::Error;
+            status.error = Some(error.clone());
+            return status;
+        }
+        if self.outputs_failed() {
+            status.state = State::Error;
+            status.error =
+                Some("音声処理または出力が停止しています。音声の状態を確認してください".into());
+            return status;
+        }
+        #[cfg(feature = "obs-source")]
+        if let Some(bridge) = &self.obs_bridge {
+            let (state, frame) = bridge.snapshot();
+            status.state = if state == 1 {
+                State::Sending
+            } else {
+                State::Quiet
+            };
+            status.write_frame = frame;
+        }
+        status
+    }
     pub fn new() -> Self {
         Self {
             builtin: super::builtin::Controller::new(),
             live_modes: super::live_modes::Controller::new(),
             pending_restore: None,
             live_output: None,
+            #[cfg(feature = "obs-source")]
+            obs_bridge: None,
+            obs_output_config: None,
+            obs_output_error: None,
             live_output_config: super::live_output::Config::default(),
             live_output_error: None,
             monitor_levels: Arc::new(AtomicU64::new(1.0f32.to_bits() as u64)),
@@ -1723,6 +1791,10 @@ impl Engine {
             self.send_error("音声条件が変わったためVST復元を中断しました".into());
         }
         self.voice_preview.interrupt(true);
+        #[cfg(feature = "obs-source")]
+        if let Some(bridge) = &self.obs_bridge {
+            bridge.stop();
+        }
         self.invalidate_auto_gain_with_reason(reason);
         if let Some(sink) = &self.live_output {
             sink.deactivate();
@@ -1732,6 +1804,10 @@ impl Engine {
         self.split_worker = None;
         self.split_monitor = None;
         self.live_output = None;
+        #[cfg(feature = "obs-source")]
+        {
+            self.obs_bridge = None;
+        }
         if let Some(timing) = &mut self.frame_timing {
             timing.seal();
         }
@@ -2366,3 +2442,41 @@ mod preparation_status_tests {
 #[cfg(test)]
 #[path = "core/history_tests.rs"]
 mod history_tests;
+
+#[cfg(all(test, windows, feature = "obs-source"))]
+mod obs_status_tests {
+    use super::*;
+    #[test]
+    fn failed_output_does_not_report_a_stale_mapping_as_sending() {
+        use crate::audio_engine::{
+            obs_bridge::Publisher,
+            obs_output::{Config, State},
+        };
+        let mut engine = Engine::new();
+        let endpoint = format!(
+            "status-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let publisher = Publisher::create(&endpoint, 48000).unwrap();
+        let mut sender = publisher.sender().unwrap();
+        {
+            let mut block = sender.block();
+            block.push([0.1, 0.1]);
+            block.complete();
+        }
+        engine.obs_output_config = Some(Config {
+            enabled: true,
+            endpoint,
+            ..Default::default()
+        });
+        engine.obs_bridge = Some(publisher);
+        assert_eq!(engine.obs_output_status().state, State::Sending);
+        engine.stream_failed.store(true, Ordering::Release);
+        assert_eq!(engine.obs_output_status().state, State::Error);
+        assert!(engine.obs_output_status().error.is_some());
+    }
+}

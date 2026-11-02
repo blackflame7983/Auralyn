@@ -68,13 +68,18 @@ Do not bundle proprietary VST plug-ins or third-party ASIO drivers with the
 Auralyn release. Users install and license those independent components
 separately.
 
-## Planned OBS source plugin (not shipped)
+## Optional OBS source plugin (design / local prototype)
 
-An independently distributed GPL-2.0-or-later OBS source plugin is proposed in
-[the design](docs/OBS_SOURCE_PLUGIN_DESIGN.md). It would communicate with the
-GPL-3.0-only Auralyn process through local IPC, with no libobs linkage in Auralyn.
-The plugin needs its own exact-commit source archive, dependency notices,
-checksums, source manifest, and build instructions beside its binary.
-The current release uploader and policy do not package or publish this plugin.
-Implementation and distribution changes follow design agreement; this section
-does not change the current application's license or source release gates.
+The optional OBS source plugin is maintained in a separate repository and is
+not included in the Auralyn installer or its source archive. Auralyn does not
+link libobs. The `obs-source` sender is compiled by default but disabled until
+the user enables its persisted setting. The legacy `obs-bridge-poc` feature
+and endpoint environment variable remain available for isolated validation.
+The application license and existing
+release assets remain unchanged.
+
+The plugin's own releases must provide its exact corresponding source,
+build instructions, pinned OBS SDK provenance, notices and checksums alongside
+its binaries. Each product must identify tested counterpart versions and the
+protocol version. Repository separation does not waive GPL obligations.
+See `docs/plans/OBS_SOURCE_PLUGIN_223.md`. No plugin release is implied here.

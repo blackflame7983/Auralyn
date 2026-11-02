@@ -10,6 +10,7 @@ import { ObsConnectionSettings } from '../ObsConnectionSettings';
 import type { ObsAudioReachResult } from '@/api/obs';
 
 vi.mock('../ObsSafeSetup', () => ({ ObsSafeSetup: () => null }));
+vi.mock('../ObsPcmOutputSettings', () => ({ ObsPcmOutputSettings: () => null }));
 vi.mock('../ObsModeRoutingSettings', () => ({ ObsModeRoutingSettings: () => null }));
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 

@@ -412,6 +412,9 @@ pub enum SessionRackReply {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "type", content = "payload")]
 pub enum Command {
+    ObsOutput {
+        config: Option<crate::audio_engine::obs_output::Config>,
+    },
     ModeMonitor {
         request: crate::audio_engine::split_monitor::Request,
     },
@@ -594,6 +597,7 @@ pub enum Command {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(tag = "type", content = "payload")]
 pub enum Response {
+    ObsOutput(crate::audio_engine::obs_output::Status),
     ModeMonitor(Box<crate::audio_engine::split_monitor::StateSnapshot>),
     ModeSilence(crate::audio_engine::mode_silence::Snapshot),
     PeakProtection(crate::audio_engine::peak_protection::Snapshot),

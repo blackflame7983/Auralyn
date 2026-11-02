@@ -335,7 +335,16 @@ pub(in crate::audio) mod tests {
         body: impl FnOnce(&mut AudioHost, &Arc<Mutex<Vec<IpcCommand>>>),
     ) {
         use std::os::windows::process::CommandExt;
-        let mut host = AudioHost::new(std::env::temp_dir());
+        let root = std::env::temp_dir().join(format!(
+            "auralyn-rack-fixture-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let mut host = AudioHost::new(root.clone());
         let mut child = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command",
             "while($null -ne ($line=[Console]::In.ReadLine())) { [Console]::Out.WriteLine($line) }"])
             .creation_flags(0x0800_0000).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
@@ -361,6 +370,8 @@ pub(in crate::audio) mod tests {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(&mut host, &calls)));
         host.kill_engine();
         worker.join().unwrap();
+        drop(host);
+        std::fs::remove_dir_all(root).unwrap();
         if let Err(error) = result {
             std::panic::resume_unwind(error);
         }

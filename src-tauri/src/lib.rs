@@ -431,6 +431,7 @@ pub fn run() {
             commands::audio::scan_plugins,
             commands::audio::clear_blacklist,
             commands::audio::start_audio,
+            commands::audio::obs_output,
             commands::audio::stop_audio,
             commands::audio::load_plugin,
             commands::audio::restore_plugin,

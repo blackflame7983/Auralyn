@@ -11,6 +11,7 @@ import { useObsUsage } from '../../../hooks/useObsUsage';
 import { ObsSafeSetup } from './ObsSafeSetup';
 import { readObsEndpoint, obsConnectionFailureNotice } from '../../../lib/obsConnectionPreferences';
 import { ObsModeRoutingSettings } from './ObsModeRoutingSettings';
+import { ObsPcmOutputSettings } from './ObsPcmOutputSettings';
 import { Button } from '@/components/ui/button';
 
 interface ObsConnectionSettingsProps {
@@ -273,6 +274,7 @@ export function ObsConnectionSettings({ showConfirm, onClose, onOpenOBSGuide, on
   return (
 
             <div className="space-y-4">
+              <ObsPcmOutputSettings />
               {/* 接続 → 到達確認 → 設定の変更 → 連動 の順に並べる。 */}
               <section aria-label={t('obs.section.connect')} className="rounded-xl border border-border p-4 space-y-3">
                 {isObsConnected && (
