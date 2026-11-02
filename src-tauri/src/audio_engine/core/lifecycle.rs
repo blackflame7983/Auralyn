@@ -221,14 +221,14 @@ pub(super) fn wait_for_input(
     mut failed: impl FnMut() -> bool,
 ) -> anyhow::Result<usize> {
     anyhow::ensure!(target_frames > 0 && rate > 0, "入力の準備条件が不正です");
-    let timeout = std::time::Duration::from_secs_f64(
-        (3.0 * target_frames as f64 / rate as f64).clamp(0.1, 1.0),
-    );
+    // 機器の初回準備をcallback数回分だけで失敗扱いにしない。待機は制御側の最大1秒。
+    let timeout = std::time::Duration::from_secs(1);
     let started = std::time::Instant::now();
     loop {
         anyhow::ensure!(!failed(), "入力の準備中に音声機器が停止しました");
         let frames = queued_frames();
         if frames >= target_frames {
+            log::info!("[StartupInput] wait_ms={} received_frames={frames} required_frames={target_frames}", started.elapsed().as_millis());
             return Ok(frames);
         }
         anyhow::ensure!(
@@ -321,6 +321,28 @@ mod input_start_tests {
         let result = wait_for_input(1, 48_000, || 0, || false);
         assert!(result.unwrap_err().to_string().contains("到着"));
         assert!(started.elapsed() >= std::time::Duration::from_millis(100));
+    }
+
+    #[test]
+    fn delayed_input_initialization_is_not_limited_to_three_callback_periods() {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            wait_for_input(
+                1024,
+                48_000,
+                || {
+                    if started.elapsed() >= std::time::Duration::from_millis(200) {
+                        1440
+                    } else {
+                        0
+                    }
+                },
+                || false
+            )
+            .unwrap(),
+            1440
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 }
 
