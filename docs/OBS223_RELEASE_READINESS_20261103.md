@@ -47,6 +47,25 @@ ProgramDataの配置確認は [OBS公式の手動導入構成](https://obsprojec
 実libobsのmodule探索で確認したものであり、通常OBSへの書き込み・通常profileでの動作・権限昇格installerの実機受入とは区別する。
 `npm run release:check` は成功したが、署名・実音声・公開を確認するcommandではない。
 
+## 96→48kHzの未公開候補
+
+別repoのsource commitは `a0664f4ee9a3c8927885cb3e0bfc3ec07c9fd74a`、候補版は `0.1.0-poc.20261103.r16`。
+`Auralyn-OBS-src96/build/packages/0.1.0-poc-20261103-r16/` にportable用ZIPを生成した。
+固定SDKを含む別候補は `build/packages/release-ready-src96-20261103/`。plugin 48ファイル、SDK 5028ファイル、除外134件と理由を記録する。
+
+| 対象 | SHA-256 |
+| --- | --- |
+| 実機1時間を確認したDLL | `da20884097699bb72d2afe4d0613e1c8122769d92475e61022046f3c40f99a08` |
+| portable候補のplugin source ZIP | `673139d1ecf6a6a5e9caf1950ebc51722f0795682a6b9423656b3afe147f1f02` |
+| 固定SDKを含むsource ZIP | `056a09647633b8695a55cb18c7233f098a171e6a30ed68d7d0b88ba6862ae4c5` |
+| 1時間の事後解析JSON | `233d70e4dff1d1f79f4d48a96198b3f543e30a7c7695158478d189ef53043cfa` |
+
+source ZIPを `build/release-src96-rebuild-20261103/` へ展開してconfigure/build/CTest 2件が成功した。
+再ビルドDLLは `051ffb515fdad68f6f9630a97104a7993c83c403787580ed1831368461a697f9` と別hashであり、実機1時間の合格を転用しない。
+候補ZIPの新規導入は実OBSでsource登録成功、旧版r15→r16→旧版復帰→r16→削除→r16再導入を隔離配置で確認した。
+管理対象以外2127ファイルと通常OBS設定を保持した。記録は `build/native-20261103-114017/package-load.json` と `install-cycle.json`。
+試験用OBS/engineは全て終了し、Voicemeeterの元の状態へ復元した。候補は `localOnly: true`、未署名・未公開で、通常ビルドの試作スイッチは既定OFF。
+
 ## 公開へ進む条件
 
 1. 本体96kHz維持・OBS向け48kHz変換の長時間運転はローカル試作で確認済み。通常版への採用と宣言範囲、試聴・実配信条件の受入を確定する。
