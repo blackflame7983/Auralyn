@@ -39,6 +39,15 @@ const EPOCH: usize = 8;
 const STATE: usize = 9;
 const WRITE: usize = 10;
 
+fn protocol_minor(rate: u32) -> Result<u32> {
+    match rate {
+        // 既存の送信は旧受信側へ接続できる1.0のままにする。
+        44100 | 48000 | 96000 => Ok(0),
+        88200 | 176400 | 192000 => Ok(1),
+        _ => bail!("OBS直接送信は44.1/48/88.2/96/176.4/192kHzに対応しています"),
+    }
+}
+
 pub fn mapping_name(endpoint: &str) -> Result<String> {
     ensure!(
         !endpoint.is_empty()
@@ -84,10 +93,7 @@ impl Mapping {
         unsafe { &*self.pointer.as_ptr().add(index) }
     }
     fn create(endpoint: &str, rate: u32) -> Result<Self> {
-        ensure!(
-            matches!(rate, 44100 | 48000 | 96000),
-            "OBS試作のrateは44100/48000/96000だけに対応しています"
-        );
+        let minor = protocol_minor(rate)?;
         let name: Vec<u16> = mapping_name(endpoint)?
             .encode_utf16()
             .chain(Some(0))
@@ -192,7 +198,7 @@ impl Mapping {
         }
         for (index, value) in [
             (1, 1),
-            (2, 0),
+            (2, minor),
             (3, BYTES as u32),
             (4, CAPACITY as u32),
             (5, 2),
@@ -417,6 +423,9 @@ mod tests {
             assert!(mapping_name(name).is_err());
         }
         assert!(Publisher::create(&endpoint("rate"), 123).is_err());
+        for rate in [0, 22050, 384000, 768000] {
+            assert!(protocol_minor(rate).is_err());
+        }
         let publisher = Publisher::create(&endpoint("gate"), 44100).unwrap();
         let failed = Arc::new(AtomicBool::new(false));
         let mut controller = super::super::mode_silence::Controller::default();
@@ -452,5 +461,32 @@ mod tests {
         block.complete();
         drop(block);
         assert_eq!(publisher.shared.mapping.word(STATE).load(SeqCst), 0);
+    }
+
+    #[test]
+    fn fixture_rates_select_backward_compatible_stream_minor() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/protocols/fixtures/obs-pcm-v1.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture["minor"], 1);
+        assert_eq!(fixture["legacyMinor"], 0);
+        for row in fixture["rates"].as_array().unwrap() {
+            let rate = row["rate"].as_u64().unwrap() as u32;
+            let minor = row["streamMinor"].as_u64().unwrap() as u32;
+            let publisher = Publisher::create(&endpoint(&format!("rate-{rate}")), rate).unwrap();
+            assert_eq!(publisher.shared.mapping.word(2).load(SeqCst), minor);
+            assert_eq!(publisher.shared.mapping.word(6).load(SeqCst), rate);
+            let mut sender = publisher.sender().unwrap();
+            assert_eq!(
+                crate::vst_host::instance::allocation_counts(|| {
+                    let mut block = sender.block();
+                    block.push([0.25, -0.25]);
+                    block.complete();
+                }),
+                (0, 0)
+            );
+            assert_eq!(publisher.shared.mapping.word(STATE).load(SeqCst), 1);
+        }
     }
 }

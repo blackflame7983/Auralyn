@@ -43,6 +43,7 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--input-clock', action='store_true', help='Explicitly enable the input clock correction prototype in the validation build')
     parser.add_argument('--validation-config', type=Path, help='Use isolated test Tauri configuration for test/check/clippy without requiring packaged sidecars')
+    parser.add_argument('--target-dir', type=Path, help='Explicit isolated Cargo output directory; preserve existing validation artifacts')
     builds = parser.add_mutually_exclusive_group()
     builds.add_argument('--build-engine-only', action='store_true', help='Build the native PoC engine without replacing normal sidecars')
     builds.add_argument('--build-example', choices=['input_clock_quality'], help='Build the selected offline measurement example')
@@ -50,6 +51,8 @@ def main():
     builds.add_argument('--check-without-obs', action='store_true', help='Verify the explicitly disabled OBS capability build')
     builds.add_argument('--checks-only', action='store_true', help='Run clippy and all-target check after already completed tests/example build')
     builds.add_argument('--input-clock-tests-only', action='store_true', help='Run changed input-clock and queue-recovery library tests')
+    builds.add_argument('--obs-tests-only', action='store_true', help='Run OBS sender tests and build the shared-memory sender example')
+    builds.add_argument('--format-only', action='store_true', help='Check Rust formatting without compiling')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     configured = args.sdk or os.environ.get('CPAL_ASIO_DIR')
@@ -63,7 +66,8 @@ def main():
     # asio-sysがvcvars初期化時に環境全体を表示しても、資格情報を渡さない。
     child_env = {key: value for key, value in os.environ.items() if key.upper() in BUILD_ENV}
     child_env = msvc_environment(child_env)
-    child_env.update(CPAL_ASIO_DIR=str(sdk), CARGO_TARGET_DIR=str(root / 'src-tauri/target'),
+    target = args.target_dir.resolve() if args.target_dir else root / 'src-tauri/target'
+    child_env.update(CPAL_ASIO_DIR=str(sdk), CARGO_TARGET_DIR=str(target),
                      CARGO_BUILD_JOBS=str(args.jobs))
     private_values = [value for key, value in os.environ.items()
                       if re.search(r'(SECRET|TOKEN|API_KEY|PASSWORD|ACCESS_KEY|SIGNING)', key, re.I)
@@ -80,6 +84,11 @@ def main():
     if args.input_clock_tests_only:
         commands = [['cargo', 'test', '--locked', '--features', 'obs-bridge-poc', '--lib', name]
                     for name in ['audio_engine::input_clock::tests', 'audio_engine::queue_recovery::tests']]
+    if args.obs_tests_only:
+        commands = [['cargo', 'test', '--locked', '--features', 'obs-bridge-poc', '--lib', 'audio_engine::obs_bridge::tests'],
+                    ['cargo', 'build', '--locked', '--features', 'obs-bridge-poc', '--example', 'obs_pcm_sender']]
+    if args.format_only:
+        commands = [['cargo', 'fmt', '--all', '--', '--check']]
     if args.build_engine_only:
         commands = [['cargo', 'build', '--locked', '--features', 'obs-bridge-poc', '--bin', 'audio_engine']]
     if args.build_example:
@@ -113,6 +122,10 @@ def main():
         log_name = 'checks-only-' + log_name
     if args.input_clock_tests_only:
         log_name = 'scoped-tests-' + log_name
+    if args.obs_tests_only:
+        log_name = 'obs-sender-validation.log'
+    if args.format_only:
+        log_name = 'format-validation.log'
     log_path = root / 'test-results/issue223' / log_name
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open('w', encoding='utf-8') as log:
