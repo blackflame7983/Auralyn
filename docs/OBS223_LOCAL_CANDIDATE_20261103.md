@@ -16,7 +16,7 @@
 | 別repoの48kHz Sinc受信 | `05bc632`、`Auralyn-OBS-sinc48`。検証文書は `dee3ee7` |
 
 入力補正は `input-clock-poc`、Sinc受信は `AURALYN_SINC48_POC` の明示的な試作設定で、どちらも既定OFF。
-ASIOや異なるrateを今回の改善対象へ含めない。未コミット変更のある通常checkoutは編集せず、作業枝と別repoで管理した。
+この48kHz段階の結果にはASIOや異なるrateを含めない。後続の96→48kHz対応は末尾の記録と公開前判定を参照する。未コミット変更のある通常checkoutは編集せず、作業枝と別repoで管理した。
 
 ## 実機で確認したこと
 
@@ -59,7 +59,7 @@ Computer Useもランタイム初期化時のpathエラーで取得できなか�
 解析12項目は全て成功。詳細は [実画面の記録](OBS223_PRODUCT_ACCEPTANCE_20261103.md) を参照する。
 別repoには固定SDKの必要入力を含む対応ソース候補と再ビルド手順を追加し、別ディレクトリでのビルド・CTest 2件が成功した。
 
-1. 指定されたVoicemeeter Insert Virtual ASIOを検証する。現在のVoicemeeterは96kHz、検証済み受信Sincは48kHz同士であり、96→48kHz対応か周波数統一かの方針を確認する。
+1. 指定されたVoicemeeter Insert Virtual ASIOを96kHzのまま維持し、受信側96→48kHz Sincを追加した。新DLLの実機1時間は、欠損・追加バッファ0、既知clock範囲内の事後照合を含む14項目が成功。上記48kHz候補とは証拠を分け、詳細は [公開前判定](OBS223_RELEASE_READINESS_20261103.md) を参照する。
 2. 同じデジタル入力の音量を揃えた試聴を利用者が評価する。映像同期も、利用条件を確認して実機で測る。
 3. 対応を宣言するrateと一般配布の条件を確定し、対応ソース・導入・署名を仕上げる。
 4. 対象差分・検証・残件を提示し、明示承認後にpush/PRへ進む。

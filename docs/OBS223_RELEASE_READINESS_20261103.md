@@ -15,20 +15,31 @@
 | 対応ソースの準備 | pluginの全収録ファイルと固定OBS SDKの必要入力をZIP化。SDK除外リスト、ライセンス、build入力のhash、再ビルド手順を記録。別ディレクトリでpluginのビルドとCTest 2件が成功 |
 | 独立レビュー | 既存runtime候補は独立レビュー済み。追加する配布準備ツールと検証config修正も、公開前に独立レビューする |
 | 署名・本体の公開 | 未実施。証明書ストアで見つかったコード署名用証明書は自己署名の検証用1件。公式安定版に用いる信頼された署名手段は未確認 |
-| 実利用ASIO | 対象は利用者指定のVoicemeeter Insert Virtual ASIO。下記の96kHz条件を解決してから試験する |
+| 実利用ASIO | 利用者指定のVoicemeeter Insert Virtual ASIOを96kHzのまま維持。新DLLで合成信号・実ASIO/OTT/OBSの1時間、96→48kHz、欠損・追加バッファ0を確認。既知clock範囲での波形照合14項目成功 |
 | 聴感・映像同期 | 利用者の試聴と、声/拍手による映像同期の受入は未確認 |
 
 ## 実利用ASIOで見つかった条件
 
-Voicemeeter Bananaが起動中で、公式Remote APIの読み取りで現在96kHz、Insertの0-based channel 6/7が有効、観測時の入力levelは全て0だった。
-Voicemeeterの周波数・パッチ・ミュート・ルーティングは変更していない。
-現在のSinc試作の検証範囲は48→48kHzで、それ以外は従来の線形補間になる。96→48kHzの帯域・alias除去・実機受入を合格にしない。
-96kHzを維持して高品質変換を追加するか、利用条件を48kHzへ統一するかを確認中。勝手にVoicemeeterの全体周波数を変更しない。
-根拠は ignored `test-results/issue223/asio-insert-20261103/voicemeeter-before.json` と [VB-Audioの公式API文書](https://download.vb-audio.com/Download_CABLE/VoicemeeterRemoteAPI.pdf)。
+利用者の指示により、本体・試聴用の96kHzを維持し、別repoのOBS受信だけで48kHzへ変換する。
+新しい256tap/256相Sincは既存の試作スイッチに追加し、通常ビルドの既定OFFは維持する。IPC構造や本体の音声処理は変更しない。
+同一入力の0/±37/±500ppm測定で100Hz/1kHz/10kHz/19kHz/20kHzの帯域内power差は絶対0.000033dB未満、24.5/26/30/40kHzの折り返しは最大−113.589dB。
+これはReaderのオフライン測定で、聴感や実機長時間を代替しない。
+
+実機では `Option.sr` だけでなく実動作の `Bus[0].device.sr` と本体/共有メモリの96kHz、OBS録画の48kHzを確認する。
+合成noiseを明示WASAPI AUXから流し、未使用AUXのInsert 14/15で実ASIO→OTT→共有メモリ→隔離OBSを通す。
+実マイク・発声・96kHz素材の試聴ではない。通常の周波数・機器・音量は変えず、試験用パッチ・AUX muteの変更はjournalへ先行保存し終了後に所有値だけを復元する。
+96→48kHzは実時間3600.078秒、録音音声3600.0427秒、packet時刻欠損・入力不足・受信エラー増分・OBS追加バッファ0。
+固定比率の波形比較は1窓で基準未達だったが、約332ppmの連続した相対速度差を独立に確認した。
+元の判定を保持し、既知±2000ppm内の単一affineと同一fit内6区間の整合で再評価した結果、14項目成功、8窓の相関最小0.9999915。
+この事後解析はnominal rateの完全一致・全時間の波形無欠陥・聴感の保証ではない。解析sourceと録画/参照/初回判定のSHAを候補生成で照合する。
+通常OBS設定と原23ファイルは不変、Voicemeeterは元の96kHz・Insert 6/7・AUX mute OFFへ復元済み。
+新DLLの既存USB 48kHz経路60秒は12項目成功、48kHz操作回帰も15区間全て成功。利用者の試聴・映像同期・通常配信のGPU/encoder負荷は未確認。
+詳細は別repo `Auralyn-OBS-src96/docs/SINC96_VALIDATION_20261103.md` と隔離した `build/native-20261103-100913/` に保持する。
+APIの根拠は [VB-Audioの公式API文書](https://download.vb-audio.com/Download_CABLE/VoicemeeterRemoteAPI.pdf)。
 
 ## 配布の確認範囲
 
-OBS 32.2.2 / Windows x64 / 48kHz Sincの候補を別repoで作る。実機と対応する既存DLLを同梱し、再ビルドした別hashのDLLへ長時間合格を転用しない。
+OBS 32.2.2 / Windows x64を対象に、48kHz候補と追加の96→48kHz候補を区別して別repoで作る。実機と対応するDLLを同梱し、再ビルドした別hashのDLLへ長時間合格を転用しない。
 ソースZIPのSDKはpluginの再ビルドに使う固定source/header/license/templateを含み、OBS全体を再ビルドするための全submodule・画像資産は収録しない。除外パスをmanifestへ明示する。
 MSVC/Windows SDK等の前提と、生成import libraryの元となるOBS runtimeも記録する。生成時に観測したtoolchain hashを、過去のビルド時の同一性の証明へ読み替えない。
 
@@ -38,7 +49,7 @@ ProgramDataの配置確認は [OBS公式の手動導入構成](https://obsprojec
 
 ## 公開へ進む条件
 
-1. ASIOの周波数方針を決め、その組み合わせで音質・操作・長時間運転を確認する。
+1. 本体96kHz維持・OBS向け48kHz変換の長時間運転はローカル試作で確認済み。通常版への採用と宣言範囲、試聴・実配信条件の受入を確定する。
 2. 利用者の試聴、映像同期、必要な通常OBS導入の受入を完了する。
 3. 入力補正の採用範囲と配布build設定、署名方法を確定する。
 4. 前回の公開安定版v1.1.0から公開対象の全差分を評価し、本体の次期番号・対応表・リリースノートを確定する。公開済み番号の成果物を差し替えない。
