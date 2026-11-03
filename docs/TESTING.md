@@ -24,7 +24,9 @@ WASAPIは入力を先に開始し、制御スレッドで要求バッファ2個�
 
 直接送信の保存設定と、旧単体検証用 `obs-bridge-poc` featureの試験は `docs/BUILD_GUIDE.md` を参照する。`obs-source` は既定でコンパイルするが送信設定はOFF。
 `obs_bridge` のRust試験は共通fixture、frame番号wrap、非有限値、静音/停止、無音ゲート変更、二重Sender拒否、RT割当/解放0を確認する。
-別リポジトリ `Auralyn-OBS` は同じfixture・仕様ハッシュを照合し、44100/48000/96000Hzと±1000ppm、未完了tag、不正ヘッダー、100ms進行停止、上書き、render中の無割当を検証する。
+別リポジトリ `Auralyn-OBS` は同じfixture・仕様ハッシュを照合し、44100/48000/88200/96000/176400/192000Hzと±1000ppm、未完了tag、不正ヘッダー、100ms進行停止、上書き、render中の無割当を検証する。
+通信1.1の追加rateだけminor1を送り、従来3rateはminor0を維持する。共通fixtureのrate/minor組合せと未知minor拒否を双方で確認する。
+追加rateの周波数測定・合成共有メモリ/実OBS録画は `OBS223_EXPANDED_RATES_20261103.md` を参照し、高rate機器の受入や新DLLの1時間と区別する。
 実共有メモリとインストール済みlibobsの最終mixは、合成音送信プロセスの正常終了/再起動・異常終了を隔離して確認する。
 通常OBSのソース・collection・設定は変更しない。これは実マイク/VST、実OBSアプリでの録画・聴感・1時間の実機合格を意味しない。
 試作時点の結果と残件は `docs/plans/OBS_SOURCE_PLUGIN_223_VALIDATION.md`、実マイク/VSTと実OBS録画は `docs/plans/OBS_SOURCE_PLUGIN_223_NATIVE_VALIDATION.md` に記録する。

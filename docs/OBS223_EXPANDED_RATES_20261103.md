@@ -21,5 +21,12 @@ Rust共有fixture/実mapping/minor選択/送信中の割当解放0は3件成功�
 新3rateで20kHzを含む測定点のpower差は絶対0.000041dB未満、測定した折り返し成分は−113.853dB以下。
 詳細・生データの場所・追加の結合試験は別repoの `docs/EXTENDED_RATES_VALIDATION_20261103.md` に記録する。
 
+Python 44件、Rustfmt、Clippy全target（warnings拒否）、cargo check全target、engine/exampleのビルドも成功した。
+本体正本を参照するcommitは `e17f2b1`。別repoのlockと現在のspec/fixtureの一致を独立検証した。
+新しいRust sender→共有メモリ→隔離OBSアプリの追加3rate各60秒は、各14項目成功。実測stream minor1、PCM16 stereo48kHz、受信エラー・packet時刻欠損・OBS追加バッファ0。
+新engineの既存96kHz ASIO→OTT→OBS回帰も60秒・14項目成功、音声不足0、Voicemeeterの元の96kHz/patch/muteを復元済み。
+実libobsでは192kHz/minor1の強制終了→48kHz/minor0への再接続と統計負荷も成功した。
+これらは新DLLの短時間・合成信号の試験であり、旧DLLの1時間結果を引き継ぐものではない。
+
 これらを実デバイスの高rate開始、マイク/VST、聴感、新DLLの実時間1時間、通常OBS導入・公開の合格へ転用しない。
 Voicemeeterの現在の96kHz設定を勝手に88.2／176.4／192kHzへ変更せず、実デバイスの受入は対応機器・rateを決めて別に行う。
