@@ -89,6 +89,11 @@ export const test = base.extend<{ transport: void; stoppedHome: boolean; liveHom
                     case 'get_engine_tuning_config': return { enableAffinityPinning: false, affinityMask: null, enableRealtimePriority: false, enableTimeCriticalAudioThreads: false };
                     case 'get_shortcuts': return { bindings: [], errors: [] };
                     case 'obs_connection_status': return false;
+                    case 'obs_output':
+                        // 接続画面では状態の参照だけを許可し、送信設定の変更を成功扱いにしない。
+                        if (args.config !== null) { unexpected.push(command); throw new Error('OBS直接送信の設定変更はこのfixtureでは扱いません'); }
+                        return { supported: true, config: { schemaVersion: 1, enabled: false, endpoint: 'auralyn' },
+                            state: 'disabled', editable: !audioRunning, error: null, writeFrame: 0 };
                     case 'get_obs_credentials': return null;
                     case 'get_window_activity': return true;
                     case 'obs_live_scene_status': return { connected: false, connectionGeneration: 0, sequence: 0 };

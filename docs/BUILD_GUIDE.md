@@ -73,6 +73,7 @@ ASIO依存が失敗時に環境全体を表示する場合にも資格情報を�
 現在の本体は `obs-source` を既定でコンパイルするが、送信設定はOFF。OBS設定の直接送信から有効にする。
 旧 `obs-bridge-poc` と `AURALYN_OBS_POC_ENDPOINT` は単体engine検証の互換用で、製品UIの設定保存とは区別する。
 `python scripts/validate-obs-poc.py --check-without-obs` は機能を明示的に除いたビルドを確認する。
+実機運転中の実行ファイルを保護して全ライブラリ回帰だけを試す場合は `--library-tests-only` を使う。`--integration-tests-only` は音声queue・共存の契約を実行するが、Cargoが実行ファイルもビルドするため、同じtargetの実機運転を停止してから使う。どちらも制限環境と専用ログを維持し、既定の全検証とは分ける。
 試作sidecarを通常配布用の `src-tauri/bin/` へ上書きしない。OBSプラグインのビルドは本体のビルド条件へ追加しない。
 Hostの正規APIまで検証する場合は `python scripts/validate-obs-poc.py --build-host-config <隔離Tauri設定JSON>` を使う。試験用identifierと保存先の分離を必須とし、Host・engine・scannerを同じfeatureでビルドする。準備・起動・操作は別プラグインrepoの `tools/native_host_session.py` / `tools/native_host_modes.py` を参照する。製品画面の操作試験とは区別する。
 

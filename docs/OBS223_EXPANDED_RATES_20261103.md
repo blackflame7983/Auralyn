@@ -30,3 +30,6 @@ Python 44件、Rustfmt、Clippy全target（warnings拒否）、cargo check全tar
 
 これらを実デバイスの高rate開始、マイク/VST、聴感、新DLLの実時間1時間、通常OBS導入・公開の合格へ転用しない。
 Voicemeeterの現在の96kHz設定を勝手に88.2／176.4／192kHzへ変更せず、実デバイスの受入は対応機器・rateを決めて別に行う。
+
+後続では同じ追加rate DLLの実ASIO 96→48kHzを1時間運転し、14項目成功、入力不足・受信エラー・OBS追加バッファ0を確認した。
+旧DLLの結果とは別の測定であり、追加3rateの実デバイスの合格ではない。r17の対応ソース・隔離導入・再ビルドの結果は [導入・公開準備](OBS223_DELIVERY_PREPARATION_20261103.md) にまとめる。

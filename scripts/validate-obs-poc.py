@@ -52,6 +52,8 @@ def main():
     builds.add_argument('--checks-only', action='store_true', help='Run clippy and all-target check after already completed tests/example build')
     builds.add_argument('--input-clock-tests-only', action='store_true', help='Run changed input-clock and queue-recovery library tests')
     builds.add_argument('--obs-tests-only', action='store_true', help='Run OBS sender tests and build the shared-memory sender example')
+    builds.add_argument('--library-tests-only', action='store_true', help='Run library regression tests without rebuilding executable binaries used by native trials')
+    builds.add_argument('--integration-tests-only', action='store_true', help='Run queue and coexistence contracts after native trial executables have stopped')
     builds.add_argument('--format-only', action='store_true', help='Check Rust formatting without compiling')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
@@ -87,6 +89,11 @@ def main():
     if args.obs_tests_only:
         commands = [['cargo', 'test', '--locked', '--features', 'obs-bridge-poc', '--lib', 'audio_engine::obs_bridge::tests'],
                     ['cargo', 'build', '--locked', '--features', 'obs-bridge-poc', '--example', 'obs_pcm_sender']]
+    if args.library_tests_only:
+        commands = [['cargo', 'test', '--locked', '--features', 'obs-bridge-poc', '--lib', '--quiet']]
+    if args.integration_tests_only:
+        commands = [['cargo', 'test', '--locked', '--features', 'obs-bridge-poc',
+                     '--test', 'audio_queue_contract', '--test', 'msix_coexistence', '--quiet']]
     if args.format_only:
         commands = [['cargo', 'fmt', '--all', '--', '--check']]
     if args.build_engine_only:
@@ -124,6 +131,10 @@ def main():
         log_name = 'scoped-tests-' + log_name
     if args.obs_tests_only:
         log_name = 'obs-sender-validation.log'
+    if args.library_tests_only:
+        log_name = ('input-clock-' if args.input_clock else '') + 'library-tests-validation.log'
+    if args.integration_tests_only:
+        log_name = ('input-clock-' if args.input_clock else '') + 'integration-tests-validation.log'
     if args.format_only:
         log_name = 'format-validation.log'
     log_path = root / 'test-results/issue223' / log_name

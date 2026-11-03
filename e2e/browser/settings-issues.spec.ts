@@ -148,11 +148,13 @@ test('ホットキーは未設定を示し、一覧から変更・取消・保�
 test('OBS接続後は接続先を折りたたみ、明示操作で確認できる', async ({ page }) => {
     const dialog = await openSettings(page);
     await dialog.getByRole('tab', { name: 'OBS連携', exact: true }).click();
+    await expect(dialog.getByRole('switch', { name: 'OBSへの直接送信を使う', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: '音声を停止して設定する', exact: true })).toBeVisible();
     const host = dialog.getByRole('textbox', { name: 'OBSホスト名' });
     await expect(host).toBeVisible();
     await dialog.getByRole('button', { name: '接続', exact: true }).click();
     await expect(host).toBeHidden();
-    const summary = dialog.locator('summary').filter({ hasText: '接続' }).first();
+    const summary = dialog.locator('summary').filter({ hasText: /^接続\s*—/ });
     await expect(summary).toContainText('localhost');
     await summary.focus();
     await page.keyboard.press('Enter');
