@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { AudioDevice } from '@/api/audio';
-import { isGenericAsioDriver, recommendMicrophone, sortWizardInputs, verifiedDefaultOutput } from '../wizardModel';
+import { isGenericAsioDriver, recommendMicrophone, recommendPcAudioInput, sortWizardInputs, verifiedDefaultOutput } from '../wizardModel';
 
 const device = (name: string, isDefault = false): AudioDevice => ({
     name, host: 'WASAPI', is_input: true, index: 0, channels: 2, is_default: isDefault,
@@ -64,4 +64,26 @@ it('既定の物理出力が一意な場合だけ使い、仮想出力や既定�
     expect(verifiedDefaultOutput([{ ...speaker, is_default: false }, cable])).toBeNull();
     expect(verifiedDefaultOutput([speaker, cable])).toBe(speaker);
     expect(verifiedDefaultOutput([speaker, { ...speaker, name: 'ヘッドホン' }])).toBeNull();
+});
+
+it('PCの音は、名前の対応が既知の仮想ケーブルの録音側を一意に選び、標準の組を優先する', () => {
+    const standard = device('CABLE Output (VB-Audio Virtual Cable)');
+    const a = device('CABLE-A Output (VB-Audio Cable A)');
+    const b = device('CABLE-B Output (VB-Audio Cable B)');
+    const mic = device('USB マイク', true);
+    expect(recommendPcAudioInput([mic, standard])).toBe(standard);
+    expect(recommendPcAudioInput([mic, a])).toBe(a);
+    expect(recommendPcAudioInput([a, standard, b])).toBe(standard);
+    expect(recommendPcAudioInput([a, b])).toBeNull();
+    expect(recommendPcAudioInput([mic])).toBeNull();
+    expect(recommendPcAudioInput([])).toBeNull();
+});
+
+it('PCの音は、組の分からない仮想入力は1つだけのときに選び、既知の組があればそちらを優先する', () => {
+    const standard = device('CABLE Output');
+    const mixer = device('Voicemeeter Output');
+    expect(recommendPcAudioInput([mixer])).toBe(mixer);
+    expect(recommendPcAudioInput([mixer, standard])).toBe(standard);
+    expect(recommendPcAudioInput([device('CABLE Output A'), device('CABLE Output B')])).toBeNull();
+    expect(recommendPcAudioInput([device('Stereo Mix')])).toBeNull();
 });

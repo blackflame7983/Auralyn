@@ -37,7 +37,7 @@ export function homeGuideLabels(locale: Locale) {
         tierLink: t('home.tierFallback'),
         add: t('chain.vstAdd'), openVst: t('sound.openVst'),
         settings: t('rail.settings'),
-        wizardUsage: t('wizard.usage'), wizardInput: t('wizard.input'), wizardOutput: t('wizard.output'), wizardCheck: t('wizard.check'), wizardSource: t('wizard.sourcePc'),
+        wizardUsage: t('wizard.usage'), wizardInput: t('wizard.input'), wizardOutput: t('wizard.output'), wizardCheck: t('wizard.check'), wizardSource: t('wizard.sourcePc'), wizardListen: t('wizard.musicListenDevice'), wizardMusicCheck: t('wizard.musicCheck'),
         choose: t('home.chooseDestination'), singing: t('liveBar.singing'), talk: t('liveBar.talk'), lock: t('liveBar.protect'), current: t('liveBar.custom'),
         mode: t('home.modeMark'), currentVoice: t('home.currentVoice'), send: t('home.sendLevel'), listen: t('home.listenLevel'),
         notSending: t('home.notSending'), notPlaying: t('home.notPlaying'), muteCause: t('prep.muted'), peakLabel: t('home.peakLabel'),

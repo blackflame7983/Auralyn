@@ -1,5 +1,6 @@
 import type { AudioConfig, AudioDevice } from '../../../api/audio';
 import { isPlaybackInput } from '@/lib/audioDevices';
+import { cablePlaybackName } from '@/lib/audioRouting';
 import type { InputSource } from '@/lib/inputSource';
 import type { AudioPreferences } from '@/lib/audioPreferences';
 
@@ -30,6 +31,20 @@ export const recommendMicrophone = (inputs: AudioDevice[]): AudioDevice | null =
     return choices.length === 1 ? choices[0] : null;
 };
 
+/**
+ * 音楽鑑賞のPCの音として自動で選ぶ入力。名前の対応が既知の仮想ケーブルの録音側（CABLE Output など）を先に探し、
+ * 複数あれば標準の組（CABLE Output）だけを選ぶ。既知の組が無いときは、仮想入力が1つの場合だけ選ぶ。決められなければ選ばない。
+ */
+export const recommendPcAudioInput = (inputs: AudioDevice[]): AudioDevice | null => {
+    const known = inputs.filter(device => cablePlaybackName(device.name) !== null);
+    if (known.length) {
+        const standard = known.filter(device => cablePlaybackName(device.name) === 'CABLE Input');
+        return known.length === 1 ? known[0] : standard.length === 1 ? standard[0] : null;
+    }
+    const virtual = inputs.filter(isVirtualOutput);
+    return virtual.length === 1 ? virtual[0] : null;
+};
+
 export interface SetupWizardModalProps {
     isOpen: boolean;
     onClose: () => void;
@@ -50,6 +65,8 @@ export interface SetupWizardModalProps {
 export type RewindTarget = 'audio' | 'screen' | 'saved';
 
 export type WizardState = 'welcome' | 'usage_selection' | 'input_selection' | 'output_selection' | 'confirmation' | 'configuring' | 'complete';
+/** 音楽鑑賞の手順4の答え。聞こえた・聞こえない・あとで確かめる。 */
+export type MusicCheckAnswer = 'heard' | 'not-heard' | 'later';
 export type UserGoal = 'obs' | 'discord' | 'listening' | 'music' | 'other';
 
 export interface WizardConfig {

@@ -13,3 +13,8 @@ export function meterPosition(level: number): number {
     if (db >= 0) return 1;
     return (db - METER_FLOOR_DB) / -METER_FLOOR_DB;
 }
+
+/** 再生元から音が届いていない状態。ホームの案内（#718）とセットアップの音の確認（#806）が、同じ状態から決める。 */
+export const isSourceQuiet = (state: MeterState) => state === 'waiting' || state === 'stale' || state === 'silent';
+/** 再生元から音が届いている状態。受信中だけ。 */
+export const isSoundArriving = (state: MeterState) => state === 'live';

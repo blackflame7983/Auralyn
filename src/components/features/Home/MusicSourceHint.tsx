@@ -1,6 +1,7 @@
 import { useSustained } from '@/hooks/useSustained';
 import { useMessages } from '@/i18n/LocaleProvider';
 import { cablePlaybackName } from '@/lib/audioRouting';
+import { isSourceQuiet } from '@/lib/model/meter';
 import { useInputMeterState } from '../LevelMeter/MeterContext';
 
 /** 再生元から音が届いていない状態が、この時間続いたときだけ案内を出す。曲の合間の無音では出さない。 */
@@ -15,7 +16,7 @@ export const SOURCE_HINT_AFTER_MS = 5000;
 export function MusicSourceHint({ running, source, fromApp }: { running: boolean; source?: string | null; fromApp: boolean | null }) {
     const t = useMessages();
     const state = useInputMeterState(running);
-    const quiet = running && fromApp === false && (state === 'waiting' || state === 'stale' || state === 'silent');
+    const quiet = running && fromApp === false && isSourceQuiet(state);
     const shown = useSustained(quiet, SOURCE_HINT_AFTER_MS);
     if (!shown) return null;
     const playback = cablePlaybackName(source);

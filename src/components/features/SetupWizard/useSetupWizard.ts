@@ -6,7 +6,7 @@ import { builtinApi, type BuiltinSnapshot } from '@/api/builtinEffects';
 import { saveBeginnerMode } from '../../../hooks/useBeginnerMode';
 import { toast } from 'sonner';
 import { listen } from '@tauri-apps/api/event';
-import { effectiveAsioChannels, isAsioHost, isVirtualOutput, verifiedDefaultOutput, recommendMicrophone, sortWizardInputs, type RewindTarget, type WizardConfig, type WizardState, type UserGoal, type SetupWizardModalProps } from './wizardModel';
+import { effectiveAsioChannels, isAsioHost, isVirtualOutput, verifiedDefaultOutput, recommendMicrophone, recommendPcAudioInput, sortWizardInputs, type MusicCheckAnswer, type RewindTarget, type WizardConfig, type WizardState, type UserGoal, type SetupWizardModalProps } from './wizardModel';
 import type { ChannelRouting } from '@/lib/audioChannelRouting';
 import { readAudioPreferences, type AudioPreferences } from '@/lib/audioPreferences';
 import { deviceInput } from '@/lib/inputSource';
@@ -16,6 +16,9 @@ import { USAGE_DEVICES_KEY } from '@/lib/usageDevices';
 import { currentUsage, rememberSetupUsage, snapshotStorage } from '@/lib/usageSwitch';
 import { resolveAudioDevice } from '@/lib/audioDevices';
 
+// 音楽鑑賞の入力の用途。確認と、保存して開始するときの両方で明示する。
+const MUSIC_DEVICE_SOURCE = { kind: 'device' as const, config: { purpose: 'music' as const } };
+
 // ウィザードの選択・音声操作・開始前状態の復元を描画から分離する。
 export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig, onCompleted, initialGoal }: SetupWizardModalProps) {
 
@@ -24,6 +27,10 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     const [rewindFailed, setRewindFailed] = useState<RewindTarget[]>([]);
     // 選択は、完了後に VST のページを開くかどうか。数値の詳細は VST を選んだときだけ有効にする。
     const [panelChoice, setPanelChoice] = useState(false);
+    // 音楽鑑賞の手順4で、聞こえたか・あとで確かめるかを答えるまで、完了へ進めない。手順に入り直すたびに答えを持ち越さない。
+    const [musicCheck, setMusicCheck] = useState<MusicCheckAnswer | null>(null);
+    // 音の確認を始められなかったこと。保存・開始の失敗（audioStartError だけ）とは、画面の案内を分ける。
+    const [soundTestFailed, setSoundTestFailed] = useState(false);
 
     // State Preservation Logic
     const initialStateRef = useRef<AudioStateInfo | null>(null);
@@ -170,6 +177,8 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             setIsTestingSound(false);
             setInputLevel(0);
             setRunningInput(null);
+            setMusicCheck(null);
+            setSoundTestFailed(false);
             hasTouchedEngineRef.current = false;
             initialStateRef.current = null;
         }
@@ -272,7 +281,6 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     const autoSelectInput = () => {
         if (availableInputs.length === 0) return;
 
-        const candidates = availableInputs.filter(isVirtualOutput);
         // ASIOは保存済みの汎用driverも尊重し、おすすめで選び直さない。
         const native = initialStateRef.current?.config;
         const saved = native ? { host: native.host, input: native.input, inputId: native.input_id } : readAudioPreferences();
@@ -280,7 +288,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             ? resolveAudioDevice(availableInputs, config.host, saved.input, saved.inputId)
             : undefined;
         const current = savedAsio ?? availableInputs.find(device => device.name === runningInput && !isVirtualOutput(device));
-        const input = config.goal === 'music' ? (candidates.length === 1 ? candidates[0] : null) : current ?? recommendMicrophone(availableInputs);
+        const input = config.goal === 'music' ? recommendPcAudioInput(availableInputs) : current ?? recommendMicrophone(availableInputs);
         if (input) setConfig(prev => ({ ...prev, input }));
     };
     autoSelectInputRef.current = autoSelectInput;
@@ -304,9 +312,12 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         // PCの再生音は WASAPI の仮想ケーブルから受けるため、ASIO を選んでいても WASAPI に戻す。
         if (goal === 'music') selectHost('WASAPI');
         setConfig(prev => goal === 'music' && prev.goal !== 'music'
-            // selectHost の一覧更新はまだ反映されていないため、WASAPI の出力は取得済みの全機器から求める。
-            ? { ...prev, goal, input: null, outputMode: 'default', output: verifiedDefaultOutput(normalizeDevices(allDevicesRef.current, 'WASAPI').outputs) }
-            : { ...prev, goal, input: prev.goal === 'music' && goal !== 'music' ? null : prev.input });
+            // 聴く機器は利用者が名前で選ぶ。Windows既定の機器を黙って選ばない。
+            ? { ...prev, goal, input: null, outputMode: 'monitor', output: null }
+            : prev.goal === 'music' && goal !== 'music'
+                // 音楽鑑賞で選んだ聴く機器を、ほかの用途へ持ち越さない。selectHost の一覧更新はまだ反映されていないため、出力は取得済みの全機器から求める。
+                ? { ...prev, goal, input: null, outputMode: 'default', output: verifiedDefaultOutput(normalizeDevices(allDevicesRef.current, hostRef.current).outputs) }
+                : { ...prev, goal });
         // 目的は保存完了時に書く。選んだだけで中断した場合、ホームの用途を変えない。
         if (advance) setState('input_selection');
         // Auto-select will trigger via useEffect if devices are ready
@@ -325,6 +336,12 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             setConfig(prev => ({ ...prev, outputMode: 'default', output: asioOutputFor(input, availableOutputs),
                 // 機器に合わない組は、開始時と表示で最初の組に置き換える（effectiveAsioChannels）。
                 asioChannels: prev.asioChannels }));
+            return;
+        }
+
+        // 音楽鑑賞は、実機の聴く機器だけを名前で選ぶ。選んだ機器・保存済みの機器・唯一の候補を引き継ぐ。
+        if (config.goal === 'music') {
+            selectOutputMode('monitor');
             return;
         }
 
@@ -374,16 +391,19 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         operationRef.current = true;
         setIsBusy(true);
         setAudioStartError('');
+        setSoundTestFailed(false);
         hasTouchedEngineRef.current = true;
         try {
+            // 音楽鑑賞の確認は、保存して開始するときと同じ用途で始める。音楽の入力が残っていても、用途を明示すれば拒まれない。
             await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
-                config.input.id, config.output.id, undefined, initialRouting());
+                config.input.id, config.output.id, undefined, initialRouting(), ...(config.goal === 'music' ? [{ source: MUSIC_DEVICE_SOURCE }] : []));
             setIsTestingSound(true);
             setRunningInput(config.input.name);
             toast.success(createElement(LocalizedMessage, { id: 'guide.copy.251' }));
             return true;
         } catch (e) {
             setAudioStartError(String(e));
+            setSoundTestFailed(true);
             toast.error(createElement(LocalizedMessage, { id: 'guide.copy.252' }));
             console.error(e);
             setIsTestingSound(false);
@@ -417,7 +437,17 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     const reselectDevices = async (target: WizardState) => {
         if (isCheckingConnection || operationRef.current) return;
         if (hasTouchedEngineRef.current && !await stopSoundTest()) return;
+        setMusicCheck(null);
+        setSoundTestFailed(false);
         setState(target);
+    };
+
+    /** 確認の手順へ進む。音楽鑑賞は、音が届くのを待つために音声を始める。配信・通話と自分の声を聴くは、利用者が確認を始める。 */
+    const enterConfirmation = () => {
+        setMusicCheck(null);
+        setSoundTestFailed(false);
+        setState('confirmation');
+        if (config.goal === 'music') void startSoundTest();
     };
 
     const rewindSetup = async ({ rewindStorage, previousConfig, explicitSource }: { rewindStorage: () => boolean; previousConfig: AudioPreferences | null; explicitSource: boolean }): Promise<RewindTarget[]> => {
@@ -441,6 +471,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         operationRef.current = true;
         setIsBusy(true);
         setAudioStartError('');
+        setSoundTestFailed(false);
         setRewindFailed([]);
         hasTouchedEngineRef.current = true;
         setState('configuring');
@@ -552,7 +583,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     };
 
 
-    return { audioStartError, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
+    return { audioStartError, soundTestFailed, musicCheck, setMusicCheck, enterConfirmation, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
         initialStateReady, initialStateError, isCloseConfirmOpen, setIsCloseConfirmOpen, handleCloseRequest,
         performClose, state, setState, config, setConfig, savedGoal, availableInputs, availableOutputs,
         isLoadingDevices, isTestingSound, inputLevel, runningInput, loadDevices, handleRescanVirtualDevices,

@@ -9,7 +9,8 @@ import { useSharedMeter } from '../LevelMeter/MeterContext';
 import { MeterVisual } from '../LevelMeter/MeterVisual';
 
 
-import { receiverDeviceNotice, deviceDisplayName } from '../../../lib/audioRouting';
+import { receiverDeviceNotice, deviceDisplayName, cablePlaybackName } from '../../../lib/audioRouting';
+import { isSoundArriving } from '@/lib/model/meter';
 import { Modal } from '../../ui/modal';
 import { AudioFlow } from '../../ui/AudioFlow';
 import { InfoPopover } from '../../ui/InfoPopover';
@@ -24,10 +25,13 @@ import { MicrophonePermissionGuide } from '../AudioSettings/MicrophonePermission
 
 import { useSetupWizard } from './useSetupWizard';
 import { useSetupRailThumb, useSetupStepScroll } from './useSetupStepMotion';
-import { asioChannelPairs, effectiveAsioChannels, isAsioHost, isVirtualOutput, type SetupWizardModalProps, type WizardState } from './wizardModel';
+import { asioChannelPairs, effectiveAsioChannels, isAsioHost, isVirtualOutput, type MusicCheckAnswer, type SetupWizardModalProps, type WizardState } from './wizardModel';
 
 
 const STEPS = ['usage_selection', 'input_selection', 'output_selection', 'confirmation'] as const satisfies readonly WizardState[];
+
+const CABLE_DOWNLOAD_URL = 'https://vb-audio.com/Cable/';
+const openCableDownload = () => { void invoke('open_url', { url: CABLE_DOWNLOAD_URL }).catch(() => { window.open(CABLE_DOWNLOAD_URL, '_blank'); }); };
 
 export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
     const t = useMessages();
@@ -36,8 +40,9 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
     const [rail, railRef] = useState<HTMLOListElement | null>(null);
     const [railThumb, railThumbRef] = useState<HTMLSpanElement | null>(null);
     const inputDeviceId = useId();
+    const listenDeviceId = useId();
     const { isOpen, onClose, onSkip, onOpenSettings, onOpenTroubleshoot, onOpenVoiceCheck } = props;
-    const { audioStartError, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
+    const { audioStartError, soundTestFailed, musicCheck, setMusicCheck, enterConfirmation, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
         initialStateReady, initialStateError, isCloseConfirmOpen, setIsCloseConfirmOpen, handleCloseRequest,
         performClose, state, setState, config, setConfig, savedGoal, availableInputs, availableOutputs,
         isLoadingDevices, isTestingSound, runningInput, loadDevices, handleRescanVirtualDevices,
@@ -45,19 +50,23 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
     const nextReasonId = useId();
     const skipHintId = useId();
     // 複数の条件が重なるときは、読込完了→入力→出力の順に案内する。
+    const music = config.goal === 'music';
+    const cableMissing = !availableInputs.some(isVirtualOutput);
+    const listenDevices = availableOutputs.filter(device => !isVirtualOutput(device));
     const nextReason = state === 'input_selection'
         ? isLoadingDevices ? t('wizard.loadingInputs')
-            : !config.input ? t(config.goal === 'music' ? 'wizard.selectPcToContinue' : 'wizard.selectMicToContinue') : null
+            : !config.input ? t(music ? (cableMissing ? 'wizard.musicInstallCable' : 'wizard.selectPcToContinue') : 'wizard.selectMicToContinue') : null
         : state === 'output_selection'
             ? isLoadingDevices ? t('wizard.loadingOutputs')
-                : !config.input ? t(config.goal === 'music' ? 'wizard.returnToPcInput' : 'wizard.returnToMic')
-                    : !config.output ? t(isAsioHost(config.host) ? 'wizard.asioOutputMissing' : 'wizard.selectOutputToContinue') : null
+                : !config.input ? t(music ? 'wizard.returnToPcInput' : 'wizard.returnToMic')
+                    : !config.output ? t(music ? 'wizard.selectListenToContinue' : isAsioHost(config.host) ? 'wizard.asioOutputMissing' : 'wizard.selectOutputToContinue') : null
             : null;
     const finalReason = isBusy || isCheckingConnection ? t('wizard.checking')
         : !initialStateReady ? t('wizard.loading')
-        : !config.input ? t(config.goal === 'music' ? 'wizard.returnToPcInput' : 'wizard.returnToMic')
+        : !config.input ? t(music ? 'wizard.returnToPcInput' : 'wizard.returnToMic')
         : !config.output ? t(isAsioHost(config.host) ? 'wizard.asioOutputMissing' : 'wizard.selectOutputToContinue')
-        : config.goal === 'music' && isVirtualOutput(config.output) ? t('wizard.chooseHeadphones') : null;
+        : music && isVirtualOutput(config.output) ? t('wizard.chooseHeadphones')
+        : music && musicCheck !== 'heard' && musicCheck !== 'later' ? t('wizard.musicCheckToContinue') : null;
     const bodyRef = useRef<HTMLDivElement>(null);
     const surfaceRef = useRef<HTMLDivElement>(null);
     // 手順レールと切替の向き（DESIGN.md 5.7）。設定中・完了は4手順を終えた位置に置く。
@@ -103,7 +112,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                 />
 
                 <div className="flex min-h-0 flex-1">
-                {/* 手順1は音楽鑑賞も選ぶので「使い道」と呼ぶ。2〜4はホームの音の流れの区間名に揃える（マイク・出力先・確認）。 */}
+                {/* 手順1は音楽鑑賞も選ぶので「使い道」と呼ぶ。2〜4はホームの音の流れの区間名に揃える（マイク・出力先・確認）。音楽鑑賞は PCの音・聴く機器・音を確かめる（#806）。 */}
                 <nav aria-label={t('wizard.progress')} className="setup-rail shrink-0 overflow-y-auto border-r border-border bg-muted/30 px-3 py-5">
                     <div className="relative">
                     {stepIndex < STEPS.length && <span ref={railThumbRef} aria-hidden="true" className="setup-rail-thumb" />}
@@ -111,8 +120,8 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                         {STEPS.map((step, idx) => {
                             const isCurrent = state === step;
                             const isPast = stepIndex > idx;
-                            const label = step === 'usage_selection' ? t('wizard.usage') : step === 'input_selection' ? t(config.goal === 'music' ? 'wizard.sourcePc' : 'wizard.input')
-                                : step === 'output_selection' ? t('wizard.output') : t('wizard.check');
+                            const label = step === 'usage_selection' ? t('wizard.usage') : step === 'input_selection' ? t(music ? 'wizard.sourcePc' : 'wizard.input')
+                                : step === 'output_selection' ? t(music ? 'wizard.musicListenDevice' : 'wizard.output') : t(music ? 'wizard.musicCheck' : 'wizard.check');
                             const marker = <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-ui-support font-bold transition-colors duration-(--motion-base) ${isCurrent || isPast ? 'bg-primary text-primary-foreground' : 'bg-muted'}`}>
                                 {isPast ? <MdCheck aria-hidden="true" className="h-4 w-4" /> : idx + 1}
                             </span>;
@@ -175,7 +184,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                         <div className="space-y-3">
                             <div className="space-y-2">
                                 <h2 className="setup-heading">
-                                    {config.goal === 'music' ? t('wizard.musicInput') : config.goal === 'listening' ? t('guide.copy.182') : t('wizard.microphone')}
+                                    {music ? t('wizard.musicInput') : config.goal === 'listening' ? t('guide.copy.182') : t('wizard.microphone')}
                                 </h2>
                                 {availableInputs.length === 0 && !isLoadingDevices && onOpenSettings && <button onClick={() => void performClose(onOpenSettings)} className="underline text-primary">{t('guide.copy.185')}</button>}
                             </div>
@@ -191,14 +200,13 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                                     </div>
                                     {isAsioHost(config.host) && <p className="text-ui-support text-muted-foreground">{t('wizard.hostAsioHint')}</p>}
                                 </fieldset>}
-                                {(config.goal === 'listening' || config.goal === 'music') && <fieldset className="space-y-2">
+                                {config.goal === 'listening' && <fieldset className="space-y-2">
                                     <legend className="text-ui-support font-medium">{t('wizard.source')}</legend>
                                     <div className="flex gap-4 text-ui-support">
-                                        <ChoiceCard    name="wizard-source" checked={config.goal === 'listening'} onChange={() => selectGoal('listening')} >{t('wizard.sourceMic')}</ChoiceCard>
-                                        <ChoiceCard    name="wizard-source" checked={config.goal === 'music'} onChange={() => selectGoal('music')} >{t('wizard.sourcePc')}</ChoiceCard>
+                                        <ChoiceCard    name="wizard-source" checked onChange={() => selectGoal('listening')} >{t('wizard.sourceMic')}</ChoiceCard>
+                                        <ChoiceCard    name="wizard-source" checked={false} onChange={() => selectGoal('music')} >{t('wizard.sourcePc')}</ChoiceCard>
                                     </div>
                                 </fieldset>}
-                                {config.goal === 'music' && <p className="text-ui-support text-muted-foreground">{t('wizard.musicRoute')}</p>}
                                 {isLoadingDevices ? (
                                     <div className="py-8 text-center text-muted-foreground animate-pulse">{t('guide.copy.186')}</div>
                                 ) : (
@@ -224,8 +232,14 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                                             </Select></Field>
                                         </div>
 
-                                        {config.goal !== 'music' && <MicrophonePermissionGuide expanded={/アクセス.*拒否|0x80070005|access.*denied/i.test(audioStartError)} />}
-                                        {config.goal !== 'music' && config.input && (config.input.name === runningInput
+                                        {music && cableMissing && (
+                                            <div className="space-y-2 rounded-card bg-warning/10 p-3 text-ui-support">
+                                                <p role="status" className="text-warning">{t('guide.copy.215')}</p>
+                                                <Button variant="outline" size="sm" type="button" onClick={openCableDownload}>{t('guide.copy.216')}</Button>
+                                            </div>
+                                        )}
+                                        {!music && <MicrophonePermissionGuide expanded={/アクセス.*拒否|0x80070005|access.*denied/i.test(audioStartError)} />}
+                                        {!music && config.input && (config.input.name === runningInput
                                             ? <div className="space-y-1">
                                                 <InputLevelBar label={t('wizard.level')} />
                                                 <p className="text-ui-support text-muted-foreground">{t('wizard.levelHint')}</p>
@@ -247,16 +261,48 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                         </div>
                     )}
 
+                    {/* --- STEP 3 (music): LISTENING DEVICE --- */}
+                    {state === 'output_selection' && music && (
+                        <div className="space-y-3">
+                            <div className="space-y-2">
+                                <h2 className="setup-heading">{t('wizard.musicListenHeading')}</h2>
+                                <p className="text-ui-support text-muted-foreground">{t('wizard.musicListenHint')}</p>
+                                {!config.input && <p className="text-ui-support text-warning">{t('wizard.pcInputMissing')}</p>}
+                                {listenDevices.length === 0 && !isLoadingDevices && <p className="text-ui-support text-warning">{t('guide.copy.197')}</p>}
+                            </div>
+                            <div className="max-w-md space-y-2">
+                                <label htmlFor={listenDeviceId} className="text-ui-support font-medium text-foreground">{t('wizard.musicListenLabel')}</label>
+                                <Field label={null} id={listenDeviceId}><Select
+                                    id={listenDeviceId}
+                                    className="w-full"
+                                    value={config.output?.name || ''}
+                                    onChange={(e) => {
+                                        const dev = listenDevices.find(d => d.name === e.target.value);
+                                        setConfig(prev => ({ ...prev, output: dev || null }));
+                                    }}
+                                >
+                                    <option value="">{t('wizard.musicListenPlaceholder')}</option>
+                                    {listenDevices.map((d, i) => (
+                                        <option key={`${d.name}-${i}`} value={d.name} title={d.name}>{deviceDisplayName(d.name)}</option>
+                                    ))}
+                                </Select></Field>
+                            </div>
+                            <div>
+                                <Button variant="outline" disabled={isLoadingDevices} onClick={() => void loadDevices(true)} >{isLoadingDevices ? t('guide.copy.219') : t('guide.copy.220')}</Button>
+                            </div>
+                        </div>
+                    )}
+
                     {/* --- STEP 4: OUTPUT SELECTION --- */}
-                    {state === 'output_selection' && (
+                    {state === 'output_selection' && !music && (
                         <div className="space-y-3">
                             <div className="space-y-2">
                                 <h2 className="setup-heading">{t('wizard.destination')}</h2>
                                 <p className="text-ui-support text-muted-foreground">
                                     {isAsioHost(config.host) ? t('wizard.asioOutput', { name: config.output ? deviceDisplayName(config.output.name) : '' })
-                                        : config.goal === 'music' ? t('wizard.musicRoute') : config.goal === 'obs' ? t('guide.copy.194') : t('guide.copy.195')}
+                                        : config.goal === 'obs' ? t('guide.copy.194') : t('guide.copy.195')}
                                 </p>
-                                {!config.input && <p className="text-ui-support text-warning">{t(config.goal === 'music' ? 'wizard.pcInputMissing' : 'guide.copy.196')}</p>}
+                                {!config.input && <p className="text-ui-support text-warning">{t('guide.copy.196')}</p>}
                                 {availableOutputs.length === 0 && !isLoadingDevices && <p className="text-ui-support text-warning">{t('guide.copy.197')}</p>}
                             </div>
 
@@ -276,7 +322,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                             </div>}
 
                             {!isAsioHost(config.host) && <>
-                            <div role="radiogroup" aria-label={t('wizard.output')} className={`grid ${config.goal === 'music' ? 'grid-cols-2' : 'grid-cols-3'} gap-3`}>
+                            <div role="radiogroup" aria-label={t('wizard.output')} className="grid grid-cols-3 gap-3">
                                 {/* Option 1: Default */}
                                 <SelectionCard name="wizard-output"
                                     onChange={() => selectOutputMode('default')}
@@ -298,14 +344,14 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                                 />
 
                                 {/* Option 3: Broadcast */}
-                                {config.goal !== 'music' && <SelectionCard name="wizard-output"
+                                <SelectionCard name="wizard-output"
                                     onChange={() => selectOutputMode('broadcast')}
                                     icon={<MdCast aria-hidden="true" className="w-7 h-7" />}
                                     title={t('guide.copy.202')}
                                     description={t('guide.copy.203')}
                                     active={config.outputMode === 'broadcast'}
                                     color="purple"
-                                />}
+                                />
                             </div>
                             <div className="max-w-xl space-y-2" aria-label={t('guide.copy.204')}>
                                     {config.outputMode === 'default' && config.output && (
@@ -365,7 +411,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                                                     <button
                                                         onClick={(e) => {
                                                             e.stopPropagation();
-                                                            void invoke('open_url', { url: 'https://vb-audio.com/Cable/' }).catch(() => { window.open('https://vb-audio.com/Cable/', '_blank'); });
+                                                            openCableDownload();
                                                         }}
                                                         className="text-ui-support underline text-primary hover:text-foreground"
                                                     >
@@ -388,22 +434,31 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                     {/* --- STEP 5: CONFIRMATION & TEST --- */}
                     {state === 'confirmation' && (
                         <div className="space-y-3">
-                            <div className="mb-3">
+                            {music ? <MusicSoundCheck
+                                playbackName={cablePlaybackName(config.input?.name)}
+                                testing={isTestingSound}
+                                busy={isBusy}
+                                canStart={initialStateReady && !isCheckingConnection}
+                                startFailed={soundTestFailed}
+                                applyFailed={!!audioStartError && !soundTestFailed}
+                                answer={musicCheck}
+                                onAnswer={setMusicCheck}
+                                onStart={() => { void startSoundTest(); }}
+                            /> : <div className="mb-3">
                                 <h2 className="setup-heading">{t('wizard.confirm')}</h2>
-                                <p className="text-ui-support text-muted-foreground">{t(config.goal === 'music' ? 'wizard.musicConfirm' : config.goal === 'listening' ? 'wizard.listeningConfirm' : 'guide.copy.221')}</p>
-                            </div>
+                                <p className="text-ui-support text-muted-foreground">{t(config.goal === 'listening' ? 'wizard.listeningConfirm' : 'guide.copy.221')}</p>
+                            </div>}
 
                             {config.goal !== 'music' && /アクセス.*拒否|0x80070005|access.*denied/i.test(audioStartError) && <MicrophonePermissionGuide expanded />}
-                            {config.goal === 'music' && audioStartError && <p role="alert" className="text-ui-support text-destructive-text">{t('wizard.musicFailure')}</p>}
                             {rewindFailed.length > 0 && <p role="alert" className="text-ui-support text-destructive-text">{t('wizard.rewindFailed', { targets: rewindFailed.map(target => t(`wizard.rewind.${target}`)).join(t('wizard.rewindSeparator')) })}</p>}
-                            <AudioFlow inputKind={config.goal === 'music' ? 'playback' : 'microphone'}
+                            {!music && <AudioFlow inputKind="microphone"
                                 processingWarning={audioStartError ? t('home.startFailed') : undefined}
                                 label={t('prep.signalPath')}
                                 unknownLabel={t('flow.unknown')}
                                 input={{ label: t('home.input'), value: config.input ? deviceDisplayName(config.input.name) : undefined }}
                                 output={{ label: t('home.output'), value: config.output ? deviceDisplayName(config.output.name) : undefined }}
-                                receiver={{ label: t('wizard.purpose'), value: t(config.goal === 'obs' ? 'wizard.obs' : config.goal === 'discord' ? 'wizard.chat' : config.goal === 'music' ? 'wizard.music' : config.goal === 'listening' ? 'prep.local' : 'wizard.manual') }}
-                            />
+                                receiver={{ label: t('wizard.purpose'), value: t(config.goal === 'obs' ? 'wizard.obs' : config.goal === 'discord' ? 'wizard.chat' : config.goal === 'listening' ? 'prep.local' : 'wizard.manual') }}
+                            />}
 
                             {config.goal !== 'music' && <div className="flex flex-col items-start gap-3">
                                 {isTestingSound && (
@@ -431,7 +486,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                                 </div>
                             </div>}
 
-                            {isTestingSound && (
+                            {!music && isTestingSound && (
                                 <p className="text-ui-support text-muted-foreground">
                                     {t('guide.copy.231')}{config.goal === 'listening' ? t('guide.copy.232') : t('guide.copy.233')}
                                 </p>
@@ -543,7 +598,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                             {/* 空でも領域を保ち、読み込みや選択による理由の変化を読み上げる。 */}
                             <p id={nextReasonId} role="status" aria-atomic="true" className="min-w-0 whitespace-normal wrap-anywhere text-ui-support text-muted-foreground">{nextReason}</p>
                             <Button variant="default"
-                                onClick={() => { if (state === 'input_selection') confirmInput(); else setState('confirmation'); }}
+                                onClick={() => { if (state === 'input_selection') confirmInput(); else enterConfirmation(); }}
                                 disabled={nextReason !== null}
                                 aria-describedby={nextReason !== null ? nextReasonId : undefined}
                                 className="setup-primary gap-2 disabled:border disabled:border-border disabled:opacity-100"
@@ -583,6 +638,76 @@ function InputLevelBar({ label }: { label: string }) {
         <div className="flex items-center gap-3">
             <span className="shrink-0 text-ui-support font-bold text-muted-foreground">{label}</span>
             <MeterVisual reading={reading} label={label} orientation="horizontal" height={12} scale />
+        </div>
+    );
+}
+
+/**
+ * 音楽鑑賞の手順4（#806）。再生アプリの出力先を1文で案内し、音声を始めて入力メーターで音が届くのを待つ。
+ * 届いたかは入力メーターの状態から決め、ホームの案内（#718）と同じ判定を使う。届いたら、聴く機器で聞こえるかを聞く。
+ */
+function MusicSoundCheck({ playbackName, testing, busy, canStart, startFailed, applyFailed, answer, onAnswer, onStart }: {
+    playbackName: string | null;
+    testing: boolean;
+    busy: boolean;
+    canStart: boolean;
+    startFailed: boolean;
+    applyFailed: boolean;
+    answer: MusicCheckAnswer | null;
+    onAnswer: (answer: MusicCheckAnswer) => void;
+    onStart: () => void;
+}) {
+    const t = useMessages();
+    return (
+        <div className="space-y-4">
+            <div className="space-y-2">
+                <h2 className="setup-heading">{t('wizard.musicCheck')}</h2>
+                <p className="text-ui-support text-muted-foreground">{playbackName ? t('wizard.musicPlayTo', { name: playbackName }) : t('wizard.musicPlayToGeneric')}</p>
+            </div>
+            {applyFailed && <p role="alert" className="text-ui-support text-destructive-text">{t('wizard.musicFailure')}</p>}
+            {testing ? <ArrivalCheck answer={answer} onAnswer={onAnswer} /> : (
+                <div className="space-y-2">
+                    {startFailed && <p role="alert" className="flex items-center gap-2 text-ui-support text-destructive-text"><MdError aria-hidden="true" className="shrink-0" />{t('wizard.musicStartFailed')}</p>}
+                    <Button variant="secondary" onClick={onStart} disabled={busy || !canStart} className="flex items-center gap-2">
+                        <MdPlayArrow aria-hidden="true" /> {t('wizard.musicStartCheck')}
+                    </Button>
+                </div>
+            )}
+            <div className="space-y-1">
+                <Button variant="ghost" size="sm" type="button" aria-pressed={answer === 'later'} onClick={() => onAnswer('later')}
+                    className="-ml-3 text-muted-foreground">{t('wizard.musicLater')}</Button>
+                {answer === 'later' && <p className="text-ui-support text-muted-foreground">{t('wizard.musicLaterHint', { name: t('music.listenTitle') })}</p>}
+            </div>
+        </div>
+    );
+}
+
+function ArrivalCheck({ answer, onAnswer }: { answer: MusicCheckAnswer | null; onAnswer: (answer: MusicCheckAnswer) => void }) {
+    const t = useMessages();
+    const reading = useSharedMeter(true, 'input');
+    // 曲の合間の無音で「音が届きました」を戻さない。この確認のあいだ、一度届いたら保つ。
+    const [arrived, setArrived] = useState(false);
+    if (!arrived && isSoundArriving(reading.state)) setArrived(true);
+    return (
+        <div className="space-y-3">
+            <div className="flex items-center gap-3 max-w-xs">
+                <span className="shrink-0 text-ui-support font-bold text-muted-foreground">{t('wizard.musicLevel')}</span>
+                <MeterVisual reading={reading} label={t('wizard.musicLevel')} orientation="horizontal" height={12} scale />
+            </div>
+            <p role="status" className={`flex items-center gap-2 text-ui-control font-semibold ${arrived ? 'text-success' : 'text-muted-foreground'}`}>
+                {arrived ? <MdCheckCircle aria-hidden="true" className="shrink-0" /> : null}
+                {arrived ? t('wizard.musicArrived') : t('wizard.musicWaiting')}
+            </p>
+            {arrived && (
+                <div className="space-y-2">
+                    <p className="text-ui-support">{t('wizard.musicHearQuestion')}</p>
+                    <div className="flex flex-wrap gap-3">
+                        <Button variant={answer === 'heard' ? 'default' : 'outline'} type="button" aria-pressed={answer === 'heard'} onClick={() => onAnswer('heard')}>{t('wizard.musicHeard')}</Button>
+                        <Button variant={answer === 'not-heard' ? 'default' : 'outline'} type="button" aria-pressed={answer === 'not-heard'} onClick={() => onAnswer('not-heard')}>{t('wizard.musicNotHeard')}</Button>
+                    </div>
+                    {answer === 'not-heard' && <p className="text-ui-support text-muted-foreground">{t('wizard.musicNotHeardHint')}</p>}
+                </div>
+            )}
         </div>
     );
 }

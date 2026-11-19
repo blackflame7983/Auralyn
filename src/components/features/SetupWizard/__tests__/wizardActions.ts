@@ -15,3 +15,16 @@ export async function chooseObsRoute() {
     const details = screen.queryByText('OBSで確認する');
     if (details) fireEvent.click(details);
 }
+
+// 音楽鑑賞の手順3で聴く機器を名前で選び、手順4（音を確かめる）へ進む（#806）。
+export async function chooseListeningDevice(name = 'Headphones') {
+    const select = await screen.findByRole('combobox', { name: '聴く機器' });
+    fireEvent.change(select, { target: { value: name } });
+    fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
+    await screen.findByRole('heading', { name: '音を確かめる' });
+}
+
+// 音が届くのを待たずに、保存して開始へ進める。
+export function deferMusicCheck() {
+    fireEvent.click(screen.getByRole('button', { name: 'あとで確かめる' }));
+}
