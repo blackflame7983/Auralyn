@@ -415,6 +415,93 @@ impl AudioHost {
     }
 }
 
+impl AudioHost {
+    /// セットアップの確認用の開始を包む。keep が true のとき、開始に成功しても、次回起動の自動開始が読む保存設定
+    /// （last_audio_config.json）を開始前の内容へ戻す。保存せずに終了しても、確認のための入力元・機器が次回の起動に残らない。
+    /// 開始の失敗は、保存設定を書く前に返るので、そのまま返す。
+    pub(crate) fn start_keeping_saved_config<T>(
+        &mut self,
+        keep: bool,
+        start: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if !keep {
+            return start(self);
+        }
+        let previous = self.read_saved_audio_config();
+        let started = start(self)?;
+        match previous {
+            Ok(previous) => {
+                if let Err(error) = restore_saved_config(&self.last_config_path, previous.as_ref())
+                {
+                    log::warn!("Failed to restore last audio config: {}", error);
+                }
+            }
+            Err(error) => log::warn!("Skipped restoring last audio config: {}", error),
+        }
+        Ok(started)
+    }
+}
+
+/// 開始前に保存されていた設定へ戻す。無かった（None）ときは、開始が書いたファイルを消す。
+fn restore_saved_config(
+    path: &std::path::Path,
+    previous: Option<&ActiveAudioConfig>,
+) -> Result<()> {
+    match previous {
+        Some(config) => persist_audio_config(path, config),
+        None => match std::fs::remove_file(path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        },
+    }
+}
+
+#[cfg(test)]
+mod unsaved_start_tests {
+    use super::*;
+
+    fn config(input: &str) -> ActiveAudioConfig {
+        ActiveAudioConfig {
+            host: "WASAPI".into(),
+            input: Some(input.into()),
+            ..Default::default()
+        }
+    }
+
+    fn directory(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "auralyn-unsaved-start-{name}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn restores_the_settings_saved_before_the_check_started() {
+        let path = directory("restore").join("last_audio_config.json");
+        let before = config("saved-microphone");
+        persist_audio_config(&path, &before).unwrap();
+        persist_audio_config(&path, &config("cable-output")).unwrap();
+        restore_saved_config(&path, Some(&before)).unwrap();
+        let restored: ActiveAudioConfig =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(restored.input.as_deref(), Some("saved-microphone"));
+    }
+
+    #[test]
+    fn removes_the_file_the_check_wrote_when_nothing_was_saved_before() {
+        let path = directory("remove").join("last_audio_config.json");
+        persist_audio_config(&path, &config("cable-output")).unwrap();
+        restore_saved_config(&path, None).unwrap();
+        assert!(!path.exists());
+        restore_saved_config(&path, None).unwrap();
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;

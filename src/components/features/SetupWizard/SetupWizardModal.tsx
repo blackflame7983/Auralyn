@@ -64,7 +64,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
     const finalReason = isBusy || isCheckingConnection ? t('wizard.checking')
         : !initialStateReady ? t('wizard.loading')
         : !config.input ? t(music ? 'wizard.returnToPcInput' : 'wizard.returnToMic')
-        : !config.output ? t(isAsioHost(config.host) ? 'wizard.asioOutputMissing' : 'wizard.selectOutputToContinue')
+        : !config.output ? t(music ? 'wizard.selectListenToContinue' : isAsioHost(config.host) ? 'wizard.asioOutputMissing' : 'wizard.selectOutputToContinue')
         : music && isVirtualOutput(config.output) ? t('wizard.chooseHeadphones')
         : music && musicCheck !== 'heard' && musicCheck !== 'later' ? t('wizard.musicCheckToContinue') : null;
     const bodyRef = useRef<HTMLDivElement>(null);
@@ -436,6 +436,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                         <div className="space-y-3">
                             {music ? <MusicSoundCheck
                                 playbackName={cablePlaybackName(config.input?.name)}
+                                deviceName={config.output ? deviceDisplayName(config.output.name) : undefined}
                                 testing={isTestingSound}
                                 busy={isBusy}
                                 canStart={initialStateReady && !isCheckingConnection}
@@ -646,8 +647,9 @@ function InputLevelBar({ label }: { label: string }) {
  * 音楽鑑賞の手順4（#806）。再生アプリの出力先を1文で案内し、音声を始めて入力メーターで音が届くのを待つ。
  * 届いたかは入力メーターの状態から決め、ホームの案内（#718）と同じ判定を使う。届いたら、聴く機器で聞こえるかを聞く。
  */
-function MusicSoundCheck({ playbackName, testing, busy, canStart, startFailed, applyFailed, answer, onAnswer, onStart }: {
+function MusicSoundCheck({ playbackName, deviceName, testing, busy, canStart, startFailed, applyFailed, answer, onAnswer, onStart }: {
     playbackName: string | null;
+    deviceName?: string;
     testing: boolean;
     busy: boolean;
     canStart: boolean;
@@ -663,9 +665,11 @@ function MusicSoundCheck({ playbackName, testing, busy, canStart, startFailed, a
             <div className="space-y-2">
                 <h2 className="setup-heading">{t('wizard.musicCheck')}</h2>
                 <p className="text-ui-support text-muted-foreground">{playbackName ? t('wizard.musicPlayTo', { name: playbackName }) : t('wizard.musicPlayToGeneric')}</p>
+                {deviceName && <p className="text-ui-support text-muted-foreground">{t('wizard.musicListenOn', { name: deviceName })}</p>}
             </div>
             {applyFailed && <p role="alert" className="text-ui-support text-destructive-text">{t('wizard.musicFailure')}</p>}
-            {testing ? <ArrivalCheck answer={answer} onAnswer={onAnswer} /> : (
+            <ArrivalCheck armed={testing} shown={testing || busy} answer={answer} onAnswer={onAnswer} />
+            {!testing && (
                 <div className="space-y-2">
                     {startFailed && <p role="alert" className="flex items-center gap-2 text-ui-support text-destructive-text"><MdError aria-hidden="true" className="shrink-0" />{t('wizard.musicStartFailed')}</p>}
                     <Button variant="secondary" onClick={onStart} disabled={busy || !canStart} className="flex items-center gap-2">
@@ -673,21 +677,29 @@ function MusicSoundCheck({ playbackName, testing, busy, canStart, startFailed, a
                     </Button>
                 </div>
             )}
-            <div className="space-y-1">
-                <Button variant="ghost" size="sm" type="button" aria-pressed={answer === 'later'} onClick={() => onAnswer('later')}
-                    className="-ml-3 text-muted-foreground">{t('wizard.musicLater')}</Button>
+            <div className="space-y-2">
+                <Button variant="outline" size="sm" type="button" aria-pressed={answer === 'later'} onClick={() => onAnswer('later')}>{t('wizard.musicLater')}</Button>
                 {answer === 'later' && <p className="text-ui-support text-muted-foreground">{t('wizard.musicLaterHint', { name: t('music.listenTitle') })}</p>}
             </div>
         </div>
     );
 }
 
-function ArrivalCheck({ answer, onAnswer }: { answer: MusicCheckAnswer | null; onAnswer: (answer: MusicCheckAnswer) => void }) {
+/**
+ * armed は、今回の確認の音声が始まっていること。メーターは、前の音声の受信中が残っていることがあるので、
+ * 手順に入ってから一度でも「受信中でない」状態を見たあとの受信中だけを、今回届いたものとして数える。
+ */
+function ArrivalCheck({ armed, shown, answer, onAnswer }: { armed: boolean; shown: boolean; answer: MusicCheckAnswer | null; onAnswer: (answer: MusicCheckAnswer) => void }) {
     const t = useMessages();
-    const reading = useSharedMeter(true, 'input');
-    // 曲の合間の無音で「音が届きました」を戻さない。この確認のあいだ、一度届いたら保つ。
+    const reading = useSharedMeter(armed, 'input');
+    const [sawQuiet, setSawQuiet] = useState(false);
+    // 曲の合間の無音で「音が届きました」を戻さない。確認のあいだ、一度届いたら保つ。確認が止まったら数え直す。
     const [arrived, setArrived] = useState(false);
-    if (!arrived && isSoundArriving(reading.state)) setArrived(true);
+    const arriving = isSoundArriving(reading.state);
+    if (!sawQuiet && !arriving) setSawQuiet(true);
+    if (armed && sawQuiet && !arrived && arriving) setArrived(true);
+    if (!armed && arrived) setArrived(false);
+    if (!shown) return null;
     return (
         <div className="space-y-3">
             <div className="flex items-center gap-3 max-w-xs">

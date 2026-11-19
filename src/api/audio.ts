@@ -135,7 +135,8 @@ export const audioApi = {
     getDevices: async (forceRefresh: boolean = false): Promise<AudioDeviceList> => {
         return await invoke("get_audio_devices", { forceRefresh });
     },
-    start: async (host?: string, input?: string, output?: string, bufferSize?: number, sampleRate?: number, inputId?: string, outputId?: string, expectedState?: AudioStateInfo, channelRouting?: ChannelRouting, inputSource?: InputSourceRequest): Promise<AudioConfig> => {
+    /** persist=false は、次回起動用の保存設定を書き換えない開始（セットアップの確認用）。 */
+    start: async (host?: string, input?: string, output?: string, bufferSize?: number, sampleRate?: number, inputId?: string, outputId?: string, expectedState?: AudioStateInfo, channelRouting?: ChannelRouting, inputSource?: InputSourceRequest, persist?: boolean): Promise<AudioConfig> => {
         return await invoke("start_audio", {
             host,
             input,
@@ -147,6 +148,7 @@ export const audioApi = {
             ...(expectedState ? {expectedState} : {}),
             ...(channelRouting ? { channelRouting } : {}),
             ...(inputSource ? { inputSource } : {}),
+            ...(persist === false ? { persist } : {}),
         });
     },
     stop: async () => {

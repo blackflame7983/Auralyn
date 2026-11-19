@@ -2,7 +2,7 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Connection details", "Open Setup", "Skip setup", "Listen to music (apply VST to PC audio)", "Hear my own voice", "How you will use it", "I want to listen here", "Use", "Microphone", "Output device", "Check", "PC audio", "What will you use it for?", "Running", "Start audio", "Start listening", "Playback source", "Bypass VST", "Listening device", "Check the sound", "Sound is arriving", "I can hear it", "I can't hear it", "Check later"]
+uiLabels: ["Connection details", "Open Setup", "Skip setup", "Listen to music (apply VST to PC audio)", "Hear my own voice", "How you will use it", "I want to listen here", "Use", "Microphone", "Output device", "Check", "PC audio", "What will you use it for?", "Running", "Start audio", "Start listening", "Playback source", "Bypass VST", "Listening device", "Check the sound", "Sound is arriving", "I can hear it", "I can't hear it", "Check later", "Input level", "Save settings and start"]
 ---
 
 ## What to do first {#first-steps}
@@ -49,8 +49,8 @@ The steps on the left of Setup run “Use”, “Microphone”, “Output device
 
 1. “PC audio” selects the virtual cable's recording side for you. Only when none is found does it show how to install one, with a link to the download page.
 2. In “Listening device”, choose your headphones or speakers by name. Virtual cables are not listed.
-3. In “Check the sound”, set your player's output to the virtual cable's playback side shown on screen, then play some music. When the input meter moves and “Sound is arriving” appears, answer whether you can hear it in your headphones.
-4. Choose “I can hear it” or “Check later” to continue to save and start. If you choose “I can't hear it”, check that the right listening device is selected, its volume, and double playback.
+3. In “Check the sound”, set your player's output to the virtual cable's playback side shown on screen, then play some music. When the “Input level” bar moves and “Sound is arriving” appears, answer whether you can hear it from your listening device.
+4. Choose “I can hear it” or “Check later” to enable “Save settings and start”. If you choose “I can't hear it”, check that the right listening device is selected, its volume, and double playback.
 
 If you continue with “Check later”, you can check from Home.
 

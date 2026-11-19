@@ -347,6 +347,9 @@ pub(crate) struct AudioStartOptions {
     output_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     channel_routing: Option<crate::ipc::ChannelRouting>,
+    /// false のとき、開始に成功しても次回起動用の保存設定（last_audio_config.json）を書き換えない。セットアップの確認用の開始が使う。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    persist: Option<bool>,
 }
 
 fn command_field<'de, T: serde::Deserialize<'de>, R: tauri::Runtime>(
@@ -376,6 +379,7 @@ impl<'de, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R> for AudioStartOption
             input_id: command_field(&command, "inputId")?,
             output_id: command_field(&command, "outputId")?,
             channel_routing: command_field(&command, "channelRouting")?,
+            persist: command_field(&command, "persist")?,
         })
     }
 }
@@ -396,6 +400,7 @@ pub(crate) async fn start_audio(
         input_id,
         output_id,
         channel_routing,
+        persist,
     } = options;
     let state = state.0.clone();
     super::run_blocking(move || {
@@ -414,17 +419,19 @@ pub(crate) async fn start_audio(
             .resolve_input_source(input_source)
             .map_err(|e| e.to_string())?;
         host_instance
-            .start_with_input_source(
-                host,
-                input,
-                output,
-                buffer_size,
-                sample_rate,
-                input_id,
-                output_id,
-                channel_routing,
-                input_source,
-            )
+            .start_keeping_saved_config(persist == Some(false), |engine| {
+                engine.start_with_input_source(
+                    host,
+                    input,
+                    output,
+                    buffer_size,
+                    sample_rate,
+                    input_id,
+                    output_id,
+                    channel_routing,
+                    input_source,
+                )
+            })
             .map_err(|e| audio::localize_audio_error(e.to_string()))
     })
     .await
@@ -636,6 +643,7 @@ pub(crate) async fn restart_audio_engine(
         input_id,
         output_id,
         channel_routing,
+        persist: _,
     } = options;
     let state = state.0.clone();
     super::run_blocking(move || {
@@ -1251,6 +1259,15 @@ mod start_options_ipc_tests {
         });
         let expected_state =
             json!({ "is_running": true, "condition_witness": { "revision": "9" } });
+        let mut unsaved = options.clone();
+        unsaved["persist"] = json!(false);
+        assert_eq!(
+            invoke(tauri::ipc::InvokeBody::Json(unsaved.clone()))
+                .unwrap()
+                .deserialize::<Value>()
+                .unwrap(),
+            json!({ "options": unsaved, "expectedState": null })
+        );
         let mut routed = options.clone();
         routed["channelRouting"] = json!({ "inputChannels": [2, 3], "outputRouting": { "mode": "independent", "channels": [0, 1] } });
         assert_eq!(
@@ -1290,6 +1307,7 @@ mod start_options_ipc_tests {
             ("sampleRate", json!("48000")),
             ("inputId", json!({})),
             ("outputId", json!(42)),
+            ("persist", json!("false")),
         ] {
             let mut payload = options.clone();
             payload[key] = invalid;

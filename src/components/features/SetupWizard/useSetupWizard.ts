@@ -56,16 +56,23 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         void performClose();
     };
 
-    // 開いた時点の音声へ戻す。入力の用途を持つ音声へ切り替えたあとは、用途を明示しないと再開を拒まれる。
-    const revertEngine = async (explicitSource: boolean): Promise<boolean> => {
+    // 動いている音声があれば止める。入力元・用途を変える開始は、動いたままでは拒まれる。止められなければ例外にして、開始しない。
+    const stopIfRunning = async () => {
+        const stream = await audioApi.getAudioStreamState();
+        if (stream?.running) await audioApi.stop();
+    };
+
+    // 開いた時点の音声へ戻す。前の入力元が既定以外だと、入力元を省いた開始は拒まれるので、常に明示する。
+    const revertEngine = async (): Promise<boolean> => {
         const init = initialStateRef.current;
         if (!init) return true;
         try {
             if (init.is_running && init.config) {
-                const saved = init.config.input_source ?? (explicitSource ? deviceInput() : undefined);
+                const saved = init.config.input_source ?? deviceInput();
                 // アプリの音声は、いま起動しているアプリの候補を引き直さないと再開できない。見つからなければ、戻せなかったとして扱う。
                 const source = saved && await resumableInputSource(saved);
                 if (source === null) throw new Error('The original app is not running');
+                await stopIfRunning();
                 await audioApi.start(
                     init.config.host,
                     init.config.input || undefined,
@@ -94,7 +101,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         setIsBusy(true);
 
         // Revert if needed
-        if (hasTouchedEngineRef.current && initialStateRef.current && !await revertEngine(false)) {
+        if (hasTouchedEngineRef.current && initialStateRef.current && !await revertEngine()) {
             operationRef.current = false;
             setIsBusy(false);
             return;
@@ -131,7 +138,6 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     const [availableOutputs, setAvailableOutputs] = useState<AudioDevice[]>([]);
     const [isLoadingDevices, setIsLoadingDevices] = useState(false);
     const [isTestingSound, setIsTestingSound] = useState(false);
-    const [inputLevel, setInputLevel] = useState(0);
     // 開いた時点で動いている入力。同じマイクを選んでいる間だけ、入力ステップでレベルを示せる。
     const [runningInput, setRunningInput] = useState<string | null>(null);
 
@@ -175,7 +181,6 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
                 outputMode: 'default'
             });
             setIsTestingSound(false);
-            setInputLevel(0);
             setRunningInput(null);
             setMusicCheck(null);
             setSoundTestFailed(false);
@@ -185,22 +190,13 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         return () => { active = false; devicesRequestRef.current += 1; };
     }, [isOpen, initialGoal]);
 
-    // Meter Listener
+    // 音声が止まったことの通知。確認の続きを画面に残さない。
     useEffect(() => {
         if (!isOpen) return;
 
-        const unlistenPromise = listen<{ input: number[], output: number[] }>('audio-level', (event) => {
-            // Calculate max input level (Linear 0.0 - 1.0+)
-            const maxIn = Math.max(event.payload.input[0], event.payload.input[1]);
-            setInputLevel(maxIn);
-        });
-        const errorListeners = ['audio-error', 'audio-stream-error'].map(name => listen(name, () => {
-            setIsTestingSound(false);
-            setInputLevel(0);
-        }));
+        const errorListeners = ['audio-error', 'audio-stream-error'].map(name => listen(name, () => { endSoundTest(); }));
 
         return () => {
-            void unlistenPromise.then(unlisten => unlisten());
             errorListeners.forEach(promise => { void promise.then(unlisten => unlisten()); });
         };
     }, [isOpen]);
@@ -385,7 +381,14 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         setConfig(prev => ({ ...prev, outputMode: mode, output: targetOutput }));
     };
 
-    const startSoundTest = async () => {
+    /** 確認の音声が終わった。届いたことに基づく答え（聞こえる・聞こえない）は消す。「あとで確かめる」は届くことを前提にしないので残す。 */
+    const endSoundTest = () => {
+        setIsTestingSound(false);
+        setMusicCheck(answer => answer === 'later' ? answer : null);
+    };
+
+    // announce=false は、利用者が押していない自動の開始。音楽鑑賞の確認では、画面の状態表示で足りるので通知しない。
+    const startSoundTest = async (announce = true) => {
         if (!config.input || !config.output || !initialStateReady || operationRef.current) return false;
         if (isTestingSound) return true;
         operationRef.current = true;
@@ -394,19 +397,22 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         setSoundTestFailed(false);
         hasTouchedEngineRef.current = true;
         try {
-            // 音楽鑑賞の確認は、保存して開始するときと同じ用途で始める。音楽の入力が残っていても、用途を明示すれば拒まれない。
+            // 動いている音声は先に止める。入力元は用途ごとに明示し、前の入力元が既定以外でも拒まれないようにする。
+            // 確認のための開始なので、次回起動用の保存設定は書き換えない。
+            await stopIfRunning();
             await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
-                config.input.id, config.output.id, undefined, initialRouting(), ...(config.goal === 'music' ? [{ source: MUSIC_DEVICE_SOURCE }] : []));
+                config.input.id, config.output.id, undefined, initialRouting(), { source: config.goal === 'music' ? MUSIC_DEVICE_SOURCE : deviceInput() }, false);
             setIsTestingSound(true);
             setRunningInput(config.input.name);
-            toast.success(createElement(LocalizedMessage, { id: 'guide.copy.251' }));
+            if (config.goal !== 'music') toast.success(createElement(LocalizedMessage, { id: 'guide.copy.251' }));
+            else if (announce) toast.success(createElement(LocalizedMessage, { id: 'wizard.musicStartedToast' }));
             return true;
         } catch (e) {
             setAudioStartError(String(e));
             setSoundTestFailed(true);
             toast.error(createElement(LocalizedMessage, { id: 'guide.copy.252' }));
             console.error(e);
-            setIsTestingSound(false);
+            endSoundTest();
             return false;
         } finally {
             operationRef.current = false;
@@ -420,8 +426,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         setIsBusy(true);
         try {
             await audioApi.stop();
-            setIsTestingSound(false);
-            setInputLevel(0);
+            endSoundTest();
             setRunningInput(null);
             return true;
         } catch (e) {
@@ -447,15 +452,14 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         setMusicCheck(null);
         setSoundTestFailed(false);
         setState('confirmation');
-        if (config.goal === 'music') void startSoundTest();
+        if (config.goal === 'music') void startSoundTest(false);
     };
 
-    const rewindSetup = async ({ rewindStorage, previousConfig, explicitSource }: { rewindStorage: () => boolean; previousConfig: AudioPreferences | null; explicitSource: boolean }): Promise<RewindTarget[]> => {
+    const rewindSetup = async ({ rewindStorage, previousConfig }: { rewindStorage: () => boolean; previousConfig: AudioPreferences | null }): Promise<RewindTarget[]> => {
         const failed: RewindTarget[] = [];
-        if (await revertEngine(explicitSource)) {
+        if (await revertEngine()) {
             hasTouchedEngineRef.current = false;
-            setIsTestingSound(false);
-            setInputLevel(0);
+            endSoundTest();
         } else failed.push('audio');
         if (onRestoreConfig) {
             try { await onRestoreConfig(previousConfig); } catch { failed.push('screen'); }
@@ -481,12 +485,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         const rewindStorage = snapshotStorage(['vst_host_audio_config', 'vst_host_wizard_done', 'vst_host_setup_goal', 'vst_host_beginner_mode', USAGE_DEVICES_KEY, DISPLAY_PURPOSE_KEY]);
         let engineStarted = false;
         try {
-            // Ensure stopped before final apply
-            if (isTestingSound) {
-                await audioApi.stop();
-                setIsTestingSound(false);
-                setInputLevel(0);
-            }
+            // 確認の音声や、開いた時点で動いていた音声を止めてから、保存して開始する。動いたままだと、入力元・用途の変更は拒まれる。
+            await stopIfRunning();
+            endSoundTest();
 
             // 入り口によらず、最終的に選んだ目的で入力の用途・記録・表示をそろえる。今の入力が音楽の用途のままでは、用途を明示しない開始は拒まれる。
             const finalGoal = config.goal ?? initialGoal;
@@ -568,13 +569,14 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             hasTouchedEngineRef.current = false;
 
             setState('complete');
-            toast.success(createElement(LocalizedMessage, { id: 'guide.copy.254' }));
+            // 音楽鑑賞と自分の声を聴くには、受け側（OBS・通話）の文を出さない。
+            toast.success(createElement(LocalizedMessage, { id: config.goal === 'music' || config.goal === 'listening' ? 'wizard.savedToast' : 'guide.copy.254' }));
         } catch (e) {
             setAudioStartError(String(e));
             console.error(e);
             toast.error(createElement(LocalizedMessage, { id: 'guide.copy.255' }));
             // 開始した音声・画面が持つ接続・保存した設定を一体で元へ戻し、戻せなかった対象は画面に出す。
-            if (engineStarted) setRewindFailed(await rewindSetup({ rewindStorage, previousConfig, explicitSource: true }));
+            if (engineStarted) setRewindFailed(await rewindSetup({ rewindStorage, previousConfig }));
             setState('confirmation');
         } finally {
             operationRef.current = false;
@@ -586,6 +588,6 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     return { audioStartError, soundTestFailed, musicCheck, setMusicCheck, enterConfirmation, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
         initialStateReady, initialStateError, isCloseConfirmOpen, setIsCloseConfirmOpen, handleCloseRequest,
         performClose, state, setState, config, setConfig, savedGoal, availableInputs, availableOutputs,
-        isLoadingDevices, isTestingSound, inputLevel, runningInput, loadDevices, handleRescanVirtualDevices,
+        isLoadingDevices, isTestingSound, runningInput, loadDevices, handleRescanVirtualDevices,
         asioAvailable, selectHost, selectAsioChannels, selectGoal, confirmInput, selectOutputMode, startSoundTest, stopSoundTest, reselectDevices, finalApply };
 }
