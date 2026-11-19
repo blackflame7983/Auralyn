@@ -417,8 +417,8 @@ impl AudioHost {
 
 impl AudioHost {
     /// セットアップの確認用の開始を包む。keep が true のとき、開始に成功しても、次回起動の自動開始が読む保存設定
-    /// （last_audio_config.json）を開始前の内容へ戻す。保存せずに終了しても、確認のための入力元・機器が次回の起動に残らない。
-    /// 開始の失敗は、保存設定を書く前に返るので、そのまま返す。
+    /// （last_audio_config.json）を開始前のバイト列へ戻す。保存せずに終了しても、確認のための入力元・機器が次回の起動に残らない。
+    /// 読み取れない保存設定は壊したまま戻せなくなるので、無いとき以外の読み取りの失敗では、ファイルに触れず、開始しない。
     pub(crate) fn start_keeping_saved_config<T>(
         &mut self,
         keep: bool,
@@ -427,28 +427,31 @@ impl AudioHost {
         if !keep {
             return start(self);
         }
-        let previous = self.read_saved_audio_config();
+        let path = self.last_config_path.clone();
+        let previous = snapshot_saved_config(&path)?;
         let started = start(self)?;
-        match previous {
-            Ok(previous) => {
-                if let Err(error) = restore_saved_config(&self.last_config_path, previous.as_ref())
-                {
-                    log::warn!("Failed to restore last audio config: {}", error);
-                }
-            }
-            Err(error) => log::warn!("Skipped restoring last audio config: {}", error),
+        if let Err(error) = restore_saved_config(&path, previous.as_deref()) {
+            log::warn!("Failed to restore last audio config: {}", error);
         }
         Ok(started)
     }
 }
 
-/// 開始前に保存されていた設定へ戻す。無かった（None）ときは、開始が書いたファイルを消す。
-fn restore_saved_config(
-    path: &std::path::Path,
-    previous: Option<&ActiveAudioConfig>,
-) -> Result<()> {
+/// 保存設定の生のバイト列。ファイルが無いときだけ None。ほかの読み取りの失敗は、そのまま返す。
+fn snapshot_saved_config(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(anyhow!(
+            "保存済みの音声設定を読み取れないため、確認を始めません: {error}"
+        )),
+    }
+}
+
+/// 開始前のバイト列へ戻す（一時ファイルと rename）。無かった（None）ときは、開始が書いたファイルを消す。
+fn restore_saved_config(path: &std::path::Path, previous: Option<&[u8]>) -> Result<()> {
     match previous {
-        Some(config) => persist_audio_config(path, config),
+        Some(bytes) => crate::migration::write_bytes(path, bytes).map_err(anyhow::Error::msg),
         None => match std::fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
             _ => Ok(()),
@@ -460,45 +463,79 @@ fn restore_saved_config(
 mod unsaved_start_tests {
     use super::*;
 
-    fn config(input: &str) -> ActiveAudioConfig {
-        ActiveAudioConfig {
-            host: "WASAPI".into(),
-            input: Some(input.into()),
-            ..Default::default()
+    /// 試験が作る一時のディレクトリ。終わったら消す。
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "auralyn-unsaved-start-{name}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn file(&self) -> std::path::PathBuf {
+            self.0.join("last_audio_config.json")
         }
     }
 
-    fn directory(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "auralyn-unsaved-start-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn check_wrote_over(path: &std::path::Path) {
+        std::fs::write(path, br#"{"host":"WASAPI","input":"cable-output"}"#).unwrap();
     }
 
     #[test]
-    fn restores_the_settings_saved_before_the_check_started() {
-        let path = directory("restore").join("last_audio_config.json");
-        let before = config("saved-microphone");
-        persist_audio_config(&path, &before).unwrap();
-        persist_audio_config(&path, &config("cable-output")).unwrap();
-        restore_saved_config(&path, Some(&before)).unwrap();
-        let restored: ActiveAudioConfig =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(restored.input.as_deref(), Some("saved-microphone"));
+    fn restores_a_file_that_could_not_be_parsed_byte_for_byte() {
+        let dir = TempDir::new("broken");
+        let broken: &[u8] = b"{ not json \xff\xfe";
+        std::fs::write(dir.file(), broken).unwrap();
+        let before = snapshot_saved_config(&dir.file()).unwrap();
+        check_wrote_over(&dir.file());
+        restore_saved_config(&dir.file(), before.as_deref()).unwrap();
+        assert_eq!(std::fs::read(dir.file()).unwrap(), broken);
+    }
+
+    #[test]
+    fn restores_a_file_with_unknown_fields_byte_for_byte() {
+        let dir = TempDir::new("unknown");
+        let saved: &[u8] =
+            br#"{"host":"WASAPI","input":"saved-microphone","futureField":{"keep":[1,2,3]}}"#;
+        std::fs::write(dir.file(), saved).unwrap();
+        let before = snapshot_saved_config(&dir.file()).unwrap();
+        check_wrote_over(&dir.file());
+        restore_saved_config(&dir.file(), before.as_deref()).unwrap();
+        assert_eq!(std::fs::read(dir.file()).unwrap(), saved);
     }
 
     #[test]
     fn removes_the_file_the_check_wrote_when_nothing_was_saved_before() {
-        let path = directory("remove").join("last_audio_config.json");
-        persist_audio_config(&path, &config("cable-output")).unwrap();
-        restore_saved_config(&path, None).unwrap();
-        assert!(!path.exists());
-        restore_saved_config(&path, None).unwrap();
+        let dir = TempDir::new("absent");
+        let before = snapshot_saved_config(&dir.file()).unwrap();
+        assert!(before.is_none());
+        check_wrote_over(&dir.file());
+        restore_saved_config(&dir.file(), before.as_deref()).unwrap();
+        assert!(!dir.file().exists());
+        restore_saved_config(&dir.file(), None).unwrap();
+    }
+
+    #[test]
+    fn refuses_to_start_when_the_saved_file_cannot_be_read_and_leaves_it_alone() {
+        let dir = TempDir::new("unreadable");
+        // 読み取れない（ファイルではなくディレクトリ）。NotFound ではない失敗は、開始前に返す。
+        std::fs::create_dir(dir.file()).unwrap();
+        let error = snapshot_saved_config(&dir.file()).unwrap_err().to_string();
+        assert!(error.contains("確認を始めません"), "{error}");
+        assert!(dir.file().is_dir());
     }
 }
 

@@ -8,30 +8,30 @@ import type { SetupWizardModalProps } from '../wizardModel';
 import type { AudioDevice } from '../../../../api/audio';
 import type { MeterState } from '@/lib/model/meter';
 import { LocaleProvider } from '@/i18n/LocaleProvider';
+import { MeterProvider } from '../../LevelMeter/MeterContext';
 import { createLocaleStore, type Locale } from '@/i18n/locale';
 import { message } from '@/i18n/messages';
 
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 
-// 入力メーターの状態だけを差し替える。届いたかの判定は、ホームの #718 と同じ MeterState で行う。
-const meter = vi.hoisted(() => {
-    let state: MeterState = 'waiting';
-    const listeners = new Set<() => void>();
-    return {
-        get state() { return state; },
-        set(next: MeterState) { state = next; listeners.forEach(listener => listener()); },
-        subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    };
-});
-vi.mock('../../LevelMeter/MeterContext', async () => {
-    const { useSyncExternalStore } = await import('react');
-    return {
-        useSharedMeter: () => {
-            const state = useSyncExternalStore(meter.subscribe, () => meter.state);
-            return { levels: [0, 0], peak: [0, 0], clipped: false, state, resetClip: () => {} };
-        },
-    };
-});
+// アプリと同じく、ウィザードを MeterProvider（エンジンの稼働は常に true）の中に置き、音声のレベル通知は本物の購読（listen）へ流す。
+// 届いたかの判定は、ホームの #718 と同じ MeterState で行う。
+const handlers: { name: string; callback: (event: { event: string; id: number; payload: unknown }) => void }[] = [];
+const emit = (name: string, payload?: unknown) => handlers.filter(entry => entry.name === name).forEach(entry => entry.callback({ event: name, id: 1, payload }));
+const levels: Record<MeterState, () => void> = {
+    live: () => emit('audio-level', { input: [0.1, 0.1], output: [0, 0] }),
+    silent: () => emit('audio-level', { input: [0, 0], output: [0, 0] }),
+    stale: () => emit('audio-level', { input: [], output: [] }),
+    waiting: () => emit('audio-started', {}),
+    stopped: () => emit('audio-stopped', {}),
+};
+const meter = {
+    // メーターは一定の間隔で描画を更新するので、その分だけ待つ。
+    async set(state: MeterState) {
+        levels[state]();
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
+    },
+};
 
 const device = (name: string, isInput = false, isDefault = false): AudioDevice => ({
     name, host: 'WASAPI', is_input: isInput, index: 0, channels: 2, is_default: isDefault,
@@ -39,16 +39,14 @@ const device = (name: string, isInput = false, isDefault = false): AudioDevice =
 let inputs: AudioDevice[];
 let outputs: AudioDevice[];
 let startFailures: number;
-let initialState: unknown;
-// Rust の AudioHost が持つ、動いているか・前の入力元（active_config.input_source）。
-let engine: { running: boolean; source?: { kind: string; config: { purpose: string } } };
+// Rust の AudioHost が持つ、エンジンの子プロセス（reader_active）・ストリームの稼働・前の入力元（active_config.input_source）。
+let engine: { process: boolean; running: boolean; source?: { kind: string; config: { purpose: string } }; config: { host: string; input: string; output: string } };
 const isDefaultSource = (source?: { kind: string; config: { purpose: string } }) => !source || (source.kind === 'device' && source.config.purpose === 'voice');
 const musicSource = { kind: 'device', config: { purpose: 'music' } };
 const voiceSource = { kind: 'device', config: { purpose: 'voice' } };
 // 動いていた音声を、開いた時点の状態として与える。
 const givenEngine = (running: boolean, source?: typeof musicSource, config = { host: 'WASAPI', input: 'USB マイク', output: 'Speakers' }) => {
-    engine = { running, source };
-    initialState = running ? { is_running: true, config: { ...config, ...(source ? { input_source: source } : {}) } } : { is_running: false, config: null };
+    engine = { process: running, running, source, config };
 };
 
 const SAVE = '設定を保存して開始';
@@ -56,21 +54,31 @@ const musicPurpose = { source: { kind: 'device', config: { purpose: 'music' } } 
 
 beforeEach(() => {
     localStorage.clear();
-    meter.set('waiting');
+    handlers.length = 0;
     inputs = [device('USB マイク', true, true), device('CABLE Output (VB-Audio Virtual Cable)', true)];
     outputs = [device('CABLE Input (VB-Audio Virtual Cable)'), device('Headphones'), device('Speakers', false, true)];
     startFailures = 0;
     givenEngine(false);
     vi.mocked(toast.success).mockClear();
-    vi.mocked(listen).mockClear();
+    vi.mocked(listen).mockReset();
+    vi.mocked(listen).mockImplementation((name: string, callback) => {
+        const entry = { name, callback: callback as (typeof handlers)[number]['callback'] };
+        handlers.push(entry);
+        return Promise.resolve(() => { const index = handlers.indexOf(entry); if (index >= 0) handlers.splice(index, 1); });
+    });
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockImplementation(async (command, args) => {
         switch (command) {
             case 'get_audio_devices': return { inputs, outputs };
             case 'begin_display_locale_session': return 1;
             case 'set_display_locale': return true;
-            case 'get_audio_state': return initialState;
-            case 'auto_gain': return { running: engine.running, streamFailed: false };
+            case 'get_audio_state': return engine.process
+                ? { is_running: true, config: { ...engine.config, ...(engine.source ? { input_source: engine.source } : {}) } }
+                : { is_running: false, config: null };
+            case 'auto_gain':
+                // エンジンの子プロセスが無いとき、Rust は状態の取得を拒否する。
+                if (!engine.process) throw new Error('音声エンジンに接続していません');
+                return { running: engine.running, streamFailed: false };
             case 'stop_audio': engine = { ...engine, running: false }; return;
             case 'start_audio': {
                 // src-tauri/src/audio/process_inputs.rs の resolve_input_source と、src-tauri/src/audio.rs の start_internal_with_source の拒否。
@@ -78,7 +86,8 @@ beforeEach(() => {
                 if (!requested && !isDefaultSource(engine.source)) throw new Error('現在の入力はこの操作に対応していません。音声設定から入力を選んでください');
                 if ((!isDefaultSource(requested) || !isDefaultSource(engine.source)) && engine.running) throw new Error('音声を停止してから入力元・用途を変更してください');
                 if (startFailures > 0) { startFailures -= 1; throw new Error('起動失敗'); }
-                engine = { running: true, source: requested };
+                const started = args as { host: string; input: string; output: string };
+                engine = { process: true, running: true, source: requested, config: { host: started.host, input: started.input, output: started.output } };
                 return { sample_rate: 48000, buffer_size: 512, channels: 2 };
             }
             case 'get_engine_runtime_stats': return { latencyMetadata: { streamRunning: true }, noiseReductionEnabled: false, noiseReductionMode: 'high', noiseControlStrength: 0.6, noiseVoiceGuard: false };
@@ -97,7 +106,7 @@ const renderWizard = async (locale: Locale = 'ja') => {
     });
     const onClose = vi.fn();
     const store = createLocaleStore(() => locale, () => true);
-    render(<LocaleProvider store={store}><SetupWizardModal isOpen onClose={onClose} onSkip={vi.fn()} onApplyConfig={onApplyConfig} /></LocaleProvider>);
+    render(<MeterProvider running><LocaleProvider store={store}><SetupWizardModal isOpen onClose={onClose} onSkip={vi.fn()} onApplyConfig={onApplyConfig} /></LocaleProvider></MeterProvider>);
     await screen.findByRole('radio', { name: message(locale, 'wizard.musicGoal') });
     return { onApplyConfig, onClose };
 };
@@ -254,7 +263,7 @@ describe('音楽鑑賞の手順4：音を確かめる（#806）', () => {
     it('音が届かないあいだは「音を待っています」のまま、無音でも変わらない', async () => {
         await toCheck();
         for (const state of ['waiting', 'stale', 'silent'] as const) {
-            act(() => meter.set(state));
+            await meter.set(state);
             expect(screen.getByRole('status')).toHaveTextContent('音を待っています');
             expect(screen.queryByText('音が届きました')).not.toBeInTheDocument();
             expect(screen.queryByRole('button', { name: '聞こえる' })).not.toBeInTheDocument();
@@ -264,7 +273,7 @@ describe('音楽鑑賞の手順4：音を確かめる（#806）', () => {
     it('音が届くと「音が届きました」に変わり、「聞こえる」で完了へ進める', async () => {
         const { onApplyConfig } = await toCheck();
         await screen.findByRole('meter', { name: '入力レベル' });
-        act(() => meter.set('live'));
+        await meter.set('live');
         expect(screen.getByRole('status')).toHaveTextContent('音が届きました');
         expect(screen.getByText('聴く機器から聞こえますか？')).toBeInTheDocument();
         expect(actions().getByRole('button', { name: SAVE })).toBeDisabled();
@@ -281,8 +290,8 @@ describe('音楽鑑賞の手順4：音を確かめる（#806）', () => {
     it('一度届いたあと曲の合間で無音になっても、「音が届きました」と問いを保つ', async () => {
         await toCheck();
         await screen.findByRole('meter', { name: '入力レベル' });
-        act(() => meter.set('live'));
-        act(() => meter.set('silent'));
+        await meter.set('live');
+        await meter.set('silent');
         expect(screen.getByRole('status')).toHaveTextContent('音が届きました');
         expect(screen.getByRole('button', { name: '聞こえる' })).toBeInTheDocument();
     });
@@ -299,7 +308,7 @@ describe('音楽鑑賞の手順4：音を確かめる（#806）', () => {
     it('「聞こえない」では、二重再生や出力先の確認を示し、まだ進めない。そのあと「あとで確かめる」なら進める', async () => {
         await toCheck();
         await screen.findByRole('meter', { name: '入力レベル' });
-        act(() => meter.set('live'));
+        await meter.set('live');
         fireEvent.click(screen.getByRole('button', { name: '聞こえない' }));
         expect(screen.getByText(message('ja', 'wizard.musicNotHeardHint'))).toBeInTheDocument();
         expect(message('ja', 'wizard.musicNotHeardHint')).toMatch(/二重/);
@@ -324,13 +333,13 @@ describe('音楽鑑賞の手順4：音を確かめる（#806）', () => {
     it('「戻る」で音声を止めて聴く機器へ戻り、入り直すと始め直して、答えを持ち越さない', async () => {
         await toCheck();
         await screen.findByRole('meter', { name: '入力レベル' });
-        act(() => meter.set('live'));
+        await meter.set('live');
         fireEvent.click(screen.getByRole('button', { name: '聞こえる' }));
         fireEvent.click(actions().getByRole('button', { name: '戻る' }));
         await screen.findByRole('heading', { name: '聴く機器を選んでください' });
         expect(stopCalls()).toHaveLength(1);
         expect(screen.getByRole('combobox', { name: '聴く機器' })).toHaveValue('Headphones');
-        meter.set('waiting');
+        await meter.set('waiting');
         fireEvent.click(next());
         await screen.findByRole('heading', { name: '音を確かめる' });
         await waitFor(() => expect(startCalls()).toHaveLength(2));
@@ -425,7 +434,7 @@ describe('動いている音声がある状態で入る（#806 レビュー）',
         await screen.findByRole('alert');
         fireEvent.click(screen.getByRole('button', { name: 'あとで確かめる' }));
         // 確認の開始は拒まれて音声は動いたまま。保存して開始は、先に止めないと拒まれる。
-        engine = { running: true, source: musicSource };
+        engine = { ...engine, process: true, running: true, source: musicSource };
         fireEvent.click(actions().getByRole('button', { name: SAVE }));
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
         expect(onApplyConfig).toHaveBeenCalledOnce();
@@ -480,20 +489,77 @@ describe('動いている音声がある状態で入る（#806 レビュー）',
     });
 });
 
+describe('エンジンの子プロセスが無い状態で入る（#806 再レビュー）', () => {
+    it('ウォームアップ前でも、状態の取得を拒まれずに確認を始め、「あとで確かめる」から保存できる', async () => {
+        givenEngine(false);
+        const { onApplyConfig } = await toCheck();
+        await screen.findByRole('meter', { name: '入力レベル' });
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+        expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'auto_gain')).toBe(false);
+        fireEvent.click(screen.getByRole('button', { name: 'あとで確かめる' }));
+        fireEvent.click(actions().getByRole('button', { name: SAVE }));
+        await screen.findByRole('heading', { name: '音声設定を保存しました' });
+        expect(onApplyConfig).toHaveBeenCalledOnce();
+    });
+    it('開始に失敗したあとでも、始め直せて、保存もできる', async () => {
+        startFailures = 1;
+        const { onApplyConfig } = await toCheck();
+        await screen.findByRole('alert');
+        fireEvent.click(screen.getByRole('button', { name: message('ja', 'wizard.musicStartCheck') }));
+        await screen.findByRole('meter', { name: '入力レベル' });
+        fireEvent.click(screen.getByRole('button', { name: 'あとで確かめる' }));
+        fireEvent.click(actions().getByRole('button', { name: SAVE }));
+        await screen.findByRole('heading', { name: '音声設定を保存しました' });
+        expect(onApplyConfig).toHaveBeenCalledOnce();
+    });
+    it('子プロセスが無いまま閉じても、止めるだけで閉じられる', async () => {
+        givenEngine(false);
+        const { onClose } = await toCheck();
+        await screen.findByRole('meter', { name: '入力レベル' });
+        fireEvent.click(screen.getByRole('button', { name: 'セットアップを閉じる' }));
+        fireEvent.click(within(screen.getByRole('alertdialog', { name: 'セットアップを中断しますか？' })).getByRole('button', { name: '中断する' }));
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    });
+});
+
 describe('前の音声の古いメーターで届いたことにしない（#806 レビュー）', () => {
-    it('手順に入る前から受信中だった状態では確定せず、今回の音声が一度届いていない状態を経て受信中になってから確定する', async () => {
+    it('手順に入る前から受信中だった状態では確定せず、今回の音声が始まってから届いたときだけ確定する', async () => {
         const { onApplyConfig } = await toListening();
-        act(() => meter.set('live'));
+        await meter.set('live');
         fireEvent.change(screen.getByRole('combobox', { name: '聴く機器' }), { target: { value: 'Headphones' } });
         fireEvent.click(next());
         await screen.findByRole('heading', { name: '音を確かめる' });
         await screen.findByRole('meter', { name: '入力レベル' });
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
         expect(screen.getByRole('status')).toHaveTextContent('音を待っています');
         expect(screen.queryByRole('button', { name: '聞こえる' })).not.toBeInTheDocument();
-        act(() => meter.set('stopped'));
-        act(() => meter.set('live'));
+        await meter.set('live');
         expect(screen.getByRole('status')).toHaveTextContent('音が届きました');
         expect(onApplyConfig).not.toHaveBeenCalled();
+    });
+    it('受信中でない状態を描画しないまま届いても、今回の音声が始まってから届いたなら確定する', async () => {
+        await toListening();
+        await meter.set('live');
+        fireEvent.change(screen.getByRole('combobox', { name: '聴く機器' }), { target: { value: 'Headphones' } });
+        fireEvent.click(next());
+        await screen.findByRole('heading', { name: '音を確かめる' });
+        await screen.findByRole('meter', { name: '入力レベル' });
+        // 共有のメーターは受信中のまま変わらず、確認の音声の通知だけが届く。
+        await meter.set('live');
+        await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('音が届きました'));
+    });
+    it('確認が止まったら、届いたことと答えを消し、始め直すと数え直す', async () => {
+        await toCheck();
+        await screen.findByRole('meter', { name: '入力レベル' });
+        await meter.set('live');
+        fireEvent.click(screen.getByRole('button', { name: '聞こえる' }));
+        await act(async () => { emit('audio-stream-error', 'x'); });
+        expect(actions().getByRole('button', { name: SAVE })).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: message('ja', 'wizard.musicStartCheck') }));
+        await screen.findByRole('meter', { name: '入力レベル' });
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
+        expect(screen.getByRole('status')).toHaveTextContent('音を待っています');
+        expect(screen.queryByRole('button', { name: '聞こえる' })).not.toBeInTheDocument();
     });
 });
 
@@ -556,18 +622,27 @@ describe('通知の文言と、答えの無効化（#806 レビュー）', () =>
     it('ストリームのエラーで確認が止まったら、「聞こえる」の答えを消し、保存へ進めない。「あとで確かめる」は残す', async () => {
         await toCheck();
         await screen.findByRole('meter', { name: '入力レベル' });
-        act(() => meter.set('live'));
+        await meter.set('live');
         fireEvent.click(screen.getByRole('button', { name: '聞こえる' }));
         expect(actions().getByRole('button', { name: SAVE })).toBeEnabled();
-        const handler = vi.mocked(listen).mock.calls.filter(([name]) => name === 'audio-stream-error').slice(-1)[0]?.[1];
-        if (!handler) throw new Error('audio-stream-error の購読がありません');
-        await act(async () => { handler({ event: 'audio-stream-error', id: 1, payload: 'x' }); });
+        await act(async () => { emit('audio-stream-error', 'x'); });
         expect(actions().getByRole('button', { name: SAVE })).toBeDisabled();
         expect(screen.getByRole('button', { name: message('ja', 'wizard.musicStartCheck') })).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'あとで確かめる' }));
         expect(actions().getByRole('button', { name: SAVE })).toBeEnabled();
-        await act(async () => { handler({ event: 'audio-stream-error', id: 1, payload: 'x' }); });
+        await act(async () => { emit('audio-stream-error', 'x'); });
         expect(actions().getByRole('button', { name: SAVE })).toBeEnabled();
+    });
+    it('ウィザードの外でエンジンが止まったときも、確認を止めて答えを消す。自分の操作の途中の停止は数えない', async () => {
+        await toCheck();
+        await screen.findByRole('meter', { name: '入力レベル' });
+        await meter.set('live');
+        fireEvent.click(screen.getByRole('button', { name: '聞こえる' }));
+        expect(actions().getByRole('button', { name: SAVE })).toBeEnabled();
+        await act(async () => { emit('audio-stopped', {}); });
+        expect(actions().getByRole('button', { name: SAVE })).toBeDisabled();
+        expect(screen.getByRole('button', { name: message('ja', 'wizard.musicStartCheck') })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '聞こえる' })).not.toBeInTheDocument();
     });
     it('手順4に、手順3で選んだ聴く機器の名前を出す', async () => {
         await toCheck('ja', 'Speakers');
@@ -587,7 +662,7 @@ describe('日本語と英語（#806）', () => {
         expect(steps).toEqual(['Use (completed)', 'PC audio (completed)', 'Listening device (completed)', '4Check the sound']);
         expect(screen.getByText("Set your player's output to “CABLE Input”, then play some music.")).toBeInTheDocument();
         expect(screen.getByRole('status')).toHaveTextContent('Waiting for sound');
-        act(() => meter.set('live'));
+        await meter.set('live');
         expect(screen.getByRole('status')).toHaveTextContent('Sound is arriving');
         expect(screen.getByText('Can you hear it from your listening device?')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'I can hear it' }));

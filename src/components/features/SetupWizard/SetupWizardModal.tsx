@@ -10,7 +10,6 @@ import { MeterVisual } from '../LevelMeter/MeterVisual';
 
 
 import { receiverDeviceNotice, deviceDisplayName, cablePlaybackName } from '../../../lib/audioRouting';
-import { isSoundArriving } from '@/lib/model/meter';
 import { Modal } from '../../ui/modal';
 import { AudioFlow } from '../../ui/AudioFlow';
 import { InfoPopover } from '../../ui/InfoPopover';
@@ -24,6 +23,7 @@ import { ConnectionCheck } from './ConnectionCheck';
 import { MicrophonePermissionGuide } from '../AudioSettings/MicrophonePermissionGuide';
 
 import { useSetupWizard } from './useSetupWizard';
+import { useSoundArrival } from './useSoundArrival';
 import { useSetupRailThumb, useSetupStepScroll } from './useSetupStepMotion';
 import { asioChannelPairs, effectiveAsioChannels, isAsioHost, isVirtualOutput, type MusicCheckAnswer, type SetupWizardModalProps, type WizardState } from './wizardModel';
 
@@ -685,20 +685,9 @@ function MusicSoundCheck({ playbackName, deviceName, testing, busy, canStart, st
     );
 }
 
-/**
- * armed は、今回の確認の音声が始まっていること。メーターは、前の音声の受信中が残っていることがあるので、
- * 手順に入ってから一度でも「受信中でない」状態を見たあとの受信中だけを、今回届いたものとして数える。
- */
 function ArrivalCheck({ armed, shown, answer, onAnswer }: { armed: boolean; shown: boolean; answer: MusicCheckAnswer | null; onAnswer: (answer: MusicCheckAnswer) => void }) {
     const t = useMessages();
-    const reading = useSharedMeter(armed, 'input');
-    const [sawQuiet, setSawQuiet] = useState(false);
-    // 曲の合間の無音で「音が届きました」を戻さない。確認のあいだ、一度届いたら保つ。確認が止まったら数え直す。
-    const [arrived, setArrived] = useState(false);
-    const arriving = isSoundArriving(reading.state);
-    if (!sawQuiet && !arriving) setSawQuiet(true);
-    if (armed && sawQuiet && !arrived && arriving) setArrived(true);
-    if (!armed && arrived) setArrived(false);
+    const { reading, arrived } = useSoundArrival(armed);
     if (!shown) return null;
     return (
         <div className="space-y-3">

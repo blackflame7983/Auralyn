@@ -1625,8 +1625,8 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             await failUsageRecord(() => openAndApply(onApplyConfig, onRestoreConfig));
             // 音の確認で1回、保存して開始で1回。
             expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio')).toHaveLength(2);
-            // この模擬は常に動いていると答える。確認の開始前・保存して開始の前に止める2回と、失敗して元へ戻す1回。
-            await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'stop_audio')).toHaveLength(3));
+            // エンジンは動いていないので、確認の開始前と保存して開始の前には止めない。失敗して元へ戻す1回だけ止める。
+            await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'stop_audio')).toHaveLength(1));
             expect(onRestoreConfig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input: 'Old Mic', output: 'Old Speakers', inputSource: voiceSource }));
             expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));
             expect(localStorage.getItem('auralyn_display_purpose')).toBe('voice');
@@ -1653,9 +1653,7 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
         });
 
         it('音声を元へ戻せなかったときは、その対象を画面に出し、保存値は戻す', async () => {
-            // 確認の開始前と保存して開始の前に止める2回は成功させ、失敗して元へ戻す3回目だけ失敗させる。
-            let stops = 0;
-            const onApplyConfig = setup({ stop_audio: () => { stops += 1; if (stops > 2) throw new Error('止められない'); } });
+            const onApplyConfig = setup({ stop_audio: () => { throw new Error('止められない'); } });
             await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
             expect(await screen.findByText(rewindText)).toHaveTextContent('音声の接続');
             expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));

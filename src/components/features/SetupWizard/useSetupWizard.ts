@@ -57,9 +57,12 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     };
 
     // 動いている音声があれば止める。入力元・用途を変える開始は、動いたままでは拒まれる。止められなければ例外にして、開始しない。
+    // エンジンの子プロセスが無いとき、ストリームの状態の取得は拒まれる。先にエンジンの状態を確かめ、無ければ取得しない。
     const stopIfRunning = async () => {
+        const state = await audioApi.getAudioState();
+        if (!state.is_running || !state.config) return;
         const stream = await audioApi.getAudioStreamState();
-        if (stream?.running) await audioApi.stop();
+        if (stream.running) await audioApi.stop();
     };
 
     // 開いた時点の音声へ戻す。前の入力元が既定以外だと、入力元を省いた開始は拒まれるので、常に明示する。
@@ -194,7 +197,8 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     useEffect(() => {
         if (!isOpen) return;
 
-        const errorListeners = ['audio-error', 'audio-stream-error'].map(name => listen(name, () => { endSoundTest(); }));
+        // 自分の停止・開始の途中の通知は、その操作が結果を決める。外から止まったときだけ、確認を止める。
+        const errorListeners = ['audio-error', 'audio-stream-error', 'audio-stopped'].map(name => listen(name, () => { if (!operationRef.current) endSoundTest(); }));
 
         return () => {
             errorListeners.forEach(promise => { void promise.then(unlisten => unlisten()); });
