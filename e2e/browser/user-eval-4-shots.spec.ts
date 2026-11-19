@@ -22,8 +22,7 @@ async function openHome(page: Page, shot: { width: number; height: number; local
     if (!shot.muted) await page.evaluate(() => (window as any).__e2eSetOutputMuted(false));
 }
 
-test.describe('段階4の画面記録', () => {
-    test.skip(!recordShots, '画面の記録は USER_EVAL_SHOTS=1 のときだけ撮る');
+if (recordShots) test.describe('段階4の画面記録', () => {
     test.use({ liveHome: true, builtinEnabled: true });
     test.beforeAll(() => mkdirSync(dir, { recursive: true }));
 
@@ -39,8 +38,14 @@ test.describe('段階4の画面記録', () => {
     for (const shot of shots) {
         test(shot.name, async ({ page }) => {
             await openHome(page, shot);
-            if (shot.silent) await page.evaluate(() => (window as any).__e2eEmit('audio-level', { input: [0, 0], output: [0, 0] }));
-            if (shot.level) await page.evaluate(() => (window as any).__e2eEmit('audio-level', { input: [0.35, 0.3], output: [0.3, 0.25] }));
+            if (shot.silent) await page.evaluate(() => {
+                const generation = window.__e2eStreamGeneration?.();
+                window.__e2eEmit?.('audio-level', { input: [0, 0], output: [0, 0], ...(generation ? { stream_generation: generation } : {}) });
+            });
+            if (shot.level) await page.evaluate(() => {
+                const generation = window.__e2eStreamGeneration?.();
+                window.__e2eEmit?.('audio-level', { input: [0.35, 0.3], output: [0.3, 0.25], ...(generation ? { stream_generation: generation } : {}) });
+            });
             const now = shot.locale === 'ja' ? 'いまの状態' : 'Current status';
             await expect(page.getByRole('region', { name: now, exact: true })).toBeVisible();
             await page.screenshot({ path: `${dir}/${shot.name}.png`, animations: 'disabled' });

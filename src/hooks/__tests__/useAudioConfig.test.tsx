@@ -2,12 +2,14 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { clearAudioStreamGeneration } from '../../lib/audioStreamGeneration';
 import { useAudioConfig } from '../useAudioConfig';
 import { audioApi } from '../../api/audio';
 
 const config = { host: 'Wasapi', sample_rate: 48000, buffer_size: 512 };
 let callbacks: Map<string, (() => void)[]>;
 beforeEach(() => {
+    clearAudioStreamGeneration();
     vi.spyOn(audioApi, 'frontendBootstrap').mockResolvedValue({ outcome: 'attached', initialPage: false, error: null });
     localStorage.clear();
     callbacks = new Map();
@@ -17,7 +19,7 @@ beforeEach(() => {
         return () => {};
     });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); clearAudioStreamGeneration(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it.each(['cold', 'dead', 'pipe'])('常時状態pollの%sでStartを送らず、coldならstream照会も送らない', async situation => {
     vi.useFakeTimers();

@@ -485,7 +485,10 @@ test.describe('メーター数値の幅', () => {
             const state = { value: null as number | null };
             window.__layoutMeterState = state;
             setInterval(() => {
-                if (state.value !== null) emitEvent('audio-level', { input: [state.value, state.value], output: [state.value, state.value] });
+                if (state.value !== null) {
+                    const generation = window.__e2eStreamGeneration?.();
+                    emitEvent('audio-level', { input: [state.value, state.value], output: [state.value, state.value], ...(generation ? { stream_generation: generation } : {}) });
+                }
             }, 100);
         });
         const emit = (value: number | null) => page.evaluate(value => {
@@ -494,7 +497,10 @@ test.describe('メーター数値の幅', () => {
             const emitEvent = window.__e2eEmit;
             if (!emitEvent) throw new Error('__e2eEmit がありません');
             held.value = value;
-            emitEvent('audio-level', value === null ? { input: [], output: [] } : { input: [value, value], output: [value, value] });
+            const generation = window.__e2eStreamGeneration?.();
+            emitEvent('audio-level', value === null
+                ? { input: [], output: [], ...(generation ? { stream_generation: generation } : {}) }
+                : { input: [value, value], output: [value, value], ...(generation ? { stream_generation: generation } : {}) });
         }, value);
         {
             await expect(send).toHaveCount(1);

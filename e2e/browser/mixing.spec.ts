@@ -220,18 +220,27 @@ test.describe('本番中の配信ミックスの配置', () => {
                 await page.goto('/');
                 const panel = await streamMix(page);
                 // 受信待ちのあいだ声の流れは無い。位置は、レベルが届いて区画が出てから測る（#624）。
-                await page.evaluate(() => (window as any).__e2eEmit('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1] }));
+                await page.evaluate(() => {
+                    const host = window as Window & { __e2eEmit?: (event: string, payload: unknown) => void; __e2eStreamGeneration?: () => string | null };
+                    const generation = host.__e2eStreamGeneration?.();
+                    host.__e2eEmit?.('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1], ...(generation ? { stream_generation: generation } : {}) });
+                });
                 await expect(page.getByRole('region', { name: '声の流れ', exact: true })).toBeVisible();
                 const main = page.locator('main');
                 // 起動画面の退場と、声の流れが出たあとの位置の補間が終わってから測る。
                 await settleLayoutMotion(page);
                 // 1回の通知は約1秒で更新停止になり、声の流れが消える。補間のあと、測る直前にもう一度届ける。
-                await page.evaluate(() => (window as any).__e2eEmit('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1] }));
+                await page.evaluate(() => {
+                    const host = window as Window & { __e2eEmit?: (event: string, payload: unknown) => void; __e2eStreamGeneration?: () => string | null };
+                    const generation = host.__e2eStreamGeneration?.();
+                    host.__e2eEmit?.('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1], ...(generation ? { stream_generation: generation } : {}) });
+                });
                 await expect(page.getByRole('region', { name: '声の流れ', exact: true })).toBeVisible();
                 await settleLayoutMotion(page);
                 const bounds = await panel.evaluate(el => {
-                    const strip = document.querySelector('[aria-label="声の流れ"]')!;
-                    const chain = document.querySelector('.sound-chain')!;
+                    const strip = document.querySelector('[aria-label="声の流れ"]');
+                    const chain = document.querySelector('.sound-chain');
+                    if (!strip || !chain) throw new Error('計測対象の要素がありません');
                     const box = el.getBoundingClientRect();
                     return { top: box.top, bottom: box.bottom, stripBottom: strip.getBoundingClientRect().bottom,
                         chainTop: chain.getBoundingClientRect().top, footerTop: window.innerHeight,

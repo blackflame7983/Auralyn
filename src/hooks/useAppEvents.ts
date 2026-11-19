@@ -1,5 +1,8 @@
 import { useMessages } from '../i18n/LocaleProvider';
-import { readAudioErrorMessage } from '../lib/audioStreamGeneration';
+import {
+    readAudioErrorMessage,
+    subscribeAudioStreamEvents,
+} from '../lib/audioStreamGeneration';
 import { renderShortcutError } from '../lib/shortcutNotice';
 import { legacyEngineExit, renderAudioEngineExit, type AudioEngineExit } from '../lib/audioEngineExit';
 import { useEffect, useRef } from 'react';
@@ -91,22 +94,21 @@ export const useAppEvents = ({
 
     // Audio Engine Crash Listener
     useEffect(() => {
-        const unlisten = listen<unknown>('audio-error', (event) => {
-            const message = readAudioErrorMessage(event.payload);
-            // 終了の詳細は専用イベントで表示し、同じ復旧画面を二重に開かない。
-            if (message === legacyEngineExit) return;
-            console.error("Audio engine error:", event.payload);
-            onResetPlugins();
-            onCrash(message);
+        return subscribeAudioStreamEvents({
+            onError: payload => {
+                const message = readAudioErrorMessage(payload);
+                // 終了の詳細は専用イベントで表示し、同じ復旧画面を二重に開かない。
+                if (message === legacyEngineExit) return;
+                console.error("Audio engine error:", payload);
+                onResetPlugins();
+                onCrash(message);
+            },
+            onEngineExited: payload => {
+                const exit = payload as AudioEngineExit;
+                onResetPlugins();
+                onCrash(renderAudioEngineExit(tRef.current, exit), exit);
+            },
         });
-        const exited = listen<AudioEngineExit>('audio-engine-exited', event => {
-            onResetPlugins();
-            onCrash(renderAudioEngineExit(tRef.current, event.payload), event.payload);
-        });
-        return () => {
-            void unlisten.then(f => f());
-            void exited.then(f => f());
-        };
     }, [onResetPlugins, onCrash]);
 
     useAudioRecovery();
@@ -119,7 +121,13 @@ export const useAppEvents = ({
         const cancelGain = () => { gainSequence += 1; };
         window.addEventListener('output-gain-intent', cancelGain);
         window.addEventListener('output-gain-sync', cancelGain);
-        const lifecycle = ['audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error'].map(name => listen(name, cancelGain));
+        const unsubscribeAudio = subscribeAudioStreamEvents({
+            onStarted: cancelGain,
+            onStopped: cancelGain,
+            onError: cancelGain,
+            onStreamError: cancelGain,
+            onEngineExited: cancelGain,
+        });
         const error = listen<unknown>('shortcut-error', event => toast.error(tRef.current('audioNotices.shortcutFailed'), { description: renderShortcutError(tRef.current, event.payload) }));
         const gain = listen<number>('shortcut-stopped-gain', event => {
             gainSequence += 1;
@@ -140,7 +148,8 @@ export const useAppEvents = ({
             active = false; gainSequence += 1;
             window.removeEventListener('output-gain-intent', cancelGain);
             window.removeEventListener('output-gain-sync', cancelGain);
-            [error, gain, noise, runningGain, ...lifecycle].forEach(promise => { void promise.then(stop => stop()); });
+            unsubscribeAudio();
+            [error, gain, noise, runningGain].forEach(promise => { void promise.then(stop => stop()); });
         };
     }, []);
 

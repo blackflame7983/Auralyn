@@ -1,8 +1,18 @@
 import { explicitSessionStartRequired, acknowledgeSessionStart } from '@/lib/temporarySession';
 import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
+import {
+    beginAudioStateSnapshotRead,
+    confirmAudioStreamPoll,
+    confirmUnnumberedStreamStopped,
+    ensureAudioStreamSubscriptions,
+    getAudioStreamSnapshot,
+    publishProfileAudioApplied,
+    subscribeAudioStreamEvents,
+    subscribeAudioStreamState,
+} from '@/lib/audioStreamGeneration';
+import { delay, every } from './internal/schedule';
 import { useMessages } from '../i18n/LocaleProvider';
-import { useState, useEffect, useRef } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { audioApi, type FrontendBootstrapReply } from '../api/audio';
@@ -11,11 +21,41 @@ import { readAudioPreferences, savedAudioPreferences, deviceIdsForUpdate, type A
 
 let initializationPromise: Promise<FrontendBootstrapReply> | null = null;
 
+function readSavedRates(rawJson: string | null): { sampleRate?: number; bufferSize?: number } | null {
+    if (!rawJson) return null;
+    const parsed: unknown = JSON.parse(rawJson);
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const record = parsed as Record<string, unknown>;
+    return {
+        sampleRate: typeof record.sampleRate === 'number' ? record.sampleRate : undefined,
+        bufferSize: typeof record.bufferSize === 'number' ? record.bufferSize : undefined,
+    };
+}
+
+function readStartedAudioMetrics(payload: unknown): { sampleRate: number; bufferSize: number } | null {
+    if (typeof payload !== 'object' || payload === null) return null;
+    const record = payload as { sample_rate?: unknown; buffer_size?: unknown };
+    if (typeof record.sample_rate !== 'number' || typeof record.buffer_size !== 'number') return null;
+    return { sampleRate: record.sample_rate, bufferSize: record.buffer_size };
+}
+
 export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: () => void) => {
     const t = useMessages();
+    const tRef = useRef(t);
+    const onWizardRequiredRef = useRef(onWizardRequired);
+    const onOpenSettingsRef = useRef(onOpenSettings);
+    useEffect(() => {
+        tRef.current = t;
+        onWizardRequiredRef.current = onWizardRequired;
+        onOpenSettingsRef.current = onOpenSettings;
+    });
     const [audioConfig, setAudioConfig] = useState<AudioConfig>({ host: '' });
     const [isInitializing, setIsInitializing] = useState(true);
-    const [isEngineRunning, setIsEngineRunning] = useState(false);
+    const isEngineRunning = useSyncExternalStore(
+        subscribeAudioStreamState,
+        () => getAudioStreamSnapshot().running,
+        () => getAudioStreamSnapshot().running,
+    );
     const [engineProcessReady, setEngineProcessReady] = useState<boolean | null>(null);
     // 初期化と定期取得で共用し、古い応答よりイベント通知を優先する。
     const engineRevision = useRef(0);
@@ -74,6 +114,7 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
         initializationActive.current = true;
         if (initializationStarted.current) return () => { initializationActive.current = false; };
         initializationStarted.current = true;
+        let cancelInitTimer: (() => void) | undefined;
         const init = async () => {
             let config = readAudioPreferences();
             let recovered: AudioConfig | null = null;
@@ -97,10 +138,11 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
                     const saved = readAudioPreferences();
                     if (saved && typeof saved.host === 'string') setAudioConfig(saved);
                 } catch (error) { console.error('移行した音声設定を読み取れませんでした', error); }
-                setIsEngineRunning(false); setIsInitializing(false); onOpenSettings?.(); return;
+                confirmUnnumberedStreamStopped(beginAudioStateSnapshotRead());
+                setIsInitializing(false); onOpenSettingsRef.current?.(); return;
             }
-            if (recovered) onOpenSettings?.();
-            if (!recovered && !localStorage.getItem('vst_host_wizard_done')) onWizardRequired();
+            if (recovered) onOpenSettingsRef.current?.();
+            if (!recovered && !localStorage.getItem('vst_host_wizard_done')) onWizardRequiredRef.current();
             if (config?.host) {
                 if (config.host.toLowerCase() !== 'asio') config.inputChannels = [0, 1];
                 config.sampleRate ||= 48000;
@@ -126,23 +168,29 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
                 if (!current()) return;
                 if (bootstrap?.error) throw new Error(bootstrap.error);
                 if (!config?.host) return;
+                await ensureAudioStreamSubscriptions();
+                if (!current()) return;
                 let snapshot: { state: Awaited<ReturnType<typeof audioApi.getAudioState>>; streamRunning: boolean } | null = null;
                 // warmup通知で古くなったsnapshotだけ最大3回取り直す。bootstrap自体は再送しない。
                 for (let attempt = 0; attempt < 3; attempt += 1) {
                     if (!current()) return;
                     request = engineRevision.current;
+                    const preStateEpoch = beginAudioStateSnapshotRead();
                     try {
                         const state = await audioApi.getAudioState();
                         if (!current()) return;
                         if (request !== engineRevision.current) continue;
-                        const streamRunning = state.is_running && !!state.config
-                            && await audioApi.getAudioStreamState().then(value => value.running && !value.streamFailed);
+                        const postStateEpoch = beginAudioStateSnapshotRead();
+                        const streamRunning = Boolean(state.is_running && state.config
+                            && await audioApi.getAudioStreamState().then(value => value.running && !value.streamFailed));
                         if (!current()) return;
                         if (request !== engineRevision.current) continue;
+                        confirmAudioStreamPoll(state, streamRunning, preStateEpoch, postStateEpoch);
                         snapshot = { state, streamRunning }; break;
                     } catch (error) {
                         if (!current()) return;
                         if (request !== engineRevision.current) continue;
+                        confirmUnnumberedStreamStopped(preStateEpoch);
                         throw error;
                     }
                 }
@@ -150,68 +198,33 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
                     console.warn('[AudioConfig] 起動状態の変更が続いたため状態取得を中止しました。設定で現在値を確認してください。');
                     return;
                 }
-                setIsEngineRunning(snapshot.streamRunning);
                 if (snapshot.streamRunning && snapshot.state.config) {
                     const actual = snapshot.state.config;
                     setAudioConfig(previous => ({ ...previous, host: actual.host || previous.host,
                         sampleRate: actual.sample_rate ?? previous.sampleRate, bufferSize: actual.buffer_size ?? previous.bufferSize }));
-                    if (firstConsumer && bootstrap?.outcome === 'started') toast.success(t('audioNotices.engineStarted'));
+                    if (firstConsumer && bootstrap?.outcome === 'started') toast.success(tRef.current('audioNotices.engineStarted'));
                 }
             } catch (error) {
                 if (!current() || request !== engineRevision.current) return;
                 console.error('Auto-start failed:', error);
-                setIsEngineRunning(false);
-                toast.error(t('audioNotices.startFailed'), {
+                toast.error(tRef.current('audioNotices.startFailed'), {
                     description: /アクセス.*拒否|0x80070005|access.*denied/i.test(String(error))
-                        ? t('audioNotices.microphonePermission') : t('audioNotices.checkSettings'),
-                    action: onOpenSettings ? { label: t('audioNotices.settings'), onClick: () => onOpenSettings() } : undefined,
+                        ? tRef.current('audioNotices.microphonePermission') : tRef.current('audioNotices.checkSettings'),
+                    action: onOpenSettingsRef.current
+                        ? { label: tRef.current('audioNotices.settings'), onClick: () => onOpenSettingsRef.current?.() }
+                        : undefined,
                     duration: 8000,
                 });
             } finally {
-                if (initializationActive.current) setTimeout(() => { if (initializationActive.current) setIsInitializing(false); }, 500);
+                if (initializationActive.current) {
+                    cancelInitTimer = delay(500, () => { if (initializationActive.current) setIsInitializing(false); });
+                }
             }
         };
         void init();
-        return () => { initializationActive.current = false; };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    // Audio Sync Listener (Fallback detection)
-    useEffect(() => {
-        const unlisten = listen<{ sample_rate: number; buffer_size: number }>('audio-started', (event) => {
-            const { sample_rate, buffer_size } = event.payload;
-            const actualSr = sample_rate;
-            const actualBs = buffer_size;
-            setIsEngineRunning(true);
-
-            // Check against requested config (from storage) to detect override
-            try {
-                const savedJson = localStorage.getItem('vst_host_audio_config');
-                if (savedJson) {
-                    const saved = JSON.parse(savedJson);
-                    const reqSr = saved.sampleRate;
-                    const reqBs = saved.bufferSize;
-
-                    // If we have a request, and Actual != Request, then we know an override happened.
-                    const srMismatch = reqSr && reqSr !== actualSr;
-                    const bsMismatch = reqBs && reqBs !== actualBs;
-
-                    if (srMismatch || bsMismatch) {
-                        toast.info(t('audioNotices.adjusted', { rate: actualSr, buffer: actualBs }));
-                    }
-                }
-            } catch (e) {
-                // ignore
-            }
-
-            setAudioConfig(prev => {
-                if (prev.sampleRate === sample_rate && prev.bufferSize === buffer_size) return prev;
-                return { ...prev, sampleRate: sample_rate, bufferSize: buffer_size };
-            });
-        });
-
         return () => {
-            unlisten.then(f => f());
+            initializationActive.current = false;
+            cancelInitTimer?.();
         };
     }, []);
 
@@ -222,19 +235,26 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
         const refresh = async () => {
             if (checking || isAppHidden()) return;
             checking = true;
+            await ensureAudioStreamSubscriptions();
+            if (!active || isAppHidden()) {
+                checking = false;
+                return;
+            }
             const request = engineRevision.current;
+            const preStateEpoch = beginAudioStateSnapshotRead();
             try {
                 const process = await audioApi.getAudioState();
                 if (!active || request !== engineRevision.current) return;
                 if (!process.is_running) {
                     setEngineProcessReady(false);
-                    setIsEngineRunning(false);
                     return;
                 }
+                const postStateEpoch = beginAudioStateSnapshotRead();
                 const stream = await audioApi.getAudioStreamState();
                 if (!active || request !== engineRevision.current) return;
+                const streamRunning = Boolean(process.is_running && process.config && stream.running && !stream.streamFailed);
+                confirmAudioStreamPoll(process, streamRunning, preStateEpoch, postStateEpoch);
                 setEngineProcessReady(!!process.is_running);
-                setIsEngineRunning(!!process.is_running && !!process.config && stream.running && !stream.streamFailed);
                 if (process.config && stream.running && !stream.streamFailed) {
                     const config = process.config;
                     setAudioConfig(prev => ({ ...prev, host: config.host, sampleRate: config.sample_rate ?? prev.sampleRate, bufferSize: config.buffer_size ?? prev.bufferSize }));
@@ -242,26 +262,54 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
             } catch {
                 if (active && request === engineRevision.current) {
                     setEngineProcessReady(null);
-                    setIsEngineRunning(false);
+                    confirmUnnumberedStreamStopped(preStateEpoch);
                 }
             } finally { checking = false; }
         };
         const stop = () => {
             engineRevision.current += 1;
             stopRevision.current += 1;
-            setIsEngineRunning(false);
         };
-        const subscriptions = ['audio-error', 'audio-stream-error', 'audio-stopped'].map(event => listen(event, stop));
-        const started = listen('audio-started', () => { engineRevision.current += 1; setEngineProcessReady(true); });
+        const unsubscribe = subscribeAudioStreamEvents({
+            onStarted: payload => {
+                engineRevision.current += 1;
+                setEngineProcessReady(true);
+                const metrics = readStartedAudioMetrics(payload);
+                if (!metrics) return;
+                const { sampleRate: actualSr, bufferSize: actualBs } = metrics;
+                try {
+                    const saved = readSavedRates(localStorage.getItem('vst_host_audio_config'));
+                    if (saved) {
+                        const reqSr = saved.sampleRate;
+                        const reqBs = saved.bufferSize;
+                        const srMismatch = reqSr && reqSr !== actualSr;
+                        const bsMismatch = reqBs && reqBs !== actualBs;
+                        if (srMismatch || bsMismatch) {
+                            toast.info(tRef.current('audioNotices.adjusted', { rate: actualSr, buffer: actualBs }));
+                        }
+                    }
+                } catch {
+                    // ignore
+                }
+                setAudioConfig(prev => {
+                    if (prev.sampleRate === actualSr && prev.bufferSize === actualBs) return prev;
+                    return { ...prev, sampleRate: actualSr, bufferSize: actualBs };
+                });
+            },
+            onStopped: stop,
+            onError: stop,
+            onStreamError: stop,
+            onEngineExited: stop,
+        });
         void refresh();
-        const timer = setInterval(() => void refresh(), 2000);
+        const stopPolling = every(2000, () => void refresh());
         const visibility = () => { if (isAppHidden()) engineRevision.current += 1; else void refresh(); };
         addAppVisibilityListener(visibility);
         return () => {
             active = false;
-            clearInterval(timer);
+            stopPolling();
             removeAppVisibilityListener(visibility);
-            [...subscriptions, started].forEach(promise => { void promise.then(unlisten => unlisten()); });
+            unsubscribe();
         };
     }, []);
 
@@ -290,7 +338,7 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
                     : prev.inputChannels,
                 outputRouting: ac.outputRouting ?? { mode: 'legacy' },
             }));
-            setIsEngineRunning(true);
+            publishProfileAudioApplied();
         };
         window.addEventListener('profile-audio-applied', handler);
         return () => window.removeEventListener('profile-audio-applied', handler);

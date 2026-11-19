@@ -248,34 +248,6 @@
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
-      "file": "e2e/browser/home-responsive.spec.ts",
-      "rule": "@typescript-eslint/no-explicit-any",
-      "hash": "993d90a47f7ea4141d8f6a33096da927036e02c12d889fba98293fbc92a80888",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/home-responsive.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-call",
-      "hash": "993d90a47f7ea4141d8f6a33096da927036e02c12d889fba98293fbc92a80888",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/home-responsive.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-member-access",
-      "hash": "993d90a47f7ea4141d8f6a33096da927036e02c12d889fba98293fbc92a80888",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/home-responsive.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-return",
-      "hash": "993d90a47f7ea4141d8f6a33096da927036e02c12d889fba98293fbc92a80888",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
       "file": "e2e/browser/how-to-use.spec.ts",
       "rule": "@typescript-eslint/no-explicit-any",
       "hash": "7dfe7f2dab11923ec49054597007be20aec59a6754188dbc89cab5e935cc4243",
@@ -485,58 +457,9 @@
     },
     {
       "file": "e2e/browser/meter-profile.spec.ts",
-      "rule": "@typescript-eslint/no-explicit-any",
-      "hash": "327845a0be0a79bb3f1bf35789033a3f7482504622f5ad4f60031489f7e1a3ca",
-      "count": 8,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/meter-profile.spec.ts",
-      "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "327845a0be0a79bb3f1bf35789033a3f7482504622f5ad4f60031489f7e1a3ca",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/meter-profile.spec.ts",
       "rule": "@typescript-eslint/no-non-null-assertion",
       "hash": "7361b651f26399cf4b0571264bc592569053d3bc600ca2d5c7104686c120003d",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/meter-profile.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-argument",
-      "hash": "327845a0be0a79bb3f1bf35789033a3f7482504622f5ad4f60031489f7e1a3ca",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/meter-profile.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-assignment",
-      "hash": "327845a0be0a79bb3f1bf35789033a3f7482504622f5ad4f60031489f7e1a3ca",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/meter-profile.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-call",
-      "hash": "327845a0be0a79bb3f1bf35789033a3f7482504622f5ad4f60031489f7e1a3ca",
-      "count": 3,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/meter-profile.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-member-access",
-      "hash": "327845a0be0a79bb3f1bf35789033a3f7482504622f5ad4f60031489f7e1a3ca",
-      "count": 8,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/meter-profile.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-return",
-      "hash": "327845a0be0a79bb3f1bf35789033a3f7482504622f5ad4f60031489f7e1a3ca",
-      "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -569,23 +492,9 @@
     },
     {
       "file": "e2e/browser/mixing.spec.ts",
-      "rule": "@typescript-eslint/no-explicit-any",
-      "hash": "d8d9b474cd2d971f2e346733c9d420494f02316b902efa8066e4b27bfb1a7c14",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/mixing.spec.ts",
       "rule": "@typescript-eslint/no-non-null-assertion",
       "hash": "a09a771ae1b4176c95de132b99e550db42de8f67ad847f89451f57dac6e604f4",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/mixing.spec.ts",
-      "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "d8d9b474cd2d971f2e346733c9d420494f02316b902efa8066e4b27bfb1a7c14",
-      "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -625,13 +534,6 @@
     },
     {
       "file": "e2e/browser/mixing.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-call",
-      "hash": "d8d9b474cd2d971f2e346733c9d420494f02316b902efa8066e4b27bfb1a7c14",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/mixing.spec.ts",
       "rule": "@typescript-eslint/no-unsafe-member-access",
       "hash": "3f423bfc87e60a29a9817277ad9b392e447bc651024ea22a728ce8aa8f6c5619",
       "count": 7,
@@ -660,13 +562,6 @@
     },
     {
       "file": "e2e/browser/mixing.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-member-access",
-      "hash": "d8d9b474cd2d971f2e346733c9d420494f02316b902efa8066e4b27bfb1a7c14",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/mixing.spec.ts",
       "rule": "@typescript-eslint/no-unsafe-return",
       "hash": "3f423bfc87e60a29a9817277ad9b392e447bc651024ea22a728ce8aa8f6c5619",
       "count": 2,
@@ -691,13 +586,6 @@
       "rule": "@typescript-eslint/no-unsafe-return",
       "hash": "a09a771ae1b4176c95de132b99e550db42de8f67ad847f89451f57dac6e604f4",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/mixing.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-return",
-      "hash": "d8d9b474cd2d971f2e346733c9d420494f02316b902efa8066e4b27bfb1a7c14",
-      "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -1688,41 +1576,6 @@
       "reason": "導入前からある条件付き試験・抑制を固定する。新規の抑制には使わない。"
     },
     {
-      "file": "e2e/browser/user-eval-2-shots.spec.ts",
-      "rule": "@typescript-eslint/no-explicit-any",
-      "hash": "8430699e70377d975edf32c728b11da48a1514ef87cf525060da3dcd30f35acd",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-2-shots.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-call",
-      "hash": "8430699e70377d975edf32c728b11da48a1514ef87cf525060da3dcd30f35acd",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-2-shots.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-member-access",
-      "hash": "8430699e70377d975edf32c728b11da48a1514ef87cf525060da3dcd30f35acd",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-2-shots.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-return",
-      "hash": "8430699e70377d975edf32c728b11da48a1514ef87cf525060da3dcd30f35acd",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-2-shots.spec.ts",
-      "rule": "auralyn/no-suppression",
-      "hash": "8fc69a7abfd7f549f3a3dcf0ed6d92b91b28e791c4fb0a2092a2ce2aec7043e8",
-      "count": 1,
-      "reason": "導入前からある条件付き試験・抑制を固定する。新規の抑制には使わない。"
-    },
-    {
       "file": "e2e/browser/user-eval-2.spec.ts",
       "rule": "@typescript-eslint/no-explicit-any",
       "hash": "26e406e974e22beb4eb7279522cc05806ee86f83aca8a90b3e2415e3d4325ddb",
@@ -1767,22 +1620,8 @@
     {
       "file": "e2e/browser/user-eval-4-shots.spec.ts",
       "rule": "@typescript-eslint/no-explicit-any",
-      "hash": "22d80c31eb3c4f0efb2186c48a6e957b28f79e203de0488a6247f1820fb7049b",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4-shots.spec.ts",
-      "rule": "@typescript-eslint/no-explicit-any",
       "hash": "63a9d4308d490ce7288952af6f4d8a79ba2d9bc5d3fa5351322e50a27a60bf16",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4-shots.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-call",
-      "hash": "22d80c31eb3c4f0efb2186c48a6e957b28f79e203de0488a6247f1820fb7049b",
-      "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -1795,22 +1634,8 @@
     {
       "file": "e2e/browser/user-eval-4-shots.spec.ts",
       "rule": "@typescript-eslint/no-unsafe-member-access",
-      "hash": "22d80c31eb3c4f0efb2186c48a6e957b28f79e203de0488a6247f1820fb7049b",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4-shots.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-member-access",
       "hash": "63a9d4308d490ce7288952af6f4d8a79ba2d9bc5d3fa5351322e50a27a60bf16",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4-shots.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-return",
-      "hash": "22d80c31eb3c4f0efb2186c48a6e957b28f79e203de0488a6247f1820fb7049b",
-      "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -1819,13 +1644,6 @@
       "hash": "63a9d4308d490ce7288952af6f4d8a79ba2d9bc5d3fa5351322e50a27a60bf16",
       "count": 1,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4-shots.spec.ts",
-      "rule": "auralyn/no-suppression",
-      "hash": "4e5fcf99f1a6d2ad7a74d549f33698cfb2fe595f2c7f3fb8696300b07d2a6d41",
-      "count": 1,
-      "reason": "導入前からある条件付き試験・抑制を固定する。新規の抑制には使わない。"
     },
     {
       "file": "e2e/browser/user-eval-4-shots.spec.ts",
@@ -1839,13 +1657,6 @@
       "rule": "@typescript-eslint/no-explicit-any",
       "hash": "c559002ca4ce4233938b6128ecb5c46ddce0a295f1846fcf36a73342bc60390b",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4.spec.ts",
-      "rule": "@typescript-eslint/no-explicit-any",
-      "hash": "cac2e46442a36ca79e9e936d313576927dcbcfc86b35f8e7822d7fc93f41ec83",
-      "count": 3,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -1864,13 +1675,6 @@
     },
     {
       "file": "e2e/browser/user-eval-4.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-call",
-      "hash": "cac2e46442a36ca79e9e936d313576927dcbcfc86b35f8e7822d7fc93f41ec83",
-      "count": 3,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4.spec.ts",
       "rule": "@typescript-eslint/no-unsafe-member-access",
       "hash": "c559002ca4ce4233938b6128ecb5c46ddce0a295f1846fcf36a73342bc60390b",
       "count": 1,
@@ -1878,23 +1682,9 @@
     },
     {
       "file": "e2e/browser/user-eval-4.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-member-access",
-      "hash": "cac2e46442a36ca79e9e936d313576927dcbcfc86b35f8e7822d7fc93f41ec83",
-      "count": 3,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4.spec.ts",
       "rule": "@typescript-eslint/no-unsafe-return",
       "hash": "c559002ca4ce4233938b6128ecb5c46ddce0a295f1846fcf36a73342bc60390b",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "e2e/browser/user-eval-4.spec.ts",
-      "rule": "@typescript-eslint/no-unsafe-return",
-      "hash": "cac2e46442a36ca79e9e936d313576927dcbcfc86b35f8e7822d7fc93f41ec83",
-      "count": 3,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -3313,13 +3103,6 @@
     {
       "file": "src/components/features/LevelMeter/__tests__/LevelMeter.test.tsx",
       "rule": "@typescript-eslint/no-floating-promises",
-      "hash": "ab1607146d93315f07f8481900581833529541241fb434a081c7d1001356bae1",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/LevelMeter/__tests__/LevelMeter.test.tsx",
-      "rule": "@typescript-eslint/no-floating-promises",
       "hash": "cda42e62edfb23c6a44c283874b36e3c5a5325aeae158f2ad6f3e6e9b8060b1d",
       "count": 1,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
@@ -3378,13 +3161,6 @@
       "rule": "@typescript-eslint/no-unsafe-argument",
       "hash": "488da48258b861c0f9bd4fe5e92db2dc17e5cd477af6e8e55fba058153d2c74e",
       "count": 3,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/LevelMeter/__tests__/MeterIsolation.test.tsx",
-      "rule": "@typescript-eslint/no-floating-promises",
-      "hash": "53d565d5a51403883a986f46268a97094150b459178c43ab38cf44891fa4a43d",
-      "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -3906,13 +3682,6 @@
       "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
     },
     {
-      "file": "src/components/features/SetupWizard/useSetupWizard.ts",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
       "file": "src/components/features/Templates/__tests__/TemplateWizardModal.test.tsx",
       "rule": "@typescript-eslint/no-non-null-assertion",
       "hash": "f19c53b5aed96b1f86b029f58d8a5a6e5c5fd8e979d71e98655adf0001a0b699",
@@ -3944,13 +3713,6 @@
       "file": "src/components/features/Troubleshoot/TroubleshootModal.tsx",
       "rule": "auralyn/architecture",
       "hash": "b7287141144e0cf9b2dc87fd97a54e3a9685bc9885943136f6940a734cb57206",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/Troubleshoot/TroubleshootModal.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
       "count": 1,
       "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
     },
@@ -4860,13 +4622,6 @@
     {
       "file": "src/hooks/__tests__/useMeterLevels.test.tsx",
       "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "03c77566a3b3a16ddc091eb51bd86a444ccabea0579c1871549715a89c3b2082",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/__tests__/useMeterLevels.test.tsx",
-      "rule": "@typescript-eslint/no-non-null-assertion",
       "hash": "056ee5c90ed047f598ce1bebf9c36d32903f76eb94e74a9560e11bdf58020a06",
       "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
@@ -4876,13 +4631,6 @@
       "rule": "@typescript-eslint/no-non-null-assertion",
       "hash": "6239ff87a105abb209914722bd18a12917ca54f7e47b2aff3d87bcdf13659073",
       "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/__tests__/useMeterLevels.test.tsx",
-      "rule": "auralyn/no-double-assertion",
-      "hash": "03c77566a3b3a16ddc091eb51bd86a444ccabea0579c1871549715a89c3b2082",
-      "count": 1,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -5212,48 +4960,6 @@
       "rule": "auralyn/no-double-assertion",
       "hash": "8e9eb89e5ccdfe327b35551f6071e2293b0e700442cc8ef2812fe7e9c3c11f5d",
       "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/useAudioConfig.ts",
-      "rule": "@typescript-eslint/no-floating-promises",
-      "hash": "7bc2b5420cf0ee044d2dfc513bf131d483ee0451fc8e4bd7186c7d4565872850",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/useAudioConfig.ts",
-      "rule": "@typescript-eslint/no-unsafe-assignment",
-      "hash": "7bc2b5420cf0ee044d2dfc513bf131d483ee0451fc8e4bd7186c7d4565872850",
-      "count": 5,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/useAudioConfig.ts",
-      "rule": "@typescript-eslint/no-unsafe-member-access",
-      "hash": "7bc2b5420cf0ee044d2dfc513bf131d483ee0451fc8e4bd7186c7d4565872850",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/useAudioConfig.ts",
-      "rule": "auralyn/no-suppression",
-      "hash": "cda1a9767a6feba592e26c99b0ab16a762b30c7a1b77a906edbd38e80f50c405",
-      "count": 1,
-      "reason": "導入前からある条件付き試験・抑制を固定する。新規の抑制には使わない。"
-    },
-    {
-      "file": "src/hooks/useAudioConfig.ts",
-      "rule": "auralyn/owned-timers",
-      "hash": "7bc2b5420cf0ee044d2dfc513bf131d483ee0451fc8e4bd7186c7d4565872850",
-      "count": 2,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/hooks/useAudioConfig.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "7bc2b5420cf0ee044d2dfc513bf131d483ee0451fc8e4bd7186c7d4565872850",
-      "count": 2,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {

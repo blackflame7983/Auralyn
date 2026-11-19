@@ -23,6 +23,9 @@ declare global {
         __e2eUnexpected?: string[];
         __e2eStarts?: StartRequest[];
         __e2eStartFailure?: boolean;
+        __e2ePreNumberStartFailure?: boolean;
+        __e2eStreamGeneration?: () => string | null;
+        __e2eRespawnEngine?: () => number;
         __e2eArmed?: boolean;
         /** 再起動を保留している間 true。__e2eReleaseRestart で再開する。 */
         __e2eRestartHeld?: boolean;

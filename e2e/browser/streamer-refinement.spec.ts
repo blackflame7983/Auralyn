@@ -173,11 +173,15 @@ test('再評価用の正常ホームは警告状態と分け、縦長でも出�
     await page.evaluate(() => {
         const host: Window & {
             __e2eSetOutputMuted?: (muted: boolean) => void;
-            __e2eEmit?: (event: string, payload: { input: number[]; output: number[] }) => void;
+            __e2eEmit?: (event: string, payload: { input: number[]; output: number[]; stream_generation?: string }) => void;
+            __e2eStreamGeneration?: () => string | null;
         } = window;
         if (!host.__e2eSetOutputMuted || !host.__e2eEmit) throw new Error('模擬の音声操作がありません');
         host.__e2eSetOutputMuted(false);
-        setInterval(() => host.__e2eEmit?.('audio-level', { input: [0.32, 0.28], output: [0.25, 0.2] }), 100);
+        setInterval(() => {
+            const generation = host.__e2eStreamGeneration?.();
+            host.__e2eEmit?.('audio-level', { input: [0.32, 0.28], output: [0.25, 0.2], ...(generation ? { stream_generation: generation } : {}) });
+        }, 100);
     });
     await expect(page.locator('#home-vst-open')).toHaveText('追加');
     await expect(page.getByRole('region', { name: 'VST保存済み構成の保護', exact: true })).toHaveCount(0);

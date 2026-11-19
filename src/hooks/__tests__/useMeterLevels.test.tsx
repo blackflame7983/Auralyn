@@ -6,6 +6,7 @@ import { act, cleanup, render, renderHook, screen } from '@testing-library/react
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
+import { clearAudioStreamGeneration } from '@/lib/audioStreamGeneration';
 import { METER_TIMEOUT_MS, meterPosition, useMeterLevels } from '../useMeterLevels';
 
 const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>();
@@ -13,15 +14,17 @@ const emit = (name: string, payload?: unknown) => act(() => handlers.get(name)?.
 const level = (value: number) => emit('audio-level', { input: [value, value], output: [value, value] });
 const tick = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 beforeEach(() => {
+    clearAudioStreamGeneration();
     vi.useFakeTimers(); handlers.clear();
     vi.mocked(listen).mockImplementation(async (name, callback) => {
-        const fn = callback as unknown as (event: { payload: unknown }) => void;
-        if (!handlers.has(name)) handlers.set(name, new Set());
-        handlers.get(name)!.add(fn);
-        return () => { handlers.get(name)?.delete(fn); };
+        const fn = (event: { payload: unknown }) => callback({ event: name, id: 0, payload: event.payload });
+        const set = handlers.get(name) ?? new Set<(event: { payload: unknown }) => void>();
+        set.add(fn);
+        handlers.set(name, set);
+        return () => { set.delete(fn); };
     });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.mocked(listen).mockReset(); });
+afterEach(() => { cleanup(); clearAudioStreamGeneration(); vi.useRealTimers(); vi.mocked(listen).mockReset(); });
 
 it.each(['audio-stopped', 'audio-error', 'audio-stream-error'])('%sでバー・peakを即座に破棄し、クリップは新しい開始まで保持する', event => {
     const { result } = renderHook(() => useMeterLevels({ running: true, large: true }));
@@ -240,5 +243,35 @@ it('共有メーター(MeterProvider)も旧世代の停止やレベルを捨て�
     expect(result.current.state).toBe('live');
     expect(result.current.levels[0]).toBeGreaterThan(0);
     clearAudioStreamGeneration();
+});
+
+it('複数メーター購読者でも Tauri listen は各イベント1回だけ登録し、全解除時にのみ unlisten する', async () => {
+    const unlisteners = new Map<string, ReturnType<typeof vi.fn<() => void>>>();
+    vi.mocked(listen).mockImplementation(async (name, callback) => {
+        const fn = (event: { payload: unknown }) => callback({ event: name, id: 0, payload: event.payload });
+        const set = handlers.get(name) ?? new Set<(event: { payload: unknown }) => void>();
+        set.add(fn);
+        handlers.set(name, set);
+        const unlisten = vi.fn<() => void>(() => { set.delete(fn); });
+        unlisteners.set(name, unlisten);
+        return unlisten;
+    });
+
+    const first = renderHook(() => useMeterLevels({ running: true, type: 'input' }));
+    const second = renderHook(() => useMeterLevels({ running: true, type: 'output' }));
+    await act(async () => {});
+
+    expect(handlers.get('audio-level')?.size).toBe(1);
+    expect(vi.mocked(listen)).toHaveBeenCalledTimes(6);
+
+    first.unmount();
+    for (const unlisten of unlisteners.values()) {
+        expect(unlisten).not.toHaveBeenCalled();
+    }
+
+    second.unmount();
+    for (const unlisten of unlisteners.values()) {
+        expect(unlisten).toHaveBeenCalledOnce();
+    }
 });
 

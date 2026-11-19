@@ -1,9 +1,11 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { audioApi } from '../../api/audio';
 import { liveModesApi } from '../../api/liveModes';
+import { clearAudioStreamGeneration } from '../../lib/audioStreamGeneration';
 import { useAudioRecovery } from '../useAudioRecovery';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
@@ -13,6 +15,7 @@ const disconnect = () => notify('audio-stream-error', 'Input Stream Error: devic
 const tick = async (ms: number) => { await act(() => vi.advanceTimersByTimeAsync(ms)); };
 
 beforeEach(() => {
+    clearAudioStreamGeneration();
     vi.spyOn(liveModesApi, 'request').mockResolvedValue({ armed: false } as Awaited<ReturnType<typeof liveModesApi.request>>);
     vi.useFakeTimers();
     vi.clearAllMocks();
@@ -27,7 +30,7 @@ beforeEach(() => {
     });
     vi.spyOn(audioApi, 'setInputChannels').mockResolvedValue(undefined);
 });
-afterEach(async () => { cleanup(); await act(async () => {}); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(async () => { cleanup(); clearAudioStreamGeneration(); await act(async () => {}); vi.restoreAllMocks(); vi.useRealTimers(); });
 it.each(['snapshot', 'actual'])('%sの遅い状態取得中に手動停止したら復旧とch設定・成功通知を行わない', async waiting => {
     let finish!: () => void;
     if (waiting === 'snapshot') {
@@ -155,3 +158,53 @@ it('世代付きオブジェクトの audio-stream-error と audio-stopped を�
     expect(toast.success).toHaveBeenCalledOnce();
 });
 
+it('audioApi.stop() は停止通知前でも手動停止として進行中の復旧タイマーを中止する', async () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    const start = vi.spyOn(audioApi, 'start');
+    renderHook(() => useAudioRecovery());
+    notify('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:1' });
+    notify('audio-stream-error', { message: 'Input Stream Error: device removed', stream_generation: '1:1' });
+    await act(async () => {
+        await audioApi.stop();
+    });
+    await tick(12_000);
+    expect(start).not.toHaveBeenCalled();
+});
+
+it('audio-engine-exited で復旧を打ち切り、同じエンジンの再エラーでは再開せず新エンジンで再有効化する', async () => {
+    const start = vi.spyOn(audioApi, 'start').mockResolvedValue({
+        sample_rate: 48000,
+        buffer_size: 512,
+        channels: 2,
+        stream_generation: '2:2',
+    });
+    renderHook(() => useAudioRecovery());
+    notify('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:1' });
+    notify('audio-stream-error', { message: 'Input Stream Error: disconnected', stream_generation: '1:1' });
+    notify('audio-engine-exited', { cause: 'unknown', engineGeneration: 1 });
+    await tick(12_000);
+    expect(start).not.toHaveBeenCalled();
+
+    notify('audio-stream-error', { message: 'Input Stream Error: stale', stream_generation: '1:1' });
+    await tick(12_000);
+    expect(start).not.toHaveBeenCalled();
+
+    notify('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '2:1' });
+    notify('audio-stream-error', { message: 'Input Stream Error: disconnected', stream_generation: '2:1' });
+    await tick(2000);
+    expect(start).toHaveBeenCalledOnce();
+});
+
+it('新しい世代が開始された後に届いた古い audio-stream-error と audio-stopped は無視する', async () => {
+    const start = vi.spyOn(audioApi, 'start');
+    renderHook(() => useAudioRecovery());
+    notify('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:2' });
+    notify('audio-stream-error', { message: 'Input Stream Error: stale', stream_generation: '1:1' });
+    await tick(12_000);
+    expect(start).not.toHaveBeenCalled();
+
+    notify('audio-stream-error', { message: 'Input Stream Error: current', stream_generation: '1:2' });
+    notify('audio-stopped', { stream_generation: '1:1' });
+    await tick(2000);
+    expect(start).toHaveBeenCalledOnce();
+});

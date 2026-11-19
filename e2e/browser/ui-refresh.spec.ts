@@ -32,7 +32,10 @@ for (const theme of ['dark', 'light', 'gaming']) {
         await page.evaluate(() => {
             const emit = window.__e2eEmit;
             if (!emit) throw new Error('__e2eEmit がありません');
-            const send = () => emit('audio-level', { input: [0.2, 0.15], output: [0.15, 0.1] });
+            const send = () => {
+                const generation = window.__e2eStreamGeneration?.();
+                emit('audio-level', { input: [0.2, 0.15], output: [0.15, 0.1], ...(generation ? { stream_generation: generation } : {}) });
+            };
             send();
             window.setInterval(send, 100);
         });
@@ -92,8 +95,9 @@ test('音の流れは共有メーターで描き、動きを減らす設定で�
     });
     const graph = page.getByRole('img', { name: '加工前と加工後の音量', exact: true });
     const emitLevel = (level: { input: number[]; output: number[] }) => page.evaluate(payload => {
-        const host: Window & { __e2eEmit?: (event: string, payload: unknown) => void } = window;
-        host.__e2eEmit?.('audio-level', payload);
+        const host: Window & { __e2eEmit?: (event: string, payload: unknown) => void; __e2eStreamGeneration?: () => string | null } = window;
+        const generation = host.__e2eStreamGeneration?.();
+        host.__e2eEmit?.('audio-level', generation ? { ...payload, stream_generation: generation } : payload);
     }, level);
     await emitLevel({ input: [0.1, 0.08], output: [0.05, 0.04] });
     await expect(graph).toHaveAttribute('data-flow', 'time');

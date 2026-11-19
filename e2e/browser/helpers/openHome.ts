@@ -27,7 +27,10 @@ export async function streamLevels(page: Page) {
     await page.evaluate(() => {
         const emit = window.__e2eEmit;
         if (!emit) throw new Error('__e2eEmit がありません');
-        window.setInterval(() => emit('audio-level', { input: [0.1, 0.1], output: [0.1, 0.1] }), 50);
+        window.setInterval(() => {
+            const generation = window.__e2eStreamGeneration?.();
+            emit('audio-level', { input: [0.1, 0.1], output: [0.1, 0.1], ...(generation ? { stream_generation: generation } : {}) });
+        }, 50);
     });
     await expect(page.locator('body')).toContainText('−20.0 dBFS');
 }

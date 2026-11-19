@@ -46,6 +46,7 @@ export async function emitAudioLevel(page: Page, level: E2eAudioLevel): Promise<
     await page.evaluate(value => {
         const emit = window.__e2eEmit;
         if (!emit) throw new Error('__e2eEmit がありません');
-        emit('audio-level', value);
+        const generation = window.__e2eStreamGeneration?.();
+        emit('audio-level', generation ? { ...value, stream_generation: generation } : value);
     }, level);
 }

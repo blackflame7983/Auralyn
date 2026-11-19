@@ -5,6 +5,7 @@ import { MeterProvider, useSharedMeter } from '../MeterContext';
 import { LiveStrip } from '../../Home/LiveStrip';
 import { MasterBar } from '@/components/layout/MasterBar';
 import { SafetyInput } from '@/components/layout/SafetyLevels';
+import { clearAudioStreamGeneration } from '@/lib/audioStreamGeneration';
 import type { PreparationModel } from '@/hooks/usePreparation';
 
 const controls = vi.hoisted(() => ({ input: vi.fn(), output: vi.fn() }));
@@ -23,22 +24,22 @@ beforeEach(() => {
         return () => { handlers.get(name)?.delete(fn); };
     });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.mocked(listen).mockReset(); });
+afterEach(() => { cleanup(); clearAudioStreamGeneration(); vi.useRealTimers(); vi.mocked(listen).mockReset(); });
 
-it.each(['input', 'output'] as const)('%sだけの更新は反対側の購読者を再描画しない', type => {
+it.each(['input', 'output'] as const)('%sだけの更新は反対側の購読者を再描画しない', async type => {
     const renders = { input: 0, output: 0 };
     function Reading({ type }: { type: 'input' | 'output' }) {
         const reading = useSharedMeter(true, type); renders[type]++;
         return <span>{type}:{reading.levels[0]}</span>;
     }
     render(<MeterProvider running><Reading type="input" /><Reading type="output" /></MeterProvider>);
-    emit(type === 'input' ? .2 : 0, type === 'output' ? .2 : 0); act(() => vi.advanceTimersByTime(16));
+    await emit(type === 'input' ? .2 : 0, type === 'output' ? .2 : 0); await act(() => vi.advanceTimersByTime(16));
     const previous = { ...renders };
-    for (let i = 0; i < 20; i++) { emit(type === 'input' ? .2 + i / 100 : 0, type === 'output' ? .2 + i / 100 : 0); act(() => vi.advanceTimersByTime(16)); }
+    for (let i = 0; i < 20; i++) { await emit(type === 'input' ? .2 + i / 100 : 0, type === 'output' ? .2 + i / 100 : 0); await act(() => vi.advanceTimersByTime(16)); }
     expect(renders[type]).toBeGreaterThan(previous[type]);
     const other = type === 'input' ? 'output' : 'input';
     expect(renders[other]).toBe(previous[other]);
-    expect(handlers.get('audio-level')?.size).toBe(2);
+    expect(handlers.get('audio-level')?.size).toBe(1);
 });
 
 it('レベルとクリップが変わっても本番帯とフッターの操作部品を再描画しない', () => {

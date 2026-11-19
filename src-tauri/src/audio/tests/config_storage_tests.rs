@@ -1256,7 +1256,7 @@ fn stream_generation_payloads_serialize_expected_shapes_and_never_collide_on_res
 
     assert_eq!(
         serde_json::to_value(StreamGenerationPayload {
-            stream_generation: first_engine_first_stream.clone(),
+            stream_generation: Some(first_engine_first_stream.clone()),
         })
         .unwrap(),
         serde_json::json!({ "stream_generation": "1:1" })
@@ -1264,7 +1264,7 @@ fn stream_generation_payloads_serialize_expected_shapes_and_never_collide_on_res
     assert_eq!(
         serde_json::to_value(AudioErrorPayload {
             message: "stream lost".into(),
-            stream_generation: respawned_engine_first_stream.clone(),
+            stream_generation: Some(respawned_engine_first_stream.clone()),
         })
         .unwrap(),
         serde_json::json!({
@@ -1278,7 +1278,7 @@ fn stream_generation_payloads_serialize_expected_shapes_and_never_collide_on_res
                 input: [0.25, 0.5],
                 output: [0.125, 0.75],
             },
-            stream_generation: first_engine_second_stream.clone(),
+            stream_generation: Some(first_engine_second_stream.clone()),
         })
         .unwrap(),
         serde_json::json!({
@@ -1291,7 +1291,7 @@ fn stream_generation_payloads_serialize_expected_shapes_and_never_collide_on_res
         serde_json::to_value(StartedPayload {
             sample_rate: 48000,
             buffer_size: 256,
-            stream_generation: first_engine_first_stream,
+            stream_generation: Some(first_engine_first_stream),
         })
         .unwrap(),
         serde_json::json!({
@@ -1359,4 +1359,227 @@ fn start_audio_returns_distinct_stream_generation_when_engine_respawns_with_rese
             assert_ne!(first.stream_generation, respawned.stream_generation);
         },
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn get_state_clears_stream_generation_after_stop_and_kill_even_while_child_and_config_remain() {
+    use super::session_rack::tests::with_host;
+
+    with_host(
+        |command| match command {
+            IpcCommand::StartIdentityCapability => {
+                IpcResponse::StartIdentityCapability { version: 2 }
+            }
+            IpcCommand::ConfigureLiveModes { definitions, armed } => {
+                IpcResponse::LiveModes(Box::new(crate::audio_engine::live_modes::Snapshot {
+                    epoch: "epoch".into(),
+                    running: false,
+                    revision: "0".into(),
+                    accepted_revision: "0".into(),
+                    completed_revision: "0".into(),
+                    target: None,
+                    applied: None,
+                    phase: "idle".into(),
+                    armed,
+                    natural_tail: false,
+                    definitions,
+                    error: None,
+                    transaction: None,
+                }))
+            }
+            IpcCommand::AutoGain { .. } | IpcCommand::SetGlobalMute { .. } | IpcCommand::Stop => {
+                IpcResponse::Success
+            }
+            IpcCommand::Start { .. } => IpcResponse::Started {
+                sample_rate: 48000,
+                buffer_size: 512,
+                routing: None,
+                input_id: None,
+                output_id: None,
+                stream_generation: 3,
+            },
+            _ => panic!("unexpected IPC: {:?}", command),
+        },
+        |host, _| {
+            assert_eq!(host.get_state().stream_generation, None);
+            assert_eq!(host.get_state().last_stream_generation, None);
+
+            host.engine_generation = 1;
+            let started = host
+                .start(Some("WASAPI".into()), None, None, Some(512), Some(48000))
+                .unwrap();
+            assert_eq!(started.stream_generation, "1:3");
+            let running_state = host.get_state();
+            assert_eq!(running_state.stream_generation.as_deref(), Some("1:3"));
+            assert_eq!(running_state.last_stream_generation.as_deref(), Some("1:3"));
+
+            host.stop().unwrap();
+            let stopped_state = host.get_state();
+            assert!(stopped_state.is_running);
+            assert!(stopped_state.config.is_some());
+            assert_eq!(stopped_state.stream_generation, None);
+            assert_eq!(stopped_state.last_stream_generation.as_deref(), Some("1:3"));
+
+            // Also verify stream_active flag cleared directly matches error/stopped event behavior
+            host.stream_active.store(true, Ordering::Release);
+            assert_eq!(host.get_state().stream_generation.as_deref(), Some("1:3"));
+            host.kill_engine();
+            let killed_state = host.get_state();
+            assert_eq!(killed_state.stream_generation, None);
+            assert_eq!(killed_state.last_stream_generation.as_deref(), Some("1:3"));
+        },
+    );
+}
+
+#[test]
+fn parent_dispatch_preserves_event_order_optional_generation_and_engine_exit_generation() {
+    #[derive(Default)]
+    struct RecordingEmitter {
+        events: Mutex<Vec<(String, serde_json::Value)>>,
+    }
+
+    impl AudioEventEmitter for RecordingEmitter {
+        fn emit_event<S: serde::Serialize + Clone>(
+            &self,
+            event: &str,
+            payload: S,
+        ) -> Result<(), String> {
+            let value = serde_json::to_value(payload).map_err(|e| e.to_string())?;
+            self.events.lock().unwrap().push((event.to_string(), value));
+            Ok(())
+        }
+    }
+
+    let conditions = conditions::Conditions::default();
+    let epoch = conditions.new_engine();
+    let last_child_stream = AtomicU64::new(0);
+    let last_seen_stream_generation = Mutex::new(None);
+    let stream_active = AtomicBool::new(false);
+    let voice_activity = AtomicBool::new(false);
+    let ctx = EngineEventDispatchContext {
+        engine_generation: 2,
+        condition_epoch: epoch,
+        last_child_stream: &last_child_stream,
+        last_seen_stream_generation: &last_seen_stream_generation,
+        stream_active: &stream_active,
+        voice_activity: &voice_activity,
+        conditions: &conditions,
+    };
+    let emitter = RecordingEmitter::default();
+
+    // Pre-stream generation 0 omits stream_generation in JSON rather than sending "2:0".
+    dispatch_engine_event(
+        &ctx,
+        EngineEvent::Stopped {
+            stream_generation: 0,
+        },
+        Some(&emitter),
+    );
+    dispatch_engine_event(
+        &ctx,
+        EngineEvent::Started {
+            sample_rate: 48_000,
+            buffer_size: 512,
+            stream_generation: 1,
+        },
+        Some(&emitter),
+    );
+    dispatch_engine_event(
+        &ctx,
+        EngineEvent::LevelMeter {
+            levels: crate::ipc::MeterLevels {
+                input: [0.25, 0.25],
+                output: [0.1, 0.1],
+            },
+            stream_generation: 1,
+        },
+        Some(&emitter),
+    );
+    dispatch_engine_event(
+        &ctx,
+        EngineEvent::Error {
+            message: "Stream Error: disconnected".into(),
+            stream_generation: 1,
+        },
+        Some(&emitter),
+    );
+
+    let events = emitter.events.lock().unwrap();
+    let names: Vec<&str> = events.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "audio-conditions-changed",
+            "audio-stopped",
+            "audio-conditions-changed",
+            "audio-started",
+            "audio-level",
+            "audio-conditions-changed",
+            "audio-stream-error",
+        ]
+    );
+    assert!(events[1].1.get("stream_generation").is_none());
+    assert_eq!(events[3].1["stream_generation"], "2:1");
+    assert_eq!(events[4].1["stream_generation"], "2:1");
+    assert_eq!(events[6].1["stream_generation"], "2:1");
+}
+
+#[test]
+fn parent_eof_before_stream_omits_stream_generation_and_sets_engine_generation() {
+    #[derive(Default)]
+    struct RecordingEmitter {
+        events: Mutex<Vec<(String, serde_json::Value)>>,
+    }
+
+    impl AudioEventEmitter for RecordingEmitter {
+        fn emit_event<S: serde::Serialize + Clone>(
+            &self,
+            event: &str,
+            payload: S,
+        ) -> Result<(), String> {
+            let value = serde_json::to_value(payload).map_err(|e| e.to_string())?;
+            self.events.lock().unwrap().push((event.to_string(), value));
+            Ok(())
+        }
+    }
+
+    let conditions = conditions::Conditions::default();
+    let epoch = conditions.new_engine();
+    let last_child_stream = AtomicU64::new(0);
+    let last_seen_stream_generation = Mutex::new(None);
+    let stream_active = AtomicBool::new(false);
+    let voice_activity = AtomicBool::new(false);
+    let reader_active = AtomicBool::new(true);
+    let vst_operations = engine_exit::Operations::default();
+    let ctx = EngineEventDispatchContext {
+        engine_generation: 3,
+        condition_epoch: epoch,
+        last_child_stream: &last_child_stream,
+        last_seen_stream_generation: &last_seen_stream_generation,
+        stream_active: &stream_active,
+        voice_activity: &voice_activity,
+        conditions: &conditions,
+    };
+    let emitter = RecordingEmitter::default();
+
+    assert!(dispatch_engine_eof(
+        &ctx,
+        &reader_active,
+        &vst_operations,
+        Some(&emitter),
+    ));
+
+    let events = emitter.events.lock().unwrap();
+    let names: Vec<&str> = events.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "audio-conditions-changed",
+            "audio-engine-exited",
+            "audio-error",
+        ]
+    );
+    assert_eq!(events[1].1["engineGeneration"], 3);
+    assert!(events[2].1.get("stream_generation").is_none());
 }

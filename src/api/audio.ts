@@ -1,7 +1,13 @@
 import type { InputSource, InputSourceRequest, ProcessInputCandidate } from '@/lib/inputSource';
 import { beginEngineAudioStateRead, publishEngineAudioState } from '@/lib/engineInputSource';
 import { readExtraScanFolders } from '@/lib/vstScanFolders';
-import { publishStartedAudioStreamGeneration, type AudioStreamGeneration } from '@/lib/audioStreamGeneration';
+import {
+    beginAudioStateSnapshotRead,
+    publishManualAudioStop,
+    publishStartedAudioStreamGeneration,
+    syncAudioStateStreamGeneration,
+    type AudioStreamGeneration,
+} from '@/lib/audioStreamGeneration';
 import { invoke } from "@tauri-apps/api/core";
 import type { ChannelRouting, OutputRouting } from '@/lib/audioChannelRouting';
 
@@ -154,7 +160,8 @@ export const audioApi = {
         return config;
     },
     stop: async () => {
-        return await invoke("stop_audio");
+        await invoke("stop_audio");
+        publishManualAudioStop();
     },
     scanPlugins: async (extraRoots?: string[]): Promise<VstPlugin[]> => {
         return await invoke("scan_plugins", withExtraRoots(extraRoots));
@@ -269,12 +276,11 @@ export const audioApi = {
     },
     getAudioState: async (): Promise<AudioStateInfo> => {
         const readGeneration = beginEngineAudioStateRead();
+        const streamReadEpoch = beginAudioStateSnapshotRead();
         try {
             const state = await invoke<AudioStateInfo>("get_audio_state");
             publishEngineAudioState(state, readGeneration);
-            if (state.is_running && state.config) {
-                publishStartedAudioStreamGeneration(state.stream_generation);
-            }
+            syncAudioStateStreamGeneration(state, streamReadEpoch);
             return state;
         } catch (error) {
             publishEngineAudioState(null, readGeneration);
@@ -356,6 +362,7 @@ export interface AudioStateInfo {
     config: ActiveAudioConfig | null;
     condition_witness?: { revision: string; epoch: string };
     stream_generation?: AudioStreamGeneration;
+    last_stream_generation?: AudioStreamGeneration;
 }
 
 export interface EngineTuningConfig {

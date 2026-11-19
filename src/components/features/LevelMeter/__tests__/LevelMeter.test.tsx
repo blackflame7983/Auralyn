@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { LevelMeter } from '../LevelMeter';
 import { MeterProvider } from '../MeterContext';
 import { MeterVisual } from '../MeterVisual';
+import { clearAudioStreamGeneration } from '@/lib/audioStreamGeneration';
 import { meterPosition, type MeterReading } from '@/hooks/useMeterLevels';
 import { message } from '@/i18n/messages';
 
@@ -43,7 +44,7 @@ beforeEach(() => {
         return () => { handlers.get(name)?.delete(fn); };
     });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.mocked(listen).mockReset(); });
+afterEach(() => { cleanup(); clearAudioStreamGeneration(); vi.useRealTimers(); vi.mocked(listen).mockReset(); });
 it('無音通知後の減衰残値を極端なdBFS値として表示しない', () => {
     render(<MeterVisual label="出力" showValues reading={{ levels: [1e-300, 1e-300], peak: [.1, .1], clipped: false, state: 'silent', resetClip: () => {} }} />);
     expect(screen.getByRole('meter', { name: '出力' })).toHaveAttribute('aria-valuetext', '無音：−∞ dBFS');
@@ -71,11 +72,11 @@ it('小メーターは入力を選び、停止後は旧値を表示しない', a
     expect(screen.getByLabelText('入力レベル：音声停止中')).toBeInTheDocument();
     expect(screen.getByTitle('左').firstElementChild).toHaveStyle({ transform: 'scaleY(0)' });
 });
-it('同じ出力の表示はクリップを共有し、1か所の解除が両方に反映される', () => {
+it('同じ出力の表示はクリップを共有し、1か所の解除が両方に反映される', async () => {
     render(<MeterProvider running><LevelMeter running type="output" /><LevelMeter running type="output" /></MeterProvider>);
-    expect(handlers.get('audio-level')?.size).toBe(2);
-    emit('audio-level', { input: [0, 0], output: [1, .5] });
-    act(() => vi.advanceTimersByTime(16));
+    expect(handlers.get('audio-level')?.size).toBe(1);
+    await emit('audio-level', { input: [0, 0], output: [1, .5] });
+    await act(() => vi.advanceTimersByTime(16));
     const reset = screen.getAllByRole('button', { name: /クリップ表示を消す/ });
     expect(reset).toHaveLength(2);
     fireEvent.click(reset[0]);

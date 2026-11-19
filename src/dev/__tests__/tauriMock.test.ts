@@ -8,7 +8,14 @@ interface MockWindow {
     __e2ePendControls?: (reads: number) => void;
     __e2eSetOutputGain?: (value: number) => void;
     __e2eEmit?: (event: string, payload: unknown) => void;
-    __TAURI_INTERNALS__?: { invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown> };
+    __e2eStreamGeneration?: () => string | null;
+    __e2eRespawnEngine?: () => number;
+    __e2ePreNumberStartFailure?: boolean;
+    __e2eStartFailure?: boolean;
+    __TAURI_INTERNALS__?: {
+        invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+        transformCallback?: (callback: (payload: unknown) => void, once?: boolean) => number;
+    };
 }
 
 const originalSetItem = Storage.prototype.setItem;
@@ -45,6 +52,8 @@ afterEach(() => {
     Storage.prototype.setItem = originalSetItem;
     localStorage.clear();
     delete mockWindow().__TAURI_INTERNALS__;
+    delete mockWindow().__e2ePreNumberStartFailure;
+    delete mockWindow().__e2eStartFailure;
 });
 
 describe('模擬の機器名', () => {
@@ -256,8 +265,72 @@ describe('模擬のストリーム世代', () => {
 
     it('liveHome の get_audio_state は現在の stream_generation を返す', async () => {
         installTauriMock(legacyOptions);
-        const state = await mockWindow().__TAURI_INTERNALS__?.invoke('get_audio_state') as { stream_generation?: string };
+        const state = await mockWindow().__TAURI_INTERNALS__?.invoke('get_audio_state') as { stream_generation?: string; last_stream_generation?: string };
         expect(state.stream_generation).toBe('1:1');
+        expect(state.last_stream_generation).toBe('1:1');
+    });
+
+    it('__e2eEmit は payload へ stream_generation を暗黙補完せずそのまま配送する', async () => {
+        installTauriMock(legacyOptions);
+        const internals = mockWindow().__TAURI_INTERNALS__;
+        const received: unknown[] = [];
+        const handlerId = internals?.transformCallback?.(payload => {
+            received.push(payload);
+        });
+        await internals?.invoke('plugin:event|listen', { event: 'audio-level', target: { kind: 'Any' }, handler: handlerId });
+
+        const rawPayload = { input: [0.2, 0.2], output: [0.1, 0.1] };
+        mockWindow().__e2eEmit?.('audio-level', rawPayload);
+        expect(received).toHaveLength(1);
+        const first = received[0] as { event: string; id: unknown; payload: unknown };
+        expect(first.event).toBe('audio-level');
+        expect(typeof first.id).toBe('number');
+        expect(first.payload).toBe(rawPayload);
+    });
+
+    it('__e2eStreamGeneration と __e2eRespawnEngine と stopped時の last_stream_generation を扱う', async () => {
+        installTauriMock(legacyOptions);
+        const invoke = mockWindow().__TAURI_INTERNALS__?.invoke;
+        expect(mockWindow().__e2eStreamGeneration?.()).toBe('1:1');
+
+        await invoke?.('stop_audio');
+        expect(mockWindow().__e2eStreamGeneration?.()).toBeNull();
+        const stoppedState = await invoke?.('get_audio_state') as { stream_generation?: string; last_stream_generation?: string };
+        expect(stoppedState.stream_generation).toBeUndefined();
+        expect(stoppedState.last_stream_generation).toBe('1:1');
+
+        expect(mockWindow().__e2eRespawnEngine?.()).toBe(2);
+        expect(mockWindow().__e2eStreamGeneration?.()).toBeNull();
+        const nextStarted = await invoke?.('start_audio', {}) as { stream_generation?: string };
+        expect(nextStarted.stream_generation).toBe('2:1');
+        expect(mockWindow().__e2eStreamGeneration?.()).toBe('2:1');
+    });
+
+    it('__e2ePreNumberStartFailure は採番前に失敗し、通常の __e2eStartFailure は採番後の audio-stopped を送る', async () => {
+        installTauriMock({ ...legacyOptions, stoppedHome: true });
+        const invoke = mockWindow().__TAURI_INTERNALS__?.invoke;
+        const events: Array<{ event: string; payload: unknown }> = [];
+        const previousEmit = mockWindow().__e2eEmit;
+        mockWindow().__e2eEmit = (event, payload) => {
+            events.push({ event, payload });
+            previousEmit?.(event, payload);
+        };
+
+        mockWindow().__e2ePreNumberStartFailure = true;
+        await expect(invoke?.('start_audio', {})).rejects.toThrow('機器が見つかりません');
+        expect(events).toEqual([]);
+        mockWindow().__e2ePreNumberStartFailure = false;
+
+        mockWindow().__e2eStartFailure = true;
+        await expect(invoke?.('start_audio', {})).rejects.toThrow('機器が見つかりません');
+        expect(events).toEqual([{ event: 'audio-stopped', payload: { stream_generation: '1:1' } }]);
+        mockWindow().__e2eStartFailure = false;
+
+        const stateAfterFailure = await invoke?.('get_audio_state') as { stream_generation?: string; last_stream_generation?: string };
+        expect(stateAfterFailure.stream_generation).toBeUndefined();
+        expect(stateAfterFailure.last_stream_generation).toBe('1:1');
+
+        const recovered = await invoke?.('start_audio', {}) as { stream_generation?: string };
+        expect(recovered.stream_generation).toBe('1:2');
     });
 });
-

@@ -110,29 +110,33 @@ pub(crate) struct StartRequest {
     pub input_source: Option<crate::input_source::Start>,
 }
 
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StreamGenerationPayload {
-    pub stream_generation: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_generation: Option<String>,
 }
 
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
 pub(crate) struct AudioErrorPayload {
     pub message: String,
-    pub stream_generation: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_generation: Option<String>,
 }
 
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, Clone, Debug)]
 pub(crate) struct LevelMeterPayload {
     #[serde(flatten)]
     pub levels: crate::ipc::MeterLevels,
-    pub stream_generation: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_generation: Option<String>,
 }
 
-#[derive(serde::Serialize, Clone)]
+#[derive(serde::Serialize, Clone, Debug, PartialEq)]
 pub(crate) struct StartedPayload {
     pub sample_rate: u32,
     pub buffer_size: u32,
-    pub stream_generation: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_generation: Option<String>,
 }
 
 pub(crate) fn format_stream_generation(
@@ -140,6 +144,336 @@ pub(crate) fn format_stream_generation(
     child_stream_generation: u64,
 ) -> String {
     format!("{engine_generation}:{child_stream_generation}")
+}
+
+pub(crate) fn optional_stream_generation(
+    engine_generation: u64,
+    child_stream_generation: u64,
+) -> Option<String> {
+    (engine_generation > 0 && child_stream_generation > 0)
+        .then(|| format_stream_generation(engine_generation, child_stream_generation))
+}
+
+fn record_seen_stream_generation(
+    slot: &Mutex<Option<(u64, u64)>>,
+    engine_generation: u64,
+    child_stream_generation: u64,
+) {
+    if engine_generation == 0 || child_stream_generation == 0 {
+        return;
+    }
+    if let Ok(mut guard) = slot.lock() {
+        if guard.is_none_or(|prev| (engine_generation, child_stream_generation) > prev) {
+            *guard = Some((engine_generation, child_stream_generation));
+        }
+    }
+}
+
+pub(crate) trait AudioEventEmitter {
+    fn emit_event<S: serde::Serialize + Clone>(
+        &self,
+        event: &str,
+        payload: S,
+    ) -> Result<(), String>;
+}
+
+impl AudioEventEmitter for tauri::AppHandle {
+    fn emit_event<S: serde::Serialize + Clone>(
+        &self,
+        event: &str,
+        payload: S,
+    ) -> Result<(), String> {
+        self.emit(event, payload).map_err(|error| error.to_string())
+    }
+}
+
+pub(crate) struct EngineEventDispatchContext<'a> {
+    pub(crate) engine_generation: u64,
+    pub(crate) condition_epoch: u64,
+    pub(crate) last_child_stream: &'a AtomicU64,
+    pub(crate) last_seen_stream_generation: &'a Mutex<Option<(u64, u64)>>,
+    pub(crate) stream_active: &'a AtomicBool,
+    pub(crate) voice_activity: &'a AtomicBool,
+    pub(crate) conditions: &'a conditions::Conditions,
+}
+
+pub(crate) fn dispatch_engine_event<E: AudioEventEmitter>(
+    ctx: &EngineEventDispatchContext<'_>,
+    evt: EngineEvent,
+    emitter: Option<&E>,
+) {
+    match evt {
+        EngineEvent::ControlStall {
+            command,
+            plugin_id,
+            module,
+            elapsed_ms,
+        } => {
+            log::error!(
+                "[Engine] Control stall: command={command} plugin_id={plugin_id:?} module={module:?} elapsed_ms={elapsed_ms}"
+            );
+            if let Some(h) = emitter {
+                let _ = h.emit_event(
+                    "audio-control-stall",
+                    serde_json::json!({
+                        "command": command,
+                        "pluginId": plugin_id,
+                        "module": module,
+                        "elapsedMs": elapsed_ms,
+                    }),
+                );
+            }
+        }
+        EngineEvent::MixingSourceFailed | EngineEvent::MixingOutputFailed => {
+            if !ctx.conditions.engine_changed(ctx.condition_epoch) {
+                return;
+            }
+            if let Some(handle) = emitter {
+                let _ = handle.emit_event("audio-conditions-changed", ());
+                let _ = handle.emit_event(
+                    if matches!(evt, EngineEvent::MixingSourceFailed) {
+                        "mixing-source-failed"
+                    } else {
+                        "mixing-output-failed"
+                    },
+                    (),
+                );
+            }
+        }
+        EngineEvent::Log(s) => log::info!("[Engine] {}", s),
+        EngineEvent::Error {
+            message,
+            stream_generation,
+        } => {
+            ctx.last_child_stream
+                .fetch_max(stream_generation, Ordering::AcqRel);
+            record_seen_stream_generation(
+                ctx.last_seen_stream_generation,
+                ctx.engine_generation,
+                stream_generation,
+            );
+            ctx.stream_active.store(false, Ordering::Release);
+            if !ctx.conditions.engine_event(ctx.condition_epoch, false) {
+                return;
+            }
+            log::error!("[Engine] {}", message);
+            if let Some(h) = emitter {
+                let _ = h.emit_event("audio-conditions-changed", ());
+                let _ = h.emit_event(
+                    "audio-stream-error",
+                    AudioErrorPayload {
+                        message,
+                        stream_generation: optional_stream_generation(
+                            ctx.engine_generation,
+                            stream_generation,
+                        ),
+                    },
+                );
+            }
+        }
+        EngineEvent::LevelMeter {
+            levels,
+            stream_generation,
+        } => {
+            if let Some(h) = emitter {
+                if let Err(e) = h.emit_event(
+                    "audio-level",
+                    LevelMeterPayload {
+                        levels,
+                        stream_generation: optional_stream_generation(
+                            ctx.engine_generation,
+                            stream_generation,
+                        ),
+                    },
+                ) {
+                    log::warn!("Failed to emit audio-level: {}", e);
+                }
+            }
+        }
+        EngineEvent::Stopped { stream_generation } => {
+            ctx.last_child_stream
+                .fetch_max(stream_generation, Ordering::AcqRel);
+            record_seen_stream_generation(
+                ctx.last_seen_stream_generation,
+                ctx.engine_generation,
+                stream_generation,
+            );
+            ctx.stream_active.store(false, Ordering::Release);
+            if !ctx.conditions.engine_event(ctx.condition_epoch, false) {
+                return;
+            }
+            if let Some(h) = emitter {
+                let _ = h.emit_event("audio-conditions-changed", ());
+                let _ = h.emit_event(
+                    "audio-stopped",
+                    StreamGenerationPayload {
+                        stream_generation: optional_stream_generation(
+                            ctx.engine_generation,
+                            stream_generation,
+                        ),
+                    },
+                );
+            }
+        }
+        EngineEvent::Loudness(reading) => {
+            if let Some(h) = emitter {
+                let _ = h.emit_event("audio-loudness", reading);
+            }
+        }
+        EngineEvent::ChannelLevels(levels) => {
+            if let Some(h) = emitter {
+                if let Err(e) = h.emit_event("audio-channel-scan", levels) {
+                    log::warn!("Failed to emit audio-channel-scan: {}", e);
+                }
+            }
+        }
+        EngineEvent::Started {
+            sample_rate,
+            buffer_size,
+            stream_generation,
+        } => {
+            ctx.last_child_stream
+                .fetch_max(stream_generation, Ordering::AcqRel);
+            record_seen_stream_generation(
+                ctx.last_seen_stream_generation,
+                ctx.engine_generation,
+                stream_generation,
+            );
+            ctx.stream_active.store(true, Ordering::Release);
+            if !ctx.conditions.engine_event(ctx.condition_epoch, true) {
+                return;
+            }
+            if let Some(h) = emitter {
+                let _ = h.emit_event("audio-conditions-changed", ());
+                let _ = h.emit_event(
+                    "audio-started",
+                    StartedPayload {
+                        sample_rate,
+                        buffer_size,
+                        stream_generation: optional_stream_generation(
+                            ctx.engine_generation,
+                            stream_generation,
+                        ),
+                    },
+                );
+            }
+        }
+        EngineEvent::VoiceCheckState {
+            state,
+            position_ms,
+            duration_ms,
+        } => {
+            ctx.voice_activity.store(
+                matches!(state.as_str(), "recording" | "playing"),
+                Ordering::Release,
+            );
+            if let Some(h) = emitter {
+                #[derive(serde::Serialize, Clone)]
+                struct VoiceCheckStatePayload {
+                    state: String,
+                    position_ms: u32,
+                    duration_ms: u32,
+                }
+                let _ = h.emit_event(
+                    "voice-check-state",
+                    VoiceCheckStatePayload {
+                        state,
+                        position_ms,
+                        duration_ms,
+                    },
+                );
+            }
+        }
+        EngineEvent::EditorOpened { id } => {
+            if let Some(h) = emitter {
+                let _ = h.emit_event("plugin-editor-opened", serde_json::json!({ "id": id }));
+            }
+        }
+        EngineEvent::EditorClosed { id } => {
+            if let Some(h) = emitter {
+                let _ = h.emit_event("plugin-editor-closed", serde_json::json!({ "id": id }));
+            }
+        }
+        EngineEvent::ProcessingHealth {
+            state,
+            kind,
+            recent_late,
+            recent_underflow,
+            window_secs,
+        } => {
+            if let Some(h) = emitter {
+                #[derive(serde::Serialize, Clone)]
+                #[serde(rename_all = "camelCase")]
+                struct ProcessingHealthPayload {
+                    state: crate::audio_engine::processing_watch::HealthState,
+                    stall_kind: Option<crate::audio_engine::processing_watch::StallKind>,
+                    recent_late: u64,
+                    recent_underflow: u64,
+                    window_secs: u32,
+                }
+                let _ = h.emit_event(
+                    "audio-processing-health",
+                    ProcessingHealthPayload {
+                        state,
+                        stall_kind: kind,
+                        recent_late,
+                        recent_underflow,
+                        window_secs,
+                    },
+                );
+            }
+        }
+        EngineEvent::VoiceCheckEnvelope {
+            raw_peaks,
+            processed_peaks,
+        } => {
+            if let Some(h) = emitter {
+                #[derive(serde::Serialize, Clone)]
+                struct VoiceCheckEnvelopePayload {
+                    raw_peaks: Vec<f32>,
+                    processed_peaks: Vec<f32>,
+                }
+                let _ = h.emit_event(
+                    "voice-check-envelope",
+                    VoiceCheckEnvelopePayload {
+                        raw_peaks,
+                        processed_peaks,
+                    },
+                );
+            }
+        }
+    }
+}
+
+pub(super) fn dispatch_engine_eof<E: AudioEventEmitter>(
+    ctx: &EngineEventDispatchContext<'_>,
+    reader_active: &AtomicBool,
+    vst_operations: &engine_exit::Operations,
+    emitter: Option<&E>,
+) -> bool {
+    ctx.stream_active.store(false, Ordering::Release);
+    let Some(mut exit) = vst_operations.unexpected_exit(reader_active) else {
+        return false;
+    };
+    exit.engine_generation = (ctx.engine_generation > 0).then_some(ctx.engine_generation);
+    log::error!("Audio engine exited: {exit:?}");
+    // Notify Frontend of crash/exit
+    ctx.conditions.engine_event(ctx.condition_epoch, false);
+    if let Some(h) = emitter {
+        let _ = h.emit_event("audio-conditions-changed", ());
+        let _ = h.emit_event("audio-engine-exited", exit);
+        let _ = h.emit_event(
+            "audio-error",
+            AudioErrorPayload {
+                message: "Audio Engine Process Exited (Crash?)".to_string(),
+                stream_generation: optional_stream_generation(
+                    ctx.engine_generation,
+                    ctx.last_child_stream.load(Ordering::Acquire),
+                ),
+            },
+        );
+    }
+    true
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -167,6 +501,8 @@ pub struct AudioStateInfo {
     pub condition_witness: Option<AudioConditionWitness>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_generation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_stream_generation: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq, Eq)]
@@ -267,6 +603,8 @@ pub struct AudioHost {
     cached_devices: Option<AudioDeviceList>,
     engine_generation: u64,
     last_child_stream: Arc<AtomicU64>,
+    last_seen_stream_generation: Arc<Mutex<Option<(u64, u64)>>>,
+    stream_active: Arc<AtomicBool>,
     bundle_change_generation: Option<u64>,
     next_restore_operation: u64,
     session_restore: Option<session_rack::Lease>,
@@ -528,6 +866,8 @@ impl AudioHost {
             cached_devices: None,
             engine_generation: 0,
             last_child_stream: Arc::new(AtomicU64::new(0)),
+            last_seen_stream_generation: Arc::new(Mutex::new(None)),
+            stream_active: Arc::new(AtomicBool::new(false)),
             bundle_change_generation: None,
             next_restore_operation: 0,
             session_restore: None,
@@ -791,6 +1131,8 @@ impl AudioHost {
         self.reset_engine_reader();
         let engine_generation = self.engine_generation;
         let last_child_stream = self.last_child_stream.clone();
+        let last_seen_stream_generation = self.last_seen_stream_generation.clone();
+        let stream_active = self.stream_active.clone();
         let reader_active = self.reader_active.clone();
         let vst_operations = self.vst_operations.clone();
         let pending_tx_clone = self.pending_reply_tx.clone();
@@ -800,6 +1142,15 @@ impl AudioHost {
         let conditions = self.conditions.clone();
 
         thread::spawn(move || {
+            let dispatch_ctx = EngineEventDispatchContext {
+                engine_generation,
+                condition_epoch,
+                last_child_stream: &last_child_stream,
+                last_seen_stream_generation: &last_seen_stream_generation,
+                stream_active: &stream_active,
+                voice_activity: &voice_activity,
+                conditions: &conditions,
+            };
             for line in stdout.lines() {
                 if !reader_active.load(Ordering::Acquire) {
                     break;
@@ -820,239 +1171,10 @@ impl AudioHost {
                                     log::warn!("Received Response but no one is waiting");
                                 }
                             }
-                            OutputMessage::Event(evt) => match evt {
-                                EngineEvent::ControlStall {
-                                    command,
-                                    plugin_id,
-                                    module,
-                                    elapsed_ms,
-                                } => {
-                                    log::error!(
-                                        "[Engine] Control stall: command={command} plugin_id={plugin_id:?} module={module:?} elapsed_ms={elapsed_ms}"
-                                    );
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = h.emit(
-                                            "audio-control-stall",
-                                            serde_json::json!({
-                                                "command": command,
-                                                "pluginId": plugin_id,
-                                                "module": module,
-                                                "elapsedMs": elapsed_ms,
-                                            }),
-                                        );
-                                    }
-                                }
-                                EngineEvent::MixingSourceFailed
-                                | EngineEvent::MixingOutputFailed => {
-                                    if !conditions.engine_changed(condition_epoch) {
-                                        continue;
-                                    }
-                                    if let Some(handle) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = handle.emit("audio-conditions-changed", ());
-                                        let _ = handle.emit(
-                                            if matches!(evt, EngineEvent::MixingSourceFailed) {
-                                                "mixing-source-failed"
-                                            } else {
-                                                "mixing-output-failed"
-                                            },
-                                            (),
-                                        );
-                                    }
-                                }
-                                EngineEvent::Log(s) => log::info!("[Engine] {}", s),
-                                EngineEvent::Error {
-                                    message,
-                                    stream_generation,
-                                } => {
-                                    last_child_stream
-                                        .fetch_max(stream_generation, Ordering::AcqRel);
-                                    if !conditions.engine_event(condition_epoch, false) {
-                                        continue;
-                                    }
-                                    log::error!("[Engine] {}", message);
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = h.emit("audio-conditions-changed", ());
-                                        let _ = h.emit(
-                                            "audio-stream-error",
-                                            AudioErrorPayload {
-                                                message,
-                                                stream_generation: format_stream_generation(
-                                                    engine_generation,
-                                                    stream_generation,
-                                                ),
-                                            },
-                                        );
-                                    }
-                                }
-                                EngineEvent::LevelMeter {
-                                    levels,
-                                    stream_generation,
-                                } => {
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        if let Err(e) = h.emit(
-                                            "audio-level",
-                                            LevelMeterPayload {
-                                                levels,
-                                                stream_generation: format_stream_generation(
-                                                    engine_generation,
-                                                    stream_generation,
-                                                ),
-                                            },
-                                        ) {
-                                            log::warn!("Failed to emit audio-level: {}", e);
-                                        }
-                                    }
-                                }
-                                EngineEvent::Stopped { stream_generation } => {
-                                    last_child_stream
-                                        .fetch_max(stream_generation, Ordering::AcqRel);
-                                    if !conditions.engine_event(condition_epoch, false) {
-                                        continue;
-                                    }
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = h.emit("audio-conditions-changed", ());
-                                        let _ = h.emit(
-                                            "audio-stopped",
-                                            StreamGenerationPayload {
-                                                stream_generation: format_stream_generation(
-                                                    engine_generation,
-                                                    stream_generation,
-                                                ),
-                                            },
-                                        );
-                                    }
-                                }
-                                EngineEvent::Loudness(reading) => {
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = h.emit("audio-loudness", reading);
-                                    }
-                                }
-                                EngineEvent::ChannelLevels(levels) => {
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        if let Err(e) = h.emit("audio-channel-scan", levels) {
-                                            log::warn!("Failed to emit audio-channel-scan: {}", e);
-                                        }
-                                    }
-                                }
-                                EngineEvent::Started {
-                                    sample_rate,
-                                    buffer_size,
-                                    stream_generation,
-                                } => {
-                                    last_child_stream
-                                        .fetch_max(stream_generation, Ordering::AcqRel);
-                                    if !conditions.engine_event(condition_epoch, true) {
-                                        continue;
-                                    }
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = h.emit("audio-conditions-changed", ());
-                                        let _ = h.emit(
-                                            "audio-started",
-                                            StartedPayload {
-                                                sample_rate,
-                                                buffer_size,
-                                                stream_generation: format_stream_generation(
-                                                    engine_generation,
-                                                    stream_generation,
-                                                ),
-                                            },
-                                        );
-                                    }
-                                }
-                                EngineEvent::VoiceCheckState {
-                                    state,
-                                    position_ms,
-                                    duration_ms,
-                                } => {
-                                    voice_activity.store(
-                                        matches!(state.as_str(), "recording" | "playing"),
-                                        Ordering::Release,
-                                    );
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        #[derive(serde::Serialize, Clone)]
-                                        struct VoiceCheckStatePayload {
-                                            state: String,
-                                            position_ms: u32,
-                                            duration_ms: u32,
-                                        }
-                                        let _ = h.emit(
-                                            "voice-check-state",
-                                            VoiceCheckStatePayload {
-                                                state,
-                                                position_ms,
-                                                duration_ms,
-                                            },
-                                        );
-                                    }
-                                }
-                                EngineEvent::EditorOpened { id } => {
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = h.emit(
-                                            "plugin-editor-opened",
-                                            serde_json::json!({ "id": id }),
-                                        );
-                                    }
-                                }
-                                EngineEvent::EditorClosed { id } => {
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        let _ = h.emit(
-                                            "plugin-editor-closed",
-                                            serde_json::json!({ "id": id }),
-                                        );
-                                    }
-                                }
-                                EngineEvent::ProcessingHealth {
-                                    state,
-                                    kind,
-                                    recent_late,
-                                    recent_underflow,
-                                    window_secs,
-                                } => {
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        #[derive(serde::Serialize, Clone)]
-                                        #[serde(rename_all = "camelCase")]
-                                        struct ProcessingHealthPayload {
-                                            state:
-                                                crate::audio_engine::processing_watch::HealthState,
-                                            stall_kind: Option<
-                                                crate::audio_engine::processing_watch::StallKind,
-                                            >,
-                                            recent_late: u64,
-                                            recent_underflow: u64,
-                                            window_secs: u32,
-                                        }
-                                        let _ = h.emit(
-                                            "audio-processing-health",
-                                            ProcessingHealthPayload {
-                                                state,
-                                                stall_kind: kind,
-                                                recent_late,
-                                                recent_underflow,
-                                                window_secs,
-                                            },
-                                        );
-                                    }
-                                }
-                                EngineEvent::VoiceCheckEnvelope {
-                                    raw_peaks,
-                                    processed_peaks,
-                                } => {
-                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        #[derive(serde::Serialize, Clone)]
-                                        struct VoiceCheckEnvelopePayload {
-                                            raw_peaks: Vec<f32>,
-                                            processed_peaks: Vec<f32>,
-                                        }
-                                        let _ = h.emit(
-                                            "voice-check-envelope",
-                                            VoiceCheckEnvelopePayload {
-                                                raw_peaks,
-                                                processed_peaks,
-                                            },
-                                        );
-                                    }
-                                }
-                            },
+                            OutputMessage::Event(evt) => {
+                                let guard = emitter_clone.lock().unwrap();
+                                dispatch_engine_event(&dispatch_ctx, evt, guard.as_ref());
+                            }
                         },
                         Err(e) => {
                             log::error!("Engine IPC parse error: {} (Line: {})", e, l);
@@ -1065,25 +1187,17 @@ impl AudioHost {
             }
 
             log::warn!("Engine stdout closed.");
-            let Some(exit) = vst_operations.unexpected_exit(&reader_active) else {
-                return;
+            let notified_exit = {
+                let guard = emitter_clone.lock().unwrap();
+                dispatch_engine_eof(
+                    &dispatch_ctx,
+                    &reader_active,
+                    &vst_operations,
+                    guard.as_ref(),
+                )
             };
-            log::error!("Audio engine exited: {exit:?}");
-            // Notify Frontend of crash/exit
-            conditions.engine_event(condition_epoch, false);
-            if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                let _ = h.emit("audio-conditions-changed", ());
-                let _ = h.emit("audio-engine-exited", exit);
-                let _ = h.emit(
-                    "audio-error",
-                    AudioErrorPayload {
-                        message: "Audio Engine Process Exited (Crash?)".to_string(),
-                        stream_generation: format_stream_generation(
-                            engine_generation,
-                            last_child_stream.load(Ordering::Acquire),
-                        ),
-                    },
-                );
+            if !notified_exit {
+                return;
             }
 
             // 終了時は待機中の呼出しを直ちに解放する。
@@ -1181,6 +1295,7 @@ impl AudioHost {
         self.reader_active = Arc::new(AtomicBool::new(true));
         self.vst_operations = Arc::new(engine_exit::Operations::default());
         self.last_child_stream = Arc::new(AtomicU64::new(0));
+        self.stream_active = Arc::new(AtomicBool::new(false));
     }
 
     fn execute_running_command_inner(&mut self, cmd: IpcCommand) -> Result<IpcResponse> {
@@ -1206,7 +1321,7 @@ impl AudioHost {
             self.pending_reply_tx.cancel();
             self.vst_operations
                 .response(&IpcResponse::Error(error.to_string()));
-            let err_stream_generation = format_stream_generation(
+            let err_stream_generation = optional_stream_generation(
                 self.engine_generation,
                 self.last_child_stream.load(Ordering::Acquire),
             );
@@ -1624,13 +1739,20 @@ impl AudioHost {
             } => {
                 self.last_child_stream
                     .fetch_max(child_stream_generation, Ordering::AcqRel);
+                record_seen_stream_generation(
+                    &self.last_seen_stream_generation,
+                    generation,
+                    child_stream_generation,
+                );
                 if channel_routing.is_some() && routing.is_none() {
                     let _ = self.execute_running_command(IpcCommand::Stop);
+                    self.stream_active.store(false, Ordering::Release);
                     self.cancel_prepared_post_start();
                     return Err(anyhow!("音声エンジンが接続設定の確認に対応していません"));
                 }
                 if process && actual_input_id.is_some() {
                     let _ = self.execute_running_command(IpcCommand::Stop);
+                    self.stream_active.store(false, Ordering::Release);
                     self.cancel_prepared_post_start();
                     return Err(anyhow!(
                         "アプリ入力で開始したことを確認できません。音声エンジンを更新してください"
@@ -1645,6 +1767,7 @@ impl AudioHost {
                 {
                     // 旧Engine等がID照合を行わない場合は即時停止し、成功としない。
                     let _ = self.execute_running_command(IpcCommand::Stop);
+                    self.stream_active.store(false, Ordering::Release);
                     self.cancel_prepared_post_start();
                     return Err(anyhow!(
                         "開始した機器のIDを確認できません。機器を選び直してください"
@@ -1669,6 +1792,7 @@ impl AudioHost {
                 }
 
                 self.active_config = Some(config);
+                self.stream_active.store(true, Ordering::Release);
                 self.remember_input_source(input_source);
                 if let Some(controls) = initial_controls {
                     self.is_global_muted = controls.muted;
@@ -1733,7 +1857,10 @@ impl AudioHost {
         }
         // 停止は新しいchildを起動せず、確認後に終了した旧接続も再生成しない。
         match self.execute_running_command(IpcCommand::Stop)? {
-            IpcResponse::Success => Ok(()),
+            IpcResponse::Success => {
+                self.stream_active.store(false, Ordering::Release);
+                Ok(())
+            }
             IpcResponse::Error(error) => Err(anyhow!(error)),
             _ => Err(anyhow!("Unexpected response type")),
         }
@@ -2780,6 +2907,7 @@ impl AudioHost {
         self.device_scan = None;
         // 先に旧readerを無効にし、意図した停止をクラッシュとして通知しない。
         self.reader_active.store(false, Ordering::Release);
+        self.stream_active.store(false, Ordering::Release);
         if let Some(mut child) = self.child.take() {
             log::warn!("Force Killing Audio Engine...");
             let _ = child.kill();
@@ -2896,6 +3024,7 @@ impl AudioHost {
         let child_stream = self.last_child_stream.load(Ordering::Acquire);
         let stream_generation = if self.child.is_some()
             && self.active_config.is_some()
+            && self.stream_active.load(Ordering::Acquire)
             && self.engine_generation > 0
             && child_stream > 0
         {
@@ -2906,6 +3035,13 @@ impl AudioHost {
         } else {
             None
         };
+        let last_stream_generation = self
+            .last_seen_stream_generation
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .map(|(engine, child)| format_stream_generation(engine, child))
+            .or_else(|| stream_generation.clone());
         AudioStateInfo {
             is_running: self.child.is_some(),
             config: self.active_config.clone(),
@@ -2918,6 +3054,7 @@ impl AudioHost {
                     epoch: w.engine_epoch().to_string(),
                 }),
             stream_generation,
+            last_stream_generation,
         }
     }
 

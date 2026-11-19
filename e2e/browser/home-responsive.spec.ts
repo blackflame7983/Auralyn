@@ -208,7 +208,14 @@ for (const theme of ['light', 'dark']) test(`音の流れはテーマにかか�
         localStorage.setItem('vst_host_audio_config', JSON.stringify({ host: 'WASAPI', input: 'CABLE Output', output: 'スピーカー', sampleRate: 48000, bufferSize: 512 }));
     }, theme);
     await page.goto('/');
-    await page.evaluate(() => (window as any).__e2eEmit('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1] }));
+    await page.evaluate(() => {
+        const host = window as Window & {
+            __e2eEmit?: (event: string, payload: unknown) => void;
+            __e2eStreamGeneration?: () => string | null;
+        };
+        const generation = host.__e2eStreamGeneration?.();
+        host.__e2eEmit?.('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1], ...(generation ? { stream_generation: generation } : {}) });
+    });
     const graph = page.getByRole('img', { name: '加工前と加工後の音量', exact: true });
     await expect(graph).toHaveAttribute('data-flow', 'time');
     await expect(page.locator('.live-aurora')).toHaveCount(0);

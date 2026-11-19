@@ -81,7 +81,8 @@ for (const theme of ['light', 'dark', 'gaming']) {
         await page.evaluate(() => {
             const emit = window.__e2eEmit;
             if (!emit) throw new Error('__e2eEmit がありません');
-            emit('audio-level', { input: [0.71, 0.7], output: [0.71, 0.7] });
+            const generation = window.__e2eStreamGeneration?.();
+            emit('audio-level', { input: [0.71, 0.7], output: [0.71, 0.7], ...(generation ? { stream_generation: generation } : {}) });
         });
         await expect(page.locator('aside .bg-meter-warning, aside .meter-fill-aurora').first()).toBeVisible();
         await page.screenshot({ path: info.outputPath(`${theme}.png`) });

@@ -1,9 +1,11 @@
 import { explicitSessionStartRequired } from '@/lib/temporarySession';
-import { readAudioErrorMessage } from '../lib/audioStreamGeneration';
+import {
+    readAudioErrorMessage,
+    subscribeAudioStreamEvents,
+} from '../lib/audioStreamGeneration';
 import { delay } from './internal/schedule';
 import { useMessages } from '../i18n/LocaleProvider';
 import { useEffect, useRef } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { audioApi } from '../api/audio';
 import { REVIEW_KEY } from '../api/migration';
@@ -32,81 +34,93 @@ export function useAudioRecovery() {
             cancelTimer = undefined;
         };
 
-        const errors = listen<unknown>('audio-stream-error', event => {
-            const message = readAudioErrorMessage(event.payload);
-            if (!active || recovering || exhausted || !message.includes('Stream Error')) return;
-            if (explicitSessionStartRequired() || localStorage.getItem(REVIEW_KEY) === 'true') return;
-            const config = readAudioPreferences();
-            if (!config) return;
-            const snapshot = JSON.stringify(config);
-            const current = ++generation;
-            recovering = true;
-            const valid = () => active && current === generation;
+        const unsubscribe = subscribeAudioStreamEvents({
+            onStreamError: payload => {
+                const message = readAudioErrorMessage(payload);
+                if (!active || recovering || exhausted || !message.includes('Stream Error')) return;
+                if (explicitSessionStartRequired() || localStorage.getItem(REVIEW_KEY) === 'true') return;
+                const config = readAudioPreferences();
+                if (!config) return;
+                const snapshot = JSON.stringify(config);
+                const current = ++generation;
+                recovering = true;
+                const valid = () => active && current === generation;
 
-            const schedule = (attempt: number) => {
-                cancelTimer?.();
-                cancelTimer = delay(attempt * 2000, () => void retry(attempt));
-            };
-            const retry = async (attempt: number) => {
-                if (!valid()) return;
-                if (explicitSessionStartRequired() || localStorage.getItem(REVIEW_KEY) === 'true'
-                    || JSON.stringify(readAudioPreferences()) !== snapshot) {
-                    cancel();
-                    return;
-                }
-                try {
-                    const mode = await liveModesApi.request({ action: 'snapshot' });
+                const schedule = (attempt: number) => {
+                    cancelTimer?.();
+                    cancelTimer = delay(attempt * 2000, () => void retry(attempt));
+                };
+                const retry = async (attempt: number) => {
                     if (!valid()) return;
-                    let recovery = config;
-                    if (mode.armed) {
-                        const actual = (await audioApi.getAudioState()).config;
-                        if (!valid()) return;
-                        if (!actual?.host || !actual.input || !actual.output || !actual.input_id || !actual.output_id || !actual.sample_rate || !actual.buffer_size) throw new Error('本番保護中の具体的なデバイス設定を確認できません');
-                        recovery = { ...config, host: actual.host, input: actual.input, output: actual.output, inputId: actual.input_id, outputId: actual.output_id, sampleRate: actual.sample_rate, bufferSize: actual.buffer_size };
+                    if (explicitSessionStartRequired() || localStorage.getItem(REVIEW_KEY) === 'true'
+                        || JSON.stringify(readAudioPreferences()) !== snapshot) {
+                        cancel();
+                        return;
                     }
-                    // ストリームだけを再開する。プロセスを破棄するとVSTとパラメーターも失う。
-                    startingGeneration = current;
                     try {
-                        if (mode.armed) await audioApi.start(recovery.host, recovery.input, recovery.output, recovery.bufferSize, recovery.sampleRate, recovery.inputId, recovery.outputId);
-                        else await audioApi.start(recovery.host, recovery.input, recovery.output, recovery.bufferSize, recovery.sampleRate, recovery.inputId, recovery.outputId, undefined, channelRoutingFor(recovery));
-                    } finally {
-                        // 古い要求の終了で、後から始まった復旧のStart所有権を解除しない。
-                        if (startingGeneration === current) startingGeneration = null;
-                    }
-                    if (!valid()) return;
-                    // 保護中は保持済み経路をそのまま再開し、古いUI選択でchを変更しない。
-                    if (!valid()) return;
-                    recovering = false;
-                    toast.success(tRef.current('audioNotices.reconnected'));
-                } catch {
-                    if (!valid()) return;
-                    if (attempt < 3) schedule(attempt + 1);
-                    else {
+                        const mode = await liveModesApi.request({ action: 'snapshot' });
+                        if (!valid()) return;
+                        let recovery = config;
+                        if (mode.armed) {
+                            const actual = (await audioApi.getAudioState()).config;
+                            if (!valid()) return;
+                            if (!actual?.host || !actual.input || !actual.output || !actual.input_id || !actual.output_id || !actual.sample_rate || !actual.buffer_size) throw new Error('本番保護中の具体的なデバイス設定を確認できません');
+                            recovery = { ...config, host: actual.host, input: actual.input, output: actual.output, inputId: actual.input_id, outputId: actual.output_id, sampleRate: actual.sample_rate, bufferSize: actual.buffer_size };
+                        }
+                        // ストリームだけを再開する。プロセスを破棄するとVSTとパラメーターも失う。
+                        startingGeneration = current;
+                        try {
+                            if (mode.armed) await audioApi.start(recovery.host, recovery.input, recovery.output, recovery.bufferSize, recovery.sampleRate, recovery.inputId, recovery.outputId);
+                            else await audioApi.start(recovery.host, recovery.input, recovery.output, recovery.bufferSize, recovery.sampleRate, recovery.inputId, recovery.outputId, undefined, channelRoutingFor(recovery));
+                        } finally {
+                            // 古い要求の終了で、後から始まった復旧のStart所有権を解除しない。
+                            if (startingGeneration === current) startingGeneration = null;
+                        }
+                        if (!valid()) return;
+                        // 保護中は保持済み経路をそのまま再開し、古いUI選択でchを変更しない。
+                        if (!valid()) return;
                         recovering = false;
-                        exhausted = true;
-                        toast.error(tRef.current('audioNotices.reconnectFailed'), {
-                            description: tRef.current('audioNotices.checkDevices'),
-                        });
+                        toast.success(tRef.current('audioNotices.reconnected'));
+                    } catch {
+                        if (!valid()) return;
+                        if (attempt < 3) schedule(attempt + 1);
+                        else {
+                            recovering = false;
+                            exhausted = true;
+                            toast.error(tRef.current('audioNotices.reconnectFailed'), {
+                                description: tRef.current('audioNotices.checkDevices'),
+                            });
+                        }
                     }
-                }
-            };
-            toast.warning(tRef.current('audioNotices.disconnected'), {
-                description: tRef.current('audioNotices.retrying'), duration: 5000,
-            });
-            schedule(1);
+                };
+                toast.warning(tRef.current('audioNotices.disconnected'), {
+                    description: tRef.current('audioNotices.retrying'), duration: 5000,
+                });
+                schedule(1);
+            },
+            onStarted: () => {
+                if (!recovering) exhausted = false;
+            },
+            onStopped: () => {
+                // 自分のStartも停止通知を出すため、要求中以外の停止だけをキャンセルとする。
+                if (startingGeneration !== generation) cancel();
+            },
+            onManualStop: () => {
+                cancel();
+            },
+            onError: () => {
+                cancel();
+                exhausted = true;
+            },
+            onEngineExited: () => {
+                cancel();
+                exhausted = true;
+            },
         });
-        const started = listen('audio-started', () => { if (!recovering) exhausted = false; });
-        const stopped = listen('audio-stopped', () => {
-            // 自分のStartも停止通知を出すため、要求中以外の停止だけをキャンセルとする。
-            if (startingGeneration !== generation) cancel();
-        });
-        const crashed = listen('audio-error', () => { cancel(); exhausted = true; });
         return () => {
             active = false;
             cancel();
-            [errors, started, stopped, crashed].forEach(subscription => {
-                void subscription.then(unlisten => unlisten()).catch(console.error);
-            });
+            unsubscribe();
         };
     }, []);
 }

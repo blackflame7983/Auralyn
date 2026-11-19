@@ -5,8 +5,7 @@ import { test, expect } from '@playwright/test';
 const recordShots = process.env.USER_EVAL_SHOTS === '1';
 const dir = 'docs/verification/user-eval-2';
 
-test.describe('段階2の画面記録', () => {
-    test.skip(!recordShots, '画面の記録は USER_EVAL_SHOTS=1 のときだけ撮る');
+if (recordShots) test.describe('段階2の画面記録', () => {
     test.beforeAll(() => mkdirSync(dir, { recursive: true }));
 
     test.beforeEach(async ({ page }) => {
@@ -20,7 +19,11 @@ test.describe('段階2の画面記録', () => {
         await page.setViewportSize({ width: 1024, height: 768 });
         await page.goto('/?mock=live-home');
         await expect(page.getByText('音声エンジンを起動しています…', { exact: true })).toHaveCount(0);
-        await page.evaluate(() => (window as any).__e2eEmit('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1] }));
+        await page.evaluate(() => {
+            const host = window as Window & { __e2eEmit?: (event: string, payload: unknown) => void; __e2eStreamGeneration?: () => string | null };
+            const generation = host.__e2eStreamGeneration?.();
+            host.__e2eEmit?.('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1], ...(generation ? { stream_generation: generation } : {}) });
+        });
         await expect(page.getByRole('button', { name: '音量を測る', exact: true })).toBeVisible();
         await page.screenshot({ path: `${dir}/home-ja-1024x768.png`, animations: 'disabled' });
     });

@@ -288,6 +288,7 @@ pub enum UserEvent {
 
 type CmdProducer = <HeapRb<AudioThreadMessage> as Split>::Prod;
 type LoudnessConsumer = <HeapRb<LoudnessReading> as Split>::Cons;
+type LevelProducer = <HeapRb<MeterLevels> as Split>::Prod;
 type LevelConsumer = <HeapRb<MeterLevels> as Split>::Cons;
 type ChannelConsumer = <HeapRb<super::channel_scan::Snapshot> as Split>::Cons;
 type RetireConsumer = <HeapRb<DisposedProcessor> as Split>::Cons;
@@ -432,6 +433,7 @@ pub struct Engine {
     queue_state: QueueState,
     queue_slots_at_stop: Option<usize>,
     queue_attempt: u64,
+    started_stream_generation: Option<u64>,
     frame_timing: Option<super::frame_timing::Observer>,
 
     // Channel Mapping (Runtime)
@@ -478,6 +480,8 @@ pub struct Engine {
     output_callbacks: Arc<AtomicU64>,
     input_callbacks: Arc<AtomicU64>,
     processing_watch: super::processing_watch::ProcessingWatch,
+    #[cfg(test)]
+    recorded_events: std::sync::Mutex<Vec<EngineEvent>>,
 }
 
 impl Default for Engine {
@@ -571,6 +575,7 @@ impl Engine {
             queue_state: QueueState::Preparing,
             queue_slots_at_stop: None,
             queue_attempt: 0,
+            started_stream_generation: None,
             frame_timing: None,
             input_channel_l: 0,
             input_channel_r: 1,
@@ -611,6 +616,8 @@ impl Engine {
             output_callbacks: Arc::new(AtomicU64::new(0)),
             input_callbacks: Arc::new(AtomicU64::new(0)),
             processing_watch: super::processing_watch::ProcessingWatch::new(),
+            #[cfg(test)]
+            recorded_events: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -707,29 +714,14 @@ impl Engine {
                         }
                     }
                     // RT側は固定サイズの通知だけを行い、停止と文言生成は制御側で行う。
-                    let resampling_failed = self.resampling_failed.swap(false, Ordering::AcqRel);
-                    let block_capacity_failed = self.block_capacity_failed.swap(false, Ordering::AcqRel);
-                    let nr_failed = self.nr_failed.swap(false, Ordering::AcqRel);
                     if let Some(message) = self.input_stream.as_ref().and_then(input::InputStream::failure_message) {
-                        self.stop_audio_immediately();
+                        self.clear_audio_resources();
                         self.send_event(EngineEvent::Error {
                             message: message.into(),
                             stream_generation: self.queue_attempt,
                         });
                     }
-                    if resampling_failed || block_capacity_failed || nr_failed {
-                        self.stop_audio_immediately();
-                        let reason = match (resampling_failed, block_capacity_failed) {
-                            (true, true) => "レート変換に失敗し、デバイスから受け取った音声ブロックも処理容量を超えたため音声を停止しました。",
-                            (_, true) => "デバイスから受け取った音声ブロックが処理容量を超えたため音声を停止しました。バッファサイズを指定して再開してください。",
-                            _ => "レート変換に失敗したため音声を停止しました。設定を確認して再開してください。",
-                        };
-                        let reason = if nr_failed { "ノイズ低減のレート準備と適用が一致しないため音声を停止しました。" } else { reason };
-                        self.send_event(EngineEvent::Error {
-                            message: format!("Stream Error: {}", reason),
-                            stream_generation: self.queue_attempt,
-                        });
-                    }
+                    self.handle_rt_stream_failures();
                     self.voice_check_buffers.collect();
                     self.flush_pending_audio_msgs();
                     self.poll_auto_gain();
@@ -787,7 +779,7 @@ impl Engine {
                             }
                             Ok(None) => { self.acknowledge_processing_preparation(); },
                             Err(error) => {
-                                self.stop_audio_immediately();
+                                self.clear_audio_resources();
                                 self.send_event(EngineEvent::Error {
                                     message: format!("VST {id} の遅延初期化に失敗したため音声を停止しました: {error}"),
                                     stream_generation: self.queue_attempt,
@@ -950,7 +942,59 @@ impl Engine {
     }
 
     fn send_event(&self, evt: EngineEvent) {
+        #[cfg(test)]
+        if let Ok(mut events) = self.recorded_events.lock() {
+            events.push(evt.clone());
+        }
         Self::emit_event(evt);
+    }
+
+    fn begin_stream_generation(&mut self) -> Result<u64> {
+        self.queue_attempt = self
+            .queue_attempt
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("queue観測世代の上限です"))?;
+        Ok(self.queue_attempt)
+    }
+
+    fn prepare_meter_channel(&mut self) -> LevelProducer {
+        let level_rb = HeapRb::<MeterLevels>::new(4096);
+        let (level_prod, level_cons) = level_rb.split();
+        self.level_rx = Some(level_cons);
+        self.meter_accumulator.reset();
+        level_prod
+    }
+
+    fn mark_stream_started(&mut self, stream_generation: u64, sample_rate: u32, buffer_size: u32) {
+        self.started_stream_generation = Some(stream_generation);
+        self.send_event(EngineEvent::Started {
+            sample_rate,
+            buffer_size,
+            stream_generation,
+        });
+    }
+
+    fn handle_rt_stream_failures(&mut self) {
+        let resampling_failed = self.resampling_failed.swap(false, Ordering::AcqRel);
+        let block_capacity_failed = self.block_capacity_failed.swap(false, Ordering::AcqRel);
+        let nr_failed = self.nr_failed.swap(false, Ordering::AcqRel);
+        if resampling_failed || block_capacity_failed || nr_failed {
+            self.clear_audio_resources();
+            let reason = match (resampling_failed, block_capacity_failed) {
+                (true, true) => "レート変換に失敗し、デバイスから受け取った音声ブロックも処理容量を超えたため音声を停止しました。",
+                (_, true) => "デバイスから受け取った音声ブロックが処理容量を超えたため音声を停止しました。バッファサイズを指定して再開してください。",
+                _ => "レート変換に失敗したため音声を停止しました。設定を確認して再開してください。",
+            };
+            let reason = if nr_failed {
+                "ノイズ低減のレート準備と適用が一致しないため音声を停止しました。"
+            } else {
+                reason
+            };
+            self.send_event(EngineEvent::Error {
+                message: format!("Stream Error: {}", reason),
+                stream_generation: self.queue_attempt,
+            });
+        }
     }
 
     fn emit_event(evt: EngineEvent) {
@@ -1337,13 +1381,16 @@ impl Engine {
         request: AudioStartRequest,
         policy: lifecycle::StartupPolicy,
     ) -> Result<()> {
+        let previous_generation = self.queue_attempt;
         let result = self.start_audio_attempt(request, policy);
         // ローカルstreamとcallbackが破棄されてから、共有キューと所有値を回収する。
         if result.is_err() {
             self.clear_audio_resources();
-            self.send_event(EngineEvent::Stopped {
-                stream_generation: self.queue_attempt,
-            });
+            if self.queue_attempt > previous_generation {
+                self.send_event(EngineEvent::Stopped {
+                    stream_generation: self.queue_attempt,
+                });
+            }
         }
         result
     }
@@ -2097,11 +2144,15 @@ impl Engine {
             .store(recorded_frames > 0, Ordering::Relaxed);
         self.voice_check_buffers.collect();
         self.level_rx = None;
+        self.started_stream_generation = None;
         self.meter_accumulator.reset();
         self.loudness_rx = None;
     }
 
     fn poll_meter_levels(&mut self, now: Instant, meter_interval: Duration) -> Option<EngineEvent> {
+        if self.started_stream_generation != Some(self.queue_attempt) {
+            return None;
+        }
         let consumer = self.level_rx.as_mut()?;
         while let Some(levels) = consumer.try_pop() {
             self.meter_accumulator.updates_received += 1;
@@ -2780,10 +2831,9 @@ mod meter_accumulator_tests {
         let interval = Duration::from_millis(16);
 
         // Stream 1: peak arrives before the 16ms flush window elapses, then stream stops.
-        engine.queue_attempt = 1;
-        let (mut prod1, cons1) = HeapRb::<MeterLevels>::new(8).split();
-        engine.level_rx = Some(cons1);
-        engine.meter_accumulator.reset();
+        let gen1 = engine.begin_stream_generation().unwrap();
+        let mut prod1 = engine.prepare_meter_channel();
+        engine.mark_stream_started(gen1, 48_000, 512);
         let t0 = Instant::now();
         assert!(prod1
             .try_push(MeterLevels {
@@ -2800,10 +2850,9 @@ mod meter_accumulator_tests {
         assert!(!engine.meter_accumulator.last_meter_was_zero);
 
         // Stream 2: starts silently -> must emit 0.0 with generation 2 (not stale 0.85).
-        engine.queue_attempt = 2;
-        let (mut prod2, cons2) = HeapRb::<MeterLevels>::new(8).split();
-        engine.level_rx = Some(cons2);
-        engine.meter_accumulator.reset();
+        let gen2 = engine.begin_stream_generation().unwrap();
+        let mut prod2 = engine.prepare_meter_channel();
+        engine.mark_stream_started(gen2, 48_000, 512);
         let t1 = Instant::now();
         assert!(prod2
             .try_push(MeterLevels {
@@ -2827,13 +2876,12 @@ mod meter_accumulator_tests {
         }
         assert!(engine.meter_accumulator.last_meter_was_zero);
 
-        // Stop after zero meter -> restart -> must reset last_meter_was_zero so new stream emits 0.0 again.
-        engine.clear_audio_resources();
+        // Even if prepare_meter_channel is called directly during reconfiguration without clear_audio_resources,
+        // last_meter_was_zero must be reset so the new stream emits 0.0 again.
+        let gen3 = engine.begin_stream_generation().unwrap();
+        let mut prod3 = engine.prepare_meter_channel();
+        engine.mark_stream_started(gen3, 48_000, 512);
         assert!(!engine.meter_accumulator.last_meter_was_zero);
-        engine.queue_attempt = 3;
-        let (mut prod3, cons3) = HeapRb::<MeterLevels>::new(8).split();
-        engine.level_rx = Some(cons3);
-        engine.meter_accumulator.reset();
         let t2 = Instant::now();
         assert!(prod3
             .try_push(MeterLevels {
@@ -2851,5 +2899,123 @@ mod meter_accumulator_tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn poll_meter_levels_does_not_emit_before_started_and_resumes_after_mark_stream_started() {
+        let mut engine = Engine::new();
+        let interval = Duration::from_millis(16);
+        let gen = engine.begin_stream_generation().unwrap();
+        let mut prod = engine.prepare_meter_channel();
+        let t0 = Instant::now();
+        assert!(prod
+            .try_push(MeterLevels {
+                input: [0.5, 0.5],
+                output: [0.25, 0.25],
+            })
+            .is_ok());
+
+        // Started 到達前は LevelMeter を出さず、Started 後の最初の poll で通知する。
+        assert!(engine
+            .poll_meter_levels(t0 + Duration::from_millis(25), interval)
+            .is_none());
+        engine.mark_stream_started(gen, 48_000, 512);
+        let evt = engine
+            .poll_meter_levels(t0 + Duration::from_millis(50), interval)
+            .expect("level meter must emit once stream is marked started");
+        assert!(matches!(
+            evt,
+            EngineEvent::LevelMeter {
+                stream_generation: 1,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn rt_stream_failures_emit_error_without_prior_stopped_and_clear_started_generation() {
+        for flag in ["resampling", "capacity", "nr"] {
+            let mut engine = Engine::new();
+            let gen = engine.begin_stream_generation().unwrap();
+            let _prod = engine.prepare_meter_channel();
+            engine.mark_stream_started(gen, 48_000, 512);
+            engine.recorded_events.lock().unwrap().clear();
+
+            match flag {
+                "resampling" => engine.resampling_failed.store(true, Ordering::Release),
+                "capacity" => engine.block_capacity_failed.store(true, Ordering::Release),
+                _ => engine.nr_failed.store(true, Ordering::Release),
+            }
+            engine.handle_rt_stream_failures();
+
+            assert_eq!(engine.started_stream_generation, None);
+            let events = engine.recorded_events.lock().unwrap().clone();
+            assert_eq!(events.len(), 1);
+            assert!(matches!(
+                events.first(),
+                Some(EngineEvent::Error {
+                    stream_generation: 1,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn failed_start_before_device_open_advances_stream_generation_and_never_reuses_previous_generation(
+    ) {
+        let mut engine = Engine::new();
+        let gen1 = engine.begin_stream_generation().unwrap();
+        let _prod = engine.prepare_meter_channel();
+        engine.mark_stream_started(gen1, 48_000, 512);
+        engine.recorded_events.lock().unwrap().clear();
+
+        let result = engine.start_audio_impl(
+            AudioStartRequest {
+                input_source: None,
+                host_name: None,
+                input_name: None,
+                output_name: None,
+                sample_rate: Some(48_000),
+                buffer_size: Some(512),
+                device_ids: (None, None),
+            },
+            lifecycle::StartupPolicy::default(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(engine.queue_attempt, 2);
+        assert_eq!(engine.started_stream_generation, None);
+        let events = engine.recorded_events.lock().unwrap();
+        assert!(events.iter().all(|evt| !matches!(
+            evt,
+            EngineEvent::Stopped {
+                stream_generation: 1
+            }
+        )));
+        assert!(matches!(
+            events.last(),
+            Some(EngineEvent::Stopped {
+                stream_generation: 2
+            })
+        ));
+        drop(events);
+
+        engine.queue_attempt = u64::MAX;
+        engine.recorded_events.lock().unwrap().clear();
+        let overflow = engine.start_audio_impl(
+            AudioStartRequest {
+                input_source: None,
+                host_name: None,
+                input_name: None,
+                output_name: None,
+                sample_rate: Some(48_000),
+                buffer_size: Some(512),
+                device_ids: (None, None),
+            },
+            lifecycle::StartupPolicy::default(),
+        );
+        assert!(overflow.is_err());
+        assert!(engine.recorded_events.lock().unwrap().is_empty());
     }
 }

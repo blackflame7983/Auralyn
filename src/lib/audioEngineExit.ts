@@ -25,6 +25,7 @@ export interface AudioEngineExit {
     input?: string;
     output?: string;
     phase?: 'opening' | 'settling';
+    engineGeneration?: number;
 }
 
 export const legacyEngineExit = 'Audio Engine Process Exited (Crash?)';

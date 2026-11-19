@@ -40,28 +40,14 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
     const callbacks = new Map<number, (payload: unknown) => void>();
     const listeners = new Map<number, { event: string; handler: number }>();
     let next = 1;
+    let engineGeneration = 1;
     let streamGeneration = liveHome && !stoppedHome ? 1 : 0;
-    const currentStreamGeneration = () => `1:${Math.max(1, streamGeneration)}`;
-    const normalizeAudioEventPayload = (event: string, payload: unknown) => {
-        if (!['audio-started', 'audio-stopped', 'audio-level', 'audio-error', 'audio-stream-error'].includes(event)) {
-            return payload;
-        }
-        const generation = currentStreamGeneration();
-        if ((event === 'audio-error' || event === 'audio-stream-error') && typeof payload === 'string') {
-            return { message: payload, stream_generation: generation };
-        }
-        if (typeof payload === 'object' && payload !== null) {
-            if ('stream_generation' in payload || 'streamGeneration' in payload) return payload;
-            return { ...(payload as Record<string, unknown>), stream_generation: generation };
-        }
-        if (event === 'audio-stopped') return { stream_generation: generation };
-        return payload;
-    };
+    let lastStreamGeneration: string | null = liveHome && !stoppedHome ? '1:1' : null;
+    const currentStreamGeneration = () => `${engineGeneration}:${Math.max(1, streamGeneration)}`;
     const unexpected: string[] = [];
     Object.assign(window, { __e2eUnexpected: unexpected, __e2eEmit: (event: string, payload: unknown) => {
-        const normalized = normalizeAudioEventPayload(event, payload);
         listeners.forEach((listener, id) => {
-            if (listener.event === event) callbacks.get(listener.handler)?.({ event, id, payload: normalized });
+            if (listener.event === event) callbacks.get(listener.handler)?.({ event, id, payload });
         });
     } });
     // devices を省いた呼び出しは、既存試験と同じく入力と出力を1台ずつ返す。
@@ -111,6 +97,7 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
         __e2eSaveFailure?: boolean;
         __e2eStopFailure?: boolean;
         __e2eStartFailure?: boolean;
+        __e2ePreNumberStartFailure?: boolean;
         __e2eChannelFailure?: boolean;
         __e2eAudioUnknown?: boolean;
         __e2eEmit?: (event: string, payload: unknown) => void;
@@ -153,7 +140,24 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
         const out = outputMuted ? 0 : level * outputGain;
         return { input: [level, level], output: [out, out] };
     };
-    Object.assign(window, { __e2eMeterLevels: meterLevels, __e2eEmitLevel: (level: number) => page.__e2eEmit?.('audio-level', { ...meterLevels(level), stream_generation: currentStreamGeneration() }) });
+    const activeStreamGeneration = () => (audioRunning && streamGeneration > 0 ? currentStreamGeneration() : null);
+    Object.assign(window, {
+        __e2eMeterLevels: meterLevels,
+        __e2eStreamGeneration: () => activeStreamGeneration(),
+        __e2eRespawnEngine: () => {
+            engineGeneration += 1;
+            streamGeneration = 0;
+            audioRunning = false;
+            return engineGeneration;
+        },
+        __e2eEmitLevel: (level: number) => {
+            const generation = activeStreamGeneration();
+            page.__e2eEmit?.('audio-level', {
+                ...meterLevels(level),
+                ...(generation !== null ? { stream_generation: generation } : {}),
+            });
+        },
+    });
     Object.assign(window, { __e2eModeWrites: modeWrites });
     const openedUrls: string[] = [];
     Object.assign(window, { __e2eOpenedUrls: openedUrls });
@@ -188,17 +192,27 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
             case 'get_saved_audio_config': return null;
             case 'stop_audio': {
                 if (page.__e2eStopFailure) throw new Error('テスト用: 音声を止められません');
+                const stoppedGen = activeStreamGeneration();
                 audioRunning = false;
-                page.__e2eEmit?.('audio-stopped', { stream_generation: currentStreamGeneration() });
+                page.__e2eEmit?.('audio-stopped', stoppedGen !== null ? { stream_generation: stoppedGen } : {});
                 return;
             }
             case 'quit_app': quits.push(0); return;
             case 'start_audio': {
                 starts.push(args);
-                if (page.__e2eStartFailure) throw new Error('テスト用: 機器が見つかりません');
-                audioRunning = true;
+                if (page.__e2ePreNumberStartFailure) {
+                    audioRunning = false;
+                    throw new Error('テスト用: 機器が見つかりません');
+                }
                 streamGeneration += 1;
                 const generation = currentStreamGeneration();
+                lastStreamGeneration = generation;
+                if (page.__e2eStartFailure) {
+                    audioRunning = false;
+                    page.__e2eEmit?.('audio-stopped', { stream_generation: generation });
+                    throw new Error('テスト用: 機器が見つかりません');
+                }
+                audioRunning = true;
                 page.__e2eEmit?.('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: generation });
                 const started = audioRoute();
                 const routing = asRecord(args.channelRouting);
@@ -211,10 +225,12 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
             case 'get_audio_state': {
                 if (page.__e2eAudioUnknown) throw new Error('テスト用: 状態を取得できません');
                 const current = audioRoute();
+                const activeGeneration = liveHome ? activeStreamGeneration() : null;
                 return {
                     is_running: true,
                     config: liveHome ? { host: 'WASAPI', input: current.input.name, output: current.output.name, sample_rate: 48000, buffer_size: 512 } : null,
-                    ...(liveHome && audioRunning && streamGeneration > 0 ? { stream_generation: currentStreamGeneration() } : {}),
+                    ...(activeGeneration !== null ? { stream_generation: activeGeneration } : {}),
+                    ...(liveHome && lastStreamGeneration !== null ? { last_stream_generation: lastStreamGeneration } : {}),
                 };
             }
             case 'get_audio_devices': {

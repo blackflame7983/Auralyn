@@ -5,7 +5,7 @@ import { audioApi, type AudioDevice, type AudioStateInfo, type NoiseControlMode 
 import { builtinApi, type BuiltinSnapshot } from '@/api/builtinEffects';
 import { saveBeginnerMode } from '../../../hooks/useBeginnerMode';
 import { toast } from 'sonner';
-import { listen } from '@tauri-apps/api/event';
+import { subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 import { effectiveAsioChannels, isAsioHost, isVirtualOutput, verifiedDefaultOutput, recommendMicrophone, sortWizardInputs, type RewindTarget, type WizardConfig, type WizardState, type UserGoal, type SetupWizardModalProps } from './wizardModel';
 import type { ChannelRouting } from '@/lib/audioChannelRouting';
 import { readAudioPreferences, type AudioPreferences } from '@/lib/audioPreferences';
@@ -180,20 +180,22 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     useEffect(() => {
         if (!isOpen) return;
 
-        const unlistenPromise = listen<{ input: number[], output: number[] }>('audio-level', (event) => {
-            // Calculate max input level (Linear 0.0 - 1.0+)
-            const maxIn = Math.max(event.payload.input[0], event.payload.input[1]);
-            setInputLevel(maxIn);
-        });
-        const errorListeners = ['audio-error', 'audio-stream-error'].map(name => listen(name, () => {
+        const stopReceiving = () => {
             setIsTestingSound(false);
             setInputLevel(0);
-        }));
-
-        return () => {
-            void unlistenPromise.then(unlisten => unlisten());
-            errorListeners.forEach(promise => { void promise.then(unlisten => unlisten()); });
         };
+        return subscribeAudioStreamEvents({
+            onLevel: payload => {
+                if (typeof payload !== 'object' || payload === null || !('input' in payload)) return;
+                const input = (payload as { input?: unknown }).input;
+                if (!Array.isArray(input) || typeof input[0] !== 'number' || typeof input[1] !== 'number') return;
+                const maxIn = Math.max(input[0], input[1]);
+                setInputLevel(maxIn);
+            },
+            onError: stopReceiving,
+            onStreamError: stopReceiving,
+            onEngineExited: stopReceiving,
+        });
     }, [isOpen]);
 
     // Auto-select input when devices are loaded (if not already selected)

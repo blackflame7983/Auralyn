@@ -32,6 +32,8 @@ pub(super) struct ExitPayload {
     output: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     phase: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) engine_generation: Option<u64>,
 }
 
 struct InFlight {
@@ -48,7 +50,7 @@ struct State {
 }
 
 #[derive(Default)]
-pub(super) struct Operations(Mutex<State>);
+pub(crate) struct Operations(Mutex<State>);
 
 impl State {
     fn begin(&mut self, command: &Command, now: Instant) {

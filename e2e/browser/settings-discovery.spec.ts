@@ -40,8 +40,9 @@ test('未登録の入口から歌・雑談を登録し、ホームの切替と�
     await expect(page.getByRole('complementary', { name: '本番中の操作', exact: true }).getByRole('heading', { name: 'マイク', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '大型レベルメーターを開く', exact: true })).toHaveCount(0);
     await page.evaluate(() => {
-        const host: Window & { __e2eEmit?: (event: string, payload: unknown) => void } = window;
-        host.__e2eEmit?.('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1] });
+        const host: Window & { __e2eEmit?: (event: string, payload: unknown) => void; __e2eStreamGeneration?: () => string | null } = window;
+        const generation = host.__e2eStreamGeneration?.();
+        host.__e2eEmit?.('audio-level', { input: [0.2, 0.16], output: [0.12, 0.1], ...(generation ? { stream_generation: generation } : {}) });
     });
     await page.getByRole('button', { name: '音量を測る', exact: true }).hover();
     await expect(page.getByRole('tooltip')).toContainText('音量を測る');

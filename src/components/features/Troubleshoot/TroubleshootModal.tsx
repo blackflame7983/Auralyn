@@ -19,7 +19,7 @@ import {
     MdClose, MdCheckCircle, MdError, MdWarning, MdRefresh, MdHelpOutline,
     MdContentCopy, MdArrowBack, MdArrowForward,
 } from 'react-icons/md';
-import { listen } from '@tauri-apps/api/event';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 import { getVersion } from '@tauri-apps/api/app';
 import {
     audioApi,
@@ -79,13 +79,21 @@ const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 const monitorLevels = async (durationMs: number, pick: 'input' | 'output') => {
     let peak = 0;
-    const unlisten = await listen<{ input: number[]; output: number[] }>('audio-level', (event) => {
-        const levels = pick === 'input' ? event.payload.input : event.payload.output;
-        const p = Math.max(levels[0] ?? 0, levels[1] ?? 0);
-        if (p > peak) peak = p;
+    const unsubscribe = subscribeAudioStreamEvents({
+        onLevel: payload => {
+            if (typeof payload !== 'object' || payload === null) return;
+            const record = payload as { input?: unknown; output?: unknown };
+            const levels = pick === 'input' ? record.input : record.output;
+            if (!Array.isArray(levels)) return;
+            const left = typeof levels[0] === 'number' ? levels[0] : 0;
+            const right = typeof levels[1] === 'number' ? levels[1] : 0;
+            const p = Math.max(left, right);
+            if (p > peak) peak = p;
+        },
     });
+    await ensureAudioStreamSubscriptions();
     await sleep(durationMs);
-    unlisten();
+    unsubscribe();
     return peak;
 };
 

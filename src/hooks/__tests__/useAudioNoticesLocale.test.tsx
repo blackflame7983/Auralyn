@@ -12,6 +12,7 @@ import { useObsUsage } from '../useObsUsage';
 import { audioApi } from '../../api/audio';
 import { obsApi } from '../../api/obs';
 import { liveModesApi } from '../../api/liveModes';
+import { clearAudioStreamGeneration } from '../../lib/audioStreamGeneration';
 import type { ReactNode } from 'react';
 
 const windowMock = vi.hoisted(() => ({ onDragDropEvent: vi.fn(async (_callback: unknown) => () => {}) }));
@@ -26,11 +27,12 @@ function language() {
     return { store, wrapper: ({children}: {children: ReactNode}) => <LocaleProvider store={store}>{children}</LocaleProvider> };
 }
 beforeEach(() => {
+    clearAudioStreamGeneration();
     vi.useFakeTimers(); vi.clearAllMocks(); localStorage.clear(); callbacks = new Map();
     localStorage.setItem('vst_host_audio_config', JSON.stringify(config)); localStorage.setItem('vst_host_wizard_done', 'true');
     vi.mocked(listen).mockImplementation(async (name, callback) => { callbacks.set(name, [...(callbacks.get(name) ?? []), callback as (event: {payload: unknown}) => void]); return vi.fn<() => void>(); });
 });
-afterEach(async () => { cleanup(); await act(async () => {}); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(async () => { cleanup(); clearAudioStreamGeneration(); await act(async () => {}); vi.restoreAllMocks(); vi.useRealTimers(); });
 it('初期bootstrap待機中の言語切替は同じ要求と保存値を保ち、失敗案内だけ現在の言語にする', async () => {
     let finish!: (value: unknown) => void;
     vi.mocked(invoke).mockImplementation(async command => command === 'audio_frontend_bootstrap' ? new Promise(resolve => {finish = resolve;}) : undefined);
@@ -111,5 +113,25 @@ it('世代付きオブジェクトの audio-error を文字列へ取り出し、
     notify('audio-error', {message: 'Stream Error: disconnected', stream_generation: '1:2'});
     expect(props.onResetPlugins).toHaveBeenCalledOnce();
     expect(props.onCrash).toHaveBeenCalledExactlyOnceWith('Stream Error: disconnected');
+});
+
+it('engineGeneration付きのaudio-engine-exitedを重複排除し、新エンジン開始後の旧世代終了を無視する', async () => {
+    const {wrapper} = language();
+    const props = {onAddPlugin: vi.fn(async () => true), onResetPlugins: vi.fn(), onCrash: vi.fn(), onLoadPreset: vi.fn(async () => true)};
+    renderHook(() => useAppEvents(props), {wrapper}); await act(async () => {});
+
+    notify('audio-started', {sample_rate: 48000, buffer_size: 512, stream_generation: '1:1'});
+    notify('audio-engine-exited', {cause: 'unknown', engineGeneration: 1});
+    notify('audio-engine-exited', {cause: 'unknown', engineGeneration: 1});
+    expect(props.onResetPlugins).toHaveBeenCalledOnce();
+    expect(props.onCrash).toHaveBeenCalledOnce();
+
+    notify('audio-started', {sample_rate: 48000, buffer_size: 512, stream_generation: '2:1'});
+    notify('audio-engine-exited', {cause: 'unknown', engineGeneration: 1});
+    expect(props.onCrash).toHaveBeenCalledOnce();
+
+    notify('audio-engine-exited', {cause: 'unknown', engineGeneration: 2});
+    expect(props.onResetPlugins).toHaveBeenCalledTimes(2);
+    expect(props.onCrash).toHaveBeenCalledTimes(2);
 });
 

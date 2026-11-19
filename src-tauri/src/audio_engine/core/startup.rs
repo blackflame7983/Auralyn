@@ -411,10 +411,14 @@ impl Engine {
             buffer_size,
             device_ids,
         } = request;
+        let stream_generation = self.begin_stream_generation()?;
         self.last_processing_preparation = "start_audio";
         self.builtin
             .invalidate_history_with_reason(crate::audio_engine::history::Reason::StreamChanged);
-        if self.output_stream.is_some() || self.input_stream.is_some() {
+        if self.output_stream.is_some()
+            || self.input_stream.is_some()
+            || self.started_stream_generation.is_some()
+        {
             // 同じStart内の再設定は、利用者のStop通知と区別する。
             // 成功時はStartedだけを通知し、失敗時はstart_audio_implがStoppedを送る。
             self.fade_before_stop();
@@ -627,12 +631,6 @@ impl Engine {
             &out_stream_config,
         );
 
-        self.queue_attempt = self
-            .queue_attempt
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("queue観測世代の上限です"))?;
-        let stream_generation = self.queue_attempt;
-
         // Error Handler
         let output_failed = self.stream_failed.clone();
         let err_fn_ipc = move |err: cpal::StreamError| {
@@ -656,10 +654,7 @@ impl Engine {
         let (mut retire_prod, retire_cons) = retire_rb.split();
         self.retire_rx = Some(retire_cons);
 
-        let level_rb = HeapRb::<MeterLevels>::new(4096);
-        let (mut level_prod, level_cons) = level_rb.split();
-        self.level_rx = Some(level_cons);
-        self.meter_accumulator.reset();
+        let mut level_prod = self.prepare_meter_channel();
         let loudness_rb = HeapRb::<LoudnessReading>::new(64);
         let (mut loudness_prod, loudness_cons) = loudness_rb.split();
         self.loudness_rx = Some(loudness_cons);
@@ -2263,11 +2258,11 @@ impl Engine {
             self.current_sample_rate, self.current_block_size, self.current_channels
         )));
 
-        self.send_event(EngineEvent::Started {
-            sample_rate: self.current_sample_rate as u32,
-            buffer_size: self.current_block_size as u32,
+        self.mark_stream_started(
             stream_generation,
-        });
+            self.current_sample_rate as u32,
+            self.current_block_size as u32,
+        );
 
         Ok(None)
     }
