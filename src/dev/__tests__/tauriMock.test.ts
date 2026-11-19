@@ -229,3 +229,35 @@ describe('模擬の反映待ち', () => {
         expect([await pending(), await pending(), await pending()]).toEqual([true, true, false]);
     });
 });
+
+describe('模擬のストリーム世代', () => {
+    it('start_audio ごとに増える stream_generation を応答と開始・停止通知へ載せる', async () => {
+        installTauriMock({ ...legacyOptions, stoppedHome: true });
+        const invoke = mockWindow().__TAURI_INTERNALS__?.invoke;
+        const events: Array<{ event: string; payload: unknown }> = [];
+        const previousEmit = mockWindow().__e2eEmit;
+        mockWindow().__e2eEmit = (event, payload) => {
+            events.push({ event, payload });
+            previousEmit?.(event, payload);
+        };
+
+        const first = await invoke?.('start_audio', {}) as { stream_generation?: string };
+        await invoke?.('stop_audio');
+        const second = await invoke?.('start_audio', {}) as { stream_generation?: string };
+
+        expect(first.stream_generation).toBe('1:1');
+        expect(second.stream_generation).toBe('1:2');
+        expect(events).toEqual([
+            { event: 'audio-started', payload: { sample_rate: 48000, buffer_size: 512, stream_generation: '1:1' } },
+            { event: 'audio-stopped', payload: { stream_generation: '1:1' } },
+            { event: 'audio-started', payload: { sample_rate: 48000, buffer_size: 512, stream_generation: '1:2' } },
+        ]);
+    });
+
+    it('liveHome の get_audio_state は現在の stream_generation を返す', async () => {
+        installTauriMock(legacyOptions);
+        const state = await mockWindow().__TAURI_INTERNALS__?.invoke('get_audio_state') as { stream_generation?: string };
+        expect(state.stream_generation).toBe('1:1');
+    });
+});
+

@@ -1,6 +1,8 @@
 import { explicitSessionStartRequired } from '@/lib/temporarySession';
+import { readAudioErrorMessage } from '../lib/audioStreamGeneration';
+import { delay } from './internal/schedule';
 import { useMessages } from '../i18n/LocaleProvider';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { audioApi } from '../api/audio';
@@ -12,21 +14,27 @@ import { channelRoutingFor } from '@/lib/audioChannelRouting';
 // 重複通知をまとめ、失敗した要求自体から次の再試行を予約する。
 export function useAudioRecovery() {
     const t = useMessages();
+    const tRef = useRef(t);
+    useEffect(() => {
+        tRef.current = t;
+    }, [t]);
     useEffect(() => {
         let active = true;
         let recovering = false;
         let exhausted = false;
         let startingGeneration: number | null = null;
         let generation = 0;
-        let timer: ReturnType<typeof setTimeout> | undefined;
+        let cancelTimer: (() => void) | undefined;
         const cancel = () => {
             generation++;
             recovering = false;
-            if (timer) clearTimeout(timer);
+            cancelTimer?.();
+            cancelTimer = undefined;
         };
 
-        const errors = listen<string>('audio-stream-error', event => {
-            if (!active || recovering || exhausted || !event.payload.includes('Stream Error')) return;
+        const errors = listen<unknown>('audio-stream-error', event => {
+            const message = readAudioErrorMessage(event.payload);
+            if (!active || recovering || exhausted || !message.includes('Stream Error')) return;
             if (explicitSessionStartRequired() || localStorage.getItem(REVIEW_KEY) === 'true') return;
             const config = readAudioPreferences();
             if (!config) return;
@@ -36,7 +44,8 @@ export function useAudioRecovery() {
             const valid = () => active && current === generation;
 
             const schedule = (attempt: number) => {
-                timer = setTimeout(() => void retry(attempt), attempt * 2000);
+                cancelTimer?.();
+                cancelTimer = delay(attempt * 2000, () => void retry(attempt));
             };
             const retry = async (attempt: number) => {
                 if (!valid()) return;
@@ -68,21 +77,21 @@ export function useAudioRecovery() {
                     // 保護中は保持済み経路をそのまま再開し、古いUI選択でchを変更しない。
                     if (!valid()) return;
                     recovering = false;
-                    toast.success(t('audioNotices.reconnected'));
+                    toast.success(tRef.current('audioNotices.reconnected'));
                 } catch {
                     if (!valid()) return;
                     if (attempt < 3) schedule(attempt + 1);
                     else {
                         recovering = false;
                         exhausted = true;
-                        toast.error(t('audioNotices.reconnectFailed'), {
-                            description: t('audioNotices.checkDevices'),
+                        toast.error(tRef.current('audioNotices.reconnectFailed'), {
+                            description: tRef.current('audioNotices.checkDevices'),
                         });
                     }
                 }
             };
-            toast.warning(t('audioNotices.disconnected'), {
-                description: t('audioNotices.retrying'), duration: 5000,
+            toast.warning(tRef.current('audioNotices.disconnected'), {
+                description: tRef.current('audioNotices.retrying'), duration: 5000,
             });
             schedule(1);
         });

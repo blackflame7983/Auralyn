@@ -1,4 +1,12 @@
 import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
+import {
+    createAudioStreamGenerationGate,
+    getCurrentAudioStreamGeneration,
+    readAudioStreamGeneration,
+    subscribeAudioStreamGeneration,
+    type AudioStreamGeneration,
+} from '@/lib/audioStreamGeneration';
+import { every } from '@/hooks/internal/schedule';
 import type { MessageKey } from '@/i18n/messages';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { listen } from '@tauri-apps/api/event';
@@ -34,6 +42,7 @@ export function useMeterLevels({ running, type = 'output', enabled = true, state
         let current: Omit<MeterReading, 'resetClip'> = empty(running ? 'waiting' : 'stopped', clipped.current);
         let receivedAt = 0;
         let peakAt = Date.now();
+        const gate = createAudioStreamGenerationGate(getCurrentAudioStreamGeneration());
         const clipAge = () => lastClipAt.current === null ? null : Math.max(0, Math.floor((Date.now() - lastClipAt.current) / 1000));
         const clear = (state: MeterState) => {
             target = [0, 0];
@@ -43,10 +52,22 @@ export function useMeterLevels({ running, type = 'output', enabled = true, state
         // 新しい稼働開始では前の区間のクリップを引き継がない。
         if (running) { clipped.current = false; lastClipAt.current = null; }
         clear(running ? 'waiting' : 'stopped');
-        const stop = () => { accepting = false; clear('stopped'); };
+        const startGeneration = (generation: AudioStreamGeneration | null) => {
+            if (!active || !gate.acceptStart(generation)) return;
+            accepting = true;
+            clipped.current = false;
+            lastClipAt.current = null;
+            clear('waiting');
+        };
+        const stop = (event: { payload?: unknown }) => {
+            if (!active || !gate.acceptTermination(readAudioStreamGeneration(event.payload))) return;
+            accepting = false;
+            clear('stopped');
+        };
         const subscriptions = [
-            listen<{ input: Pair; output: Pair }>('audio-level', event => {
+            listen<{ input: Pair; output: Pair; stream_generation?: AudioStreamGeneration }>('audio-level', event => {
                 if (!active || !accepting) return;
+                if (!gate.acceptLevel(readAudioStreamGeneration(event.payload))) return;
                 const value = event.payload?.[type];
                 if (!Array.isArray(value) || value.length !== 2 || !value.every(n => Number.isFinite(n) && n >= 0)) { clear('stale'); return; }
                 target = [value[0], value[1]];
@@ -55,8 +76,9 @@ export function useMeterLevels({ running, type = 'output', enabled = true, state
                 current = { ...current, clipped: clipped.current, clipSecondsAgo: clipAge(), state: target.every(n => n === 0) ? 'silent' : 'live' };
             }),
             ...['audio-stopped', 'audio-error', 'audio-stream-error'].map(name => listen(name, stop)),
-            listen('audio-started', () => { if (!active) return; accepting = true; clipped.current = false; lastClipAt.current = null; clear('waiting'); }),
+            listen('audio-started', event => { startGeneration(readAudioStreamGeneration(event.payload)); }),
         ];
+        const unsubscribeGeneration = subscribeAudioStreamGeneration(startGeneration);
         const update = () => {
             if (!active || isAppHidden()) return;
             const age = clipAge();
@@ -81,9 +103,9 @@ export function useMeterLevels({ running, type = 'output', enabled = true, state
             current = { ...current, levels, peak, clipped: clipped.current };
             publish(current);
         };
-        const timer = setInterval(update, 16);
+        const stopTimer = every(16, update);
         addAppVisibilityListener(update);
-        return () => { active = false; clearInterval(timer); removeAppVisibilityListener(update); subscriptions.forEach(p => { void p.then(unlisten => unlisten()).catch(() => {}); }); };
+        return () => { active = false; stopTimer(); unsubscribeGeneration(); removeAppVisibilityListener(update); subscriptions.forEach(p => { void p.then(unlisten => unlisten()).catch(() => {}); }); };
     }, [running, type, enabled, publish]);
     return useMemo(() => ({ ...(running ? reading : { ...empty('stopped', reading.clipped), clipSecondsAgo: reading.clipSecondsAgo }), resetClip }), [running, reading, resetClip]);
 }

@@ -7,8 +7,8 @@ import { liveModesApi } from '../../api/liveModes';
 import { useAudioRecovery } from '../useAudioRecovery';
 
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
-let callbacks: Map<string, (event: { payload: string }) => void>;
-const notify = (event: string, payload = '') => act(() => callbacks.get(event)?.({ payload }));
+let callbacks: Map<string, (event: { payload: unknown }) => void>;
+const notify = (event: string, payload: unknown = '') => act(() => callbacks.get(event)?.({ payload }));
 const disconnect = () => notify('audio-stream-error', 'Input Stream Error: device removed');
 const tick = async (ms: number) => { await act(() => vi.advanceTimersByTimeAsync(ms)); };
 
@@ -22,7 +22,7 @@ beforeEach(() => {
     }));
     callbacks = new Map();
     vi.mocked(listen).mockImplementation(async (event, callback) => {
-        callbacks.set(event, callback as (event: { payload: string }) => void);
+        callbacks.set(event, callback as (event: { payload: unknown }) => void);
         return () => { callbacks.delete(event); };
     });
     vi.spyOn(audioApi, 'setInputChannels').mockResolvedValue(undefined);
@@ -140,3 +140,18 @@ it('終了後に届いた開始応答ではチャンネル設定や成功通知�
     expect(audioApi.setInputChannels).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
 });
+
+it('世代付きオブジェクトの audio-stream-error と audio-stopped を受け取れる', async () => {
+    const start = vi.spyOn(audioApi, 'start').mockResolvedValue({
+        sample_rate: 48000,
+        buffer_size: 512,
+        channels: 2,
+        stream_generation: '1:3',
+    });
+    renderHook(() => useAudioRecovery());
+    notify('audio-stream-error', { message: 'Input Stream Error: device removed', stream_generation: '1:2' });
+    await tick(2000);
+    expect(start).toHaveBeenCalledOnce();
+    expect(toast.success).toHaveBeenCalledOnce();
+});
+

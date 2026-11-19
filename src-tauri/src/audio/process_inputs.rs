@@ -125,9 +125,18 @@ impl AudioHost {
         source: Option<Start>,
     ) -> Result<AudioConfig> {
         self.require_explicit_start();
-        self.start_internal_with_source(
-            host, input, output, buffer, rate, None, None, input_id, output_id, routing, source,
-        )
+        self.start_internal_with_source(super::StartRequest {
+            host_name: host,
+            input_name: input,
+            output_name: output,
+            buffer_size: buffer,
+            sample_rate: rate,
+            input_id,
+            output_id,
+            channel_routing: routing,
+            input_source: source,
+            ..Default::default()
+        })
     }
 
     pub(super) fn remember_input_source(&mut self, source: Option<Start>) {

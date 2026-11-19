@@ -775,6 +775,8 @@ pub enum Response {
         input_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output_id: Option<String>,
+        #[serde(default)]
+        stream_generation: u64,
     },
     Error(String),
     PluginLoaded {
@@ -897,16 +899,30 @@ pub enum EngineEvent {
     MixingSourceFailed,
     MixingOutputFailed,
     Log(String),
-    Error(String),
+    Error {
+        message: String,
+        #[serde(default)]
+        stream_generation: u64,
+    },
     // Peak Meters (Input L/R, Output L/R)
-    LevelMeter(MeterLevels),
+    LevelMeter {
+        #[serde(flatten)]
+        levels: MeterLevels,
+        #[serde(default)]
+        stream_generation: u64,
+    },
     Loudness(crate::audio_engine::loudness::LoudnessReading),
-    Stopped,
+    Stopped {
+        #[serde(default)]
+        stream_generation: u64,
+    },
     // Channel Activity Scan (Up to 32 chans)
     ChannelLevels(Vec<f32>),
     Started {
         sample_rate: u32,
         buffer_size: u32,
+        #[serde(default)]
+        stream_generation: u64,
     },
     VoiceCheckState {
         state: String,
@@ -1125,5 +1141,54 @@ mod cohort_compatibility_tests {
         .unwrap();
         assert_eq!(old.isolation_seq, 0);
         assert_eq!(old.token, 0);
+    }
+
+    #[test]
+    fn stream_lifecycle_events_and_started_response_roundtrip_generation() {
+        let started = super::Response::Started {
+            sample_rate: 48000,
+            buffer_size: 512,
+            routing: None,
+            input_id: None,
+            output_id: None,
+            stream_generation: 7,
+        };
+        let started_json = serde_json::to_value(&started).unwrap();
+        assert_eq!(started_json["payload"]["stream_generation"], 7);
+        assert!(matches!(
+            serde_json::from_value::<super::Response>(started_json).unwrap(),
+            super::Response::Started {
+                stream_generation: 7,
+                ..
+            }
+        ));
+
+        for event in [
+            super::EngineEvent::Started {
+                sample_rate: 48000,
+                buffer_size: 256,
+                stream_generation: 9,
+            },
+            super::EngineEvent::Stopped {
+                stream_generation: 9,
+            },
+            super::EngineEvent::Error {
+                message: "Stream Error: disconnected".into(),
+                stream_generation: 9,
+            },
+            super::EngineEvent::LevelMeter {
+                levels: super::MeterLevels {
+                    input: [0.1, 0.2],
+                    output: [0.3, 0.4],
+                },
+                stream_generation: 9,
+            },
+        ] {
+            let value = serde_json::to_value(&event).unwrap();
+            assert_eq!(value["payload"]["stream_generation"], 9);
+            let decoded: super::EngineEvent = serde_json::from_value(value).unwrap();
+            let roundtrip = serde_json::to_value(&decoded).unwrap();
+            assert_eq!(roundtrip["payload"]["stream_generation"], 9);
+        }
     }
 }

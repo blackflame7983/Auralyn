@@ -5215,20 +5215,6 @@
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
-      "file": "src/hooks/useAppEvents.ts",
-      "rule": "@typescript-eslint/no-floating-promises",
-      "hash": "03caa3292c4e2d95bfbdfb64f3ec71234466e29accb970a79e6da46c94f32824",
-      "count": 6,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/useAppEvents.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "03caa3292c4e2d95bfbdfb64f3ec71234466e29accb970a79e6da46c94f32824",
-      "count": 4,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
       "file": "src/hooks/useAudioConfig.ts",
       "rule": "@typescript-eslint/no-floating-promises",
       "hash": "7bc2b5420cf0ee044d2dfc513bf131d483ee0451fc8e4bd7186c7d4565872850",
@@ -5271,20 +5257,6 @@
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
-      "file": "src/hooks/useAudioRecovery.ts",
-      "rule": "auralyn/owned-timers",
-      "hash": "ef09b12a3185686bbc1f39d73a34642fb1e694a03ddfe72be36861600e0948c3",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/hooks/useAudioRecovery.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "ef09b12a3185686bbc1f39d73a34642fb1e694a03ddfe72be36861600e0948c3",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
       "file": "src/hooks/useLayoutMotion.ts",
       "rule": "auralyn/owned-timers",
       "hash": "abd7a217195f228fa239ba2f4ef0c2fd6b40e2567ef817466e58eaecc2e44a4a",
@@ -5318,13 +5290,6 @@
       "hash": "b323d2a27bda5e2dd570093eacec2eeb36b50dc217ff0a60d1dc3d21e4eb50dc",
       "count": 1,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/useMeterLevels.ts",
-      "rule": "auralyn/owned-timers",
-      "hash": "7bb5761defa7ccc0e120d6c327e8ca9072ad15849a5d5ad8e3a8873853724054",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
     },
     {
       "file": "src/hooks/useObsUsage.ts",

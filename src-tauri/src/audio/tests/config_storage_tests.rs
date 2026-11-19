@@ -382,6 +382,7 @@ fn start_sends_retained_mute_before_start_in_both_states() {
                     routing: None,
                     input_id: None,
                     output_id: None,
+                    stream_generation: 1,
                 }
             } else {
                 IpcResponse::Success
@@ -504,6 +505,7 @@ fn start_is_not_sent_after_mute_rejection_or_connection_loss() {
                     routing: None,
                     input_id: None,
                     output_id: None,
+                    stream_generation: 1,
                 }),
             }
         })
@@ -1111,15 +1113,12 @@ fn rejected_generation_keeps_active_and_saved_audio_config_without_spawning() {
     host.active_config = Some(original.clone());
     host.engine_generation = 7;
     assert!(host
-        .start_internal_guarded(
-            Some("ASIO".into()),
-            Some("new input".into()),
-            None,
-            None,
-            None,
-            None,
-            Some(6),
-        )
+        .start_internal_guarded_with_ids(StartRequest {
+            host_name: Some("ASIO".into()),
+            input_name: Some("new input".into()),
+            expected_generation: Some(6),
+            ..Default::default()
+        })
         .is_err());
     assert!(host.child.is_none());
     assert_eq!(std::fs::read(&host.last_config_path).unwrap(), before);
@@ -1241,4 +1240,123 @@ fn saved_audio_config_read_is_scoped_readonly_and_keeps_corrupt_files() {
     );
     assert!(root.is_absolute() && root.starts_with(std::env::temp_dir()));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn stream_generation_payloads_serialize_expected_shapes_and_never_collide_on_respawn() {
+    let first_engine_first_stream = format_stream_generation(1, 1);
+    let first_engine_second_stream = format_stream_generation(1, 2);
+    let respawned_engine_first_stream = format_stream_generation(2, 1);
+
+    assert_eq!(first_engine_first_stream, "1:1");
+    assert_eq!(first_engine_second_stream, "1:2");
+    assert_eq!(respawned_engine_first_stream, "2:1");
+    assert_ne!(first_engine_first_stream, respawned_engine_first_stream);
+    assert_ne!(first_engine_second_stream, respawned_engine_first_stream);
+
+    assert_eq!(
+        serde_json::to_value(StreamGenerationPayload {
+            stream_generation: first_engine_first_stream.clone(),
+        })
+        .unwrap(),
+        serde_json::json!({ "stream_generation": "1:1" })
+    );
+    assert_eq!(
+        serde_json::to_value(AudioErrorPayload {
+            message: "stream lost".into(),
+            stream_generation: respawned_engine_first_stream.clone(),
+        })
+        .unwrap(),
+        serde_json::json!({
+            "message": "stream lost",
+            "stream_generation": "2:1",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(LevelMeterPayload {
+            levels: crate::ipc::MeterLevels {
+                input: [0.25, 0.5],
+                output: [0.125, 0.75],
+            },
+            stream_generation: first_engine_second_stream.clone(),
+        })
+        .unwrap(),
+        serde_json::json!({
+            "input": [0.25, 0.5],
+            "output": [0.125, 0.75],
+            "stream_generation": "1:2",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(StartedPayload {
+            sample_rate: 48000,
+            buffer_size: 256,
+            stream_generation: first_engine_first_stream,
+        })
+        .unwrap(),
+        serde_json::json!({
+            "sample_rate": 48000,
+            "buffer_size": 256,
+            "stream_generation": "1:1",
+        })
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn start_audio_returns_distinct_stream_generation_when_engine_respawns_with_reset_child_counter() {
+    use super::session_rack::tests::with_host;
+
+    with_host(
+        |command| match command {
+            IpcCommand::StartIdentityCapability => {
+                IpcResponse::StartIdentityCapability { version: 2 }
+            }
+            IpcCommand::ConfigureLiveModes { definitions, armed } => {
+                IpcResponse::LiveModes(Box::new(crate::audio_engine::live_modes::Snapshot {
+                    epoch: "epoch".into(),
+                    running: false,
+                    revision: "0".into(),
+                    accepted_revision: "0".into(),
+                    completed_revision: "0".into(),
+                    target: None,
+                    applied: None,
+                    phase: "idle".into(),
+                    armed,
+                    natural_tail: false,
+                    definitions,
+                    error: None,
+                    transaction: None,
+                }))
+            }
+            IpcCommand::AutoGain { .. } | IpcCommand::SetGlobalMute { .. } => IpcResponse::Success,
+            IpcCommand::Start { .. } => IpcResponse::Started {
+                sample_rate: 48000,
+                buffer_size: 512,
+                routing: None,
+                input_id: None,
+                output_id: None,
+                stream_generation: 1,
+            },
+            _ => panic!("unexpected IPC: {:?}", command),
+        },
+        |host, _| {
+            host.engine_generation = 1;
+            let first = host
+                .start(Some("WASAPI".into()), None, None, Some(512), Some(48000))
+                .unwrap();
+            assert_eq!(first.stream_generation, "1:1");
+            assert_eq!(host.get_state().stream_generation.as_deref(), Some("1:1"));
+            assert_eq!(host.last_child_stream.load(Ordering::Acquire), 1);
+
+            host.engine_generation = 2;
+            host.last_child_stream.store(0, Ordering::Release);
+            let respawned = host
+                .start(Some("WASAPI".into()), None, None, Some(512), Some(48000))
+                .unwrap();
+            assert_eq!(respawned.stream_generation, "2:1");
+            assert_eq!(host.get_state().stream_generation.as_deref(), Some("2:1"));
+            assert_ne!(first.stream_generation, respawned.stream_generation);
+        },
+    );
 }

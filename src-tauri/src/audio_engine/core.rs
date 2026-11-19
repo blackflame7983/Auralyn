@@ -313,6 +313,37 @@ struct AudioStartRequest {
     device_ids: (Option<String>, Option<String>),
 }
 
+struct MeterAccumulator {
+    current_in_l: f32,
+    current_in_r: f32,
+    current_out_l: f32,
+    current_out_r: f32,
+    updates_received: usize,
+    last_meter_was_zero: bool,
+    last_data_time: Instant,
+    last_meter_time: Instant,
+}
+
+impl MeterAccumulator {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            current_in_l: 0.0,
+            current_in_r: 0.0,
+            current_out_l: 0.0,
+            current_out_r: 0.0,
+            updates_received: 0,
+            last_meter_was_zero: false,
+            last_data_time: now,
+            last_meter_time: now,
+        }
+    }
+
+    fn reset(&mut self) {
+        *self = Self::new();
+    }
+}
+
 pub struct Engine {
     builtin: super::builtin::Controller,
     live_modes: super::live_modes::Controller,
@@ -370,6 +401,7 @@ pub struct Engine {
 
     command_tx: Option<CmdProducer>,
     level_rx: Option<LevelConsumer>,
+    meter_accumulator: MeterAccumulator,
     loudness_rx: Option<LoudnessConsumer>,
     channel_rx: Option<ChannelConsumer>,
     retire_rx: Option<RetireConsumer>,
@@ -512,6 +544,7 @@ impl Engine {
             plugin_manager: PluginManager::new(),
             command_tx: None,
             level_rx: None,
+            meter_accumulator: MeterAccumulator::new(),
             loudness_rx: None,
             channel_rx: None,
             retire_rx: None,
@@ -623,22 +656,13 @@ impl Engine {
         // Log startup
         self.send_event(EngineEvent::Log("Audio Engine Started".to_string()));
 
-        let mut last_meter_time = Instant::now();
         let meter_interval = Duration::from_millis(16); // ~60 FPS
         let mut last_voice_check_time = Instant::now();
         let voice_check_interval = Duration::from_millis(100);
         let mut last_voice_check_state = VC_STATE_IDLE;
 
-        let mut current_in_l = 0.0f32;
-        let mut current_in_r = 0.0f32;
-        let mut current_out_l = 0.0f32;
-        let mut current_out_r = 0.0f32;
-
-        let mut updates_received = 0;
-        let mut last_data_time = Instant::now();
         let mut last_heartbeat = Instant::now();
         let mut last_processing_watch = Instant::now();
-        let mut last_meter_was_zero = false;
         let mut last_channel_scan_was_zero = false;
         let mut last_channel_scan_generation = self.scan_generation;
 
@@ -688,7 +712,10 @@ impl Engine {
                     let nr_failed = self.nr_failed.swap(false, Ordering::AcqRel);
                     if let Some(message) = self.input_stream.as_ref().and_then(input::InputStream::failure_message) {
                         self.stop_audio_immediately();
-                        self.send_event(EngineEvent::Error(message.into()));
+                        self.send_event(EngineEvent::Error {
+                            message: message.into(),
+                            stream_generation: self.queue_attempt,
+                        });
                     }
                     if resampling_failed || block_capacity_failed || nr_failed {
                         self.stop_audio_immediately();
@@ -698,7 +725,10 @@ impl Engine {
                             _ => "レート変換に失敗したため音声を停止しました。設定を確認して再開してください。",
                         };
                         let reason = if nr_failed { "ノイズ低減のレート準備と適用が一致しないため音声を停止しました。" } else { reason };
-                        self.send_event(EngineEvent::Error(format!("Stream Error: {}", reason)));
+                        self.send_event(EngineEvent::Error {
+                            message: format!("Stream Error: {}", reason),
+                            stream_generation: self.queue_attempt,
+                        });
                     }
                     self.voice_check_buffers.collect();
                     self.flush_pending_audio_msgs();
@@ -758,7 +788,10 @@ impl Engine {
                             Ok(None) => { self.acknowledge_processing_preparation(); },
                             Err(error) => {
                                 self.stop_audio_immediately();
-                                self.send_event(EngineEvent::Error(format!("VST {id} の遅延初期化に失敗したため音声を停止しました: {error}")));
+                                self.send_event(EngineEvent::Error {
+                                    message: format!("VST {id} の遅延初期化に失敗したため音声を停止しました: {error}"),
+                                    stream_generation: self.queue_attempt,
+                                });
                             }
                         }
                     }
@@ -784,67 +817,7 @@ impl Engine {
                     }
 
                     // Meter Processing
-                    let mut meter_event_to_send = None;
-                    if let Some(consumer) = &mut self.level_rx {
-                        while let Some(levels) = consumer.try_pop() {
-                            updates_received += 1;
-                            last_data_time = Instant::now();
-                            if levels.input[0] > current_in_l {
-                                current_in_l = levels.input[0];
-                            }
-                            if levels.input[1] > current_in_r {
-                                current_in_r = levels.input[1];
-                            }
-                            if levels.output[0] > current_out_l {
-                                current_out_l = levels.output[0];
-                            }
-                            if levels.output[1] > current_out_r {
-                                current_out_r = levels.output[1];
-                            }
-                        }
-
-                        if last_meter_time.elapsed() >= meter_interval {
-                            let time_since_data = last_data_time.elapsed();
-
-                            if updates_received > 0 {
-                                let safe_in_l = current_in_l.clamp(0.0, 10.0);
-                                let safe_in_r = current_in_r.clamp(0.0, 10.0);
-                                let safe_out_l = current_out_l.clamp(0.0, 10.0);
-                                let safe_out_r = current_out_r.clamp(0.0, 10.0);
-
-                                let is_zero = safe_in_l == 0.0
-                                    && safe_in_r == 0.0
-                                    && safe_out_l == 0.0
-                                    && safe_out_r == 0.0;
-                                if !is_zero || !last_meter_was_zero {
-                                    meter_event_to_send =
-                                        Some(EngineEvent::LevelMeter(MeterLevels {
-                                            input: [safe_in_l, safe_in_r],
-                                            output: [safe_out_l, safe_out_r],
-                                        }));
-                                }
-
-                                current_in_l = 0.0;
-                                current_in_r = 0.0;
-                                current_out_l = 0.0;
-                                current_out_r = 0.0;
-                                updates_received = 0;
-                                last_meter_time = Instant::now();
-                                last_meter_was_zero = is_zero;
-                            } else if time_since_data > Duration::from_millis(75) {
-                                if !last_meter_was_zero {
-                                    meter_event_to_send =
-                                        Some(EngineEvent::LevelMeter(MeterLevels {
-                                            input: [0.0, 0.0],
-                                            output: [0.0, 0.0],
-                                        }));
-                                    last_meter_was_zero = true;
-                                }
-                                last_meter_time = Instant::now();
-                            }
-                        }
-                    }
-                    if let Some(evt) = meter_event_to_send {
+                    if let Some(evt) = self.poll_meter_levels(Instant::now(), meter_interval) {
                         self.send_event(evt);
                     }
 
@@ -1368,7 +1341,9 @@ impl Engine {
         // ローカルstreamとcallbackが破棄されてから、共有キューと所有値を回収する。
         if result.is_err() {
             self.clear_audio_resources();
-            self.send_event(EngineEvent::Stopped);
+            self.send_event(EngineEvent::Stopped {
+                stream_generation: self.queue_attempt,
+            });
         }
         result
     }
@@ -1439,7 +1414,9 @@ impl Engine {
 
     fn stop_audio_immediately(&mut self) {
         self.clear_audio_resources();
-        self.send_event(EngineEvent::Stopped);
+        self.send_event(EngineEvent::Stopped {
+            stream_generation: self.queue_attempt,
+        });
     }
 
     fn processing_progress_sample(&self) -> super::processing_watch::ProgressSample {
@@ -2120,7 +2097,76 @@ impl Engine {
             .store(recorded_frames > 0, Ordering::Relaxed);
         self.voice_check_buffers.collect();
         self.level_rx = None;
+        self.meter_accumulator.reset();
         self.loudness_rx = None;
+    }
+
+    fn poll_meter_levels(&mut self, now: Instant, meter_interval: Duration) -> Option<EngineEvent> {
+        let consumer = self.level_rx.as_mut()?;
+        while let Some(levels) = consumer.try_pop() {
+            self.meter_accumulator.updates_received += 1;
+            self.meter_accumulator.last_data_time = now;
+            if levels.input[0] > self.meter_accumulator.current_in_l {
+                self.meter_accumulator.current_in_l = levels.input[0];
+            }
+            if levels.input[1] > self.meter_accumulator.current_in_r {
+                self.meter_accumulator.current_in_r = levels.input[1];
+            }
+            if levels.output[0] > self.meter_accumulator.current_out_l {
+                self.meter_accumulator.current_out_l = levels.output[0];
+            }
+            if levels.output[1] > self.meter_accumulator.current_out_r {
+                self.meter_accumulator.current_out_r = levels.output[1];
+            }
+        }
+
+        if now.saturating_duration_since(self.meter_accumulator.last_meter_time) < meter_interval {
+            return None;
+        }
+
+        let time_since_data = now.saturating_duration_since(self.meter_accumulator.last_data_time);
+        let mut meter_event_to_send = None;
+
+        if self.meter_accumulator.updates_received > 0 {
+            let safe_in_l = self.meter_accumulator.current_in_l.clamp(0.0, 10.0);
+            let safe_in_r = self.meter_accumulator.current_in_r.clamp(0.0, 10.0);
+            let safe_out_l = self.meter_accumulator.current_out_l.clamp(0.0, 10.0);
+            let safe_out_r = self.meter_accumulator.current_out_r.clamp(0.0, 10.0);
+
+            let is_zero =
+                safe_in_l == 0.0 && safe_in_r == 0.0 && safe_out_l == 0.0 && safe_out_r == 0.0;
+            if !is_zero || !self.meter_accumulator.last_meter_was_zero {
+                meter_event_to_send = Some(EngineEvent::LevelMeter {
+                    levels: MeterLevels {
+                        input: [safe_in_l, safe_in_r],
+                        output: [safe_out_l, safe_out_r],
+                    },
+                    stream_generation: self.queue_attempt,
+                });
+            }
+
+            self.meter_accumulator.current_in_l = 0.0;
+            self.meter_accumulator.current_in_r = 0.0;
+            self.meter_accumulator.current_out_l = 0.0;
+            self.meter_accumulator.current_out_r = 0.0;
+            self.meter_accumulator.updates_received = 0;
+            self.meter_accumulator.last_meter_time = now;
+            self.meter_accumulator.last_meter_was_zero = is_zero;
+        } else if time_since_data > Duration::from_millis(75) {
+            if !self.meter_accumulator.last_meter_was_zero {
+                meter_event_to_send = Some(EngineEvent::LevelMeter {
+                    levels: MeterLevels {
+                        input: [0.0, 0.0],
+                        output: [0.0, 0.0],
+                    },
+                    stream_generation: self.queue_attempt,
+                });
+                self.meter_accumulator.last_meter_was_zero = true;
+            }
+            self.meter_accumulator.last_meter_time = now;
+        }
+
+        meter_event_to_send
     }
 }
 
@@ -2720,5 +2766,90 @@ mod stop_fade_tests {
             assert!(engine.input_stream.is_none() && engine.output_stream.is_none());
             assert!(engine.live_output.is_none() && engine.split_monitor.is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod meter_accumulator_tests {
+    use super::*;
+
+    #[test]
+    fn meter_accumulator_resets_on_stop_and_start_so_silent_restart_emits_zero_without_stale_levels(
+    ) {
+        let mut engine = Engine::new();
+        let interval = Duration::from_millis(16);
+
+        // Stream 1: peak arrives before the 16ms flush window elapses, then stream stops.
+        engine.queue_attempt = 1;
+        let (mut prod1, cons1) = HeapRb::<MeterLevels>::new(8).split();
+        engine.level_rx = Some(cons1);
+        engine.meter_accumulator.reset();
+        let t0 = Instant::now();
+        assert!(prod1
+            .try_push(MeterLevels {
+                input: [0.85, 0.4],
+                output: [0.65, 0.2],
+            })
+            .is_ok());
+        assert!(engine.poll_meter_levels(t0, interval).is_none());
+        assert_eq!(engine.meter_accumulator.updates_received, 1);
+
+        engine.clear_audio_resources();
+        assert_eq!(engine.meter_accumulator.updates_received, 0);
+        assert_eq!(engine.meter_accumulator.current_in_l, 0.0);
+        assert!(!engine.meter_accumulator.last_meter_was_zero);
+
+        // Stream 2: starts silently -> must emit 0.0 with generation 2 (not stale 0.85).
+        engine.queue_attempt = 2;
+        let (mut prod2, cons2) = HeapRb::<MeterLevels>::new(8).split();
+        engine.level_rx = Some(cons2);
+        engine.meter_accumulator.reset();
+        let t1 = Instant::now();
+        assert!(prod2
+            .try_push(MeterLevels {
+                input: [0.0, 0.0],
+                output: [0.0, 0.0],
+            })
+            .is_ok());
+        let evt = engine
+            .poll_meter_levels(t1 + Duration::from_millis(20), interval)
+            .expect("initial zero after reset must be emitted");
+        match evt {
+            EngineEvent::LevelMeter {
+                levels,
+                stream_generation,
+            } => {
+                assert_eq!(levels.input, [0.0, 0.0]);
+                assert_eq!(levels.output, [0.0, 0.0]);
+                assert_eq!(stream_generation, 2);
+            }
+            other => panic!("unexpected event: {:?}", other),
+        }
+        assert!(engine.meter_accumulator.last_meter_was_zero);
+
+        // Stop after zero meter -> restart -> must reset last_meter_was_zero so new stream emits 0.0 again.
+        engine.clear_audio_resources();
+        assert!(!engine.meter_accumulator.last_meter_was_zero);
+        engine.queue_attempt = 3;
+        let (mut prod3, cons3) = HeapRb::<MeterLevels>::new(8).split();
+        engine.level_rx = Some(cons3);
+        engine.meter_accumulator.reset();
+        let t2 = Instant::now();
+        assert!(prod3
+            .try_push(MeterLevels {
+                input: [0.0, 0.0],
+                output: [0.0, 0.0],
+            })
+            .is_ok());
+        let evt3 = engine
+            .poll_meter_levels(t2 + Duration::from_millis(20), interval)
+            .expect("zero must be emitted on new generation even when prior stream ended at zero");
+        assert!(matches!(
+            evt3,
+            EngineEvent::LevelMeter {
+                stream_generation: 3,
+                ..
+            }
+        ));
     }
 }

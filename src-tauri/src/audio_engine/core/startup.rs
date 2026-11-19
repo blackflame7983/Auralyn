@@ -627,11 +627,20 @@ impl Engine {
             &out_stream_config,
         );
 
+        self.queue_attempt = self
+            .queue_attempt
+            .checked_add(1)
+            .ok_or_else(|| anyhow!("queue観測世代の上限です"))?;
+        let stream_generation = self.queue_attempt;
+
         // Error Handler
         let output_failed = self.stream_failed.clone();
         let err_fn_ipc = move |err: cpal::StreamError| {
             output_failed.store(true, Ordering::Release);
-            let msg = OutputMessage::Event(EngineEvent::Error(format!("Stream Error: {}", err)));
+            let msg = OutputMessage::Event(EngineEvent::Error {
+                message: format!("Stream Error: {}", err),
+                stream_generation,
+            });
             if let Ok(json) = serde_json::to_string(&msg) {
                 println!("IPC:{}", json);
                 let _ = io::stdout().flush();
@@ -650,6 +659,7 @@ impl Engine {
         let level_rb = HeapRb::<MeterLevels>::new(4096);
         let (mut level_prod, level_cons) = level_rb.split();
         self.level_rx = Some(level_cons);
+        self.meter_accumulator.reset();
         let loudness_rb = HeapRb::<LoudnessReading>::new(64);
         let (mut loudness_prod, loudness_cons) = loudness_rb.split();
         self.loudness_rx = Some(loudness_cons);
@@ -678,10 +688,6 @@ impl Engine {
         let audio_rb = Arc::new(HeapRb::<f32>::new(
             audio_rb_frames * self.current_input_channels,
         ));
-        self.queue_attempt = self
-            .queue_attempt
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("queue観測世代の上限です"))?;
         let queue_diagnostics = QueueDiagnostics::new_input_queue(
             format!(
                 "{}:queue:{}",
@@ -2084,10 +2090,10 @@ impl Engine {
                 },
                 move |err| {
                     input_failed.store(true, Ordering::Release);
-                    let msg = OutputMessage::Event(EngineEvent::Error(format!(
-                        "Input Stream Error: {}",
-                        err
-                    )));
+                    let msg = OutputMessage::Event(EngineEvent::Error {
+                        message: format!("Input Stream Error: {}", err),
+                        stream_generation,
+                    });
                     if let Ok(json) = serde_json::to_string(&msg) {
                         println!("IPC:{}", json);
                     }
@@ -2260,6 +2266,7 @@ impl Engine {
         self.send_event(EngineEvent::Started {
             sample_rate: self.current_sample_rate as u32,
             buffer_size: self.current_block_size as u32,
+            stream_generation,
         });
 
         Ok(None)

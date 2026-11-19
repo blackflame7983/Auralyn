@@ -1,7 +1,8 @@
 import { useMessages } from '../i18n/LocaleProvider';
+import { readAudioErrorMessage } from '../lib/audioStreamGeneration';
 import { renderShortcutError } from '../lib/shortcutNotice';
 import { legacyEngineExit, renderAudioEngineExit, type AudioEngineExit } from '../lib/audioEngineExit';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
@@ -24,13 +25,18 @@ export const useAppEvents = ({
     onLoadPreset
 }: UseAppEventsProps) => {
     const t = useMessages();
+    const tRef = useRef(t);
+    useEffect(() => {
+        tRef.current = t;
+    }, [t]);
+
     useEffect(() => {
         const subscriptions = [
-            listen('mixing-source-failed', () => toast.warning(t('mixing.accompanimentFailed'))),
-            listen('mixing-output-failed', () => toast.warning(t('mixing.engineFailed'))),
+            listen('mixing-source-failed', () => toast.warning(tRef.current('mixing.accompanimentFailed'))),
+            listen('mixing-output-failed', () => toast.warning(tRef.current('mixing.engineFailed'))),
         ];
         return () => { for (const subscription of subscriptions) void subscription.then(unlisten => unlisten()); };
-    }, [t]);
+    }, []);
 
     // File Drop Listener (Tauri V2 API)
     useEffect(() => {
@@ -47,9 +53,9 @@ export const useAppEvents = ({
                         for (const path of paths) {
                             if (path.toLowerCase().endsWith('.vst3')) {
                                 const name = path.split(/[\\/]/).pop()?.replace(/\.vst3$/i, '') || 'Unknown Plugin';
-                                toast.info(t('audioNotices.loadingPlugin', { name }));
+                                toast.info(tRef.current('audioNotices.loadingPlugin', { name }));
 
-                                onAddPlugin({
+                                void onAddPlugin({
                                     path,
                                     name,
                                     vendor: 'External',
@@ -59,7 +65,7 @@ export const useAppEvents = ({
                                 } as VstPlugin);
 
                             } else {
-                                toast.warning(t('audioNotices.unsupportedFile', { path }), { description: t('audioNotices.vstOnly') });
+                                toast.warning(tRef.current('audioNotices.unsupportedFile', { path }), { description: tRef.current('audioNotices.vstOnly') });
                             }
                         }
                     }
@@ -75,7 +81,7 @@ export const useAppEvents = ({
             }
         };
 
-        setupListener();
+        void setupListener();
 
         return () => {
             isMounted = false;
@@ -85,22 +91,23 @@ export const useAppEvents = ({
 
     // Audio Engine Crash Listener
     useEffect(() => {
-        const unlisten = listen<string>('audio-error', (event) => {
+        const unlisten = listen<unknown>('audio-error', (event) => {
+            const message = readAudioErrorMessage(event.payload);
             // 終了の詳細は専用イベントで表示し、同じ復旧画面を二重に開かない。
-            if (event.payload === legacyEngineExit) return;
+            if (message === legacyEngineExit) return;
             console.error("Audio engine error:", event.payload);
             onResetPlugins();
-            onCrash(event.payload);
+            onCrash(message);
         });
         const exited = listen<AudioEngineExit>('audio-engine-exited', event => {
             onResetPlugins();
-            onCrash(renderAudioEngineExit(t, event.payload), event.payload);
+            onCrash(renderAudioEngineExit(tRef.current, event.payload), event.payload);
         });
         return () => {
-            unlisten.then(f => f());
-            exited.then(f => f());
+            void unlisten.then(f => f());
+            void exited.then(f => f());
         };
-    }, [onResetPlugins, onCrash, t]);
+    }, [onResetPlugins, onCrash]);
 
     useAudioRecovery();
     useLiveSceneRouting(onLoadPreset);
@@ -113,7 +120,7 @@ export const useAppEvents = ({
         window.addEventListener('output-gain-intent', cancelGain);
         window.addEventListener('output-gain-sync', cancelGain);
         const lifecycle = ['audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error'].map(name => listen(name, cancelGain));
-        const error = listen<unknown>('shortcut-error', event => toast.error(t('audioNotices.shortcutFailed'), { description: renderShortcutError(t, event.payload) }));
+        const error = listen<unknown>('shortcut-error', event => toast.error(tRef.current('audioNotices.shortcutFailed'), { description: renderShortcutError(tRef.current, event.payload) }));
         const gain = listen<number>('shortcut-stopped-gain', event => {
             gainSequence += 1;
             if (!Number.isFinite(event.payload) || event.payload < 0 || event.payload > 200) return;
@@ -127,7 +134,7 @@ export const useAppEvents = ({
         const runningGain = listen<ShortcutGainIntent>('shortcut-output-gain', event => {
             const sequence = ++gainSequence;
             void confirmShortcutOutputGain(event.payload, () => active && gainSequence === sequence)
-                .catch(() => { if (active && gainSequence === sequence) toast.error(t('audioNotices.gainUnconfirmed')); });
+                .catch(() => { if (active && gainSequence === sequence) toast.error(tRef.current('audioNotices.gainUnconfirmed')); });
         });
         return () => {
             active = false; gainSequence += 1;
@@ -140,11 +147,11 @@ export const useAppEvents = ({
     // 通常版・MSIX版を含む二重起動では既存のアプリだけを使う。
     useEffect(() => {
         const unlisten = listen('second-instance', () => {
-            toast.info(t('audioNotices.alreadyRunning'), {
-                description: t('audioNotices.oneInstance'),
+            toast.info(tRef.current('audioNotices.alreadyRunning'), {
+                description: tRef.current('audioNotices.oneInstance'),
             });
         });
-        return () => { unlisten.then(f => f()); };
+        return () => { void unlisten.then(f => f()); };
     }, []);
 
     // Tray minimization notification (show only once per session)
@@ -153,11 +160,11 @@ export const useAppEvents = ({
         const unlisten = listen('minimized-to-tray', () => {
             if (!notified) {
                 notified = true;
-                toast.info(t('audioNotices.minimized'), {
+                toast.info(tRef.current('audioNotices.minimized'), {
                     duration: 4000,
                 });
             }
         });
-        return () => { unlisten.then(f => f()); };
+        return () => { void unlisten.then(f => f()); };
     }, []);
 };

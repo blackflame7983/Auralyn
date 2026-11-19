@@ -72,7 +72,7 @@ fn audio_engine_hardware_recording_lifecycle() {
         !engine
             .take_events()
             .iter()
-            .any(|event| matches!(event, EngineEvent::Stopped)),
+            .any(|event| matches!(event, EngineEvent::Stopped { .. })),
         "同じStart内の再設定を利用者の停止として通知してはいけない"
     );
     assert!(matches!(

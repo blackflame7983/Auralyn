@@ -77,19 +77,16 @@ impl AudioHost {
         self.validate_bundle_connection()?;
         self.preserve_live_changes_for_restart();
         self.kill_engine();
-        self.start_internal_with_source(
-            Some(audio.host.clone()),
-            None,
-            audio.output_device.clone(),
-            Some(audio.buffer_size),
-            Some(audio.sample_rate),
-            Some(intent),
-            None,
-            None,
-            Some(saved.output_id.clone()),
-            None,
-            Some(source),
-        )?;
+        self.start_internal_with_source(super::StartRequest {
+            host_name: Some(audio.host.clone()),
+            output_name: audio.output_device.clone(),
+            buffer_size: Some(audio.buffer_size),
+            sample_rate: Some(audio.sample_rate),
+            initial_controls: Some(intent),
+            output_id: Some(saved.output_id.clone()),
+            input_source: Some(source),
+            ..Default::default()
+        })?;
         Ok(())
     }
     pub(crate) fn process_bundle_scope<T>(

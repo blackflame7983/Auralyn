@@ -386,13 +386,13 @@ impl AudioHost {
             input_channels: config.input_channels,
             output_routing: config.output_routing.unwrap_or_default(),
         };
-        self.start_internal_guarded_with_ids(
-            Some(config.host),
-            config.input,
-            config.output,
-            config.buffer_size,
-            config.sample_rate,
-            Some(crate::ipc::StartControls {
+        self.start_internal_guarded_with_ids(super::StartRequest {
+            host_name: Some(config.host),
+            input_name: config.input,
+            output_name: config.output,
+            buffer_size: config.buffer_size,
+            sample_rate: config.sample_rate,
+            initial_controls: Some(crate::ipc::StartControls {
                 input_gain,
                 output_gain,
                 input_channels: config.input_channels.unwrap_or([0, 1]),
@@ -400,11 +400,12 @@ impl AudioHost {
                 muted: self.is_global_muted,
                 bypassed: false,
             }),
-            Some(generation),
-            config.input_id,
-            config.output_id,
-            Some(routing),
-        )?;
+            expected_generation: Some(generation),
+            input_id: config.input_id,
+            output_id: config.output_id,
+            channel_routing: Some(routing),
+            input_source: None,
+        })?;
         self.frontend_bootstrap.input_gain = Some(input_gain);
         self.frontend_bootstrap.output_gain = Some(output_gain);
         Ok(Reply {
@@ -513,6 +514,7 @@ pub(super) mod tests {
                         routing: Some(routing),
                         input_id: None,
                         output_id: None,
+                        stream_generation: 1,
                     }
                 }
                 _ => panic!("unexpected IPC"),
@@ -577,6 +579,7 @@ pub(super) mod tests {
                         routing: Some(routing),
                         input_id,
                         output_id,
+                        stream_generation: 1,
                     }
                 }
                 _ => panic!("旧設定は先に再生やチャンネル変更をしない"),

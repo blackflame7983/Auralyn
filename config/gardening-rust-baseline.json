@@ -4,14 +4,14 @@
     {
       "file": "src-tauri/src/audio.rs",
       "rule": "rust/suppression",
-      "hash": "b520b891938bdc204c909e3afa135073673f5c14938989bb9c00c1db37edfec2",
-      "count": 8,
+      "hash": "e9f0a94d7f63618ee62ff33c0b1597dc065fb6e73ca063f40c23fecccd3d05b5",
+      "count": 4,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },
     {
       "file": "src-tauri/src/audio/process_inputs.rs",
       "rule": "rust/suppression",
-      "hash": "2e5eb02aab1a5e23717dabee2a5027d32c5e5723d2d1c021e12b00f5e56bc02d",
+      "hash": "ad885701e8de9ea1a49331be2f8b298cf61a4740a403c9d4abac66f14b2ce5aa",
       "count": 1,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },
@@ -25,14 +25,14 @@
     {
       "file": "src-tauri/src/audio_engine/core.rs",
       "rule": "rust/suppression",
-      "hash": "2ac802cccad7812dcca4b1394d9cf95b5f88c7f513b83c7296c893bc32f3fdcc",
+      "hash": "0458b6489c2808a80ace9d43df4288ec6bef52d8153ef87683012cc9f27d7f6d",
       "count": 6,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },
     {
       "file": "src-tauri/src/audio_engine/core/startup.rs",
       "rule": "rust/suppression",
-      "hash": "e8ed7164c3e5265802396ad07f9589cf2b134e6bdccf9457d8b05d5a766b2164",
+      "hash": "a58db542531811800dc090f5f8859fd29848982b2329fa37f7e6db3801864b2d",
       "count": 4,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },
@@ -95,7 +95,7 @@
     {
       "file": "src-tauri/src/ipc.rs",
       "rule": "rust/suppression",
-      "hash": "266fd2233f3f8c90a5f0a001a0fcf11d8caf31869806f46c74176af8a03e43f4",
+      "hash": "cb2a6d0aa77d9bfe2bd9be2dd4b965f2e77e646233fe0333e3fa69ca4527dafe",
       "count": 1,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },

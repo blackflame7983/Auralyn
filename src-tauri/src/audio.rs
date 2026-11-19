@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use tauri::{AppHandle, Emitter};
@@ -92,6 +92,54 @@ pub struct AudioConfig {
     pub buffer_size: u32,
     pub channels: u32,
     pub routing: Option<crate::ipc::ChannelRouting>,
+    pub stream_generation: String,
+}
+
+#[derive(Default)]
+pub(crate) struct StartRequest {
+    pub host_name: Option<String>,
+    pub input_name: Option<String>,
+    pub output_name: Option<String>,
+    pub buffer_size: Option<u32>,
+    pub sample_rate: Option<u32>,
+    pub initial_controls: Option<crate::ipc::StartControls>,
+    pub expected_generation: Option<u64>,
+    pub input_id: Option<String>,
+    pub output_id: Option<String>,
+    pub channel_routing: Option<crate::ipc::ChannelRouting>,
+    pub input_source: Option<crate::input_source::Start>,
+}
+
+#[derive(serde::Serialize, Clone)]
+pub(crate) struct StreamGenerationPayload {
+    pub stream_generation: String,
+}
+
+#[derive(serde::Serialize, Clone)]
+pub(crate) struct AudioErrorPayload {
+    pub message: String,
+    pub stream_generation: String,
+}
+
+#[derive(serde::Serialize, Clone)]
+pub(crate) struct LevelMeterPayload {
+    #[serde(flatten)]
+    pub levels: crate::ipc::MeterLevels,
+    pub stream_generation: String,
+}
+
+#[derive(serde::Serialize, Clone)]
+pub(crate) struct StartedPayload {
+    pub sample_rate: u32,
+    pub buffer_size: u32,
+    pub stream_generation: String,
+}
+
+pub(crate) fn format_stream_generation(
+    engine_generation: u64,
+    child_stream_generation: u64,
+) -> String {
+    format!("{engine_generation}:{child_stream_generation}")
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -117,6 +165,8 @@ pub struct AudioStateInfo {
     pub config: Option<ActiveAudioConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub condition_witness: Option<AudioConditionWitness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_generation: Option<String>,
 }
 
 #[derive(Debug, Serialize, Clone, PartialEq, Eq)]
@@ -216,6 +266,7 @@ pub struct AudioHost {
     emitter: Arc<Mutex<Option<AppHandle>>>,
     cached_devices: Option<AudioDeviceList>,
     engine_generation: u64,
+    last_child_stream: Arc<AtomicU64>,
     bundle_change_generation: Option<u64>,
     next_restore_operation: u64,
     session_restore: Option<session_rack::Lease>,
@@ -476,6 +527,7 @@ impl AudioHost {
             emitter: Arc::new(Mutex::new(None)),
             cached_devices: None,
             engine_generation: 0,
+            last_child_stream: Arc::new(AtomicU64::new(0)),
             bundle_change_generation: None,
             next_restore_operation: 0,
             session_restore: None,
@@ -737,6 +789,8 @@ impl AudioHost {
         // Spawn Output Reader Thread
         // 終了した旧プロセスの応答・終了通知を、新プロセスの待機やUIへ渡さない。
         self.reset_engine_reader();
+        let engine_generation = self.engine_generation;
+        let last_child_stream = self.last_child_stream.clone();
         let reader_active = self.reader_active.clone();
         let vst_operations = self.vst_operations.clone();
         let pending_tx_clone = self.pending_reply_tx.clone();
@@ -806,30 +860,66 @@ impl AudioHost {
                                     }
                                 }
                                 EngineEvent::Log(s) => log::info!("[Engine] {}", s),
-                                EngineEvent::Error(s) => {
+                                EngineEvent::Error {
+                                    message,
+                                    stream_generation,
+                                } => {
+                                    last_child_stream
+                                        .fetch_max(stream_generation, Ordering::AcqRel);
                                     if !conditions.engine_event(condition_epoch, false) {
                                         continue;
                                     }
-                                    log::error!("[Engine] {}", s);
+                                    log::error!("[Engine] {}", message);
                                     if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
                                         let _ = h.emit("audio-conditions-changed", ());
-                                        let _ = h.emit("audio-stream-error", &s);
+                                        let _ = h.emit(
+                                            "audio-stream-error",
+                                            AudioErrorPayload {
+                                                message,
+                                                stream_generation: format_stream_generation(
+                                                    engine_generation,
+                                                    stream_generation,
+                                                ),
+                                            },
+                                        );
                                     }
                                 }
-                                EngineEvent::LevelMeter(levels) => {
+                                EngineEvent::LevelMeter {
+                                    levels,
+                                    stream_generation,
+                                } => {
                                     if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
-                                        if let Err(e) = h.emit("audio-level", levels) {
+                                        if let Err(e) = h.emit(
+                                            "audio-level",
+                                            LevelMeterPayload {
+                                                levels,
+                                                stream_generation: format_stream_generation(
+                                                    engine_generation,
+                                                    stream_generation,
+                                                ),
+                                            },
+                                        ) {
                                             log::warn!("Failed to emit audio-level: {}", e);
                                         }
                                     }
                                 }
-                                EngineEvent::Stopped => {
+                                EngineEvent::Stopped { stream_generation } => {
+                                    last_child_stream
+                                        .fetch_max(stream_generation, Ordering::AcqRel);
                                     if !conditions.engine_event(condition_epoch, false) {
                                         continue;
                                     }
                                     if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
                                         let _ = h.emit("audio-conditions-changed", ());
-                                        let _ = h.emit("audio-stopped", ());
+                                        let _ = h.emit(
+                                            "audio-stopped",
+                                            StreamGenerationPayload {
+                                                stream_generation: format_stream_generation(
+                                                    engine_generation,
+                                                    stream_generation,
+                                                ),
+                                            },
+                                        );
                                     }
                                 }
                                 EngineEvent::Loudness(reading) => {
@@ -847,22 +937,24 @@ impl AudioHost {
                                 EngineEvent::Started {
                                     sample_rate,
                                     buffer_size,
+                                    stream_generation,
                                 } => {
+                                    last_child_stream
+                                        .fetch_max(stream_generation, Ordering::AcqRel);
                                     if !conditions.engine_event(condition_epoch, true) {
                                         continue;
                                     }
                                     if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
                                         let _ = h.emit("audio-conditions-changed", ());
-                                        #[derive(serde::Serialize, Clone)]
-                                        struct StartedPayload {
-                                            sample_rate: u32,
-                                            buffer_size: u32,
-                                        }
                                         let _ = h.emit(
                                             "audio-started",
                                             StartedPayload {
                                                 sample_rate,
                                                 buffer_size,
+                                                stream_generation: format_stream_generation(
+                                                    engine_generation,
+                                                    stream_generation,
+                                                ),
                                             },
                                         );
                                     }
@@ -982,7 +1074,16 @@ impl AudioHost {
             if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
                 let _ = h.emit("audio-conditions-changed", ());
                 let _ = h.emit("audio-engine-exited", exit);
-                let _ = h.emit("audio-error", "Audio Engine Process Exited (Crash?)");
+                let _ = h.emit(
+                    "audio-error",
+                    AudioErrorPayload {
+                        message: "Audio Engine Process Exited (Crash?)".to_string(),
+                        stream_generation: format_stream_generation(
+                            engine_generation,
+                            last_child_stream.load(Ordering::Acquire),
+                        ),
+                    },
+                );
             }
 
             // 終了時は待機中の呼出しを直ちに解放する。
@@ -1079,6 +1180,7 @@ impl AudioHost {
         self.pending_reply_tx = Arc::new(ReplySlot::default());
         self.reader_active = Arc::new(AtomicBool::new(true));
         self.vst_operations = Arc::new(engine_exit::Operations::default());
+        self.last_child_stream = Arc::new(AtomicU64::new(0));
     }
 
     fn execute_running_command_inner(&mut self, cmd: IpcCommand) -> Result<IpcResponse> {
@@ -1104,11 +1206,21 @@ impl AudioHost {
             self.pending_reply_tx.cancel();
             self.vst_operations
                 .response(&IpcResponse::Error(error.to_string()));
+            let err_stream_generation = format_stream_generation(
+                self.engine_generation,
+                self.last_child_stream.load(Ordering::Acquire),
+            );
             // 書きかけのJSONや遅い応答が残る接続を再利用しない。
             self.kill_engine();
             if let Ok(emitter) = self.emitter.lock() {
                 if let Some(handle) = emitter.as_ref() {
-                    let _ = handle.emit("audio-error", "音声エンジンとの通信が切れました");
+                    let _ = handle.emit(
+                        "audio-error",
+                        AudioErrorPayload {
+                            message: "音声エンジンとの通信が切れました".to_string(),
+                            stream_generation: err_stream_generation,
+                        },
+                    );
                 }
             }
             return Err(error.into());
@@ -1306,14 +1418,14 @@ impl AudioHost {
         sample_rate: Option<u32>,
     ) -> Result<AudioConfig> {
         self.frontend_bootstrap.cancel();
-        self.start_internal(
+        self.start_internal_guarded_with_ids(StartRequest {
             host_name,
             input_name,
             output_name,
             buffer_size,
             sample_rate,
-            None,
-        )
+            ..Default::default()
+        })
     }
 
     /// ID指定時は名前へ代替せず、その実機だけを開始する。
@@ -1330,82 +1442,32 @@ impl AudioHost {
         channel_routing: Option<crate::ipc::ChannelRouting>,
     ) -> Result<AudioConfig> {
         self.frontend_bootstrap.cancel();
-        self.start_internal_guarded_with_ids(
+        self.start_internal_guarded_with_ids(StartRequest {
             host_name,
             input_name,
             output_name,
             buffer_size,
             sample_rate,
-            None,
-            None,
             input_id,
             output_id,
             channel_routing,
-        )
+            ..Default::default()
+        })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn start_internal(
+    pub(crate) fn start_internal_guarded_with_ids(
         &mut self,
-        host_name: Option<String>,
-        input_name: Option<String>,
-        output_name: Option<String>,
-        buffer_size: Option<u32>,
-        sample_rate: Option<u32>,
-        initial_controls: Option<crate::ipc::StartControls>,
+        mut request: StartRequest,
     ) -> Result<AudioConfig> {
-        self.start_internal_guarded(
-            host_name,
-            input_name,
-            output_name,
-            buffer_size,
-            sample_rate,
-            initial_controls,
-            None,
-        )
+        request.input_source = self.resolve_input_source(None)?;
+        self.start_internal_with_source(request)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn start_internal_guarded(
+    pub(crate) fn start_internal_with_source(
         &mut self,
-        host_name: Option<String>,
-        input_name: Option<String>,
-        output_name: Option<String>,
-        buffer_size: Option<u32>,
-        sample_rate: Option<u32>,
-        initial_controls: Option<crate::ipc::StartControls>,
-        expected_generation: Option<u64>,
+        request: StartRequest,
     ) -> Result<AudioConfig> {
-        self.start_internal_guarded_with_ids(
-            host_name,
-            input_name,
-            output_name,
-            buffer_size,
-            sample_rate,
-            initial_controls,
-            expected_generation,
-            None,
-            None,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn start_internal_guarded_with_ids(
-        &mut self,
-        host_name: Option<String>,
-        input_name: Option<String>,
-        output_name: Option<String>,
-        buffer_size: Option<u32>,
-        sample_rate: Option<u32>,
-        initial_controls: Option<crate::ipc::StartControls>,
-        expected_generation: Option<u64>,
-        input_id: Option<String>,
-        output_id: Option<String>,
-        channel_routing: Option<crate::ipc::ChannelRouting>,
-    ) -> Result<AudioConfig> {
-        let source = self.resolve_input_source(None)?;
-        self.start_internal_with_source(
+        let StartRequest {
             host_name,
             input_name,
             output_name,
@@ -1416,25 +1478,8 @@ impl AudioHost {
             input_id,
             output_id,
             channel_routing,
-            source,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn start_internal_with_source(
-        &mut self,
-        host_name: Option<String>,
-        input_name: Option<String>,
-        output_name: Option<String>,
-        buffer_size: Option<u32>,
-        sample_rate: Option<u32>,
-        initial_controls: Option<crate::ipc::StartControls>,
-        expected_generation: Option<u64>,
-        input_id: Option<String>,
-        output_id: Option<String>,
-        channel_routing: Option<crate::ipc::ChannelRouting>,
-        input_source: Option<crate::input_source::Start>,
-    ) -> Result<AudioConfig> {
+            input_source,
+        } = request;
         self.guard_mode_vst()?;
         self.validate_mixing_selection(input_source.as_ref())?;
         if let Some(controls) = initial_controls {
@@ -1575,7 +1620,10 @@ impl AudioHost {
                 routing,
                 input_id: actual_input_id,
                 output_id: actual_output_id,
+                stream_generation: child_stream_generation,
             } => {
+                self.last_child_stream
+                    .fetch_max(child_stream_generation, Ordering::AcqRel);
                 if channel_routing.is_some() && routing.is_none() {
                     let _ = self.execute_running_command(IpcCommand::Stop);
                     self.cancel_prepared_post_start();
@@ -1632,6 +1680,10 @@ impl AudioHost {
                     buffer_size,
                     routing,
                     channels: 2, // Hardcoded for now, or fetch?
+                    stream_generation: format_stream_generation(
+                        generation,
+                        child_stream_generation,
+                    ),
                 })
             }
             IpcResponse::Success => {
@@ -2224,18 +2276,17 @@ impl AudioHost {
             self.preserve_live_changes_for_restart();
             self.kill_engine();
         }
-        self.start_internal_guarded_with_ids(
-            host,
-            input,
-            output,
-            buffer,
-            rate,
-            Some(intent),
-            None,
+        self.start_internal_guarded_with_ids(StartRequest {
+            host_name: host,
+            input_name: input,
+            output_name: output,
+            buffer_size: buffer,
+            sample_rate: rate,
+            initial_controls: Some(intent),
             input_id,
             output_id,
-            None,
-        )
+            ..Default::default()
+        })
     }
 
     fn validate_bundle_connection(&self) -> Result<()> {
@@ -2799,18 +2850,18 @@ impl AudioHost {
                         self.frontend_bootstrap.automatic_attempted = true;
                         log::info!("Auto-starting audio with last config: {:?}", config);
                         let generation = self.engine_generation;
-                        match self.start_internal_guarded_with_ids(
-                            Some(config.host),
-                            config.input,
-                            config.output,
-                            config.buffer_size,
-                            config.sample_rate,
-                            None,
-                            Some(generation),
-                            config.input_id,
-                            config.output_id,
-                            config.routing,
-                        ) {
+                        match self.start_internal_guarded_with_ids(StartRequest {
+                            host_name: Some(config.host),
+                            input_name: config.input,
+                            output_name: config.output,
+                            buffer_size: config.buffer_size,
+                            sample_rate: config.sample_rate,
+                            expected_generation: Some(generation),
+                            input_id: config.input_id,
+                            output_id: config.output_id,
+                            channel_routing: config.routing,
+                            ..Default::default()
+                        }) {
                             Ok(res) => {
                                 self.frontend_bootstrap.warmup_succeeded = true;
                                 log::info!(
@@ -2842,6 +2893,19 @@ impl AudioHost {
     }
 
     pub fn get_state(&self) -> AudioStateInfo {
+        let child_stream = self.last_child_stream.load(Ordering::Acquire);
+        let stream_generation = if self.child.is_some()
+            && self.active_config.is_some()
+            && self.engine_generation > 0
+            && child_stream > 0
+        {
+            Some(format_stream_generation(
+                self.engine_generation,
+                child_stream,
+            ))
+        } else {
+            None
+        };
         AudioStateInfo {
             is_running: self.child.is_some(),
             config: self.active_config.clone(),
@@ -2853,6 +2917,7 @@ impl AudioHost {
                     revision: w.revision().to_string(),
                     epoch: w.engine_epoch().to_string(),
                 }),
+            stream_generation,
         }
     }
 

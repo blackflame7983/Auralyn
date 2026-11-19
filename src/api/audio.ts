@@ -1,6 +1,7 @@
 import type { InputSource, InputSourceRequest, ProcessInputCandidate } from '@/lib/inputSource';
 import { beginEngineAudioStateRead, publishEngineAudioState } from '@/lib/engineInputSource';
 import { readExtraScanFolders } from '@/lib/vstScanFolders';
+import { publishStartedAudioStreamGeneration, type AudioStreamGeneration } from '@/lib/audioStreamGeneration';
 import { invoke } from "@tauri-apps/api/core";
 import type { ChannelRouting, OutputRouting } from '@/lib/audioChannelRouting';
 
@@ -93,6 +94,7 @@ export interface AudioConfig {
     buffer_size: number;
     channels: number;
     routing?: ChannelRouting;
+    stream_generation?: AudioStreamGeneration;
 }
 export interface FrontendBootstrapRequest {
     config: { host: string; input?: string; output?: string; inputId?: string; outputId?: string; sampleRate?: number; bufferSize?: number; inputChannels?: [number, number]; outputRouting?: OutputRouting; inputSource?: InputSource } | null;
@@ -136,7 +138,7 @@ export const audioApi = {
         return await invoke("get_audio_devices", { forceRefresh });
     },
     start: async (host?: string, input?: string, output?: string, bufferSize?: number, sampleRate?: number, inputId?: string, outputId?: string, expectedState?: AudioStateInfo, channelRouting?: ChannelRouting, inputSource?: InputSourceRequest): Promise<AudioConfig> => {
-        return await invoke("start_audio", {
+        const config = await invoke<AudioConfig>("start_audio", {
             host,
             input,
             output,
@@ -148,6 +150,8 @@ export const audioApi = {
             ...(channelRouting ? { channelRouting } : {}),
             ...(inputSource ? { inputSource } : {}),
         });
+        publishStartedAudioStreamGeneration(config?.stream_generation);
+        return config;
     },
     stop: async () => {
         return await invoke("stop_audio");
@@ -191,7 +195,7 @@ export const audioApi = {
         return await invoke("resume_plugin", { id });
     },
     restart: async (host?: string, input?: string, output?: string, bufferSize?: number, sampleRate?: number, inputId?: string, outputId?: string, expectedState?: AudioStateInfo, channelRouting?: ChannelRouting, inputSource?: InputSourceRequest): Promise<AudioConfig> => {
-        return await invoke("restart_audio_engine", {
+        const config = await invoke<AudioConfig>("restart_audio_engine", {
             host,
             input,
             output,
@@ -203,6 +207,8 @@ export const audioApi = {
             ...(channelRouting ? { channelRouting } : {}),
             ...(inputSource ? { inputSource } : {}),
         });
+        publishStartedAudioStreamGeneration(config?.stream_generation);
+        return config;
     },
     openEditor: async (id: string) => {
         window.dispatchEvent(new Event('preparation-external-change'));
@@ -266,6 +272,9 @@ export const audioApi = {
         try {
             const state = await invoke<AudioStateInfo>("get_audio_state");
             publishEngineAudioState(state, readGeneration);
+            if (state.is_running && state.config) {
+                publishStartedAudioStreamGeneration(state.stream_generation);
+            }
             return state;
         } catch (error) {
             publishEngineAudioState(null, readGeneration);
@@ -346,6 +355,7 @@ export interface AudioStateInfo {
     is_running: boolean;
     config: ActiveAudioConfig | null;
     condition_witness?: { revision: string; epoch: string };
+    stream_generation?: AudioStreamGeneration;
 }
 
 export interface EngineTuningConfig {

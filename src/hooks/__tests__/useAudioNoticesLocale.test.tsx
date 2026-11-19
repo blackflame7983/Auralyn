@@ -101,3 +101,15 @@ it('原因不明の終了も既存の復旧画面へ伝える', async () => {
     notify('audio-engine-exited', {cause: 'unknown'});
     expect(props.onCrash).toHaveBeenCalledExactlyOnceWith('音声エンジンが停止しました。原因のVSTは特定できません。', {cause: 'unknown'});
 });
+
+it('世代付きオブジェクトの audio-error を文字列へ取り出し、終了センチネルは抑制する', async () => {
+    const {wrapper} = language();
+    const props = {onAddPlugin: vi.fn(async () => true), onResetPlugins: vi.fn(), onCrash: vi.fn(), onLoadPreset: vi.fn(async () => true)};
+    renderHook(() => useAppEvents(props), {wrapper}); await act(async () => {});
+    notify('audio-error', {message: 'Audio Engine Process Exited (Crash?)', stream_generation: '1:1'});
+    expect(props.onCrash).not.toHaveBeenCalled();
+    notify('audio-error', {message: 'Stream Error: disconnected', stream_generation: '1:2'});
+    expect(props.onResetPlugins).toHaveBeenCalledOnce();
+    expect(props.onCrash).toHaveBeenCalledExactlyOnceWith('Stream Error: disconnected');
+});
+

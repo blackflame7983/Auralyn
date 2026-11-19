@@ -173,3 +173,72 @@ it('状態だけの購読ではレベル値とピークの更新だけで再描�
     level(0); tick(16);
     expect(result.current.state).toBe('silent');
 });
+
+it('新しい音声世代の開始後に届く旧世代の停止・レベル・エラー通知を捨てる', async () => {
+    const { audioApi } = await import('@/api/audio');
+    const { clearAudioStreamGeneration } = await import('@/lib/audioStreamGeneration');
+    clearAudioStreamGeneration();
+    vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === 'start_audio') {
+            return { sample_rate: 48000, buffer_size: 512, channels: 2, stream_generation: '1:2' };
+        }
+        return undefined;
+    });
+
+    const { result } = renderHook(() => useMeterLevels({ running: true }));
+    emit('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:1' });
+    emit('audio-level', { input: [0.3, 0.3], output: [0.3, 0.3], stream_generation: '1:1' });
+    await tick(16);
+    expect(result.current.state).toBe('live');
+
+    await act(async () => {
+        await audioApi.start('WASAPI', 'Mic', 'Out');
+    });
+    expect(result.current.state).toBe('waiting');
+
+    // start_audio応答の後に遅れて届いた旧世代(1:1)の停止・レベル・エラーを無視する
+    emit('audio-stopped', { stream_generation: '1:1' });
+    emit('audio-error', { message: 'old crash', stream_generation: '1:1' });
+    emit('audio-stream-error', { message: 'Stream Error: old disconnect', stream_generation: '1:1' });
+    emit('audio-level', { input: [0.95, 0.95], output: [0.95, 0.95], stream_generation: '1:1' });
+    await tick(16);
+    expect(result.current.state).toBe('waiting');
+    expect(result.current.levels).toEqual([0, 0]);
+
+    // 新世代(1:2)のレベルは受け取り、続く同世代の audio-started ではリセットしない
+    emit('audio-level', { input: [0.25, 0.25], output: [0.25, 0.25], stream_generation: '1:2' });
+    await tick(16);
+    expect(result.current.state).toBe('live');
+    emit('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:2' });
+    expect(result.current.state).toBe('live');
+
+    // 現世代(1:2)の停止は受け付ける
+    emit('audio-stopped', { stream_generation: '1:2' });
+    expect(result.current.state).toBe('stopped');
+    clearAudioStreamGeneration();
+});
+
+it('共有メーター(MeterProvider)も旧世代の停止やレベルを捨て、子プロセス再作成後の世代へ追従する', async () => {
+    const { MeterProvider, useSharedMeter } = await import('@/components/features/LevelMeter/MeterContext');
+    const { clearAudioStreamGeneration } = await import('@/lib/audioStreamGeneration');
+    clearAudioStreamGeneration();
+
+    const { result } = renderHook(() => useSharedMeter(true, 'output'), {
+        wrapper: ({ children }) => <MeterProvider running>{children}</MeterProvider>,
+    });
+
+    emit('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:1' });
+    emit('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '2:1' });
+    emit('audio-stopped', { stream_generation: '1:1' });
+    emit('audio-level', { input: [0.8, 0.8], output: [0.8, 0.8], stream_generation: '1:1' });
+    await tick(16);
+    expect(result.current.state).toBe('waiting');
+    expect(result.current.levels).toEqual([0, 0]);
+
+    emit('audio-level', { input: [0, 0], output: [0.5, 0.5], stream_generation: '2:1' });
+    await tick(16);
+    expect(result.current.state).toBe('live');
+    expect(result.current.levels[0]).toBeGreaterThan(0);
+    clearAudioStreamGeneration();
+});
+

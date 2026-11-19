@@ -467,6 +467,7 @@ mod expected_start_tests {
                 is_running: true,
                 config: None,
                 condition_witness: witness,
+                stream_generation: None,
             }
         };
         let before = state(&conditions);

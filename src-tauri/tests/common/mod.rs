@@ -79,8 +79,8 @@ impl EngineProcess {
         loop {
             match self.next_message(deadline) {
                 OutputMessage::Response(response) => return response,
-                OutputMessage::Event(EngineEvent::Error(error)) => {
-                    panic!("engine error event: {error}")
+                OutputMessage::Event(EngineEvent::Error { message, .. }) => {
+                    panic!("engine error event: {message}")
                 }
                 OutputMessage::Event(event) => self.events.push(event),
             }
@@ -99,8 +99,8 @@ impl EngineProcess {
                 return;
             }
             match self.next_message(deadline) {
-                OutputMessage::Event(EngineEvent::Error(error)) => {
-                    panic!("engine error event: {error}")
+                OutputMessage::Event(EngineEvent::Error { message, .. }) => {
+                    panic!("engine error event: {message}")
                 }
                 OutputMessage::Event(event) => self.events.push(event),
                 OutputMessage::Response(response) => panic!("unexpected response: {response:?}"),
@@ -138,8 +138,8 @@ impl EngineProcess {
         for message in self.messages.try_iter() {
             match message.expect("invalid IPC message") {
                 OutputMessage::Response(response) => panic!("unexpected response: {response:?}"),
-                OutputMessage::Event(EngineEvent::Error(error)) => {
-                    panic!("engine error event: {error}")
+                OutputMessage::Event(EngineEvent::Error { message, .. }) => {
+                    panic!("engine error event: {message}")
                 }
                 OutputMessage::Event(_) => {}
             }
