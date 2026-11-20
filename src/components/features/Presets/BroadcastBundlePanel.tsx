@@ -5,7 +5,6 @@ import { Field } from '@/components/ui/Field';
 import { Input } from '@/components/ui/Input';
 import { ObsText } from '@/components/ui/ObsText';
 import { ErrorDetails } from '@/components/ui/ErrorDetails';
-import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
 import { audioApi, type PreparationSnapshot } from '@/api/audio';
 import { OutputConfigurationDiff } from './OutputConfigurationDiff';
 import { LiveConfigurationDiff } from './LiveConfigurationDiff';
@@ -16,10 +15,10 @@ import { ProcessConfigurationDiff } from './ProcessConfigurationDiff';
 import { type PreparationContext, readPreparationContext } from '@/lib/preparation';
 import type { MessageKey } from '@/i18n/messages';
 import { notice, renderNotice, type SettingsNotice } from '@/components/features/AudioSettings/settingsNotice';
+import { useBroadcastBundleSync } from '@/hooks/useBroadcastBundleSync';
 import { useMessages } from '@/i18n/LocaleProvider';
 import { SaveScopeSummary } from './SaveScopeSummary';
-import { useEffect, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { useRef, useState } from 'react';
 import { bundleApi, BundleClientError, type BundleFilter, type BundleOperation, type BundleObsSelection, type BundlePreview, type BundleRecovery, type BundleResult } from '../../../api/bundles';
 import type { ProfileSaveCategories } from '../../../api/presets';
 
@@ -63,31 +62,29 @@ export function BroadcastBundlePanel({ onOperation, onObsSettings, checkedOnly =
     const alive = useRef(true);
     const pending = useRef(false);
     const invalidate = () => { version.current += 1; setPlan(null); setPlanIsRecovery(false); setCheckedExpected(null); setCheckedAcknowledged(false); setOverwrite(false); };
-    useEffect(() => {
-        alive.current = true;
-        const current = ++listVersion.current;
-        void Promise.all([list(), bundleApi.history(), bundleApi.recovery()]).then(([items, history, original]) => {
-            if (!alive.current || current !== listVersion.current) return;
-            setNames(items); setResult(history); setRecovery(original); setRecoveryReady(true); setListReady(true);
-        }).catch(() => { if (alive.current && current === listVersion.current) setMessage({ kind: 'error', notice: notice('presets.copy.117') }); });
-        const subscriptions = ['audio-conditions-changed', 'audio-stopped', 'audio-stream-error', 'audio-error', 'obs://timing-invalidated'].map(event => listen(event, () => {
-            if (!alive.current) return;
-            version.current += 1; setPlan(null); setCheckedExpected(null); setCheckedAcknowledged(false);
-            // 自分の適用通知でも変更予定は失効するが、操作結果・Undo履歴は捨てない。
-        }));
-        const contextChanged = () => { version.current++; setCheckedExpected(null); setCheckedContext(null); setCheckedAcknowledged(false); setPlan(null); };
-        window.addEventListener('preparation-purpose-changed', contextChanged);
-        window.addEventListener('preparation-external-change', contextChanged);
-        const hidden = () => { if (isAppHidden()) { version.current += 1; setPlan(null); setCheckedExpected(null); setCheckedAcknowledged(false); } };
-        addAppVisibilityListener(hidden);
-        return () => {
-            alive.current = false; version.current += 1; listVersion.current += 1;
-            removeAppVisibilityListener(hidden);
-            window.removeEventListener('preparation-purpose-changed', contextChanged);
-            window.removeEventListener('preparation-external-change', contextChanged);
-            subscriptions.forEach(p => { void p.then(unlisten => unlisten()).catch(() => {}); });
-        };
-    }, []);
+    useBroadcastBundleSync({
+        alive,
+        version,
+        listVersion,
+        loadInitial: () => {
+            const current = ++listVersion.current;
+            void Promise.all([list(), bundleApi.history(), bundleApi.recovery()]).then(([items, history, original]) => {
+                if (!alive.current || current !== listVersion.current) return;
+                setNames(items); setResult(history); setRecovery(original); setRecoveryReady(true); setListReady(true);
+            }).catch(() => { if (alive.current && current === listVersion.current) setMessage({ kind: 'error', notice: notice('presets.copy.117') }); });
+        },
+        onInvalidatePlan: () => {
+            setPlan(null);
+            setCheckedExpected(null);
+            setCheckedAcknowledged(false);
+        },
+        onContextChanged: () => {
+            setCheckedExpected(null);
+            setCheckedContext(null);
+            setCheckedAcknowledged(false);
+            setPlan(null);
+        },
+    });
     const run = async (work: () => Promise<void>) => {
         if (pending.current) return;
         pending.current = true; setBusy(true); setMessage(null);

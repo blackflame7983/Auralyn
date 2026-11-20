@@ -11,6 +11,55 @@ const infrastructure = name => name.startsWith('src/hooks/internal/');
 const hooksFile = name => name.startsWith('src/hooks/') || /\/use[A-Z][^/]*\.tsx?$/.test(name);
 const propertyName = node => node?.type === 'Identifier' ? node.name : node?.type === 'Literal' ? node.value : undefined;
 
+const AUDIO_STREAM_EVENTS = new Set([
+    'audio-started',
+    'audio-stopped',
+    'audio-error',
+    'audio-stream-error',
+    'audio-level',
+    'audio-engine-exited',
+]);
+
+const staticString = node => {
+    if (!node) return undefined;
+    if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+    if (node.type === 'TemplateLiteral' && node.expressions.length === 0) return node.quasis[0]?.value?.cooked;
+    return undefined;
+};
+
+const arrayHasAudioEvent = node =>
+    node?.type === 'ArrayExpression' && node.elements.some(item => AUDIO_STREAM_EVENTS.has(staticString(item)));
+
+function isAudioStreamEventArg(context, node) {
+    const direct = staticString(node);
+    if (direct !== undefined) return AUDIO_STREAM_EVENTS.has(direct);
+    if (node?.type !== 'Identifier') return false;
+    let scope = context.sourceCode.getScope(node);
+    while (scope) {
+        const variable = scope.set.get(node.name);
+        if (variable) {
+            const definition = variable.defs[0];
+            if (!definition) return false;
+            if (definition.type === 'Variable') {
+                if (AUDIO_STREAM_EVENTS.has(staticString(definition.node.init))) return true;
+                const forOf = definition.node.parent?.parent;
+                return forOf?.type === 'ForOfStatement' && arrayHasAudioEvent(forOf.right);
+            }
+            if (definition.type === 'Parameter') {
+                const fn = definition.node;
+                const call = fn.parent;
+                return call?.type === 'CallExpression'
+                    && call.callee.type === 'MemberExpression'
+                    && ['map', 'forEach'].includes(propertyName(call.callee.property))
+                    && arrayHasAudioEvent(call.callee.object);
+            }
+            return false;
+        }
+        scope = scope.upper;
+    }
+    return false;
+}
+
 function binding(context, node, seen = new Set()) {
     if (!node || seen.has(node)) return undefined;
     seen.add(node);
@@ -28,7 +77,9 @@ function binding(context, node, seen = new Set()) {
             if (definition.type === 'ImportBinding') {
                 const source = definition.parent.source.value;
                 const imported = propertyName(definition.node.imported);
-                return source === 'react' ? `react.${imported ?? 'namespace'}` : ['test', 'it', 'describe'].includes(imported) ? `tests.${imported}` : undefined;
+                if (source === 'react') return `react.${imported ?? 'namespace'}`;
+                if (source === '@tauri-apps/api/event') return `tauriEvent.${imported ?? 'namespace'}`;
+                return ['test', 'it', 'describe'].includes(imported) ? `tests.${imported}` : undefined;
             }
             if (definition.type === 'Variable') {
                 if (definition.node.id.type === 'ObjectPattern') {
@@ -87,6 +138,13 @@ export default {
                 ExportNamedDeclaration: node => { if (node.source) check(node.source); },
                 ExportAllDeclaration: node => check(node.source),
                 ImportExpression: node => check(node.source),
+                CallExpression(node) {
+                    if (name === 'src/api/audioStreamEvents.ts') return;
+                    const target = binding(context, node.callee);
+                    if (/^tauriEvent\.(?:namespace\.)?listen$/.test(target ?? '') && isAudioStreamEventArg(context, node.arguments[0])) {
+                        context.report({ node, messageId: 'forbidden' });
+                    }
+                },
                 Identifier(node) {
                     if (!name.startsWith('src/lib/model/') || !['window', 'globalThis', 'document', 'navigator', 'fetch', 'localStorage', 'sessionStorage', 'process', 'Date'].includes(node.name)) return;
                     const reference = context.sourceCode.getScope(node).references.find(item => item.identifier === node);

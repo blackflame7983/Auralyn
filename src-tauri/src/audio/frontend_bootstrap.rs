@@ -779,7 +779,9 @@ pub(super) mod tests {
                 |host, calls| {
                     host.frontend_bootstrap.warmup_seen = true;
                     match action {
-                        "stop" => host.stop().unwrap(),
+                        "stop" => {
+                            host.stop().unwrap();
+                        }
                         "input" => host.set_input_gain(0.7).unwrap(),
                         "output" => host.set_output_gain(0.8).unwrap(),
                         "pair" => {

@@ -4,6 +4,7 @@ import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } fr
 import { obsApi, type ObsAudioReachResult } from '@/api/obs';
 import { notice, type SettingsNotice } from '@/lib/settingsNotice';
 import { delay } from '@/hooks/internal/schedule';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 
 interface ObsConnectionSync {
     revalidateReachRef: MutableRefObject<(record?: ObsAudioReachResult | null, invalidate?: boolean) => Promise<boolean>>;
@@ -86,9 +87,15 @@ export function useObsConnectionSync(sync: ObsConnectionSync): void {
                 if (active && revision === connectionRevision.current) applyStatusUnreadable();
             });
         };
-        const subscriptions = ['obs://timing-invalidated', 'obs://reach-invalidated', 'audio-started', 'audio-stopped', 'audio-stream-error', 'audio-error', 'global-bypass-changed', 'audio-conditions-changed']
+        const unsubscribeAudio = subscribeAudioStreamEvents({
+            onStarted: invalidate,
+            onStopped: invalidate,
+            onError: invalidate,
+            onStreamError: invalidate,
+        });
+        const subscriptions = ['obs://timing-invalidated', 'obs://reach-invalidated', 'global-bypass-changed', 'audio-conditions-changed']
             .map(event => listen(event, () => { invalidate(); if (event === 'obs://timing-invalidated') refreshConnection(); }));
-        void Promise.all(subscriptions).then(() => {
+        void Promise.all([...subscriptions, ensureAudioStreamSubscriptions()]).then(() => {
             if (active) { reachListeners.current = true; setReachListenersReady(true); }
         }).catch(() => {
             if (active) { reachContext.current += 1; reachListeners.current = false; setReachListenersReady(false); setReachCurrent(false); }
@@ -100,6 +107,7 @@ export function useObsConnectionSync(sync: ObsConnectionSync): void {
             reachRequest.current += 1; reachValidation.current += 1; reachContext.current += 1;
             window.removeEventListener('profile-fx-applied', invalidate);
             removeAppVisibilityListener(visibility);
+            unsubscribeAudio();
             subscriptions.forEach(subscription => { void subscription.then(stop => stop()).catch(() => {}); });
         };
     }, [

@@ -487,7 +487,7 @@ mod expected_start_tests {
 pub(crate) async fn stop_audio(
     state: State<'_, audio::AudioState>,
     conditions: State<'_, audio::conditions::ConditionState>,
-) -> Result<(), String> {
+) -> Result<audio::StopAudioReply, String> {
     let _interrupt = conditions.0.interrupt_restore();
     let state = state.0.clone();
     super::run_blocking(move || {

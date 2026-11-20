@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { builtinApi, defaultSinging, defaultReverb, type BuiltinConfig, type BuiltinSnapshot, type DeEsserParams, type SingingParams, type ReverbParams } from '@/api/builtinEffects';
 import type { VoiceProposal } from '@/api/voiceCheckPreview';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 
 // 親で下書きだけを保持する。画面が取得を依頼するまでEngineへ要求しない。
 export function useSingingDraft() {
@@ -56,9 +57,9 @@ export function useSingingDraft() {
         mounted.current = true;
         return () => { mounted.current = false; sequence.current += 1; };
     }, []);
+    const draftActive = Boolean(snapshot) && users > 0;
     useEffect(() => {
-        if (!snapshot || users === 0) return;
-        const subscriptions = ['profile-fx-applied', 'audio-conditions-changed', 'audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error'];
+        if (!draftActive) return;
         const invalidate = () => {
             setDraftRevision(value => value + 1);
             setSnapshot(current => current ? { ...current, undoToken: null, redoToken: null } : null);
@@ -67,29 +68,47 @@ export function useSingingDraft() {
         const visible = () => { if (!isAppHidden()) void refresh(); };
         addAppVisibilityListener(visible);
         window.addEventListener('profile-fx-applied', invalidate);
-        const native = subscriptions.filter(event => event !== 'profile-fx-applied').map(event => listen(event, invalidate));
-        void Promise.all(native).catch(() => setError(notice('voice.copy.132')));
-        return () => { removeAppVisibilityListener(visible); window.removeEventListener('profile-fx-applied', invalidate); native.forEach(item => void item.then(stop => stop()).catch(() => {})); };
-    }, [Boolean(snapshot), users > 0, refresh]);
+        const unsubscribeAudio = subscribeAudioStreamEvents({
+            onStarted: invalidate,
+            onStopped: invalidate,
+            onError: invalidate,
+            onStreamError: invalidate,
+        });
+        const native = [listen('audio-conditions-changed', invalidate)];
+        void Promise.all([...native, ensureAudioStreamSubscriptions()]).catch(() => setError(notice('voice.copy.132')));
+        return () => {
+            removeAppVisibilityListener(visible);
+            window.removeEventListener('profile-fx-applied', invalidate);
+            unsubscribeAudio();
+            native.forEach(item => void item.then(stop => stop()).catch(() => {}));
+        };
+    }, [draftActive, refresh]);
     const transact = async (kind: 'apply' | 'undo' | 'redo' | 'proposal', config?: BuiltinConfig, proposal?: VoiceProposal) => {
         const current = state.current.snapshot;
         if (!current || operation.current) return false;
         const beforeDraft = state.current.draft;
         const preserveDraft = Boolean(beforeDraft && (kind === 'proposal' || ((config || kind === 'undo') && JSON.stringify(beforeDraft) !== JSON.stringify(current.config))));
+        let request: Parameters<typeof builtinApi.request>[0];
+        if (kind === 'proposal') {
+            if (!proposal || proposal.epoch !== current.epoch || proposal.baseRevision !== current.revision) {
+                setConflict(true); return false;
+            }
+            request = { action: 'apply_proposal', epoch: proposal.epoch, expectedRevision: proposal.baseRevision, proposalId: proposal.id, recordingId: proposal.recordingId };
+        } else if (kind === 'apply') {
+            const applyConfig = config ?? state.current.draft;
+            if (!applyConfig) return false;
+            request = { action: 'apply', epoch: current.epoch, expectedRevision: current.revision, config: applyConfig };
+        } else if (kind === 'redo') {
+            if (!current.redoToken) return false;
+            request = { action: 'redo', epoch: current.epoch, expectedRevision: current.revision, redoToken: current.redoToken };
+        } else {
+            if (!current.undoToken) return false;
+            request = { action: 'undo', epoch: current.epoch, expectedRevision: current.revision, undoToken: current.undoToken };
+        }
         operation.current = true; sequence.current += 1; setBusy(true); setError('');
         let accepted = false;
         try {
-            if (kind === 'undo' && !current.undoToken) return false;
-            if (kind === 'redo' && !current.redoToken) return false;
-            if (kind === 'proposal' && (!proposal || proposal.epoch !== current.epoch || proposal.baseRevision !== current.revision)) {
-                setConflict(true); return false;
-            }
-            const next = await builtinApi.request(kind === 'proposal'
-                ? { action: 'apply_proposal', epoch: proposal!.epoch, expectedRevision: proposal!.baseRevision, proposalId: proposal!.id, recordingId: proposal!.recordingId }
-                : kind === 'apply'
-                ? { action: 'apply', epoch: current.epoch, expectedRevision: current.revision, config: config ?? state.current.draft! }
-                : kind === 'redo' ? {action: 'redo', epoch: current.epoch, expectedRevision: current.revision, redoToken: current.redoToken!}
-                : { action: 'undo', epoch: current.epoch, expectedRevision: current.revision, undoToken: current.undoToken! });
+            const next = await builtinApi.request(request);
             if (!mounted.current) return false;
             undoInvalidated.current = false;
             const nextDraft = preserveDraft ? beforeDraft : next.config;

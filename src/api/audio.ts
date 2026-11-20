@@ -2,7 +2,6 @@ import type { InputSource, InputSourceRequest, ProcessInputCandidate } from '@/l
 import { beginEngineAudioStateRead, publishEngineAudioState } from '@/lib/engineInputSource';
 import { readExtraScanFolders } from '@/lib/vstScanFolders';
 import {
-    beginAudioStateSnapshotRead,
     publishManualAudioStop,
     publishStartedAudioStreamGeneration,
     syncAudioStateStreamGeneration,
@@ -160,8 +159,8 @@ export const audioApi = {
         return config;
     },
     stop: async () => {
-        await invoke("stop_audio");
-        publishManualAudioStop();
+        const reply = await invoke<{ stopped_generation?: AudioStreamGeneration | null } | undefined>("stop_audio");
+        publishManualAudioStop(reply?.stopped_generation);
     },
     scanPlugins: async (extraRoots?: string[]): Promise<VstPlugin[]> => {
         return await invoke("scan_plugins", withExtraRoots(extraRoots));
@@ -276,11 +275,10 @@ export const audioApi = {
     },
     getAudioState: async (): Promise<AudioStateInfo> => {
         const readGeneration = beginEngineAudioStateRead();
-        const streamReadEpoch = beginAudioStateSnapshotRead();
         try {
             const state = await invoke<AudioStateInfo>("get_audio_state");
             publishEngineAudioState(state, readGeneration);
-            syncAudioStateStreamGeneration(state, streamReadEpoch);
+            syncAudioStateStreamGeneration(state);
             return state;
         } catch (error) {
             publishEngineAudioState(null, readGeneration);

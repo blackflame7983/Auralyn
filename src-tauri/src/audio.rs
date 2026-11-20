@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use tauri::{AppHandle, Emitter};
@@ -95,6 +95,11 @@ pub struct AudioConfig {
     pub stream_generation: String,
 }
 
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+pub struct StopAudioReply {
+    pub stopped_generation: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct StartRequest {
     pub host_name: Option<String>,
@@ -154,18 +159,93 @@ pub(crate) fn optional_stream_generation(
         .then(|| format_stream_generation(engine_generation, child_stream_generation))
 }
 
-fn record_seen_stream_generation(
-    slot: &Mutex<Option<(u64, u64)>>,
-    engine_generation: u64,
-    child_stream_generation: u64,
-) {
-    if engine_generation == 0 || child_stream_generation == 0 {
-        return;
-    }
-    if let Ok(mut guard) = slot.lock() {
-        if guard.is_none_or(|prev| (engine_generation, child_stream_generation) > prev) {
-            *guard = Some((engine_generation, child_stream_generation));
+#[derive(Default, Debug)]
+pub(super) struct StreamGenerationState {
+    latest: Option<(u64, u64)>,
+    latest_ended: bool,
+    exited_engine: Option<u64>,
+}
+
+impl StreamGenerationState {
+    fn on_started(&mut self, engine_generation: u64, child_stream: u64) -> bool {
+        if engine_generation == 0 || child_stream == 0 {
+            return self
+                .exited_engine
+                .is_none_or(|ex| engine_generation == 0 || engine_generation > ex);
         }
+        let next = (engine_generation, child_stream);
+        if self.exited_engine.is_some_and(|ex| engine_generation <= ex) {
+            if self.latest.is_none_or(|prev| next > prev) {
+                self.latest = Some(next);
+                self.latest_ended = true;
+            }
+            return false;
+        }
+        if let Some(prev) = self.latest {
+            if next < prev {
+                return false;
+            }
+            if next == prev {
+                return !self.latest_ended;
+            }
+        }
+        self.latest = Some(next);
+        self.latest_ended = false;
+        true
+    }
+
+    fn on_terminated(&mut self, engine_generation: u64, child_stream: u64) {
+        if engine_generation == 0 || child_stream == 0 {
+            return;
+        }
+        let next = (engine_generation, child_stream);
+        if self.latest.is_none_or(|prev| next >= prev) {
+            self.latest = Some(next);
+            self.latest_ended = true;
+        }
+    }
+
+    fn mark_ended_for_engine(&mut self, engine_generation: u64) {
+        if self
+            .latest
+            .is_some_and(|(eng, _)| engine_generation == 0 || eng <= engine_generation)
+        {
+            self.latest_ended = true;
+        }
+    }
+
+    fn on_eof(&mut self, engine_generation: u64) -> Option<String> {
+        if engine_generation == 0 {
+            return None;
+        }
+        if self
+            .exited_engine
+            .is_none_or(|prev| engine_generation > prev)
+        {
+            self.exited_engine = Some(engine_generation);
+        }
+        self.mark_ended_for_engine(engine_generation);
+        self.engine_latest_generation(engine_generation)
+    }
+
+    fn active_generation(&self, engine_generation: u64) -> Option<String> {
+        self.latest
+            .filter(|&(eng, child)| {
+                !self.latest_ended && eng > 0 && child > 0 && eng == engine_generation
+            })
+            .map(|(eng, child)| format_stream_generation(eng, child))
+    }
+
+    fn last_generation(&self) -> Option<String> {
+        self.latest
+            .filter(|&(eng, child)| eng > 0 && child > 0)
+            .map(|(eng, child)| format_stream_generation(eng, child))
+    }
+
+    fn engine_latest_generation(&self, engine_generation: u64) -> Option<String> {
+        self.latest
+            .filter(|&(eng, child)| eng > 0 && child > 0 && eng == engine_generation)
+            .map(|(eng, child)| format_stream_generation(eng, child))
     }
 }
 
@@ -190,9 +270,7 @@ impl AudioEventEmitter for tauri::AppHandle {
 pub(crate) struct EngineEventDispatchContext<'a> {
     pub(crate) engine_generation: u64,
     pub(crate) condition_epoch: u64,
-    pub(crate) last_child_stream: &'a AtomicU64,
-    pub(crate) last_seen_stream_generation: &'a Mutex<Option<(u64, u64)>>,
-    pub(crate) stream_active: &'a AtomicBool,
+    pub(super) stream_state: &'a Mutex<StreamGenerationState>,
     pub(crate) voice_activity: &'a AtomicBool,
     pub(crate) conditions: &'a conditions::Conditions,
 }
@@ -245,14 +323,9 @@ pub(crate) fn dispatch_engine_event<E: AudioEventEmitter>(
             message,
             stream_generation,
         } => {
-            ctx.last_child_stream
-                .fetch_max(stream_generation, Ordering::AcqRel);
-            record_seen_stream_generation(
-                ctx.last_seen_stream_generation,
-                ctx.engine_generation,
-                stream_generation,
-            );
-            ctx.stream_active.store(false, Ordering::Release);
+            if let Ok(mut state) = ctx.stream_state.lock() {
+                state.on_terminated(ctx.engine_generation, stream_generation);
+            }
             if !ctx.conditions.engine_event(ctx.condition_epoch, false) {
                 return;
             }
@@ -291,14 +364,9 @@ pub(crate) fn dispatch_engine_event<E: AudioEventEmitter>(
             }
         }
         EngineEvent::Stopped { stream_generation } => {
-            ctx.last_child_stream
-                .fetch_max(stream_generation, Ordering::AcqRel);
-            record_seen_stream_generation(
-                ctx.last_seen_stream_generation,
-                ctx.engine_generation,
-                stream_generation,
-            );
-            ctx.stream_active.store(false, Ordering::Release);
+            if let Ok(mut state) = ctx.stream_state.lock() {
+                state.on_terminated(ctx.engine_generation, stream_generation);
+            }
             if !ctx.conditions.engine_event(ctx.condition_epoch, false) {
                 return;
             }
@@ -332,15 +400,12 @@ pub(crate) fn dispatch_engine_event<E: AudioEventEmitter>(
             buffer_size,
             stream_generation,
         } => {
-            ctx.last_child_stream
-                .fetch_max(stream_generation, Ordering::AcqRel);
-            record_seen_stream_generation(
-                ctx.last_seen_stream_generation,
-                ctx.engine_generation,
-                stream_generation,
-            );
-            ctx.stream_active.store(true, Ordering::Release);
-            if !ctx.conditions.engine_event(ctx.condition_epoch, true) {
+            let started = ctx
+                .stream_state
+                .lock()
+                .map(|mut state| state.on_started(ctx.engine_generation, stream_generation))
+                .unwrap_or(true);
+            if !started || !ctx.conditions.engine_event(ctx.condition_epoch, true) {
                 return;
             }
             if let Some(h) = emitter {
@@ -445,13 +510,17 @@ pub(crate) fn dispatch_engine_event<E: AudioEventEmitter>(
     }
 }
 
-pub(super) fn dispatch_engine_eof<E: AudioEventEmitter>(
+fn dispatch_engine_eof<E: AudioEventEmitter>(
     ctx: &EngineEventDispatchContext<'_>,
     reader_active: &AtomicBool,
     vst_operations: &engine_exit::Operations,
     emitter: Option<&E>,
 ) -> bool {
-    ctx.stream_active.store(false, Ordering::Release);
+    let stream_generation = ctx
+        .stream_state
+        .lock()
+        .ok()
+        .and_then(|mut state| state.on_eof(ctx.engine_generation));
     let Some(mut exit) = vst_operations.unexpected_exit(reader_active) else {
         return false;
     };
@@ -466,10 +535,7 @@ pub(super) fn dispatch_engine_eof<E: AudioEventEmitter>(
             "audio-error",
             AudioErrorPayload {
                 message: "Audio Engine Process Exited (Crash?)".to_string(),
-                stream_generation: optional_stream_generation(
-                    ctx.engine_generation,
-                    ctx.last_child_stream.load(Ordering::Acquire),
-                ),
+                stream_generation,
             },
         );
     }
@@ -602,9 +668,7 @@ pub struct AudioHost {
     emitter: Arc<Mutex<Option<AppHandle>>>,
     cached_devices: Option<AudioDeviceList>,
     engine_generation: u64,
-    last_child_stream: Arc<AtomicU64>,
-    last_seen_stream_generation: Arc<Mutex<Option<(u64, u64)>>>,
-    stream_active: Arc<AtomicBool>,
+    stream_state: Arc<Mutex<StreamGenerationState>>,
     bundle_change_generation: Option<u64>,
     next_restore_operation: u64,
     session_restore: Option<session_rack::Lease>,
@@ -865,9 +929,7 @@ impl AudioHost {
             emitter: Arc::new(Mutex::new(None)),
             cached_devices: None,
             engine_generation: 0,
-            last_child_stream: Arc::new(AtomicU64::new(0)),
-            last_seen_stream_generation: Arc::new(Mutex::new(None)),
-            stream_active: Arc::new(AtomicBool::new(false)),
+            stream_state: Arc::new(Mutex::new(StreamGenerationState::default())),
             bundle_change_generation: None,
             next_restore_operation: 0,
             session_restore: None,
@@ -1130,9 +1192,7 @@ impl AudioHost {
         // 終了した旧プロセスの応答・終了通知を、新プロセスの待機やUIへ渡さない。
         self.reset_engine_reader();
         let engine_generation = self.engine_generation;
-        let last_child_stream = self.last_child_stream.clone();
-        let last_seen_stream_generation = self.last_seen_stream_generation.clone();
-        let stream_active = self.stream_active.clone();
+        let stream_state = self.stream_state.clone();
         let reader_active = self.reader_active.clone();
         let vst_operations = self.vst_operations.clone();
         let pending_tx_clone = self.pending_reply_tx.clone();
@@ -1145,9 +1205,7 @@ impl AudioHost {
             let dispatch_ctx = EngineEventDispatchContext {
                 engine_generation,
                 condition_epoch,
-                last_child_stream: &last_child_stream,
-                last_seen_stream_generation: &last_seen_stream_generation,
-                stream_active: &stream_active,
+                stream_state: &stream_state,
                 voice_activity: &voice_activity,
                 conditions: &conditions,
             };
@@ -1294,8 +1352,9 @@ impl AudioHost {
         self.pending_reply_tx = Arc::new(ReplySlot::default());
         self.reader_active = Arc::new(AtomicBool::new(true));
         self.vst_operations = Arc::new(engine_exit::Operations::default());
-        self.last_child_stream = Arc::new(AtomicU64::new(0));
-        self.stream_active = Arc::new(AtomicBool::new(false));
+        if let Ok(mut state) = self.stream_state.lock() {
+            state.mark_ended_for_engine(self.engine_generation.saturating_sub(1));
+        }
     }
 
     fn execute_running_command_inner(&mut self, cmd: IpcCommand) -> Result<IpcResponse> {
@@ -1321,10 +1380,11 @@ impl AudioHost {
             self.pending_reply_tx.cancel();
             self.vst_operations
                 .response(&IpcResponse::Error(error.to_string()));
-            let err_stream_generation = optional_stream_generation(
-                self.engine_generation,
-                self.last_child_stream.load(Ordering::Acquire),
-            );
+            let err_stream_generation = self
+                .stream_state
+                .lock()
+                .ok()
+                .and_then(|state| state.engine_latest_generation(self.engine_generation));
             // 書きかけのJSONや遅い応答が残る接続を再利用しない。
             self.kill_engine();
             if let Ok(emitter) = self.emitter.lock() {
@@ -1737,22 +1797,19 @@ impl AudioHost {
                 output_id: actual_output_id,
                 stream_generation: child_stream_generation,
             } => {
-                self.last_child_stream
-                    .fetch_max(child_stream_generation, Ordering::AcqRel);
-                record_seen_stream_generation(
-                    &self.last_seen_stream_generation,
-                    generation,
-                    child_stream_generation,
-                );
                 if channel_routing.is_some() && routing.is_none() {
                     let _ = self.execute_running_command(IpcCommand::Stop);
-                    self.stream_active.store(false, Ordering::Release);
+                    if let Ok(mut state) = self.stream_state.lock() {
+                        state.on_terminated(generation, child_stream_generation);
+                    }
                     self.cancel_prepared_post_start();
                     return Err(anyhow!("音声エンジンが接続設定の確認に対応していません"));
                 }
                 if process && actual_input_id.is_some() {
                     let _ = self.execute_running_command(IpcCommand::Stop);
-                    self.stream_active.store(false, Ordering::Release);
+                    if let Ok(mut state) = self.stream_state.lock() {
+                        state.on_terminated(generation, child_stream_generation);
+                    }
                     self.cancel_prepared_post_start();
                     return Err(anyhow!(
                         "アプリ入力で開始したことを確認できません。音声エンジンを更新してください"
@@ -1767,7 +1824,9 @@ impl AudioHost {
                 {
                     // 旧Engine等がID照合を行わない場合は即時停止し、成功としない。
                     let _ = self.execute_running_command(IpcCommand::Stop);
-                    self.stream_active.store(false, Ordering::Release);
+                    if let Ok(mut state) = self.stream_state.lock() {
+                        state.on_terminated(generation, child_stream_generation);
+                    }
                     self.cancel_prepared_post_start();
                     return Err(anyhow!(
                         "開始した機器のIDを確認できません。機器を選び直してください"
@@ -1792,7 +1851,9 @@ impl AudioHost {
                 }
 
                 self.active_config = Some(config);
-                self.stream_active.store(true, Ordering::Release);
+                if let Ok(mut state) = self.stream_state.lock() {
+                    state.on_started(generation, child_stream_generation);
+                }
                 self.remember_input_source(input_source);
                 if let Some(controls) = initial_controls {
                     self.is_global_muted = controls.muted;
@@ -1838,28 +1899,37 @@ impl AudioHost {
         Ok(true)
     }
 
-    pub fn stop(&mut self) -> Result<()> {
+    pub fn stop(&mut self) -> Result<StopAudioReply> {
         let result = self.stop_primary();
         let post = self.post_mix.stop();
-        result.and(post)
+        let reply = result?;
+        post?;
+        Ok(reply)
     }
 
-    fn stop_primary(&mut self) -> Result<()> {
+    fn stop_primary(&mut self) -> Result<StopAudioReply> {
+        let stopped_generation = self
+            .stream_state
+            .lock()
+            .ok()
+            .and_then(|state| state.active_generation(self.engine_generation));
         if self.mode_vst.blocked() {
             self.cancel_mode_vst("利用者が音声を停止しました");
             self.kill_engine();
-            return Ok(());
+            return Ok(StopAudioReply { stopped_generation });
         }
         self.frontend_bootstrap.cancel();
         self.frontend_bootstrap.session_claimed = true;
         if self.reap_confirmed_stopped_connection()? {
-            return Ok(());
+            return Ok(StopAudioReply { stopped_generation });
         }
         // 停止は新しいchildを起動せず、確認後に終了した旧接続も再生成しない。
         match self.execute_running_command(IpcCommand::Stop)? {
             IpcResponse::Success => {
-                self.stream_active.store(false, Ordering::Release);
-                Ok(())
+                if let Ok(mut state) = self.stream_state.lock() {
+                    state.mark_ended_for_engine(self.engine_generation);
+                }
+                Ok(StopAudioReply { stopped_generation })
             }
             IpcResponse::Error(error) => Err(anyhow!(error)),
             _ => Err(anyhow!("Unexpected response type")),
@@ -2903,11 +2973,13 @@ impl AudioHost {
         self.live_modes.needs_sync = true;
         self.conditions.retire_engine();
         self.notify_conditions_changed();
+        if let Ok(mut state) = self.stream_state.lock() {
+            state.mark_ended_for_engine(self.engine_generation);
+        }
         self.engine_generation = self.engine_generation.wrapping_add(1);
         self.device_scan = None;
         // 先に旧readerを無効にし、意図した停止をクラッシュとして通知しない。
         self.reader_active.store(false, Ordering::Release);
-        self.stream_active.store(false, Ordering::Release);
         if let Some(mut child) = self.child.take() {
             log::warn!("Force Killing Audio Engine...");
             let _ = child.kill();
@@ -3021,27 +3093,19 @@ impl AudioHost {
     }
 
     pub fn get_state(&self) -> AudioStateInfo {
-        let child_stream = self.last_child_stream.load(Ordering::Acquire);
-        let stream_generation = if self.child.is_some()
-            && self.active_config.is_some()
-            && self.stream_active.load(Ordering::Acquire)
-            && self.engine_generation > 0
-            && child_stream > 0
-        {
-            Some(format_stream_generation(
-                self.engine_generation,
-                child_stream,
-            ))
-        } else {
-            None
-        };
-        let last_stream_generation = self
-            .last_seen_stream_generation
+        let (stream_generation, last_stream_generation) = self
+            .stream_state
             .lock()
-            .ok()
-            .and_then(|guard| *guard)
-            .map(|(engine, child)| format_stream_generation(engine, child))
-            .or_else(|| stream_generation.clone());
+            .map(|state| {
+                let current = if self.child.is_some() && self.active_config.is_some() {
+                    state.active_generation(self.engine_generation)
+                } else {
+                    None
+                };
+                let last = state.last_generation().or_else(|| current.clone());
+                (current, last)
+            })
+            .unwrap_or((None, None));
         AudioStateInfo {
             is_running: self.child.is_some(),
             config: self.active_config.clone(),

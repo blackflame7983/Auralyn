@@ -251,13 +251,17 @@ describe('模擬のストリーム世代', () => {
         };
 
         const first = await invoke?.('start_audio', {}) as { stream_generation?: string };
-        await invoke?.('stop_audio');
+        const stopReply = await invoke?.('stop_audio') as { stopped_generation?: string | null };
+        const secondStopReply = await invoke?.('stop_audio') as { stopped_generation?: string | null };
         const second = await invoke?.('start_audio', {}) as { stream_generation?: string };
 
         expect(first.stream_generation).toBe('1:1');
+        expect(stopReply).toEqual({ stopped_generation: '1:1' });
+        expect(secondStopReply).toEqual({ stopped_generation: null });
         expect(second.stream_generation).toBe('1:2');
         expect(events).toEqual([
             { event: 'audio-started', payload: { sample_rate: 48000, buffer_size: 512, stream_generation: '1:1' } },
+            { event: 'audio-stopped', payload: { stream_generation: '1:1' } },
             { event: 'audio-stopped', payload: { stream_generation: '1:1' } },
             { event: 'audio-started', payload: { sample_rate: 48000, buffer_size: 512, stream_generation: '1:2' } },
         ]);
@@ -293,7 +297,8 @@ describe('模擬のストリーム世代', () => {
         const invoke = mockWindow().__TAURI_INTERNALS__?.invoke;
         expect(mockWindow().__e2eStreamGeneration?.()).toBe('1:1');
 
-        await invoke?.('stop_audio');
+        const stopReply = await invoke?.('stop_audio') as { stopped_generation?: string | null };
+        expect(stopReply).toEqual({ stopped_generation: '1:1' });
         expect(mockWindow().__e2eStreamGeneration?.()).toBeNull();
         const stoppedState = await invoke?.('get_audio_state') as { stream_generation?: string; last_stream_generation?: string };
         expect(stoppedState.stream_generation).toBeUndefined();
@@ -319,6 +324,7 @@ describe('模擬のストリーム世代', () => {
         mockWindow().__e2ePreNumberStartFailure = true;
         await expect(invoke?.('start_audio', {})).rejects.toThrow('機器が見つかりません');
         expect(events).toEqual([]);
+        expect(mockWindow().__e2eStreamGeneration?.()).toBeNull();
         mockWindow().__e2ePreNumberStartFailure = false;
 
         mockWindow().__e2eStartFailure = true;
@@ -332,5 +338,9 @@ describe('模擬のストリーム世代', () => {
 
         const recovered = await invoke?.('start_audio', {}) as { stream_generation?: string };
         expect(recovered.stream_generation).toBe('1:2');
+        mockWindow().__e2ePreNumberStartFailure = true;
+        await expect(invoke?.('start_audio', {})).rejects.toThrow('機器が見つかりません');
+        expect(mockWindow().__e2eStreamGeneration?.()).toBe('1:2');
+        mockWindow().__e2ePreNumberStartFailure = false;
     });
 });

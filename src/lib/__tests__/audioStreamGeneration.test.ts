@@ -6,10 +6,8 @@ import {
     acceptAudioStartedEvent,
     acceptAudioTerminationEvent,
     acquireAudioStreamSubscriptions,
-    beginAudioStateSnapshotRead,
     clearAudioStreamGeneration,
     compareAudioStreamGeneration,
-    confirmAudioStreamPoll,
     createAudioStreamGenerationGate,
     ensureAudioStreamSubscriptions,
     getAudioStreamSnapshot,
@@ -163,7 +161,31 @@ describe('audioStreamGeneration', () => {
         expect(getCurrentAudioStreamGeneration()).toBeNull();
     });
 
-    it('重複終了通知を破棄し、停止スナップショットの古いepochでは状態変更しない', () => {
+    it('listen失敗時に確保済みリスナーを回収し、次回ensureAudioStreamSubscriptionsで再購読できる', async () => {
+        const cleanupFirst = vi.fn<() => void>();
+        const callbacks = new Map<string, (event: { payload: unknown }) => void>();
+        let attempt = 0;
+        vi.mocked(listen).mockImplementation(async (eventName, cb) => {
+            attempt += 1;
+            if (attempt === 1) return cleanupFirst;
+            if (attempt === 2) throw new Error('subscription unavailable');
+            callbacks.set(eventName, cb as (event: { payload: unknown }) => void);
+            return () => {};
+        });
+
+        const onStarted = vi.fn();
+        const unsubscribe = subscribeAudioStreamEvents({ onStarted });
+        await expect(ensureAudioStreamSubscriptions()).rejects.toThrow('subscription unavailable');
+        expect(cleanupFirst).toHaveBeenCalledOnce();
+
+        await ensureAudioStreamSubscriptions();
+        callbacks.get('audio-started')?.({ payload: { stream_generation: '1:1' } });
+        expect(onStarted).toHaveBeenCalledOnce();
+
+        unsubscribe();
+    });
+
+    it('重複終了通知と古いスナップショットを破棄する', () => {
         expect(acceptAudioStartedEvent({ stream_generation: '1:2' })).toBe(true);
         expect(getAudioStreamSnapshot()).toMatchObject({ running: true, generation: '1:2', latestEnded: false });
 
@@ -173,20 +195,43 @@ describe('audioStreamGeneration', () => {
         expect(acceptAudioStartedEvent({ stream_generation: '1:2' })).toBe(false);
         expect(getAudioStreamSnapshot()).toMatchObject({ running: false, generation: null, latest: '1:2', latestEnded: true });
 
-        // 古いスナップショット読取エポックは停止後や新開始後を戻せない
-        const staleEpoch = beginAudioStateSnapshotRead();
+        // 新しい世代開始後に古い終了済みスナップショットや古い開始スナップショットで状態を戻さない
         expect(acceptAudioStartedEvent({ stream_generation: '1:3' })).toBe(true);
         syncAudioStateStreamGeneration({
             is_running: true,
             config: { host: 'WASAPI' },
-            stream_generation: null,
+            stream_generation: '1:2',
             last_stream_generation: '1:2',
-        }, staleEpoch);
+        });
         expect(getAudioStreamSnapshot()).toMatchObject({ running: true, generation: '1:3', latestEnded: false });
 
-        // poll前の古いepochでは停止済み確定もしない
-        confirmAudioStreamPoll({ is_running: false, config: null, last_stream_generation: '1:2' }, false, staleEpoch, staleEpoch);
-        expect(getAudioStreamSnapshot().running).toBe(true);
+        syncAudioStateStreamGeneration({
+            is_running: false,
+            config: null,
+            last_stream_generation: '1:2',
+        });
+        expect(getAudioStreamSnapshot()).toMatchObject({ running: true, generation: '1:3', latestEnded: false });
+    });
+
+    it('publishManualAudioStopは古い世代とnullを稼働中の新世代に適用せず、現行世代だけを停止する', () => {
+        const onManualStop = vi.fn();
+        const unsubscribe = subscribeAudioStreamEvents({ onManualStop });
+
+        publishStartedAudioStreamGeneration('1:2');
+
+        publishManualAudioStop('1:1');
+        expect(onManualStop).not.toHaveBeenCalled();
+        expect(getAudioStreamSnapshot()).toMatchObject({ running: true, generation: '1:2', latestEnded: false });
+
+        publishManualAudioStop(null);
+        expect(onManualStop).not.toHaveBeenCalled();
+        expect(getAudioStreamSnapshot()).toMatchObject({ running: true, generation: '1:2', latestEnded: false });
+
+        publishManualAudioStop('1:2');
+        expect(onManualStop).toHaveBeenCalledOnce();
+        expect(getAudioStreamSnapshot()).toMatchObject({ running: false, generation: null, latest: '1:2', latestEnded: true });
+
+        unsubscribe();
     });
 
     it('番号付き状態確立後は番号なしイベントを拒否し、engineGenerationと手動停止を正しく反映する', () => {
@@ -220,7 +265,7 @@ describe('audioStreamGeneration', () => {
         expect(getAudioStreamSnapshot().running).toBe(true);
 
         // 手動停止でrunningがfalseになりonManualStopが呼ばれる
-        publishManualAudioStop();
+        publishManualAudioStop('2:1');
         expect(onManualStop).toHaveBeenCalledOnce();
         expect(getAudioStreamSnapshot()).toMatchObject({ running: false, generation: null, latest: '2:1', latestEnded: true });
 

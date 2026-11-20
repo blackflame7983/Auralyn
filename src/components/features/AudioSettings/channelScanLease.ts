@@ -1,5 +1,5 @@
 import { audioApi } from '@/api/audio';
-import { listen } from '@tauri-apps/api/event';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 
 let users = 0;
 let applied: boolean | null = false;
@@ -34,18 +34,18 @@ export function acquireChannelScan(observer: { restarting: () => void; failed: (
     observers.add(observer);
     if (users === 1) {
         const currentSession = ++session;
-        subscription = listen('audio-started', () => {
-            if (currentSession !== session || !users) return;
-            revision++;
-            applied = null;
-            observers.forEach(item => item.restarting());
-            void reconcile().catch(() => {
-                if (currentSession === session) observers.forEach(item => item.failed());
-            });
-        }).then(stop => {
-            if (currentSession !== session || !users) stop();
-            else unlisten = stop;
+        unlisten = subscribeAudioStreamEvents({
+            onStarted: () => {
+                if (currentSession !== session || !users) return;
+                revision++;
+                applied = null;
+                observers.forEach(item => item.restarting());
+                void reconcile().catch(() => {
+                    if (currentSession === session) observers.forEach(item => item.failed());
+                });
+            },
         });
+        subscription = ensureAudioStreamSubscriptions();
         // 利用終了後に失敗した購読も未処理の rejection にしない。
         void subscription.catch(() => {});
     }

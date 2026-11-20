@@ -134,4 +134,3 @@ it('engineGeneration付きのaudio-engine-exitedを重複排除し、新エン�
     expect(props.onResetPlugins).toHaveBeenCalledTimes(2);
     expect(props.onCrash).toHaveBeenCalledTimes(2);
 });
-

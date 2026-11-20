@@ -1,12 +1,12 @@
 import { Button } from '@/components/ui/button';
-import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
-import { useEffect, useId, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { isAppHidden } from '@/lib/appVisibility';
+import { useId, useRef, useState } from 'react';
 import { audioApi } from '@/api/audio';
 import { builtinApi, type BuiltinSnapshot } from '@/api/builtinEffects';
 import { gainCommand, readOutputGainStatus, confirmOutputGain, type GainSnapshot } from '@/api/outputGain';
 import { voicePreviewApi, type VoicePreviewSnapshot } from '@/api/voiceCheckPreview';
 import { liveModesApi } from '@/api/liveModes';
+import { pauseAdjustmentPoll, useAdjustmentHistorySync } from '@/hooks/useAdjustmentHistorySync';
 import { useMessages } from '@/i18n/LocaleProvider';
 import type { MessageKey } from '@/i18n/messages';
 
@@ -38,16 +38,14 @@ export function AdjustmentHistoryPanel({ onVoiceCheck }: { onVoiceCheck?: () => 
     const pending = useRef(false);
     const generation = useRef(0);
     const alive = useRef(true);
-    useEffect(() => {
-        alive.current = true;
-        const invalidate = () => { generation.current++; setKnown(false); setFailed(false); setStream(null); };
-        const events = ['audio-started', 'audio-stopped', 'audio-stream-error', 'audio-error', 'audio-conditions-changed', 'global-bypass-changed'].map(event => listen(event, invalidate));
-        void Promise.all(events).then(() => { if (alive.current) setEventsReady(true); }).catch(() => {if(alive.current) {setKnown(false);setEventsReady(false);}});
-        window.addEventListener('profile-fx-applied', invalidate);
-        window.addEventListener('output-gain-sync', invalidate);
-        addAppVisibilityListener(invalidate);
-        return () => { alive.current = false; generation.current++; events.forEach(e => void e.then(stop => stop()).catch(() => {})); window.removeEventListener('profile-fx-applied', invalidate); window.removeEventListener('output-gain-sync', invalidate); removeAppVisibilityListener(invalidate); };
-    }, []);
+    useAdjustmentHistorySync({
+        alive,
+        generation,
+        setKnown,
+        setEventsReady,
+        setFailed,
+        setStream,
+    });
     const load = async (version: number) => {
         const stream = await audioApi.getAudioStreamState();
         const streamState = stream.streamFailed ? 'failed' : stream.running ? 'running' : 'stopped';
@@ -70,8 +68,10 @@ export function AdjustmentHistoryPanel({ onVoiceCheck }: { onVoiceCheck?: () => 
     const builtinChange = (redo: boolean) => run(async () => {
         const before = snapshot?.builtin;
         if (!before || !known) throw new Error('Unverified history');
-        let next = await builtinApi.request(redo ? {action: 'redo', epoch: before.epoch, expectedRevision: before.revision, redoToken: before.redoToken!} : {action: 'undo', epoch: before.epoch, expectedRevision: before.revision, undoToken: before.undoToken!});
-        for (let i = 0; next.pending && i < 40; i++) { await new Promise(resolve => setTimeout(resolve, 25)); next = await builtinApi.request({action: 'snapshot'}); }
+        const token = redo ? before.redoToken : before.undoToken;
+        if (!token) throw new Error('Unverified history');
+        let next = await builtinApi.request(redo ? {action: 'redo', epoch: before.epoch, expectedRevision: before.revision, redoToken: token} : {action: 'undo', epoch: before.epoch, expectedRevision: before.revision, undoToken: token});
+        for (let i = 0; next.pending && i < 40; i++) { await pauseAdjustmentPoll(25); next = await builtinApi.request({action: 'snapshot'}); }
         if (next.pending || next.error || next.epoch !== before.epoch) throw new Error('Application unconfirmed');
         window.dispatchEvent(new Event('profile-fx-applied'));
     });

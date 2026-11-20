@@ -91,9 +91,12 @@ const monitorLevels = async (durationMs: number, pick: 'input' | 'output') => {
             if (p > peak) peak = p;
         },
     });
-    await ensureAudioStreamSubscriptions();
-    await sleep(durationMs);
-    unsubscribe();
+    try {
+        await ensureAudioStreamSubscriptions();
+        await sleep(durationMs);
+    } finally {
+        unsubscribe();
+    }
     return peak;
 };
 

@@ -1,15 +1,13 @@
 import { Field } from '@/components/ui/Field';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Input } from '@/components/ui/Input';
-import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
 import { Button } from '@/components/ui/button';
 import { InfoPopover } from '@/components/ui/InfoPopover';
 import { SavePurposeHelp } from '../Presets/SavePurposeHelp';
 import { useMessages } from '@/i18n/LocaleProvider';
-import { audioApi } from '@/api/audio';
 import { defaultReverb } from '@/api/builtinEffects';
-import { listen } from '@tauri-apps/api/event';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useSingingControlsSync } from '@/hooks/useSingingControlsSync';
+import { useId, useRef, useState } from 'react';
 import type { SingingDraft } from '@/hooks/useSingingDraft';
 
 export function singingDraftIsDirty(snapshot: SingingDraft['snapshot'], draft: SingingDraft['draft']) {
@@ -33,53 +31,16 @@ export function SingingControls({ model, onPreview, onSaveProfile, compact = fal
     const { snapshot, draft, busy, conflict, error } = model;
     const [observedRunning, setObservedRunning] = useState<boolean | undefined>();
     const refreshStream = useRef<() => void>(() => {});
-    useEffect(() => {
-        if (running !== undefined) return;
-        let disposed = false;
-        let generation = 0;
-        let fetching = false;
-        let refreshNeeded = false;
-        const refresh = async () => {
-            if (disposed || isAppHidden()) return;
-            const requested = ++generation;
-            if (fetching) { refreshNeeded = true; return; }
-            fetching = true;
-            try {
-                const value = await audioApi.getAudioStreamState();
-                if (!disposed && requested === generation) setObservedRunning(value && typeof value.running === 'boolean' && typeof value.streamFailed === 'boolean' ? value.running && !value.streamFailed : undefined);
-            } catch {
-                if (!disposed && requested === generation) setObservedRunning(undefined);
-            } finally {
-                fetching = false;
-                if (refreshNeeded && !disposed) { refreshNeeded = false; void refresh(); }
-            }
-        };
-        const stopped = () => { if (!disposed) { generation += 1; refreshNeeded = false; setObservedRunning(false); } };
-        const started = () => { if (!disposed) { setObservedRunning(undefined); void refresh(); } };
-        const subscriptions = ['audio-started', 'audio-stopped', 'audio-stream-error', 'audio-error'].map(event => listen(event, event === 'audio-started' ? started : stopped));
-        void Promise.all(subscriptions).then(() => { if (!disposed) void refresh(); }).catch(() => { if (!disposed) setObservedRunning(undefined); });
-        refreshStream.current = () => { void refresh(); };
-        const timer = setInterval(() => { if (!fetching) void refresh(); }, 1000);
-        const visibility = () => { if (isAppHidden()) { generation += 1; setObservedRunning(undefined); } else void refresh(); };
-        addAppVisibilityListener(visibility);
-        return () => {
-            disposed = true; generation += 1; refreshStream.current = () => {};
-            clearInterval(timer); removeAppVisibilityListener(visibility);
-            subscriptions.forEach(item => void item.then(stop => stop()).catch(() => {}));
-        };
-    }, [running]);
+    useSingingControlsSync({
+        running,
+        pending: snapshot?.pending,
+        suspendActivation,
+        activate: model.activate,
+        refresh: model.refresh,
+        setObservedRunning,
+        refreshStream,
+    });
     const activeRunning = running ?? observedRunning;
-    useEffect(() => {
-        if (suspendActivation) return;
-        const release = model.activate(); void model.refresh(); return release;
-    }, [model.activate, model.refresh, suspendActivation]);
-    useEffect(() => {
-        if (!snapshot?.pending) return;
-        const refresh = () => { if (!isAppHidden()) void model.refresh(); };
-        const timer = setInterval(refresh, 250);
-        addAppVisibilityListener(refresh);
-        return () => { clearInterval(timer); removeAppVisibilityListener(refresh); };
-    }, [snapshot?.pending, model.refresh]);
     const params = draft?.singing;
     const reverb = draft?.reverb ?? defaultReverb;
     const dirty = singingDraftIsDirty(snapshot, draft);

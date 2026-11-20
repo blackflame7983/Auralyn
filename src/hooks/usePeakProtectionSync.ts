@@ -1,8 +1,8 @@
 import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { peakProtectionApi, type PeakStatus } from '@/api/peakProtection';
 import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
 import { every } from '@/hooks/internal/schedule';
+import { subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 
 interface PeakWatch {
     setStatus: Dispatch<SetStateAction<PeakStatus | null>>;
@@ -36,7 +36,12 @@ export function usePeakProtectionSync({
             finally { reading = false; }
         };
         const invalidate = () => { version.current++; setStatus(null); void read(); };
-        const subscriptions = ['audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error'].map(event => listen(event, invalidate));
+        const unsubscribeAudio = subscribeAudioStreamEvents({
+            onStarted: invalidate,
+            onStopped: invalidate,
+            onError: invalidate,
+            onStreamError: invalidate,
+        });
         const visible = () => { if (!isAppHidden()) void read(); };
         addAppVisibilityListener(visible);
         void read();
@@ -45,7 +50,7 @@ export function usePeakProtectionSync({
         return () => {
             active = false; alive.current = false; bumpVersion(); stop();
             removeAppVisibilityListener(visible);
-            subscriptions.forEach(item => { void item.then(fn => fn()).catch(() => {}); });
+            unsubscribeAudio();
         };
     }, [alive, edited, setCeiling, setFailed, setRelease, setStatus, version, writing]);
     // 数値の詳細を出したときは、天井と復帰時間を開く。利用者が閉じても、設定が ON のあいだは開き直さない。

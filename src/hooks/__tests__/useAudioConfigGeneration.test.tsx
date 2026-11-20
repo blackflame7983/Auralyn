@@ -7,6 +7,7 @@ import {
     acceptAudioStartedEvent,
     clearAudioStreamGeneration,
     getAudioStreamSnapshot,
+    subscribeAudioStreamEvents,
 } from '../../lib/audioStreamGeneration';
 import { useAudioConfig } from '../useAudioConfig';
 
@@ -37,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     clearAudioStreamGeneration();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     localStorage.clear();
 });
@@ -81,7 +83,7 @@ it('isEngineRunning は共有世代正本から導出され、start/stop API と
         if (command === 'start_audio') {
             return { sample_rate: 48000, buffer_size: 512, channels: 2, stream_generation: '1:2' };
         }
-        if (command === 'stop_audio') return undefined;
+        if (command === 'stop_audio') return { stopped_generation: '1:2' };
         return undefined;
     });
 
@@ -104,4 +106,101 @@ it('isEngineRunning は共有世代正本から導出され、start/stop API と
     });
     expect(result.current.isEngineRunning).toBe(false);
     expect(getAudioStreamSnapshot()).toMatchObject({ running: false, latest: '1:2', latestEnded: true });
+});
+
+it('遅れて解決する古い stop_audio 応答は開始済み新世代を停止せず onManualStop も呼ばない', async () => {
+    let resolveStop1!: (value: unknown) => void;
+    let resolveStop2!: (value: unknown) => void;
+    let stopCalls = 0;
+    vi.mocked(invoke).mockImplementation(async command => {
+        if (command === 'get_audio_state') return { is_running: false, config: null };
+        if (command === 'auto_gain') return { running: false, streamFailed: false };
+        if (command === 'stop_audio') {
+            stopCalls += 1;
+            return new Promise(resolve => {
+                if (stopCalls === 1) resolveStop1 = resolve;
+                else resolveStop2 = resolve;
+            });
+        }
+        return undefined;
+    });
+
+    const onManualStop = vi.fn();
+    const unsubscribe = subscribeAudioStreamEvents({ onManualStop });
+    try {
+        const { result } = renderHook(() => useAudioConfig(vi.fn()));
+        await waitFor(() => expect(result.current.engineProcessReady).toBe(false));
+
+        act(() => {
+            callbacks.get('audio-started')?.forEach(cb => cb({ payload: { stream_generation: '1:1', sample_rate: 48000, buffer_size: 512 } }));
+        });
+        expect(result.current.isEngineRunning).toBe(true);
+
+        const stop1 = audioApi.stop();
+        const stop2 = audioApi.stop();
+        await act(async () => {});
+
+        act(() => {
+            callbacks.get('audio-started')?.forEach(cb => cb({ payload: { stream_generation: '1:2', sample_rate: 48000, buffer_size: 512 } }));
+        });
+        expect(result.current.isEngineRunning).toBe(true);
+
+        await act(async () => {
+            resolveStop1({ stopped_generation: '1:1' });
+            await stop1;
+            resolveStop2({ stopped_generation: null });
+            await stop2;
+        });
+
+        expect(onManualStop).not.toHaveBeenCalled();
+        expect(result.current.isEngineRunning).toBe(true);
+        expect(getAudioStreamSnapshot()).toMatchObject({ running: true, generation: '1:2', latestEnded: false });
+    } finally {
+        unsubscribe();
+    }
+});
+
+it('新世代開始後に届いた古い get_audio_state 応答は稼働状態と設定を上書きしない', async () => {
+    vi.useFakeTimers();
+    let staleMode = false;
+    let streamRunning = false;
+    vi.mocked(invoke).mockImplementation(async command => {
+        if (command === 'get_audio_state') {
+            if (staleMode) {
+                return {
+                    is_running: true,
+                    config: { host: 'WASAPI', sample_rate: 44100, buffer_size: 128 },
+                    stream_generation: '1:1',
+                };
+            }
+            return { is_running: false, config: null };
+        }
+        if (command === 'auto_gain') return { running: streamRunning, streamFailed: false };
+        return undefined;
+    });
+
+    const { result } = renderHook(() => useAudioConfig(vi.fn()));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.engineProcessReady).toBe(false);
+
+    act(() => {
+        callbacks.get('audio-started')?.forEach(cb => cb({
+            payload: { stream_generation: '1:2', sample_rate: 96000, buffer_size: 256 },
+        }));
+    });
+    expect(result.current.isEngineRunning).toBe(true);
+    expect(result.current.audioConfig.sampleRate).toBe(96000);
+
+    // 1つ古い世代 (1:1) を返す poll 結果（streamRunning=false）でも稼働中の 1:2 を停止しない
+    staleMode = true;
+    streamRunning = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(result.current.isEngineRunning).toBe(true);
+    expect(getAudioStreamSnapshot()).toMatchObject({ running: true, generation: '1:2', latestEnded: false });
+
+    // streamRunning=true の古い世代 (1:1) 応答でも sampleRate を 44100 へ先祖返りさせない
+    streamRunning = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(result.current.isEngineRunning).toBe(true);
+    expect(result.current.audioConfig.sampleRate).toBe(96000);
 });

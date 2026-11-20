@@ -1,7 +1,7 @@
 import { connectionDeviceKey } from '@/lib/audioDevices';
 import type { InputSourceRequest } from '@/lib/inputSource';
 import { useEffect, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 import { audioApi, type AudioConfig, type AudioDevice, type AudioStateInfo } from '@/api/audio';
 import type { AudioPreferences } from '@/lib/audioPreferences';
 import type { ChannelRouting, OutputRouting } from '@/lib/audioChannelRouting';
@@ -107,12 +107,15 @@ export function useAudioConnectionController(options: Options) {
         const attempt = pending.current;
         if (attempt && attempt.requestedKey !== draftKey && attempt.actualKey !== draftKey) pending.current = null;
     }, [draftKey]);
+    const syncDefaults = useRef({ currentChannels, firstPair, initialOutput, firstOutputPair });
+    syncDefaults.current = { currentChannels, firstPair, initialOutput, firstOutputPair };
     useEffect(() => {
         if (!isOpen) { setDraft(null); return; }
+        const defaults = syncDefaults.current;
         if (deviceKey) setDraft(previous => previous?.key === deviceKey ? previous : {
-            key: deviceKey, channels: previous === null ? (currentChannels ?? firstPair) : firstPair,
-            automatic: previous !== null || !currentChannels,
-            outputRouting: previous === null ? initialOutput : { mode: 'independent', channels: firstOutputPair },
+            key: deviceKey, channels: previous === null ? (defaults.currentChannels ?? defaults.firstPair) : defaults.firstPair,
+            automatic: previous !== null || !defaults.currentChannels,
+            outputRouting: previous === null ? defaults.initialOutput : { mode: 'independent', channels: defaults.firstOutputPair },
         });
     }, [isOpen, deviceKey]);
     useEffect(() => {
@@ -139,11 +142,15 @@ export function useAudioConnectionController(options: Options) {
             }).catch(() => {});
         };
         refresh();
-        const subscriptions = ['audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error'].map(event => listen(event, () => {
-            if (event !== 'audio-started') {
-                pending.current = null;
-                stoppedRevision.current++;
-            } else {
+        const stopped = (known: boolean) => {
+            pending.current = null;
+            stoppedRevision.current++;
+            setKnownStopped(known);
+            revision++;
+            setActual(null);
+        };
+        const unsubscribe = subscribeAudioStreamEvents({
+            onStarted: () => {
                 // 自分の開始通知は遅れて届くことがある。確認できた別接続だけを失効させる。
                 startVerification.current = audioApi.getAudioState().then(state => {
                     if (!state) return;
@@ -151,13 +158,15 @@ export function useAudioConnectionController(options: Options) {
                     const attempt = pending.current;
                     if (attempt && differentConnection(state, attempt) && pending.current === attempt) pending.current = null;
                 }).catch(() => {});
-            }
-            setKnownStopped(event === 'audio-stopped');
-            if (event === 'audio-started') refresh();
-            else { revision++; setActual(null); }
-        }));
-        subscriptions.forEach(item => void item.catch(() => {}));
-        return () => { active = false; subscriptions.forEach(item => void item.then(stop => stop()).catch(() => {})); };
+                setKnownStopped(false);
+                refresh();
+            },
+            onStopped: () => stopped(true),
+            onError: () => stopped(false),
+            onStreamError: () => stopped(false),
+        });
+        void ensureAudioStreamSubscriptions().catch(() => {});
+        return () => { active = false; unsubscribe(); };
     }, [isOpen]);
     const monitorInput = !!(isOpen && input?.id && actual && host.toLowerCase() === actual.host.toLowerCase() && input.id === actual.id);
     const apply = async (restart: boolean) => {

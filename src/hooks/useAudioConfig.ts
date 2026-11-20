@@ -1,12 +1,10 @@
 import { explicitSessionStartRequired, acknowledgeSessionStart } from '@/lib/temporarySession';
 import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
 import {
-    beginAudioStateSnapshotRead,
-    confirmAudioStreamPoll,
-    confirmUnnumberedStreamStopped,
+    compareAudioStreamGeneration,
+    endAudioStreamGeneration,
     ensureAudioStreamSubscriptions,
     getAudioStreamSnapshot,
-    publishProfileAudioApplied,
     subscribeAudioStreamEvents,
     subscribeAudioStreamState,
 } from '@/lib/audioStreamGeneration';
@@ -138,7 +136,6 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
                     const saved = readAudioPreferences();
                     if (saved && typeof saved.host === 'string') setAudioConfig(saved);
                 } catch (error) { console.error('移行した音声設定を読み取れませんでした', error); }
-                confirmUnnumberedStreamStopped(beginAudioStateSnapshotRead());
                 setIsInitializing(false); onOpenSettingsRef.current?.(); return;
             }
             if (recovered) onOpenSettingsRef.current?.();
@@ -175,30 +172,29 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
                 for (let attempt = 0; attempt < 3; attempt += 1) {
                     if (!current()) return;
                     request = engineRevision.current;
-                    const preStateEpoch = beginAudioStateSnapshotRead();
-                    try {
-                        const state = await audioApi.getAudioState();
-                        if (!current()) return;
-                        if (request !== engineRevision.current) continue;
-                        const postStateEpoch = beginAudioStateSnapshotRead();
-                        const streamRunning = Boolean(state.is_running && state.config
-                            && await audioApi.getAudioStreamState().then(value => value.running && !value.streamFailed));
-                        if (!current()) return;
-                        if (request !== engineRevision.current) continue;
-                        confirmAudioStreamPoll(state, streamRunning, preStateEpoch, postStateEpoch);
-                        snapshot = { state, streamRunning }; break;
-                    } catch (error) {
-                        if (!current()) return;
-                        if (request !== engineRevision.current) continue;
-                        confirmUnnumberedStreamStopped(preStateEpoch);
-                        throw error;
+                    const state = await audioApi.getAudioState();
+                    if (!current()) return;
+                    if (request !== engineRevision.current) continue;
+                    const streamRunning = Boolean(state.is_running && state.config
+                        && await audioApi.getAudioStreamState().then(value => value.running && !value.streamFailed));
+                    if (!current()) return;
+                    if (request !== engineRevision.current) continue;
+                    if (!streamRunning && state.stream_generation) {
+                        endAudioStreamGeneration(state.stream_generation);
                     }
+                    snapshot = { state, streamRunning }; break;
                 }
                 if (!snapshot) {
                     console.warn('[AudioConfig] 起動状態の変更が続いたため状態取得を中止しました。設定で現在値を確認してください。');
                     return;
                 }
-                if (snapshot.streamRunning && snapshot.state.config) {
+                const latestGen = getAudioStreamSnapshot().latest;
+                const staleSnapshot = Boolean(
+                    snapshot.state.stream_generation
+                    && latestGen
+                    && compareAudioStreamGeneration(snapshot.state.stream_generation, latestGen) < 0,
+                );
+                if (!staleSnapshot && snapshot.streamRunning && snapshot.state.config) {
                     const actual = snapshot.state.config;
                     setAudioConfig(previous => ({ ...previous, host: actual.host || previous.host,
                         sampleRate: actual.sample_rate ?? previous.sampleRate, bufferSize: actual.buffer_size ?? previous.bufferSize }));
@@ -235,25 +231,29 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
         const refresh = async () => {
             if (checking || isAppHidden()) return;
             checking = true;
-            await ensureAudioStreamSubscriptions();
-            if (!active || isAppHidden()) {
-                checking = false;
-                return;
-            }
             const request = engineRevision.current;
-            const preStateEpoch = beginAudioStateSnapshotRead();
             try {
+                await ensureAudioStreamSubscriptions();
+                if (!active || isAppHidden() || request !== engineRevision.current) return;
                 const process = await audioApi.getAudioState();
                 if (!active || request !== engineRevision.current) return;
                 if (!process.is_running) {
                     setEngineProcessReady(false);
                     return;
                 }
-                const postStateEpoch = beginAudioStateSnapshotRead();
                 const stream = await audioApi.getAudioStreamState();
                 if (!active || request !== engineRevision.current) return;
                 const streamRunning = Boolean(process.is_running && process.config && stream.running && !stream.streamFailed);
-                confirmAudioStreamPoll(process, streamRunning, preStateEpoch, postStateEpoch);
+                if (!streamRunning && process.stream_generation) {
+                    endAudioStreamGeneration(process.stream_generation);
+                }
+                const latestGen = getAudioStreamSnapshot().latest;
+                const staleSnapshot = Boolean(
+                    process.stream_generation
+                    && latestGen
+                    && compareAudioStreamGeneration(process.stream_generation, latestGen) < 0,
+                );
+                if (staleSnapshot) return;
                 setEngineProcessReady(!!process.is_running);
                 if (process.config && stream.running && !stream.streamFailed) {
                     const config = process.config;
@@ -262,7 +262,6 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
             } catch {
                 if (active && request === engineRevision.current) {
                     setEngineProcessReady(null);
-                    confirmUnnumberedStreamStopped(preStateEpoch);
                 }
             } finally { checking = false; }
         };
@@ -338,7 +337,6 @@ export const useAudioConfig = (onWizardRequired: () => void, onOpenSettings?: ()
                     : prev.inputChannels,
                 outputRouting: ac.outputRouting ?? { mode: 'legacy' },
             }));
-            publishProfileAudioApplied();
         };
         window.addEventListener('profile-audio-applied', handler);
         return () => window.removeEventListener('profile-audio-applied', handler);

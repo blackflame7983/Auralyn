@@ -274,4 +274,3 @@ it('複数メーター購読者でも Tauri listen は各イベント1回だけ�
         expect(unlisten).toHaveBeenCalledOnce();
     }
 });
-

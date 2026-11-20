@@ -2,10 +2,15 @@ import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } fr
 import { clientErrorNotice } from '@/lib/clientError';
 import { notice, renderNotice, type SettingsNotice } from '@/components/features/AudioSettings/settingsNotice';
 import { useMessages } from '@/i18n/LocaleProvider';
+import { every } from '@/hooks/internal/schedule';
+import {
+    useVoiceCheckRecordingEvents,
+    useVoiceCheckStreamEvents,
+    useVoicePreviewInterruptEvents,
+} from '@/hooks/useVoiceCheckEvents';
 import type { CandidateDraft, ProposalBasis } from '../../../api/builtinEffects';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
-import { audioApi, type QualityReport, type VoiceCheckEnvelope, type VoiceCheckSource, type VoiceCheckState } from '../../../api/audio';
+import { audioApi, type QualityReport, type VoiceCheckSource, type VoiceCheckState } from '../../../api/audio';
 import { toast } from 'sonner';
 import { createVoicePreviewSession, proposalPreferencesEqual, type ProposalPreferences, type VoicePreviewSession, type VoicePreviewAction, type VoicePreviewOptions, type VoicePreviewSnapshot, type BuiltinCandidate, type ProposalPreferenceRequest } from '../../../api/voiceCheckPreview';
 
@@ -14,13 +19,15 @@ const DEFAULT_MAX_MS = 10_000;
 // 録音・再生・解析の寿命を画面描画から分離する。
 export function useVoiceCheck(isOpen: boolean, candidateDraft?: CandidateDraft, proposalBasis?: ProposalBasis, manualCandidate = Boolean(candidateDraft)) {
     const t = useMessages();
+    const tRef = useRef(t);
+    tRef.current = t;
     const [vcState, setVcState] = useState<VoiceCheckState>({
         state: 'idle',
         position_ms: 0,
         duration_ms: 0,
     });
     const independent = useIndependentVoicePreview(isOpen, candidateDraft, proposalBasis, manualCandidate);
-    const { source, loopPlayback, setLoopPlayback, handleTogglePlayback, handleSourceChange } = independent;
+    const { source, loopPlayback, setLoopPlayback, handleTogglePlayback, handleSourceChange, preparePreview } = independent;
     const [maxMs] = useState(DEFAULT_MAX_MS);
     const [rawPeaks, setRawPeaks] = useState<number[]>([]);
     const [processedPeaks, setProcessedPeaks] = useState<number[]>([]);
@@ -71,31 +78,19 @@ export function useVoiceCheck(isOpen: boolean, candidateDraft?: CandidateDraft, 
             return false;
         }
     }, []);
-    useEffect(() => {
-        if (!isOpen) return;
-        let disposed = false;
-        const subscriptions = ['audio-started', 'audio-stopped', 'audio-stream-error', 'audio-error'].map(event =>
-            listen(event, () => {
-                if (disposed) return;
-                if (event === 'audio-started') {
-                    void refreshStream();
-                } else {
-                    streamGeneration.current += 1;
-                    stateRevision.current += 1;
-                    setStreamStatus('stopped');
-                }
-            }),
-        );
-        // 購読の登録後に初期取得し、通知と取得の間の取りこぼしを防ぐ。
-        void Promise.all(subscriptions).then(() => {
-            if (!disposed) void refreshStream();
-        }).catch(() => { if (!disposed) setStreamStatus('unknown'); });
-        return () => {
-            disposed = true;
+    useVoiceCheckStreamEvents(isOpen, {
+        onReady: () => { void refreshStream(); },
+        onStarted: () => { void refreshStream(); },
+        onStopped: () => {
             streamGeneration.current += 1;
-            subscriptions.forEach(subscription => void subscription.then(unlisten => unlisten()).catch(() => {}));
-        };
-    }, [isOpen, refreshStream]);
+            stateRevision.current += 1;
+            setStreamStatus('stopped');
+        },
+        onSubscriptionError: () => {
+            streamGeneration.current += 1;
+            setStreamStatus('unknown');
+        },
+    });
     // 出力先が仮想ケーブルの場合、再生音はヘッドホンで聞こえないため警告を出す
     useEffect(() => {
         if (!isOpen) return;
@@ -110,35 +105,26 @@ export function useVoiceCheck(isOpen: boolean, candidateDraft?: CandidateDraft, 
             .catch(() => { if (active) setOutputIsVirtual(false); });
         return () => { active = false; };
     }, [isOpen]);
-    useEffect(() => {
-        if (!isOpen) return;
-        let active = true;
-        const unlistenState = listen<VoiceCheckState>('voice-check-state', (event) => {
-            if (!active) return;
+    useVoiceCheckRecordingEvents(isOpen, {
+        onState: payload => {
             stateRevision.current += 1;
-            if (event.payload.state === 'recording' && lastVoiceState.current !== 'recording') {
+            if (payload.state === 'recording' && lastVoiceState.current !== 'recording') {
                 analysisGeneration.current += 1;
                 analysisPending.current = false;
                 setAnalyzing(false);
                 setQualityReport(null);
             }
-            lastVoiceState.current = event.payload.state;
-            setVcState(event.payload);
-        });
-        const unlistenEnvelope = listen<VoiceCheckEnvelope>('voice-check-envelope', (event) => {
-            if (!active) return;
-            setRawPeaks(event.payload.raw_peaks);
-            setProcessedPeaks(event.payload.processed_peaks);
-        });
-        void Promise.all([unlistenState, unlistenEnvelope]).catch(() => {
-            if (active) setRecordingError(notice('voice.copy.116'));
-        });
-        return () => {
-            active = false;
-            unlistenState.then((f) => f()).catch(() => {});
-            unlistenEnvelope.then((f) => f()).catch(() => {});
-        };
-    }, [isOpen]);
+            lastVoiceState.current = payload.state;
+            setVcState(payload);
+        },
+        onEnvelope: payload => {
+            setRawPeaks(payload.raw_peaks);
+            setProcessedPeaks(payload.processed_peaks);
+        },
+        onError: () => {
+            setRecordingError(notice('voice.copy.116'));
+        },
+    });
     useEffect(() => {
         const hide = () => {
             if (!isAppHidden()) return;
@@ -204,8 +190,8 @@ export function useVoiceCheck(isOpen: boolean, candidateDraft?: CandidateDraft, 
     // 開始は旧通常再生を切り替えるため条件通知を伴う。録音が確定してから
     // 新しい試聴を用意し、開始通知による自己失効と未確定音源の参照を避ける。
     useEffect(() => {
-        if (isOpen && vcState.state === 'ready') void independent.preparePreview();
-    }, [isOpen, vcState.state, independent.preparePreview]);
+        if (isOpen && vcState.state === 'ready') void preparePreview();
+    }, [isOpen, vcState.state, preparePreview]);
     const handleStopRecording = async () => {
         if (!isOpen || operation.current) return;
         operation.current = true;
@@ -247,7 +233,7 @@ export function useVoiceCheck(isOpen: boolean, candidateDraft?: CandidateDraft, 
             setQualityReport(report);
         } catch (e) {
             if (session !== sessionGeneration.current || generation !== analysisGeneration.current) return;
-            toast.error(t('voice.copy.123'));
+            toast.error(tRef.current('voice.copy.123'));
             console.error(e);
         } finally {
             if (session === sessionGeneration.current && generation === analysisGeneration.current) {
@@ -266,6 +252,8 @@ const PREVIEW_DEVICE_KEY = 'vst_host_voice_check_preview_device';
 export const isVirtualAudioOutput = (name: string) => /virtual|vb-|voicemeeter|cable/i.test(name);
 function useIndependentVoicePreview(isOpen: boolean, candidateDraft?: CandidateDraft, proposalBasis?: ProposalBasis, manualCandidate = Boolean(candidateDraft)) {
     const t = useMessages();
+    const tRef = useRef(t);
+    tRef.current = t;
     const [snapshot, setSnapshot] = useState<VoicePreviewSnapshot | null>(null);
     const snapshotRef = useRef<VoicePreviewSnapshot | null>(null);
     const [devices, setDevices] = useState<VoicePreviewSnapshot['devices']>([]);
@@ -350,7 +338,7 @@ function useIndependentVoicePreview(isOpen: boolean, candidateDraft?: CandidateD
             candidatePreparing.current = result.state === 'preparing';
         }
         return true;
-    }, []);
+    }, [clearCandidate]);
 
     const closePreview = useCallback(async (unmount = false) => {
         preparing.current += 1;
@@ -369,7 +357,7 @@ function useIndependentVoicePreview(isOpen: boolean, candidateDraft?: CandidateD
             }
             return true;
         } catch {
-            if (unmount) toast.error(t('voice.copy.124'));
+            if (unmount) toast.error(tRef.current('voice.copy.124'));
             else if (alive.current && controller.current === session && revision.current === version) {
                 setStopUnconfirmed(true);
                 setPreviewError(notice('voice.copy.125'));
@@ -413,7 +401,7 @@ function useIndependentVoicePreview(isOpen: boolean, candidateDraft?: CandidateD
         } finally {
             if (alive.current && controller.current === session && version === revision.current) setPreviewBusy(false);
         }
-    }, [accept, closePreview]);
+    }, [accept, closePreview, syncPreviewDevices]);
 
     const noiseMutation = useRef<{ session: VoicePreviewSession; version: number } | null>(null);
     const conditionEvents = useRef(0);
@@ -468,48 +456,50 @@ function useIndependentVoicePreview(isOpen: boolean, candidateDraft?: CandidateD
             if (noiseMutation.current === ownNoiseChange) noiseMutation.current = null;
             if (exclusive && controller.current === session && version === revision.current) { mutating.current = false; if (alive.current) setPreviewBusy(false); }
         }
-    }, [accept, closePreview]);
+    }, [accept, closePreview, syncPreviewDevices]);
 
+    useVoicePreviewInterruptEvents(isOpen, {
+        onInterrupt: () => { if (alive.current) void closePreview(); },
+        onConditionsChanged: () => {
+            if (!alive.current) return;
+            conditionEvents.current++;
+            const own = noiseMutation.current;
+            if (own && own.session === controller.current && own.version === revision.current) return;
+            void closePreview();
+        },
+    });
     useEffect(() => {
         alive.current = true;
         if (!isOpen) return;
         void preparePreview();
         let listening = true;
         let polling = false;
-        const timer = setInterval(() => {
+        const stopPolling = every(250, () => {
             if (polling || mutating.current || isAppHidden() || !controller.current?.ready) return;
             polling = true;
             const pendingCandidate = candidateRef.current;
             const action: VoicePreviewAction = pendingCandidate && candidatePreparing.current
                 ? { action: 'candidate_status', candidateId: pendingCandidate.id } : { action: 'status' };
             void runPreview(action).finally(() => { polling = false; });
-        }, 250);
-        const interrupt = () => { if (listening) void closePreview(); };
-        const hide = () => { if (isAppHidden()) interrupt(); };
+        });
+        const hide = () => { if (listening && isAppHidden()) void closePreview(); };
         addAppVisibilityListener(hide);
-        const conditionChanged = () => {
-            if (!listening) return;
-            conditionEvents.current++;
-            const own = noiseMutation.current;
-            if (own && own.session === controller.current && own.version === revision.current) return;
-            interrupt();
-        };
-        const subscriptions = ['audio-stopped', 'audio-stream-error', 'audio-error', 'global-bypass-changed'].map(event => listen(event, interrupt));
-        subscriptions.push(listen('audio-conditions-changed', conditionChanged));
         return () => {
             listening = false;
             alive.current = false;
-            clearInterval(timer);
+            stopPolling();
             removeAppVisibilityListener(hide);
-            subscriptions.forEach(subscription => void subscription.then(unlisten => unlisten()).catch(() => {}));
             void closePreview(true);
         };
     }, [isOpen, preparePreview, closePreview, runPreview]);
 
+    const proposalEpoch = proposalBasis?.epoch;
+    const proposalRevision = proposalBasis?.revision;
+    const proposalDraftRevision = proposalBasis?.draftRevision;
     useEffect(() => {
         const expected = candidateExpected.current;
-        if (expected?.kind === 'proposal' && proposalBasis && expected.builtinEpoch === proposalBasis.epoch
-            && expected.baseRevision === proposalBasis.revision && expected.draftRevision === proposalBasis.draftRevision) return;
+        if (expected?.kind === 'proposal' && proposalEpoch !== undefined && proposalRevision !== undefined && expected.builtinEpoch === proposalEpoch
+            && expected.baseRevision === proposalRevision && expected.draftRevision === proposalDraftRevision) return;
         const previous = candidateRef.current;
         clearCandidate();
         // 取得中の一覧応答は revision で破棄されるため、表示も確定済みの状態へ戻す。
@@ -520,7 +510,7 @@ function useIndependentVoicePreview(isOpen: boolean, candidateDraft?: CandidateD
                 if (alive.current) { setStopUnconfirmed(true); setPreviewError(notice('voice.copy.129')); }
             });
         }
-    }, [draftKey, proposalBasis?.epoch, proposalBasis?.revision, proposalBasis?.draftRevision, clearCandidate]);
+    }, [draftKey, proposalEpoch, proposalRevision, proposalDraftRevision, clearCandidate]);
     const prepareCandidate = async () => {
         const draft = draftRef.current;
         const current = snapshotRef.current;
@@ -650,9 +640,10 @@ function useIndependentVoicePreview(isOpen: boolean, candidateDraft?: CandidateD
             const currentConfirmed = safeOutput || (Boolean(currentDevice && !isVirtualAudioOutput(currentDevice.name)) && !missingSavedDevice);
             if (!currentConfirmed || !deviceId || !currentDevice || !current?.recordingId || stopUnconfirmed) return;
             const preparedCandidate = candidateRef.current;
-            const comparison = candidateMode !== 'normal';
-            if (comparison && (!preparedCandidate || preparedCandidate.state !== 'ready' || !candidateExpected.current || preparedCandidate.recordingId !== current.recordingId)) return;
-            await runPreview({ action: 'start', recordingId: current.recordingId, deviceId, ...(comparison ? { candidateId: preparedCandidate!.id } : {}), ...optionsRef.current });
+            const candidateOption = candidateMode !== 'normal' && preparedCandidate && preparedCandidate.state === 'ready' && candidateExpected.current && preparedCandidate.recordingId === current.recordingId
+                ? { candidateId: preparedCandidate.id } : null;
+            if (candidateMode !== 'normal' && !candidateOption) return;
+            await runPreview({ action: 'start', recordingId: current.recordingId, deviceId, ...(candidateOption ?? {}), ...optionsRef.current });
         },
     };
 }

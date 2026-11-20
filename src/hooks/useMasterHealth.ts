@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import type { EngineRuntimeStats, ProcessingHealthSnapshot } from '@/api/audio';
 import { delay } from '@/hooks/internal/schedule';
 import { invalidateRuntimeStats, useRuntimeStats } from '@/hooks/useRuntimeStats';
+import { subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 
 // 出力の統計と、処理の停滞・途切れの表示を保つ。統計が止まっても古い警告を残さない。
 export function useMasterHealth(isRunning: boolean, onStatsChange?: (stats: EngineRuntimeStats | null) => void) {
@@ -27,13 +28,14 @@ export function useMasterHealth(isRunning: boolean, onStatsChange?: (stats: Engi
     }, [isRunning]);
 
     useEffect(() => {
-        const unlisten = listen('audio-started', () => {
-            previousGlitchCount.current = null;
-            glitchTimer.current?.();
-            setHasRecentGlitch(false);
-            clearEventHealth();
+        return subscribeAudioStreamEvents({
+            onStarted: () => {
+                previousGlitchCount.current = null;
+                glitchTimer.current?.();
+                setHasRecentGlitch(false);
+                clearEventHealth();
+            },
         });
-        return () => { void unlisten.then(stop => stop()).catch(() => {}); };
     }, [clearEventHealth]);
 
     useEffect(() => () => { glitchTimer.current?.(); }, []);
@@ -48,14 +50,16 @@ export function useMasterHealth(isRunning: boolean, onStatsChange?: (stats: Engi
             setEventHealth(event.payload);
             eventHealthTimer.current = delay(2500, clear);
         });
-        const unlistenLifecycle = Promise.all(
-            ['audio-stopped', 'audio-error', 'audio-stream-error'].map(name => listen(name, clear)),
-        );
+        const unsubscribeAudio = subscribeAudioStreamEvents({
+            onStopped: clear,
+            onError: clear,
+            onStreamError: clear,
+        });
         return () => {
             disposed = true;
             eventHealthTimer.current?.();
             void unlistenHealth.then(stop => stop()).catch(() => {});
-            void unlistenLifecycle.then(stops => stops.forEach(stop => stop())).catch(() => {});
+            unsubscribeAudio();
         };
     }, [clearEventHealth]);
     useEffect(() => { clearEventHealth(); }, [stats, clearEventHealth]);

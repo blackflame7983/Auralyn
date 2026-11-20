@@ -1347,10 +1347,16 @@ fn start_audio_returns_distinct_stream_generation_when_engine_respawns_with_rese
                 .unwrap();
             assert_eq!(first.stream_generation, "1:1");
             assert_eq!(host.get_state().stream_generation.as_deref(), Some("1:1"));
-            assert_eq!(host.last_child_stream.load(Ordering::Acquire), 1);
+            assert_eq!(
+                host.stream_state
+                    .lock()
+                    .unwrap()
+                    .active_generation(host.engine_generation)
+                    .as_deref(),
+                Some("1:1")
+            );
 
             host.engine_generation = 2;
-            host.last_child_stream.store(0, Ordering::Release);
             let respawned = host
                 .start(Some("WASAPI".into()), None, None, Some(512), Some(48000))
                 .unwrap();
@@ -1414,22 +1420,113 @@ fn get_state_clears_stream_generation_after_stop_and_kill_even_while_child_and_c
             assert_eq!(running_state.stream_generation.as_deref(), Some("1:3"));
             assert_eq!(running_state.last_stream_generation.as_deref(), Some("1:3"));
 
-            host.stop().unwrap();
+            let first_stop = host.stop().unwrap();
+            assert_eq!(first_stop.stopped_generation.as_deref(), Some("1:3"));
             let stopped_state = host.get_state();
             assert!(stopped_state.is_running);
             assert!(stopped_state.config.is_some());
             assert_eq!(stopped_state.stream_generation, None);
             assert_eq!(stopped_state.last_stream_generation.as_deref(), Some("1:3"));
 
-            // Also verify stream_active flag cleared directly matches error/stopped event behavior
-            host.stream_active.store(true, Ordering::Release);
-            assert_eq!(host.get_state().stream_generation.as_deref(), Some("1:3"));
+            // Subsequent stop when already stopped returns stopped_generation: None.
+            let second_stop = host.stop().unwrap();
+            assert_eq!(second_stop.stopped_generation, None);
+
+            // Re-mark active on a newer child stream to verify kill_engine clears active stream_generation
+            host.stream_state.lock().unwrap().on_started(1, 4);
+            assert_eq!(host.get_state().stream_generation.as_deref(), Some("1:4"));
             host.kill_engine();
             let killed_state = host.get_state();
             assert_eq!(killed_state.stream_generation, None);
-            assert_eq!(killed_state.last_stream_generation.as_deref(), Some("1:3"));
+            assert_eq!(killed_state.last_stream_generation.as_deref(), Some("1:4"));
         },
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn start_validation_failure_does_not_mark_stream_active() {
+    use super::session_rack::tests::with_host;
+
+    with_host(
+        |command| match command {
+            IpcCommand::StartIdentityCapability => {
+                IpcResponse::StartIdentityCapability { version: 2 }
+            }
+            IpcCommand::ConfigureLiveModes { definitions, armed } => {
+                IpcResponse::LiveModes(Box::new(crate::audio_engine::live_modes::Snapshot {
+                    epoch: "epoch".into(),
+                    running: false,
+                    revision: "0".into(),
+                    accepted_revision: "0".into(),
+                    completed_revision: "0".into(),
+                    target: None,
+                    applied: None,
+                    phase: "idle".into(),
+                    armed,
+                    natural_tail: false,
+                    definitions,
+                    error: None,
+                    transaction: None,
+                }))
+            }
+            IpcCommand::AutoGain { .. } | IpcCommand::SetGlobalMute { .. } | IpcCommand::Stop => {
+                IpcResponse::Success
+            }
+            IpcCommand::Start { .. } => IpcResponse::Started {
+                sample_rate: 48000,
+                buffer_size: 512,
+                routing: None,
+                input_id: Some("wrong-device".into()),
+                output_id: None,
+                stream_generation: 2,
+            },
+            _ => panic!("unexpected IPC: {:?}", command),
+        },
+        |host, _| {
+            host.engine_generation = 1;
+            let err = host
+                .start_with_device_ids(
+                    Some("WASAPI".into()),
+                    None,
+                    None,
+                    Some(512),
+                    Some(48000),
+                    Some("expected-device".into()),
+                    None,
+                    None,
+                )
+                .unwrap_err();
+            assert!(err.to_string().contains("開始した機器のIDを確認できません"));
+            let state = host.get_state();
+            assert_eq!(state.stream_generation, None);
+            assert_eq!(state.last_stream_generation.as_deref(), Some("1:2"));
+        },
+    );
+}
+
+#[test]
+fn stream_generation_state_prevents_resurrection_after_termination_and_eof() {
+    let mut state = StreamGenerationState::default();
+    // Termination arriving before Start for 1:2 blocks late Start for 1:2 or earlier
+    state.on_terminated(1, 2);
+    assert!(!state.on_started(1, 2));
+    assert!(!state.on_started(1, 1));
+    assert_eq!(state.active_generation(1), None);
+    assert_eq!(state.last_generation().as_deref(), Some("1:2"));
+
+    // Normal start then EOF; late Start on same engine cannot resurrect
+    assert!(state.on_started(1, 3));
+    assert_eq!(state.active_generation(1).as_deref(), Some("1:3"));
+    assert_eq!(state.on_eof(1).as_deref(), Some("1:3"));
+    assert!(!state.on_started(1, 4));
+    assert_eq!(state.active_generation(1), None);
+    assert_eq!(state.last_generation().as_deref(), Some("1:4"));
+
+    // Next engine generation can start cleanly
+    assert!(state.on_started(2, 1));
+    assert_eq!(state.active_generation(2).as_deref(), Some("2:1"));
+    assert_eq!(state.active_generation(1), None);
 }
 
 #[test]
@@ -1453,16 +1550,12 @@ fn parent_dispatch_preserves_event_order_optional_generation_and_engine_exit_gen
 
     let conditions = conditions::Conditions::default();
     let epoch = conditions.new_engine();
-    let last_child_stream = AtomicU64::new(0);
-    let last_seen_stream_generation = Mutex::new(None);
-    let stream_active = AtomicBool::new(false);
+    let stream_state = Mutex::new(StreamGenerationState::default());
     let voice_activity = AtomicBool::new(false);
     let ctx = EngineEventDispatchContext {
         engine_generation: 2,
         condition_epoch: epoch,
-        last_child_stream: &last_child_stream,
-        last_seen_stream_generation: &last_seen_stream_generation,
-        stream_active: &stream_active,
+        stream_state: &stream_state,
         voice_activity: &voice_activity,
         conditions: &conditions,
     };
@@ -1546,18 +1639,14 @@ fn parent_eof_before_stream_omits_stream_generation_and_sets_engine_generation()
 
     let conditions = conditions::Conditions::default();
     let epoch = conditions.new_engine();
-    let last_child_stream = AtomicU64::new(0);
-    let last_seen_stream_generation = Mutex::new(None);
-    let stream_active = AtomicBool::new(false);
+    let stream_state = Mutex::new(StreamGenerationState::default());
     let voice_activity = AtomicBool::new(false);
     let reader_active = AtomicBool::new(true);
     let vst_operations = engine_exit::Operations::default();
     let ctx = EngineEventDispatchContext {
         engine_generation: 3,
         condition_epoch: epoch,
-        last_child_stream: &last_child_stream,
-        last_seen_stream_generation: &last_seen_stream_generation,
-        stream_active: &stream_active,
+        stream_state: &stream_state,
         voice_activity: &voice_activity,
         conditions: &conditions,
     };

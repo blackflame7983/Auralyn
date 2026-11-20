@@ -208,3 +208,17 @@ it('新しい世代が開始された後に届いた古い audio-stream-error �
     await tick(2000);
     expect(start).toHaveBeenCalledOnce();
 });
+
+it('新世代が開始された瞬間に予約済み復旧タイマーを即時破棄し、タイマー経過後も再接続を実行しない', async () => {
+    const start = vi.spyOn(audioApi, 'start');
+    renderHook(() => useAudioRecovery());
+    notify('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:1' });
+    notify('audio-stream-error', { message: 'Input Stream Error: disconnected', stream_generation: '1:1' });
+    const timersWithRecovery = vi.getTimerCount();
+
+    notify('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: '1:2' });
+    expect(vi.getTimerCount()).toBe(timersWithRecovery - 1);
+
+    await tick(12_000);
+    expect(start).not.toHaveBeenCalled();
+});

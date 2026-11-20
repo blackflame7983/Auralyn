@@ -94,7 +94,11 @@ export const useAppEvents = ({
 
     // Audio Engine Crash Listener
     useEffect(() => {
+        let lastHandledExitedEngine: number | null = null;
         return subscribeAudioStreamEvents({
+            onStarted: () => {
+                lastHandledExitedEngine = null;
+            },
             onError: payload => {
                 const message = readAudioErrorMessage(payload);
                 // 終了の詳細は専用イベントで表示し、同じ復旧画面を二重に開かない。
@@ -103,7 +107,9 @@ export const useAppEvents = ({
                 onResetPlugins();
                 onCrash(message);
             },
-            onEngineExited: payload => {
+            onEngineExited: (payload, engineGen) => {
+                if (engineGen !== null && lastHandledExitedEngine === engineGen) return;
+                if (engineGen !== null) lastHandledExitedEngine = engineGen;
                 const exit = payload as AudioEngineExit;
                 onResetPlugins();
                 onCrash(renderAudioEngineExit(tRef.current, exit), exit);

@@ -8,6 +8,7 @@ import { obsApi } from '@/api/obs';
 import type { ObsAudioReachResult } from '@/api/obs';
 import { context, audioState, runtime, runtimeWith, liveStatus } from '@/__tests__/fixtures/preparation';
 import { confirmationState, editPreparationReceiver, preparationReach, readPreparationContext, savePreparationContext } from '@/lib/preparation';
+import { clearAudioStreamGeneration } from '@/lib/audioStreamGeneration';
 import { usePreparation } from '../usePreparation';
 
 const handlers = new Map<string, Set<() => void>>();
@@ -517,4 +518,35 @@ it('アプリの音声で確認した記録の対象は、空ではなくアプ�
     for (const stage of ['sound', 'listen'] as const) await act(async () => result.current.confirm(stage));
     expect(result.current.records.sound?.target).toBe('chrome.exe');
     expect(result.current.records.listen?.target).toBe('chrome.exe');
+});
+
+it('新世代開始後に届いた旧世代の audio-stopped を無視して ready 状態を維持する', async () => {
+    clearAudioStreamGeneration();
+    try {
+        const { result } = renderHook(() => usePreparation({ running: true }));
+        await settle();
+
+        act(() => {
+            handlers.get('audio-started')?.forEach(fn => {
+                const dispatch: (event: { payload: unknown }) => void = fn;
+                dispatch({ payload: { stream_generation: '1:2' } });
+            });
+        });
+        await settle();
+        expect(result.current.observation.availability).toBe('ready');
+        await act(async () => result.current.confirm('sound'));
+        expect(confirmationState(result.current.records, 'sound')).toBe('confirmed');
+
+        act(() => {
+            handlers.get('audio-stopped')?.forEach(fn => {
+                const dispatch: (event: { payload: unknown }) => void = fn;
+                dispatch({ payload: { stream_generation: '1:1' } });
+            });
+        });
+        await settle();
+        expect(result.current.observation.availability).toBe('ready');
+        expect(confirmationState(result.current.records, 'sound')).toBe('confirmed');
+    } finally {
+        clearAudioStreamGeneration();
+    }
 });

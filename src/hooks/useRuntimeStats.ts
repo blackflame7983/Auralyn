@@ -1,16 +1,17 @@
 import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
 import { useCallback, useSyncExternalStore } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { audioApi, type EngineRuntimeStats } from '@/api/audio';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
+import { every } from '@/hooks/internal/schedule';
 
 let snapshot: EngineRuntimeStats | null = null;
 const listeners = new Set<() => void>();
 let revision = 0;
 let inFlight: Promise<void> | null = null;
 let queued = false;
-let interval: ReturnType<typeof setInterval> | undefined;
+let stopPolling: (() => void) | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
-let subscriptions: Promise<() => void>[] = [];
+let stopAudioEvents: (() => void) | undefined;
 let subscriptionSession = 0;
 let subscriptionFailed = false;
 let acceptedSerial = 0;
@@ -102,17 +103,21 @@ function subscribe(listener: () => void) {
         window.addEventListener('profile-fx-applied', external);
         const session = ++subscriptionSession;
         subscriptionFailed = false;
-        const subscribeEvent = (event: string, callback: () => void) => listen(event, callback).catch(() => {
+        stopAudioEvents = subscribeAudioStreamEvents({
+            onStarted: started,
+            onStopped: invalidateRuntimeStats,
+            onError: invalidateRuntimeStats,
+            onStreamError: invalidateRuntimeStats,
+        });
+        void ensureAudioStreamSubscriptions().catch(() => {
             if (session === subscriptionSession && listeners.size) {
                 subscriptionFailed = true;
                 invalidateRuntimeStats();
                 console.warn('音声統計の状態通知を監視できませんでした。');
             }
-            return () => {};
         });
-        subscriptions = [subscribeEvent('audio-started', started), ...['audio-stopped', 'audio-error', 'audio-stream-error'].map(event => subscribeEvent(event, invalidateRuntimeStats))];
         void refreshRuntimeStats(!!inFlight);
-        interval = setInterval(() => void refreshRuntimeStats(), 1000);
+        stopPolling = every(1000, () => void refreshRuntimeStats());
     }
     return () => {
         listeners.delete(listener);
@@ -121,11 +126,12 @@ function subscribe(listener: () => void) {
             inFlight = null;
             invalidateRuntimeStats();
             queued = false;
-            clearInterval(interval);
+            stopPolling?.();
+            stopPolling = undefined;
             removeAppVisibilityListener(visibility);
             window.removeEventListener('profile-fx-applied', external);
-            subscriptions.forEach(item => void item.then(stop => stop()).catch(() => {}));
-            subscriptions = [];
+            stopAudioEvents?.();
+            stopAudioEvents = undefined;
         }
     };
 }

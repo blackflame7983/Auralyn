@@ -3,8 +3,8 @@ import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/Select';
 import { Field } from '@/components/ui/Field';
 import { Checkbox } from '@/components/ui/Checkbox';
-import { useEffect, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { useState } from 'react';
+import { useSingingRouteSync } from '@/hooks/useSingingRouteSync';
 import { useMessages } from '@/i18n/LocaleProvider';
 import { readAudioPreferences } from '@/lib/audioPreferences';
 
@@ -39,13 +39,7 @@ export function SingingRouteGuide({ hardware, route: controlledRoute, onRouteCha
     const current = saved[route] === fingerprint;
     const requiredChecks = route === 'direct' ? directChecks : hardware ? checks : checks.filter(key => key !== 'return');
     // 経路や接続が変わったら、前の確認を再び選択しても自動では復活させない。
-    useEffect(() => { setSaved({}); setChecked({}); }, [fingerprint]);
-    useEffect(() => {
-        const invalidate = () => { setSaved({}); setChecked({}); };
-        const subscriptions = ['audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error', 'audio-conditions-changed'].map(event => listen(event, invalidate));
-        void Promise.all(subscriptions).catch(() => {});
-        return () => { subscriptions.forEach(request => void request.then(stop => stop()).catch(() => {})); };
-    }, []);
+    useSingingRouteSync(fingerprint, () => { setSaved({}); setChecked({}); });
     return <section aria-label={t('singingRoute.title')} className="space-y-3 border border-border rounded-control p-3">
         <h3 className="font-semibold">{t('singingRoute.title')}</h3>
         <SingingRouteChoice value={route} onChange={chooseRoute} />

@@ -50,7 +50,7 @@ struct State {
 }
 
 #[derive(Default)]
-pub(crate) struct Operations(Mutex<State>);
+pub(super) struct Operations(Mutex<State>);
 
 impl State {
     fn begin(&mut self, command: &Command, now: Instant) {

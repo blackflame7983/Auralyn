@@ -2472,13 +2472,6 @@
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
-      "file": "src/components/features/AudioSettings/channelScanLease.ts",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
       "file": "src/components/features/AudioSettings/InputChannelSelector.tsx",
       "rule": "auralyn/architecture",
       "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
@@ -2675,34 +2668,6 @@
       "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
     },
     {
-      "file": "src/components/features/AudioSettings/NoiseMeasurementPanel.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/NoiseMeasurementPanel.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "1008c2d7136930e6396fdf4a6a3c297feabef97d83c9e569242d35d3d20156df",
-      "count": 1,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/NoiseMeasurementPanel.tsx",
-      "rule": "auralyn/owned-timers",
-      "hash": "1008c2d7136930e6396fdf4a6a3c297feabef97d83c9e569242d35d3d20156df",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/NoiseMeasurementPanel.tsx",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "1008c2d7136930e6396fdf4a6a3c297feabef97d83c9e569242d35d3d20156df",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
       "file": "src/components/features/AudioSettings/saveBarInset.tsx",
       "rule": "auralyn/owned-effects",
       "hash": "df90e50f8135eaab87e5a7a2e714fd355e54454f94a2f2c3475793ec6937fa7d",
@@ -2715,34 +2680,6 @@
       "hash": "4987e6380eb57914bec8fb92e53d2fd418f9d8a07dbe5ed91aeb9affdb8807a5",
       "count": 1,
       "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/SingingControls.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/SingingControls.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "f4451aa168cd091c5dcbfef085d54bff572eb31b84d16b8654d772bc0cd4742b",
-      "count": 3,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/SingingControls.tsx",
-      "rule": "auralyn/owned-timers",
-      "hash": "f4451aa168cd091c5dcbfef085d54bff572eb31b84d16b8654d772bc0cd4742b",
-      "count": 2,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/SingingControls.tsx",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "f4451aa168cd091c5dcbfef085d54bff572eb31b84d16b8654d772bc0cd4742b",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
       "file": "src/components/features/AudioSettings/SoundSettings.tsx",
@@ -2770,41 +2707,6 @@
       "rule": "auralyn/no-literal-color",
       "hash": "ea4344ac6a38c628d8f1d1de144f69745e53d05919a9f2db31e735dceca1bde4",
       "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/useAudioConnectionController.ts",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/useAudioConnectionController.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "81ada7591652d6f3ca54ff3d3d8ede008348bdc60ab53feba634e98609c0fc7b",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/useAudioDeviceSelection.ts",
-      "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "a9cc1ebe1789a68e083f8108508dfc539532226b4624dcb6b462a6f5d764aafe",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/useAudioDeviceSelection.ts",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/AudioSettings/useAudioDeviceSelection.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "c6b07abbbf8aa0681365186d6208126d5550e39e50394692765302bbeb1a21ea",
-      "count": 5,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
@@ -2876,41 +2778,6 @@
       "hash": "e2fea2a1b8e5467cb7c1c4c22df6ddc896002bd07fb1df120e16532027fb387f",
       "count": 1,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/Guide/ObsTimingCheck.tsx",
-      "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "ea09f461090076fa6ff91c4d7abbc5fbd75b5fd4a33f9ae86fa48546989340f8",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/Guide/ObsTimingCheck.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/Guide/ObsTimingCheck.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "ea09f461090076fa6ff91c4d7abbc5fbd75b5fd4a33f9ae86fa48546989340f8",
-      "count": 3,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/features/Guide/SingingRouteGuide.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/Guide/SingingRouteGuide.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "90f235b87caccd2116992309d0f59d912a500aa5d7e42b9e7969d0e495494643",
-      "count": 2,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
     },
     {
       "file": "src/components/features/Home/__tests__/HomeControls.test.tsx",
@@ -3213,34 +3080,6 @@
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
-      "file": "src/components/features/LevelMeter/LoudnessCheck.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/LevelMeter/LoudnessCheck.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "f7383238052334413cce6e81db4cdad4e6f23ba5799fc094eb549c5deb32b14f",
-      "count": 8,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/features/LevelMeter/LoudnessCheck.tsx",
-      "rule": "auralyn/owned-timers",
-      "hash": "f7383238052334413cce6e81db4cdad4e6f23ba5799fc094eb549c5deb32b14f",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/components/features/LevelMeter/LoudnessCheck.tsx",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "f7383238052334413cce6e81db4cdad4e6f23ba5799fc094eb549c5deb32b14f",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
       "file": "src/components/features/PluginBrowser/__tests__/PluginBrowserModal.test.tsx",
       "rule": "auralyn/no-double-assertion",
       "hash": "aae1c670ca21f5828e5edcc5f768175bc6f89a1069f8c6737040d493cf1933a5",
@@ -3447,83 +3286,6 @@
       "file": "src/components/features/Presets/__tests__/RecoveryActionsPanel.test.tsx",
       "rule": "@typescript-eslint/no-floating-promises",
       "hash": "6c1aaec29606fcc33bdc20d77d0a6196a1fa4653a5b9c18c6a14b4eba20ec66e",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/Presets/AdjustmentHistoryPanel.tsx",
-      "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "2bcd850a88269e1c2d50076e5c69cccc3b8127a7e6458c9eccaaad6dd7f18c5f",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/Presets/AdjustmentHistoryPanel.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/Presets/AdjustmentHistoryPanel.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "2bcd850a88269e1c2d50076e5c69cccc3b8127a7e6458c9eccaaad6dd7f18c5f",
-      "count": 1,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/features/Presets/AdjustmentHistoryPanel.tsx",
-      "rule": "auralyn/owned-timers",
-      "hash": "2bcd850a88269e1c2d50076e5c69cccc3b8127a7e6458c9eccaaad6dd7f18c5f",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/components/features/Presets/AdjustmentHistoryPanel.tsx",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "2bcd850a88269e1c2d50076e5c69cccc3b8127a7e6458c9eccaaad6dd7f18c5f",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/Presets/BroadcastBundlePanel.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/Presets/BroadcastBundlePanel.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "c74e5e3804320143001a09518c092250189257de13e34169f2747019d85df374",
-      "count": 1,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/features/Presets/BroadcastBundlePanel.tsx",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "c74e5e3804320143001a09518c092250189257de13e34169f2747019d85df374",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/Presets/RecoveryActionsPanel.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/Presets/RecoveryActionsPanel.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "19f41a8b4e58b918d412e301d874e2d0c45255bd98456a434d0acacdfdb6d958",
-      "count": 1,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/features/Presets/RecoveryActionsPanel.tsx",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "19f41a8b4e58b918d412e301d874e2d0c45255bd98456a434d0acacdfdb6d958",
       "count": 1,
       "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
@@ -3913,41 +3675,6 @@
       "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
     },
     {
-      "file": "src/components/features/VoiceCheck/useVoiceCheck.ts",
-      "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "01524271559a8c9deac42b625c0bb554c87dff5efec80e0557213d29966b6b27",
-      "count": 1,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/VoiceCheck/useVoiceCheck.ts",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/features/VoiceCheck/useVoiceCheck.ts",
-      "rule": "auralyn/owned-timers",
-      "hash": "01524271559a8c9deac42b625c0bb554c87dff5efec80e0557213d29966b6b27",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/components/features/VoiceCheck/useVoiceCheck.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "01524271559a8c9deac42b625c0bb554c87dff5efec80e0557213d29966b6b27",
-      "count": 5,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/components/features/VoiceCheck/useVoiceCheck.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "56a126bae79d8eb0120088cbe60e9b2a97b930d25121e83b02850d0a87a32d9c",
-      "count": 2,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
       "file": "src/components/features/VoiceCheck/VoiceCheckVisuals.tsx",
       "rule": "auralyn/owned-effects",
       "hash": "8da2f0fa3a5c1f08ae6f3909bdf4b750955712c81a437e4c331def5d3d7ec39e",
@@ -4254,34 +3981,6 @@
       "hash": "63b1a1123421a8ccd59e276d7ef937e470673a63784d03983010b60b322f6d86",
       "count": 1,
       "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/layout/OutputGainControl.tsx",
-      "rule": "auralyn/architecture",
-      "hash": "ca03696318c7909ad06de34cff527aae8d0dfc40557011bcfba8910b42abce2e",
-      "count": 1,
-      "reason": "既存の表示側依存を隔離する。編集時に共有モデルまたはAPIアダプターへ移す。"
-    },
-    {
-      "file": "src/components/layout/OutputGainControl.tsx",
-      "rule": "auralyn/owned-effects",
-      "hash": "a51b2453c53bea16b19fd00f471c7bc58186f8f34dc579c5cfcbd9f656a0d5a6",
-      "count": 3,
-      "reason": "既存の外部同期・描画・フォーカス契約を保持する。対象宣言の編集時に専用hookへ分離する。"
-    },
-    {
-      "file": "src/components/layout/OutputGainControl.tsx",
-      "rule": "auralyn/owned-timers",
-      "hash": "0542688bf9d3707ad6d2e61f6d113755b96f0694477c02e5b1f2ccc18e143114",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/components/layout/OutputGainControl.tsx",
-      "rule": "auralyn/owned-timers",
-      "hash": "a51b2453c53bea16b19fd00f471c7bc58186f8f34dc579c5cfcbd9f656a0d5a6",
-      "count": 2,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
     },
     {
       "file": "src/components/layout/pageLeave.ts",
@@ -5021,13 +4720,6 @@
     {
       "file": "src/hooks/useRuntimeStats.ts",
       "rule": "auralyn/owned-timers",
-      "hash": "544c6ca6c54c871b9bfc7ca81cae462be1fb58fa09849db48f8a2435d7334014",
-      "count": 1,
-      "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/hooks/useRuntimeStats.ts",
-      "rule": "auralyn/owned-timers",
       "hash": "79771cecc42bb640311f9825c8d327b2407177aacaa2a6569e80ee106ea5cab6",
       "count": 1,
       "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
@@ -5038,20 +4730,6 @@
       "hash": "452ac7c3d1b8fa3e859a0812232306f3915549bc2659ccd3ad726e1a24d4961c",
       "count": 1,
       "reason": "既存周期を保持する。対象宣言の編集時にusePolling/useAnimationFrameへ移行する。"
-    },
-    {
-      "file": "src/hooks/useSingingDraft.ts",
-      "rule": "@typescript-eslint/no-non-null-assertion",
-      "hash": "f13d3065ae25bbdc04010f8faf453b3b05cc85a991662e136c2977d492217c38",
-      "count": 7,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
-    },
-    {
-      "file": "src/hooks/useSingingDraft.ts",
-      "rule": "react-hooks/exhaustive-deps",
-      "hash": "f13d3065ae25bbdc04010f8faf453b3b05cc85a991662e136c2977d492217c38",
-      "count": 3,
-      "reason": "導入前の型・非同期・テーマ・Hooks契約を固定する。対象宣言の編集時に型検証・所有者の分離・意味別トークンで解消する。"
     },
     {
       "file": "src/hooks/useUpdates.ts",

@@ -1,10 +1,10 @@
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Button } from '@/components/ui/button';
 import { displayAudioHost } from '@/lib/audioDevices';
-import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
-import { useEffect, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { isAppHidden } from '@/lib/appVisibility';
+import { useRef, useState } from 'react';
 import { noiseMeasurementApi, type NoiseMeasurementRequest, type NoiseMeasurementSnapshot } from '@/api/noiseMeasurement';
+import { useNoiseMeasurementSync } from '@/hooks/useNoiseMeasurementSync';
 import { useLocale, useMessages } from '@/i18n/LocaleProvider';
 import type { MessageKey } from '@/i18n/messages';
 
@@ -32,48 +32,19 @@ export function NoiseMeasurementPanel({ embedded = false }: { embedded?: boolean
         const generation = owned.current; owned.current = null;
         if (generation) void noiseMeasurementApi.request({ action: 'cancel', ...generation }).catch(() => {});
     };
-    useEffect(() => {
-        active.current = true;
-        let live = true;
-        const refresh = async () => {
-            if (!live || isAppHidden() || writing.current || reading.current) return;
-            reading.current = true;
-            const version = serial.current;
-            try {
-                const next = await noiseMeasurementApi.request({ action: 'snapshot' });
-                if (live && active.current && version === serial.current && !isAppHidden()) {
-                    if (!next || typeof next.generation !== 'string' || !(next.state in stateLabels)) throw Error('Unknown measurement state');
-                    if (lastGeneration.current !== `${next.epoch}:${next.generation}`) setQuiet(false);
-                    lastGeneration.current = `${next.epoch}:${next.generation}`;
-                    setSnapshot(next); setError(false);
-                    if (next.state !== 'capturing') owned.current = null;
-                }
-            } catch { if (active.current && version === serial.current) { setSnapshot(null); setError(true); } }
-            finally { reading.current = false; }
-        };
-        const hidden = () => {
-            serial.current++; setQuiet(false);
-            if (isAppHidden()) { cancelOwned(); setSnapshot(null); }
-            else void refresh();
-        };
-        const changed = () => { if (!live) return; serial.current++; setQuiet(false); setSnapshot(null); void refresh(); };
-        const conditionsChanged = () => {
-            if (!live) return;
-            conditionEvents.current++; setQuiet(false); setSnapshot(null);
-            // 自分の開始/採用でもHostは条件変更を通知する。所有する開始を自己取消せず、応答後に読み直す。
-            if (!writing.current) { serial.current++; void refresh(); }
-        };
-        const subscriptions = ['audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error'].map(event => listen(event, changed));
-        subscriptions.push(listen('audio-conditions-changed', conditionsChanged));
-        const timer = setInterval(() => { void refresh(); }, 500);
-        addAppVisibilityListener(hidden);
-        void refresh();
-        return () => {
-            live = false; active.current = false; serial.current++; cancelOwned(); clearInterval(timer);
-            removeAppVisibilityListener(hidden);
-            subscriptions.forEach(p => { void p.then(stop => stop()).catch(() => {}); });
-        };
-    }, []);
+    useNoiseMeasurementSync({
+        active,
+        serial,
+        writing,
+        reading,
+        owned,
+        conditionEvents,
+        lastGeneration,
+        cancelOwned,
+        setQuiet,
+        setSnapshot,
+        setError,
+    });
     const run = async (request: NoiseMeasurementRequest) => {
         if (writing.current || isAppHidden()) return;
         writing.current = true; const version = ++serial.current; setBusy(true); setQuiet(false);

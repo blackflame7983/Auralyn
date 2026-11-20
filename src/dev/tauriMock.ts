@@ -194,14 +194,13 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
                 if (page.__e2eStopFailure) throw new Error('テスト用: 音声を止められません');
                 const stoppedGen = activeStreamGeneration();
                 audioRunning = false;
-                page.__e2eEmit?.('audio-stopped', stoppedGen !== null ? { stream_generation: stoppedGen } : {});
-                return;
+                page.__e2eEmit?.('audio-stopped', lastStreamGeneration !== null ? { stream_generation: lastStreamGeneration } : {});
+                return { stopped_generation: stoppedGen };
             }
             case 'quit_app': quits.push(0); return;
             case 'start_audio': {
                 starts.push(args);
                 if (page.__e2ePreNumberStartFailure) {
-                    audioRunning = false;
                     throw new Error('テスト用: 機器が見つかりません');
                 }
                 streamGeneration += 1;

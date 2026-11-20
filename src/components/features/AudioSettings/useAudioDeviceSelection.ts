@@ -1,6 +1,6 @@
 import { notice, type SettingsNotice } from './settingsNotice';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 import { audioApi, type AudioDevice, type AudioDeviceList } from '../../../api/audio';
 import { readAudioPreferences, readCachedAudioDevices, type AudioPreferences } from '../../../lib/audioPreferences';
 import { defaultAudioDevice, resolveAudioDevice } from '@/lib/audioDevices';
@@ -18,8 +18,10 @@ const normalizeHosts = (devices: AudioDeviceList): AudioDeviceList => {
   const hosts = new Map<string, string>();
   const normalize = (device: AudioDeviceList['inputs'][number]) => {
     const key = device.host.toLowerCase();
-    if (!hosts.has(key)) hosts.set(key, device.host);
-    return { ...device, host: hosts.get(key)! };
+    const existing = hosts.get(key);
+    const canonical = existing ?? device.host;
+    if (!existing) hosts.set(key, canonical);
+    return { ...device, host: canonical };
   };
   return { ...devices, inputs: devices.inputs.map(normalize), outputs: devices.outputs.map(normalize) };
 };
@@ -41,7 +43,7 @@ export function useAudioDeviceSelection({ isOpen, currentSampleRate, currentBuff
   const [selectedOutputKey, setSelectedOutputKey] = useState('');
   const [selectedBufferSize, setSelectedBufferSize] = useState<number>(currentBufferSize || 512);
   const [selectedSampleRate, setSelectedSampleRate] = useState<number>(currentSampleRate || 48000);
-  const restoreKey = (list: AudioDevice[], targetHost: string, input: boolean) => {
+  const restoreKey = useCallback((list: AudioDevice[], targetHost: string, input: boolean) => {
     const saved = readAudioPreferences() ?? currentConfig;
     const candidates = list.filter(device => device.host.toLowerCase() === targetHost.toLowerCase());
     if (saved?.host.toLowerCase() === targetHost.toLowerCase()) {
@@ -52,7 +54,7 @@ export function useAudioDeviceSelection({ isOpen, currentSampleRate, currentBuff
     }
     const device = defaultAudioDevice(candidates, input);
     return device ? audioDeviceKey(device) : '';
-  };
+  }, [currentConfig]);
   const restoreDeviceSelection = (result: AudioDeviceList) => {
       // Extract available hosts
       const hosts = Array.from(new Set([...result.inputs, ...result.outputs].map(d => d.host)));
@@ -170,7 +172,7 @@ export function useAudioDeviceSelection({ isOpen, currentSampleRate, currentBuff
     }
 
     return valid.sort((a, b) => a - b);
-  }, [activeDevice, isAsio, currentBufferSize]);
+  }, [activeDevice, currentBufferSize]);
 
   const canChangeBufferSize = supportedBufferSizes.length > 0;
   // Auto-correct selectedBufferSize if it falls out of range
@@ -196,28 +198,33 @@ export function useAudioDeviceSelection({ isOpen, currentSampleRate, currentBuff
     if (!selectedHost) return;
     setSelectedInputKey(key => filteredInputs.some(device => audioDeviceKey(device) === key) ? key : restoreKey(filteredInputs, selectedHost, true));
     setSelectedOutputKey(key => filteredOutputs.some(device => audioDeviceKey(device) === key) ? key : restoreKey(filteredOutputs, selectedHost, false));
-  }, [selectedHost, filteredInputs, filteredOutputs]);
+  }, [selectedHost, filteredInputs, filteredOutputs, restoreKey]);
+
+  const openContextRef = useRef({ currentConfig, currentSampleRate, currentBufferSize, devices, fetchDevices, restoreDeviceSelection });
+  openContextRef.current = { currentConfig, currentSampleRate, currentBufferSize, devices, fetchDevices, restoreDeviceSelection };
 
   useEffect(() => {
     active.current = isOpen;
+    requestRevision.current += 1;
     setLoading(false);
     if (isOpen) {
-      const saved = readAudioPreferences() ?? currentConfig;
+      const ctx = openContextRef.current;
+      const saved = readAudioPreferences() ?? ctx.currentConfig;
       if (saved) {
         setSelectedHost(saved.host);
         setSelectedInputKey(saved.inputId ? `id:${saved.inputId}` : saved.input ?? '');
         setSelectedOutputKey(saved.outputId ? `id:${saved.outputId}` : saved.output ?? '');
       }
-      setSelectedSampleRate(currentSampleRate ?? saved?.sampleRate ?? 48000);
-      setSelectedBufferSize(currentBufferSize ?? saved?.bufferSize ?? 512);
-      if (devices.inputs.length === 0 && devices.outputs.length === 0) void fetchDevices();
+      setSelectedSampleRate(ctx.currentSampleRate ?? saved?.sampleRate ?? 48000);
+      setSelectedBufferSize(ctx.currentBufferSize ?? saved?.bufferSize ?? 512);
+      if (ctx.devices.inputs.length === 0 && ctx.devices.outputs.length === 0) void ctx.fetchDevices();
       else {
-        restoreDeviceSelection(devices);
+        ctx.restoreDeviceSelection(ctx.devices);
         // 前回の登録名だけのキャッシュを、現在稼働している機器の能力で補完する。
-        if (devices.inputs.some(device => device.host.toLowerCase() === 'asio' && device.channels === 0)) void fetchDevices(true, false);
+        if (ctx.devices.inputs.some(device => device.host.toLowerCase() === 'asio' && device.channels === 0)) void ctx.fetchDevices(true, false);
       }
     }
-    return () => { active.current = false; requestRevision.current++; };
+    return () => { active.current = false; };
   }, [isOpen]);
 
   // 開始結果の補正は数値だけへ同期する。機器の下書きを保存済み値へ戻さない。
@@ -230,13 +237,15 @@ export function useAudioDeviceSelection({ isOpen, currentSampleRate, currentBuff
   useEffect(() => {
     if (!isOpen) return;
     let disposed = false;
-    const subscription = listen('audio-started', () => {
-      if (!disposed && active.current) void fetchDevices(true, false);
+    const unsubscribe = subscribeAudioStreamEvents({
+      onStarted: () => {
+        if (!disposed && active.current) void openContextRef.current.fetchDevices(true, false);
+      },
     });
-    void subscription.catch(() => console.warn('音声開始後の機器情報を監視できませんでした。'));
+    void ensureAudioStreamSubscriptions().catch(() => console.warn('音声開始後の機器情報を監視できませんでした。'));
     return () => {
       disposed = true;
-      void subscription.then(unlisten => unlisten()).catch(() => {});
+      unsubscribe();
     };
   }, [isOpen]);
 

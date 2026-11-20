@@ -3,6 +3,7 @@ import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } fr
 import { noiseMeasurementApi } from '@/api/noiseMeasurement';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { ensureAudioStreamSubscriptions, subscribeAudioStreamEvents } from '@/lib/audioStreamGeneration';
 import { audioApi } from '@/api/audio';
 import { liveOutputApi } from '@/api/liveOutput';
 import { obsApi } from '@/api/obs';
@@ -182,13 +183,18 @@ export function usePreparation({ blocked = false, running = false }: { blocked?:
             if (typeof pct === 'number' && Number.isFinite(pct) && settled !== null && Math.abs(pct - settled * 100) < 1e-6) return;
             outputChanged();
         };
+        const unsubscribeAudio = subscribeAudioStreamEvents({
+            onStarted: started,
+            onStopped: stop,
+            onError: fail,
+            onStreamError: fail,
+        });
         const subscriptions = [
-            listen('audio-started', started), listen('audio-stopped', stop), listen('audio-error', fail), listen('audio-stream-error', fail),
             listen('audio-conditions-changed', engineConditionsChanged), listen('global-bypass-changed', refreshConditions),
             listen('global-mute-changed', outputChanged),
             listen('obs://reach-invalidated', obsInvalidated), listen('obs://timing-invalidated', obsInvalidated),
         ];
-        void Promise.all(subscriptions).then(() => {
+        void Promise.all([...subscriptions, ensureAudioStreamSubscriptions()]).then(() => {
             if (active && alive.current) { listenersReady.current = true; void refresh(); }
         }).catch(() => { if (active && alive.current) { listenersReady.current = false; accept(emptyObservation()); } });
         const unsubscribe = preparationReach.subscribe(() => {
@@ -208,7 +214,7 @@ export function usePreparation({ blocked = false, running = false }: { blocked?:
         const stopRefresh = startPreparationRefresh(() => { void refresh(); });
         return () => {
             active = false; alive.current = false; listenersReady.current = false; generation.current += 1; probeSequence.current += 1; settledGain.current = null;
-            stopRefresh(); unsubscribe(); outputScheduler.cancel(); retryOutput.current = () => {}; cancelOutput.current = () => {};
+            stopRefresh(); unsubscribe(); unsubscribeAudio(); outputScheduler.cancel(); retryOutput.current = () => {}; cancelOutput.current = () => {};
             removeAppVisibilityListener(visibility);
             window.removeEventListener('preparation-external-change', external);
             window.removeEventListener('output-gain-sync', gainSynced);

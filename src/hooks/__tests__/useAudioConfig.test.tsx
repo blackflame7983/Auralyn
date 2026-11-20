@@ -7,7 +7,7 @@ import { useAudioConfig } from '../useAudioConfig';
 import { audioApi } from '../../api/audio';
 
 const config = { host: 'Wasapi', sample_rate: 48000, buffer_size: 512 };
-let callbacks: Map<string, (() => void)[]>;
+let callbacks: Map<string, ((event?: { payload?: unknown }) => void)[]>;
 beforeEach(() => {
     clearAudioStreamGeneration();
     vi.spyOn(audioApi, 'frontendBootstrap').mockResolvedValue({ outcome: 'attached', initialPage: false, error: null });
@@ -15,7 +15,7 @@ beforeEach(() => {
     callbacks = new Map();
     vi.mocked(invoke).mockReset();
     vi.mocked(listen).mockImplementation(async (event, callback) => {
-        callbacks.set(event, [...(callbacks.get(event) ?? []), callback as () => void]);
+        callbacks.set(event, [...(callbacks.get(event) ?? []), callback as (event?: { payload?: unknown }) => void]);
         return () => {};
     });
 });
@@ -46,13 +46,17 @@ it.each([
     [config, { running: true, streamFailed: false }, true],
 ] as const)('常駐プロセスと実音声の稼働を区別する：%j %j', async (audioConfig, stream, running) => {
     vi.mocked(invoke).mockImplementation(async command => command === 'get_audio_state'
-        ? { is_running: true, config: audioConfig } : stream);
+        ? {
+            is_running: true,
+            config: audioConfig,
+            ...(audioConfig && stream.running && !stream.streamFailed ? { stream_generation: '1:1' } : {}),
+        } : stream);
     const { result } = renderHook(() => useAudioConfig(vi.fn()));
     await waitFor(() => expect(result.current.engineProcessReady).toBe(true));
     expect(result.current.isEngineRunning).toBe(running);
     expect(invoke).not.toHaveBeenCalledWith('start_audio', expect.anything());
     if (running) {
-        act(() => callbacks.get('audio-stream-error')?.forEach(callback => callback()));
+        act(() => callbacks.get('audio-stream-error')?.forEach(callback => callback({ payload: { message: 'error', stream_generation: '1:1' } })));
         expect(result.current.isEngineRunning).toBe(false);
     }
 });
@@ -72,7 +76,7 @@ it('停止通知より前に取得を始めた古い稼働状態で表示を戻�
         : { running: true, streamFailed: false });
     const { result } = renderHook(() => useAudioConfig(vi.fn()));
     await act(async () => {});
-    act(() => callbacks.get('audio-stopped')?.forEach(callback => callback()));
+    act(() => callbacks.get('audio-stopped')?.forEach(callback => callback({ payload: { stream_generation: '1:1' } })));
     await act(async () => { resolveProcess({ is_running: true, config }); });
     expect(result.current.isEngineRunning).toBe(false);
 });

@@ -6,7 +6,7 @@ import { StrictMode } from 'react';
 import { toast } from 'sonner';
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }));
 const config = { host: 'ASIO', input: 'selected', output: 'selected', inputId: 'saved-input', outputId: 'saved-output', sampleRate: 96000, bufferSize: 512, inputChannels: [6, 7] };
-const state = { is_running: true, config: { host: 'ASIO', sample_rate: 96000, buffer_size: 512 } };
+const state = { is_running: true, config: { host: 'ASIO', sample_rate: 96000, buffer_size: 512 }, stream_generation: '1:1' };
 const running = { running: true, streamFailed: false };
 const attached = { outcome: 'attached', initialPage: false, error: null };
 let callbacks: Map<string, ((event: { payload: unknown }) => void)[]>;
@@ -129,7 +129,7 @@ function holdInitialRead(stage: 'state' | 'stream') {
 it.each(['state', 'stream'] as const)('warmup通知と重なる古い%s応答は取り直し、pairはnative一要求だけにする', async stage => {
     const { held, pending } = holdInitialRead(stage);
     const { useAudioConfig } = await import('../useAudioConfig'); const { result } = renderHook(() => useAudioConfig(vi.fn()));
-    await waitFor(() => expect(pending()).toBe(true)); notify('audio-started', { sample_rate: 96000, buffer_size: 512 });
+    await waitFor(() => expect(pending()).toBe(true)); notify('audio-started', { sample_rate: 96000, buffer_size: 512, stream_generation: '1:1' });
     await act(async () => held.resolve(stage === 'state' ? state : running));
     await waitFor(() => expect(result.current.isEngineRunning).toBe(true));
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'audio_frontend_bootstrap')).toHaveLength(1); noLegacyMutation();
@@ -137,13 +137,13 @@ it.each(['state', 'stream'] as const)('warmup通知と重なる古い%s応答は
 it.each(['state', 'stream'] as const)('古い%s取得失敗を新しい開始通知で失効させる', async stage => {
     const { held, pending } = holdInitialRead(stage); const { useAudioConfig } = await import('../useAudioConfig');
     const { result } = renderHook(() => useAudioConfig(vi.fn())); await waitFor(() => expect(pending()).toBe(true));
-    notify('audio-started', { sample_rate: 96000, buffer_size: 512 }); await act(async () => held.reject(new Error('retired request')));
+    notify('audio-started', { sample_rate: 96000, buffer_size: 512, stream_generation: '1:1' }); await act(async () => held.reject(new Error('retired request')));
     await waitFor(() => expect(result.current.isEngineRunning).toBe(true)); expect(toast.error).not.toHaveBeenCalled(); noLegacyMutation();
 });
 it.each((['state', 'stream'] as const).flatMap(stage => ['audio-stopped', 'audio-error', 'audio-stream-error'].map(event => ({ stage, event }))))('初期$stage待機の$event後にStart通知が来ても旧初期化を再開しない', async ({ stage, event }) => {
     const { held, pending } = holdInitialRead(stage); const { useAudioConfig } = await import('../useAudioConfig');
     renderHook(() => useAudioConfig(vi.fn())); await waitFor(() => expect(pending()).toBe(true));
-    notify(event); notify('audio-started', { sample_rate: 96000, buffer_size: 512 }); await act(async () => held.resolve(stage === 'state' ? state : running));
+    notify(event); notify('audio-started', { sample_rate: 96000, buffer_size: 512, stream_generation: '1:1' }); await act(async () => held.resolve(stage === 'state' ? state : running));
     expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'audio_frontend_bootstrap')).toHaveLength(1); noLegacyMutation();
 });
 it('状態変更が続くsnapshotは最大3回で打切り、bootstrapを再送しない', async () => {
@@ -151,7 +151,7 @@ it('状態変更が続くsnapshotは最大3回で打切り、bootstrapを再送�
     native(command => { if (command !== 'get_audio_state') return undefined; states++; if (states === 1) return { is_running: false, config: null }; const held = deferred(); pending.push(held); return held.promise; });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { useAudioConfig } = await import('../useAudioConfig'); const { result } = renderHook(() => useAudioConfig(vi.fn()));
-    for (let i = 0; i < 3; i++) { await waitFor(() => expect(pending).toHaveLength(i + 1)); notify('audio-started', { sample_rate: 96000, buffer_size: 512 }); await act(async () => pending[i].resolve(state)); }
+    for (let i = 0; i < 3; i++) { await waitFor(() => expect(pending).toHaveLength(i + 1)); notify('audio-started', { sample_rate: 96000, buffer_size: 512, stream_generation: `1:${i + 1}` }); await act(async () => pending[i].resolve(state)); }
     await waitFor(() => expect(result.current.isInitializing).toBe(false)); expect(states).toBe(4); expect(warn).toHaveBeenCalledOnce(); noLegacyMutation();
 });
 it('StrictModeはpending bootstrapを一度だけ共有し、完了前に保存gainを書き換えない', async () => {

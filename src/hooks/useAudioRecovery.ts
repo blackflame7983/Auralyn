@@ -1,7 +1,10 @@
 import { explicitSessionStartRequired } from '@/lib/temporarySession';
 import {
+    getAudioStreamSnapshot,
     readAudioErrorMessage,
     subscribeAudioStreamEvents,
+    subscribeAudioStreamGeneration,
+    type AudioStreamGeneration,
 } from '../lib/audioStreamGeneration';
 import { delay } from './internal/schedule';
 import { useMessages } from '../i18n/LocaleProvider';
@@ -25,33 +28,52 @@ export function useAudioRecovery() {
         let recovering = false;
         let exhausted = false;
         let startingGeneration: number | null = null;
+        let disconnectedGeneration: AudioStreamGeneration | null = null;
         let generation = 0;
         let cancelTimer: (() => void) | undefined;
         const cancel = () => {
             generation++;
             recovering = false;
+            disconnectedGeneration = null;
             cancelTimer?.();
             cancelTimer = undefined;
         };
+        const isSameFailedGeneration = () => {
+            const snapshot = getAudioStreamSnapshot();
+            if (disconnectedGeneration === null) {
+                return snapshot.latest === null;
+            }
+            return snapshot.latest === disconnectedGeneration && snapshot.latestEnded;
+        };
+
+        const unsubscribeGeneration = subscribeAudioStreamGeneration(nextGeneration => {
+            if (recovering && startingGeneration !== generation && nextGeneration !== disconnectedGeneration) {
+                cancel();
+            }
+        });
 
         const unsubscribe = subscribeAudioStreamEvents({
-            onStreamError: payload => {
+            onStreamError: (payload, eventGeneration) => {
                 const message = readAudioErrorMessage(payload);
                 if (!active || recovering || exhausted || !message.includes('Stream Error')) return;
                 if (explicitSessionStartRequired() || localStorage.getItem(REVIEW_KEY) === 'true') return;
                 const config = readAudioPreferences();
                 if (!config) return;
                 const snapshot = JSON.stringify(config);
+                disconnectedGeneration = eventGeneration;
                 const current = ++generation;
                 recovering = true;
-                const valid = () => active && current === generation;
+                const valid = () => active && current === generation && isSameFailedGeneration();
 
                 const schedule = (attempt: number) => {
                     cancelTimer?.();
                     cancelTimer = delay(attempt * 2000, () => void retry(attempt));
                 };
                 const retry = async (attempt: number) => {
-                    if (!valid()) return;
+                    if (!valid()) {
+                        if (active && current === generation && !isSameFailedGeneration()) cancel();
+                        return;
+                    }
                     if (explicitSessionStartRequired() || localStorage.getItem(REVIEW_KEY) === 'true'
                         || JSON.stringify(readAudioPreferences()) !== snapshot) {
                         cancel();
@@ -59,13 +81,23 @@ export function useAudioRecovery() {
                     }
                     try {
                         const mode = await liveModesApi.request({ action: 'snapshot' });
-                        if (!valid()) return;
+                        if (!valid()) {
+                            if (active && current === generation && !isSameFailedGeneration()) cancel();
+                            return;
+                        }
                         let recovery = config;
                         if (mode.armed) {
                             const actual = (await audioApi.getAudioState()).config;
-                            if (!valid()) return;
+                            if (!valid()) {
+                                if (active && current === generation && !isSameFailedGeneration()) cancel();
+                                return;
+                            }
                             if (!actual?.host || !actual.input || !actual.output || !actual.input_id || !actual.output_id || !actual.sample_rate || !actual.buffer_size) throw new Error('本番保護中の具体的なデバイス設定を確認できません');
                             recovery = { ...config, host: actual.host, input: actual.input, output: actual.output, inputId: actual.input_id, outputId: actual.output_id, sampleRate: actual.sample_rate, bufferSize: actual.buffer_size };
+                        }
+                        if (!valid()) {
+                            if (active && current === generation && !isSameFailedGeneration()) cancel();
+                            return;
                         }
                         // ストリームだけを再開する。プロセスを破棄するとVSTとパラメーターも失う。
                         startingGeneration = current;
@@ -76,16 +108,19 @@ export function useAudioRecovery() {
                             // 古い要求の終了で、後から始まった復旧のStart所有権を解除しない。
                             if (startingGeneration === current) startingGeneration = null;
                         }
-                        if (!valid()) return;
-                        // 保護中は保持済み経路をそのまま再開し、古いUI選択でchを変更しない。
-                        if (!valid()) return;
+                        if (!active || current !== generation) return;
                         recovering = false;
+                        disconnectedGeneration = null;
                         toast.success(tRef.current('audioNotices.reconnected'));
                     } catch {
-                        if (!valid()) return;
+                        if (!valid()) {
+                            if (active && current === generation && !isSameFailedGeneration()) cancel();
+                            return;
+                        }
                         if (attempt < 3) schedule(attempt + 1);
                         else {
                             recovering = false;
+                            disconnectedGeneration = null;
                             exhausted = true;
                             toast.error(tRef.current('audioNotices.reconnectFailed'), {
                                 description: tRef.current('audioNotices.checkDevices'),
@@ -98,8 +133,14 @@ export function useAudioRecovery() {
                 });
                 schedule(1);
             },
-            onStarted: () => {
-                if (!recovering) exhausted = false;
+            onStarted: (_payload, startedGeneration) => {
+                if (!recovering) {
+                    exhausted = false;
+                    return;
+                }
+                if (startingGeneration !== generation && startedGeneration !== disconnectedGeneration) {
+                    cancel();
+                }
             },
             onStopped: () => {
                 // 自分のStartも停止通知を出すため、要求中以外の停止だけをキャンセルとする。
@@ -120,6 +161,7 @@ export function useAudioRecovery() {
         return () => {
             active = false;
             cancel();
+            unsubscribeGeneration();
             unsubscribe();
         };
     }, []);

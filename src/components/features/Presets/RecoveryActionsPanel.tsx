@@ -1,11 +1,11 @@
 import { Button } from '@/components/ui/button';
-import { isAppHidden, addAppVisibilityListener, removeAppVisibilityListener } from '@/lib/appVisibility';
+import { isAppHidden } from '@/lib/appVisibility';
 import { obsApi } from '@/api/obs';
 import type { MessageKey } from '@/i18n/messages';
 import { AdjustmentHistoryPanel } from './AdjustmentHistoryPanel';
-import { useEffect, useRef, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
+import { useRef, useState } from 'react';
 import { audioApi } from '@/api/audio';
+import { useRecoveryActionsSync } from '@/hooks/useRecoveryActionsSync';
 import { useMessages } from '@/i18n/LocaleProvider';
 import type { BundleOperation, BundleResult } from '@/api/bundles';
 import { BroadcastBundlePanel } from './BroadcastBundlePanel';
@@ -22,25 +22,13 @@ export function RecoveryActionsPanel({ onOperation, onVoiceCheck, onSettings }: 
     const alive = useRef(false);
     const generation = useRef(0);
     const pending = useRef(false);
-    useEffect(() => {
-        alive.current = true; setEventsReady(false);
-        let active = true;
-        const invalidate = () => {
-            if (!active) return;
-            generation.current++;
-            setStream('unknown'); setDiagnostics([]);
-        };
-        const hidden = () => { if (isAppHidden()) invalidate(); };
-        const subscriptions = ['audio-started', 'audio-stopped', 'audio-error', 'audio-stream-error']
-            .map(event => listen(event, invalidate));
-        void Promise.all(subscriptions).then(() => { if (active) setEventsReady(true); }).catch(() => { if (active) { invalidate(); setEventsReady(false); } });
-        addAppVisibilityListener(hidden);
-        return () => {
-            active = false; alive.current = false; generation.current++;
-            removeAppVisibilityListener(hidden);
-            subscriptions.forEach(subscription => { void subscription.then(unlisten => unlisten()).catch(() => {}); });
-        };
-    }, []);
+    useRecoveryActionsSync({
+        alive,
+        generation,
+        setEventsReady,
+        setStream,
+        setDiagnostics,
+    });
     const inspect = async () => {
         if (!alive.current || !eventsReady || pending.current || isAppHidden()) return;
         pending.current = true;

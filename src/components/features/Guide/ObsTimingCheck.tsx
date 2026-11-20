@@ -8,10 +8,10 @@ import { ObsText } from '@/components/ui/ObsText';
 import { useMessages } from '@/i18n/LocaleProvider';
 import { notice, renderNotice, type SettingsNotice } from '@/components/features/AudioSettings/settingsNotice';
 import { canAdoptObsHistory, obsHistoryResultParts, obsTextParts } from '@/lib/obsUiText';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useObsUsage } from '@/hooks/useObsUsage';
+import { useObsTimingSync } from '@/hooks/useObsTimingSync';
 import { readObsEndpoint } from '@/lib/obsConnectionPreferences';
-import { listen } from '@tauri-apps/api/event';
 import { obsApi, type ObsSetupHistory, type ObsSetupPlan, type ObsTimingTargets } from '@/api/obs';
 
 // 録画や測定は利用者が行う。実在対象の確認と、明示した同期値の変更だけを支援する。
@@ -51,40 +51,30 @@ export function ObsTimingCheck({ mixed = false, contextKey = '', onOpenObsSettin
             if (alive.current && usedRef.current && version === connectionRevision.current) { setConnection('disconnected'); setMessage(notice('obsTiming.copy.00')); }
         }
     }, [obsInUse]);
-    useEffect(() => {
-        void refreshConnection();
-        if (!obsInUse) {
-            revision.current += 1; setPlan(null); setTargets(null); setTargetToken(''); setChecked(false); setAdopted(null);
-            setHistory(items => items.map(item => ({ ...item, restorable: false })));
-        }
-    }, [refreshConnection, obsInUse]);
     const invalidate = () => { revision.current += 1; setPlan(null); setAdopted(null); };
-    useEffect(() => {
-        alive.current = true;
-        const invalidateContext = () => {
-            revision.current += 1;
-            setPlan(null); setTargets(null); setTargetToken(''); setChecked(false); setAdopted(null);
+    const resetObservation = () => {
+        setPlan(null); setTargets(null); setTargetToken(''); setChecked(false); setAdopted(null);
+    };
+    useObsTimingSync({
+        obsInUse,
+        mixed,
+        contextKey,
+        alive,
+        revision,
+        connectionRevision,
+        refreshConnection,
+        onObsUnused: () => {
+            resetObservation();
+            setHistory(items => items.map(item => ({ ...item, restorable: false })));
+        },
+        onInvalidateContext: () => {
+            resetObservation();
             setHistory(items => items.map(item => ({ ...item, restorable: false })));
             setMessage(notice('obsTiming.copy.01'));
-        };
-        const subscriptions = ['obs://timing-invalidated', 'audio-started', 'audio-stopped', 'audio-stream-error', 'audio-error', 'global-bypass-changed', 'audio-conditions-changed'].map(event => listen(event, () => {
-            if (!alive.current) return;
-            invalidateContext();
-            if (event === 'obs://timing-invalidated') void refreshConnection();
-        }));
-        void Promise.all(subscriptions).catch(() => { if (alive.current) setMessage(notice('obsTiming.copy.02')); });
-        window.addEventListener('profile-fx-applied', invalidateContext);
-        return () => {
-            alive.current = false; revision.current += 1;
-            window.removeEventListener('profile-fx-applied', invalidateContext);
-            connectionRevision.current += 1;
-            subscriptions.forEach(subscription => { void subscription.then(stop => stop()).catch(() => {}); });
-        };
-    }, [refreshConnection]);
-    useEffect(() => {
-        revision.current += 1;
-        setPlan(null); setTargets(null); setTargetToken(''); setChecked(false); setAdopted(null);
-    }, [mixed, contextKey]);
+        },
+        onSubscriptionError: () => setMessage(notice('obsTiming.copy.02')),
+        onContextChanged: resetObservation,
+    });
     const run = async (kind: string, action: (version: number) => Promise<void>) => {
         if (inFlight.current || !usedRef.current) return;
         inFlight.current = true; setBusy(kind); setMessage('');
@@ -173,7 +163,7 @@ export function ObsTimingCheck({ mixed = false, contextKey = '', onOpenObsSettin
                 : comparison === 'audioVideo' && direction === 'late' ? <p>{t('obsTiming.copy.35')}</p> : null}
         {eligible && <p>{t('obsTiming.targetRole', { role: targetRole })}</p>}
         <Button variant="outline" type="button" disabled={!!busy || !valid || connection !== 'connected' || !obsInUse} onClick={refresh} >{t('obsTiming.copy.36')}</Button>
-        {targets && <div><p role="status">{t(targets.supported ? 'obsTiming.targetsReady' : 'obsTiming.targetsUnavailable')}{targets.supported && !targets.targets.length ? t('obsTiming.copy.37') : ''}</p><ErrorDetails detail={obsTextParts(t, null, targets.message).detail!} /></div>}
+        {targets && <div><p role="status">{t(targets.supported ? 'obsTiming.targetsReady' : 'obsTiming.targetsUnavailable')}{targets.supported && !targets.targets.length ? t('obsTiming.copy.37') : ''}</p><ErrorDetails detail={obsTextParts(t, null, targets.message).detail ?? ''} /></div>}
         {targets?.supported && <label className="block">{t('obsTiming.copy.38')}<Field label={null}><Select aria-label={t('obsTiming.copy.38')} disabled={!!busy} value={targetToken} onChange={event => { invalidate(); setTargetToken(event.target.value); }} className="w-full">
             <option value="">{t('obsTiming.copy.39')}</option>{targets.targets.map(target => <option key={target.targetToken} value={target.targetToken}>{t('obsTiming.sourceOption', { source: target.source, value: target.currentOffsetMs })}</option>)}
         </Select></Field></label>}

@@ -1,4 +1,8 @@
-import { listen } from '@tauri-apps/api/event';
+import {
+    acquireAudioStreamEventTransport,
+    ensureAudioStreamEventTransport,
+    type RawAudioStreamEventHandlers,
+} from '@/api/audioStreamEvents';
 
 export type AudioStreamGeneration = string;
 
@@ -83,33 +87,25 @@ function normalizeGeneration(generation: AudioStreamGeneration | null | undefine
     return normalized.length > 0 ? normalized : null;
 }
 
-// すべての通知・開始応答・状態取得が参照するフロントエンド唯一の音声ストリーム／エンジン世代正本。
+// すべての通知・開始応答・状態取得が参照するフロントエンド唯一の音声ストリーム世代正本。
 let latest: AudioStreamGeneration | null = null;
 let latestEnded = false;
-let latestEngineGeneration: number | null = null;
 let exitedEngineGeneration: number | null = null;
-let unnumberedRunning = false;
-let authorityEpoch = 0;
 
 const snapshotSubscribers = new Set<() => void>();
 const generationSubscribers = new Set<(generation: AudioStreamGeneration) => void>();
 const eventSubscribers = new Set<AudioStreamEventHandlers>();
 
-function hasNumberedState(): boolean {
-    return latest !== null || latestEngineGeneration !== null || exitedEngineGeneration !== null;
-}
-
 function computeSnapshot(): AudioStreamSnapshot {
-    const running = latest !== null
-        ? !latestEnded
-        : (hasNumberedState() ? false : unnumberedRunning);
-    const generation = latest !== null && !latestEnded ? latest : null;
+    const running = latest !== null && !latestEnded;
+    const generation = running ? latest : null;
+    const engineGeneration = latest !== null ? parseLeadingEngineGeneration(latest) : null;
     return {
         running,
         generation,
         latest,
         latestEnded,
-        engineGeneration: latestEngineGeneration,
+        engineGeneration,
     };
 }
 
@@ -135,34 +131,40 @@ function notifyStateChange(notifyGeneration?: AudioStreamGeneration): void {
     }
 }
 
-function recordEngineGenerationFromStream(generation: AudioStreamGeneration): void {
-    const engineGen = parseLeadingEngineGeneration(generation);
-    if (engineGen !== null && (latestEngineGeneration === null || engineGen > latestEngineGeneration)) {
-        latestEngineGeneration = engineGen;
-    }
-}
-
 function advanceStartedGeneration(normalized: AudioStreamGeneration): boolean {
     const engineGen = parseLeadingEngineGeneration(normalized);
-    if (engineGen !== null) {
-        if (exitedEngineGeneration !== null && engineGen <= exitedEngineGeneration) return false;
-        if (latestEngineGeneration !== null && engineGen < latestEngineGeneration) return false;
+    if (engineGen !== null && exitedEngineGeneration !== null && engineGen <= exitedEngineGeneration) {
+        return false;
     }
     if (latest !== null) {
         const cmp = compareAudioStreamGeneration(normalized, latest);
         if (cmp < 0) return false;
         if (cmp === 0) {
-            if (latestEnded) return false;
-            return true;
+            return !latestEnded;
         }
     }
     latest = normalized;
     latestEnded = false;
-    unnumberedRunning = false;
-    recordEngineGenerationFromStream(normalized);
-    authorityEpoch += 1;
     notifyStateChange(normalized);
     return true;
+}
+
+function applyTerminationGeneration(normalized: AudioStreamGeneration): boolean {
+    if (latest !== null) {
+        const cmp = compareAudioStreamGeneration(normalized, latest);
+        if (cmp < 0) return false;
+        if (cmp === 0 && latestEnded) return false;
+    }
+    latest = normalized;
+    latestEnded = true;
+    notifyStateChange();
+    return true;
+}
+
+function notifyManualStop(): void {
+    for (const handlers of [...eventSubscribers]) {
+        handlers.onManualStop?.();
+    }
 }
 
 export function getCurrentAudioStreamGeneration(): AudioStreamGeneration | null {
@@ -198,33 +200,38 @@ export function publishStartedAudioStreamGeneration(
     return currentSnapshot.generation;
 }
 
-export function publishManualAudioStop(): void {
-    if (latest !== null) {
-        latestEnded = true;
-    }
-    unnumberedRunning = false;
-    authorityEpoch += 1;
-    notifyStateChange();
-    for (const handlers of [...eventSubscribers]) {
-        handlers.onManualStop?.();
+export function endAudioStreamGeneration(
+    generation: AudioStreamGeneration | null | undefined,
+): void {
+    const normalized = normalizeGeneration(generation);
+    if (normalized !== null) {
+        applyTerminationGeneration(normalized);
     }
 }
 
-export function publishProfileAudioApplied(): void {
-    if (hasNumberedState()) return;
-    unnumberedRunning = true;
-    authorityEpoch += 1;
-    notifyStateChange();
+export function publishManualAudioStop(
+    stoppedGeneration?: AudioStreamGeneration | null,
+): void {
+    const normalized = normalizeGeneration(stoppedGeneration);
+    if (normalized !== null) {
+        applyTerminationGeneration(normalized);
+        if (latest === null || compareAudioStreamGeneration(normalized, latest) >= 0) {
+            notifyManualStop();
+        }
+        return;
+    }
+    // 停止した世代が null の場合（再接続待機中の停止など）は、
+    // 既に新しい番号付きストリームが稼働中なら状態変更もキャンセル通知もしない。
+    if (latest === null || latestEnded) {
+        notifyManualStop();
+    }
 }
 
 export function acceptAudioStartedEvent(payload: unknown): boolean {
     const generation = readAudioStreamGeneration(payload);
     if (generation === null) {
-        if (hasNumberedState()) return false;
-        unnumberedRunning = true;
-        authorityEpoch += 1;
-        notifyStateChange();
-        return true;
+        // 番号確立前のレガシー無番号イベントは状態を書き換えずにイベント配送だけ許可する。
+        return latest === null;
     }
     return advanceStartedGeneration(generation);
 }
@@ -232,34 +239,15 @@ export function acceptAudioStartedEvent(payload: unknown): boolean {
 export function acceptAudioTerminationEvent(payload: unknown): boolean {
     const generation = readAudioStreamGeneration(payload);
     if (generation === null) {
-        if (hasNumberedState()) return false;
-        unnumberedRunning = false;
-        authorityEpoch += 1;
-        notifyStateChange();
-        return true;
+        return latest === null;
     }
-    const engineGen = parseLeadingEngineGeneration(generation);
-    if (engineGen !== null && latestEngineGeneration !== null && engineGen < latestEngineGeneration) {
-        return false;
-    }
-    if (latest !== null) {
-        const cmp = compareAudioStreamGeneration(generation, latest);
-        if (cmp < 0) return false;
-        if (cmp === 0 && latestEnded) return false;
-    }
-    latest = generation;
-    latestEnded = true;
-    unnumberedRunning = false;
-    recordEngineGenerationFromStream(generation);
-    authorityEpoch += 1;
-    notifyStateChange();
-    return true;
+    return applyTerminationGeneration(generation);
 }
 
 export function acceptAudioLevelEvent(payload: unknown): boolean {
     const generation = readAudioStreamGeneration(payload);
     if (generation === null) {
-        return !hasNumberedState();
+        return latest === null;
     }
     return latest !== null && !latestEnded && generation === latest;
 }
@@ -267,32 +255,21 @@ export function acceptAudioLevelEvent(payload: unknown): boolean {
 export function acceptAudioEngineExitedEvent(payload: unknown): boolean {
     const engineGen = readAudioEngineGeneration(payload);
     if (engineGen === null) {
-        if (hasNumberedState()) return false;
-        unnumberedRunning = false;
-        authorityEpoch += 1;
-        notifyStateChange();
-        return true;
+        return latest === null;
     }
-    if (latestEngineGeneration !== null && engineGen < latestEngineGeneration) return false;
-    if (exitedEngineGeneration !== null && engineGen <= exitedEngineGeneration) return false;
+    const latestEng = latest !== null ? parseLeadingEngineGeneration(latest) : null;
+    if (latestEng !== null && engineGen < latestEng) {
+        return false;
+    }
+    if (exitedEngineGeneration !== null && engineGen <= exitedEngineGeneration) {
+        return false;
+    }
     exitedEngineGeneration = engineGen;
-    if (latestEngineGeneration === null || engineGen > latestEngineGeneration) {
-        latestEngineGeneration = engineGen;
+    if (latest !== null && latestEng !== null && latestEng <= engineGen && !latestEnded) {
+        latestEnded = true;
+        notifyStateChange();
     }
-    if (latest !== null) {
-        const latestEng = parseLeadingEngineGeneration(latest);
-        if (latestEng === null || latestEng <= engineGen) {
-            latestEnded = true;
-        }
-    }
-    unnumberedRunning = false;
-    authorityEpoch += 1;
-    notifyStateChange();
     return true;
-}
-
-export function beginAudioStateSnapshotRead(): number {
-    return authorityEpoch;
 }
 
 export function syncAudioStateStreamGeneration(
@@ -302,7 +279,6 @@ export function syncAudioStateStreamGeneration(
         stream_generation?: AudioStreamGeneration | null;
         last_stream_generation?: AudioStreamGeneration | null;
     },
-    readEpoch: number,
 ): void {
     const runningGeneration = state.is_running && state.config
         ? normalizeGeneration(state.stream_generation)
@@ -312,74 +288,10 @@ export function syncAudioStateStreamGeneration(
         return;
     }
     const stoppedGeneration = normalizeGeneration(state.last_stream_generation);
-    if (state.is_running && state.config && stoppedGeneration === null) {
-        // 番号なし実行中は auto_gain 確認前の process 応答だけでは稼働確定しない。
-        return;
-    }
-    if (readEpoch !== authorityEpoch) return;
     if (stoppedGeneration !== null) {
-        const engineGen = parseLeadingEngineGeneration(stoppedGeneration);
-        if (engineGen !== null && latestEngineGeneration !== null && engineGen < latestEngineGeneration) {
-            return;
-        }
-        if (latest === null || compareAudioStreamGeneration(stoppedGeneration, latest) >= 0) {
-            latest = stoppedGeneration;
-            latestEnded = true;
-            recordEngineGenerationFromStream(stoppedGeneration);
-        }
-    } else if (latest !== null) {
-        latestEnded = true;
-    }
-    unnumberedRunning = false;
-    authorityEpoch += 1;
-    notifyStateChange();
-}
-
-export function confirmAudioStreamPoll(
-    state: {
-        is_running: boolean;
-        config: unknown;
-        stream_generation?: AudioStreamGeneration | null;
-        last_stream_generation?: AudioStreamGeneration | null;
-    },
-    streamRunning: boolean,
-    preStateEpoch: number,
-    postStateEpoch: number,
-): void {
-    if (postStateEpoch !== authorityEpoch) return;
-    if (!hasNumberedState()) {
-        if (preStateEpoch !== authorityEpoch) return;
-        const nextRunning = Boolean(state.is_running && state.config && streamRunning);
-        if (unnumberedRunning !== nextRunning) {
-            unnumberedRunning = nextRunning;
-            authorityEpoch += 1;
-            notifyStateChange();
-        }
-        return;
-    }
-    if (!streamRunning && latest !== null && !latestEnded) {
-        latestEnded = true;
-        authorityEpoch += 1;
-        notifyStateChange();
+        applyTerminationGeneration(stoppedGeneration);
     }
 }
-
-export function confirmUnnumberedStreamStopped(readEpoch: number): void {
-    if (hasNumberedState() || readEpoch !== authorityEpoch) return;
-    if (!unnumberedRunning) return;
-    unnumberedRunning = false;
-    authorityEpoch += 1;
-    notifyStateChange();
-}
-
-interface ActiveSubscription {
-    cleanedUp: boolean;
-    unlisteners: Array<() => void>;
-    ready: Promise<void>;
-}
-
-let subscriptionRefCount = 0;
-let activeSubscription: ActiveSubscription | null = null;
 
 function dispatchStarted(payload: unknown): void {
     if (!acceptAudioStartedEvent(payload)) return;
@@ -418,58 +330,21 @@ function dispatchEngineExited(payload: unknown): void {
     }
 }
 
-function teardownSubscription(entry: ActiveSubscription): void {
-    entry.cleanedUp = true;
-    const toUnlisten = entry.unlisteners.splice(0, entry.unlisteners.length);
-    for (const unlisten of toUnlisten) {
-        unlisten();
-    }
-}
+const rawTransportHandlers: RawAudioStreamEventHandlers = {
+    onStarted: dispatchStarted,
+    onStopped: payload => dispatchTermination('audio-stopped', payload),
+    onError: payload => dispatchTermination('audio-error', payload),
+    onStreamError: payload => dispatchTermination('audio-stream-error', payload),
+    onLevel: dispatchLevel,
+    onEngineExited: dispatchEngineExited,
+};
 
 export function acquireAudioStreamSubscriptions(): () => void {
-    subscriptionRefCount += 1;
-    if (subscriptionRefCount === 1) {
-        const entry: ActiveSubscription = {
-            cleanedUp: false,
-            unlisteners: [],
-            ready: Promise.resolve(),
-        };
-        activeSubscription = entry;
-        const bind = (eventName: string, onPayload: (payload: unknown) => void): Promise<void> =>
-            listen(eventName, event => {
-                if (entry.cleanedUp || activeSubscription !== entry) return;
-                onPayload(event?.payload);
-            }).then(unlisten => {
-                if (entry.cleanedUp || activeSubscription !== entry) {
-                    unlisten();
-                    return;
-                }
-                entry.unlisteners.push(unlisten);
-            });
-        entry.ready = Promise.all([
-            bind('audio-started', dispatchStarted),
-            bind('audio-stopped', payload => dispatchTermination('audio-stopped', payload)),
-            bind('audio-error', payload => dispatchTermination('audio-error', payload)),
-            bind('audio-stream-error', payload => dispatchTermination('audio-stream-error', payload)),
-            bind('audio-level', dispatchLevel),
-            bind('audio-engine-exited', dispatchEngineExited),
-        ]).then(() => undefined);
-    }
-    let released = false;
-    return () => {
-        if (released) return;
-        released = true;
-        subscriptionRefCount = Math.max(0, subscriptionRefCount - 1);
-        if (subscriptionRefCount === 0 && activeSubscription) {
-            const entry = activeSubscription;
-            activeSubscription = null;
-            teardownSubscription(entry);
-        }
-    };
+    return acquireAudioStreamEventTransport(rawTransportHandlers);
 }
 
 export function ensureAudioStreamSubscriptions(): Promise<void> {
-    return activeSubscription ? activeSubscription.ready : Promise.resolve();
+    return ensureAudioStreamEventTransport(rawTransportHandlers);
 }
 
 export function subscribeAudioStreamEvents(handlers: AudioStreamEventHandlers): () => void {
@@ -484,10 +359,7 @@ export function subscribeAudioStreamEvents(handlers: AudioStreamEventHandlers): 
 export function clearAudioStreamGeneration(): void {
     latest = null;
     latestEnded = false;
-    latestEngineGeneration = null;
     exitedEngineGeneration = null;
-    unnumberedRunning = false;
-    authorityEpoch += 1;
     notifyStateChange();
 }
 

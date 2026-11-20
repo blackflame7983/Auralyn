@@ -27,7 +27,11 @@ tester.run('owned-effects', plugin.rules['owned-effects'], {
     ].map(code => ({ filename: ui, code, errors: [{ messageId: 'forbidden' }] })),
 });
 tester.run('architecture', plugin.rules.architecture, {
-    valid: [{ filename: path.resolve('src/lib/example.ts'), code: "import {a} from './audioChannelRouting'" }],
+    valid: [
+        { filename: path.resolve('src/lib/example.ts'), code: "import {a} from './audioChannelRouting'" },
+        { filename: path.resolve('src/hooks/useExample.ts'), code: "import {listen} from '@tauri-apps/api/event'; listen('audio-conditions-changed', () => {})" },
+        { filename: path.resolve('src/api/audioStreamEvents.ts'), code: "import {listen} from '@tauri-apps/api/event'; listen('audio-started', () => {})" },
+    ],
     invalid: [
         { filename: path.resolve('src/lib/example.ts'), code: "import {PluginCard} from '@/components/features/PluginRack/PluginCard'" },
         { filename: path.resolve('src/lib/example.ts'), code: "export * from '../components/features/PluginRack/PluginCard'" },
@@ -37,6 +41,10 @@ tester.run('architecture', plugin.rules.architecture, {
         { filename: path.resolve('src/lib/model/example.ts'), code: "const saved = localStorage.getItem('key')" },
         { filename: path.resolve('src/lib/model/example.ts'), code: "const data = globalThis.fetch('/api')" },
         { filename: path.resolve('src/lib/example.ts'), code: 'import(variable)' },
+        { filename: path.resolve('src/hooks/useExample.ts'), code: "import {listen} from '@tauri-apps/api/event'; listen('audio-started', () => {})" },
+        { filename: path.resolve('src/hooks/useExample.ts'), code: "import {listen as rawListen} from '@tauri-apps/api/event'; rawListen('audio-stopped', () => {})" },
+        { filename: path.resolve('src/lib/example.ts'), code: "import * as tauriEvent from '@tauri-apps/api/event'; tauriEvent.listen('audio-level', () => {})" },
+        { filename: path.resolve('src/hooks/useExample.ts'), code: "import {listen} from '@tauri-apps/api/event'; ['audio-error', 'audio-stream-error', 'audio-engine-exited'].map(e => listen(e, () => {}))" },
     ].map(item => ({ ...item, errors: [{ messageId: 'forbidden' }] })),
 });
 tester.run('no-double-assertion', plugin.rules['no-double-assertion'], {
