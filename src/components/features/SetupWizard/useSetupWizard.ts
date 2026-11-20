@@ -38,6 +38,8 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     const musicGoalRef = useRef(false);
     // 音楽鑑賞の確認のセッションが Rust にあるか。元の状態は Rust が持つので、戻す・取り消す操作は、取り消しを1回呼ぶだけにする。
     const musicSessionRef = useRef(false);
+    // 声の確認が自分で始めた音声の番号。戻す・止めるのは、今動いているのがこの番号のときだけ（照合と停止は Rust が同じロックの中で行う）。
+    const legacyGenerationRef = useRef<string | null>(null);
 
     // State Preservation Logic
     const initialStateRef = useRef<AudioStateInfo | null>(null);
@@ -79,7 +81,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             setMusicPhase('idle');
             if (outcome === 'kept_other') toast.warning(createElement(LocalizedMessage, { id: 'wizard.musicKeptOther' }));
             else if (outcome === 'restored_running') toast.info(createElement(LocalizedMessage, { id: 'guide.copy.241' }));
-            else if (outcome === 'restored_stopped') toast.info(createElement(LocalizedMessage, { id: 'guide.copy.242' }));
+            else if (outcome === 'restored_stopped') toast.info(createElement(LocalizedMessage, { id: 'wizard.restoredStopped' }));
             return true;
         } catch (e) {
             console.error('Failed to cancel the music check', e);
@@ -89,10 +91,14 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     };
 
     // 声の確認（配信・通話・自分の声を聴く）が変えた音声を、開いた時点の音声へ戻す。入力の用途を持つ音声へ切り替えたあとは、用途を明示しないと再開を拒まれる。
+    // 止めるのは、自分が始めた音声（番号が一致する）だけ。別の音声が動いていれば、止めず、元の音声も開かない。
     const revertLegacyAudio = async (explicitSource: boolean): Promise<boolean> => {
         const init = initialStateRef.current;
         if (!init || !hasTouchedEngineRef.current) return true;
         try {
+            const owned = await audioApi.stopOwnAudio(legacyGenerationRef.current);
+            legacyGenerationRef.current = null;
+            if (owned === 'not_own_busy') return true;
             if (init.is_running && init.config) {
                 const saved = init.config.input_source ?? (explicitSource ? deviceInput() : undefined);
                 // アプリの音声は、いま起動しているアプリの候補を引き直さないと再開できない。見つからなければ、戻せなかったとして扱う。
@@ -108,8 +114,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
                     ...(source ? [source] as const : [])
                 );
                 toast.info(createElement(LocalizedMessage, { id: 'guide.copy.241' }));
-            } else {
-                await audioApi.stop();
+            } else if (owned === 'stopped') {
                 toast.info(createElement(LocalizedMessage, { id: 'guide.copy.242' }));
             }
             return true;
@@ -225,6 +230,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             tracker.reset();
             confirmedRef.current = null;
             musicSessionRef.current = false;
+            legacyGenerationRef.current = null;
             hasTouchedEngineRef.current = false;
             initialStateRef.current = null;
         }
@@ -458,8 +464,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         setAudioStartError('');
         hasTouchedEngineRef.current = true;
         try {
-            await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
+            const started = await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
                 config.input.id, config.output.id, undefined, initialRouting());
+            legacyGenerationRef.current = started.stream_generation ?? null;
             setIsTestingSound(true);
             setRunningInput(config.input.name);
             toast.success(createElement(LocalizedMessage, { id: 'guide.copy.251' }));
@@ -518,7 +525,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         } catch (e) {
             setAudioStartError(String(e));
             setMusicPhase('failed');
-            toast.error(createElement(LocalizedMessage, { id: 'guide.copy.252' }));
+            // 開始に失敗した案内は、画面の中（手順4の文）にまとめる。通知は重ねない。
             console.error(e);
             return false;
         } finally {
@@ -532,7 +539,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         operationRef.current = true;
         setIsBusy(true);
         try {
-            await audioApi.stop();
+            // 自分が始めた音声だけを止める。別の音声が動いていれば、止めない。
+            await audioApi.stopOwnAudio(legacyGenerationRef.current);
+            legacyGenerationRef.current = null;
             setIsTestingSound(false);
             setInputLevel(0);
             setRunningInput(null);
@@ -634,6 +643,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             } else {
                 startedConfig = await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
                     config.input.id, config.output.id, undefined, initialRouting(), ...(directedSource ? [{ source: directedSource }] : []));
+                legacyGenerationRef.current = startedConfig.stream_generation ?? null;
             }
             engineStarted = true;
             const actualConfig = { ...startedConfig, routing: startedConfig.routing ?? initialRouting() };
@@ -692,7 +702,10 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             console.error(e);
             toast.error(createElement(LocalizedMessage, { id: 'guide.copy.255' }));
             // 開始した音声・画面が持つ接続・保存した設定を一体で元へ戻し、戻せなかった対象は画面に出す。
-            if (engineStarted) setRewindFailed(await rewindSetup({ rewindStorage, previousConfig, explicitSource: true }));
+            // 処理設定を戻せなかったときは、Rust がその旨を失敗に添える。画面に示す。
+            const processingNotRestored: RewindTarget[] = String(e).includes('処理設定を元へ戻せませんでした') ? ['processing'] : [];
+            if (engineStarted) setRewindFailed([...processingNotRestored, ...await rewindSetup({ rewindStorage, previousConfig, explicitSource: true })]);
+            else if (processingNotRestored.length) setRewindFailed(processingNotRestored);
             setState('confirmation');
         } finally {
             operationRef.current = false;

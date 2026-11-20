@@ -83,7 +83,8 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
     // 実エンジンの active_config。開始で入れ替わり、停止で無くなる。セットアップが確かめた音声を、そのまま本番にできるか照合するのに使う。
     let startedConfig: Record<string, unknown> | null = null;
     const savedRunning: unknown[] = [];
-    let musicSession: { generation: string | null } | null = null;
+    // 確認のセッション。元の稼働の状態（動いていたなら、その接続）を、開始のときに記録する。
+    let musicSession: { generation: string | null; original: Record<string, unknown> | null } | null = null;
     Object.assign(window, { __e2eSavedRunning: savedRunning });
     // 実エンジンと同じく、開始の試行ごとに番号を進め、失敗した試行も番号を使い切る。親（エンジンのプロセス）の番号は 1 に固定する。
     // レベルと停止の「終わった音声」には、最後に動き始めた試行の番号を使う（失敗した試行の番号は使わない）。
@@ -218,7 +219,8 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
             case 'begin_music_check': {
                 const own = audioRunning && musicSession?.generation === label(liveAttempt);
                 if (audioRunning && !own && args.stopRunning !== true) return { outcome: 'needs_consent' };
-                musicSession ??= { generation: null };
+                const current = audioRoute();
+                musicSession ??= { generation: null, original: audioRunning ? (startedConfig ?? { host: 'WASAPI', input: current.input.name, output: current.output.name }) : null };
                 if (audioRunning) await invoke('stop_audio');
                 const config: unknown = await invoke('start_audio', { ...args, inputSource: { source: { kind: 'device', config: { purpose: 'music' } } } });
                 musicSession.generation = text(asRecord(config)?.stream_generation) || null;
@@ -235,8 +237,12 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
                 const own = audioRunning && musicSession.generation === label(liveAttempt);
                 if (audioRunning && !own) { musicSession = null; return 'kept_other'; }
                 if (own) await invoke('stop_audio');
+                const original = musicSession.original;
                 musicSession = null;
-                return 'restored_stopped';
+                // 元の音声が動いていたなら、元の接続で開き直す（保存設定は書かない）。止まっていたなら、開かない。
+                if (!original) return 'restored_stopped';
+                await invoke('start_audio', { host: original.host, input: original.input, output: original.output });
+                return 'restored_running';
             }
             case 'get_audio_devices': {
                 const listed = audioRoute();

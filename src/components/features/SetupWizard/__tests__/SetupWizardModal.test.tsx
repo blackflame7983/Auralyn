@@ -73,7 +73,7 @@ beforeEach(() => {
             case 'start_audio':
                 if (startFails) throw new Error(startError);
                 return fake.handle(command, args as Record<string, unknown>);
-            case 'get_audio_state': case 'stop_audio': case 'begin_music_check': case 'verify_music_check': case 'commit_music_check': case 'cancel_music_check':
+            case 'get_audio_state': case 'stop_audio': case 'stop_own_audio': case 'begin_music_check': case 'verify_music_check': case 'commit_music_check': case 'cancel_music_check':
                 return fake.handle(command, args as Record<string, unknown> | undefined);
             case 'auto_gain': return { running: true, streamFailed: false };
             case 'connect_obs':
@@ -214,13 +214,13 @@ describe('セットアップの接続チェック', () => {
         const input = screen.getByRole('combobox', {name: '機器'});
         fireEvent.change(input, {target: {value: 'Second microphone'}});
         const dialog = screen.getByRole('dialog');
-        const before = vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_audio','voice_check_preview','save_preset'].includes(String(command))).length;
+        const before = vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_own_audio','voice_check_preview','save_preset'].includes(String(command))).length;
         // 表示言語の選択は最初の画面だけに置く。途中の切替は外観設定など別経路のlocale変更で確かめる。
         expect(screen.queryByLabelText('表示言語')).not.toBeInTheDocument();
         act(() => { store.setLocale('en'); });
         await screen.findByRole('heading', {name: 'Choose a microphone'});
         expect(screen.getByRole('dialog')).toBe(dialog); expect(input).toHaveValue('Second microphone');
-        expect(vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_audio','voice_check_preview','save_preset'].includes(String(command)))).toHaveLength(before);
+        expect(vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_own_audio','voice_check_preview','save_preset'].includes(String(command)))).toHaveLength(before);
         expect(onApplyConfig).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled();
     });
     it('プロセスが常駐していても開始前が停止中なら、中断時に音声を開始しない', async () => {
@@ -236,7 +236,7 @@ describe('セットアップの接続チェック', () => {
         fireEvent.click(screen.getByRole('button', { name: 'セットアップを閉じる' }));
         fireEvent.click(screen.getByRole('button', { name: '中断する' }));
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-        expect(invoke).toHaveBeenLastCalledWith('stop_audio');
+        expect(invoke).toHaveBeenLastCalledWith('stop_own_audio', expect.anything());
         expect(invoke).not.toHaveBeenCalledWith('start_audio', expect.objectContaining({ host: 'ASIO' }));
     });
 
@@ -585,7 +585,7 @@ describe('セットアップの接続チェック', () => {
         fireEvent.click(screen.getByRole('button', { name: 'マイクの音を流して確認' }));
         await screen.findByRole('button', { name: 'マイクの確認を停止' });
         const base = invokeBase();
-        vi.mocked(invoke).mockImplementation((command, args, options) => command === 'stop_audio'
+        vi.mocked(invoke).mockImplementation((command, args, options) => command === 'stop_own_audio'
             ? Promise.reject(new Error('停止失敗')) : base(command, args, options));
         // 確認から入力へ戻る操作は、左の手順になった（#543）。
         fireEvent.click(screen.getByRole('button', { name: 'マイクへ戻る' }));
@@ -665,7 +665,7 @@ describe('セットアップの接続チェック', () => {
         // 確認の「戻る」は出力先の手順へ戻し、テスト音を止めてから移る（#543）。
         fireEvent.click(screen.getByRole('button', { name: /^戻る$/ }));
         await screen.findByRole('heading', { name: '音の出力先を選んでください' });
-        expect(invoke).toHaveBeenCalledWith('stop_audio');
+        expect(invoke).toHaveBeenCalledWith('stop_own_audio', expect.anything());
         fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
@@ -1651,11 +1651,17 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             it('起動中のアプリを、今の候補からアプリの識別子と出力で照合し直し、1つに特定できたときだけ再開する', async () => {
                 // アプリを起動し直し、候補の PID が変わっている。
                 const onApplyConfig = setup({}, runningApp);
+                // 元のアプリは、前の PID（app-1）で登録されていた。起動し直して、候補は app-2 に変わっている。
+                fake.engine.selected = { ...appSource, target: 'app-1' };
                 fake.engine.candidates = [{ id: 'app-2', appKey: 'A'.repeat(64), outputIds: ['endpoint'] }, { id: 'app-3', appKey: 'b'.repeat(64), outputIds: ['endpoint'] }];
                 await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
                 await waitFor(() => expect(engine.ops).toEqual(['stop', 'start:music', 'stop', 'start:restore']));
                 expect(engine.active).toMatchObject({ output: 'Old Speakers', input_source: appSource });
                 expect(screen.queryByText(rewindText)).not.toBeInTheDocument();
+                // 新しい PID で戻したあと、候補の ID を省くホームの次の開始まで通る（古い PID を書き戻さない）。
+                expect(engine.selected?.target).toBe('app-2');
+                await invoke('stop_audio');
+                await expect(invoke('start_audio', { host: 'WASAPI', output: 'Old Speakers', inputSource: { source: appSource } })).resolves.toMatchObject({ sample_rate: 48000 });
             });
 
             it('同じアプリの候補が複数あり、出力でも絞れないときは、再開せず、戻せなかったと画面に出す。セッションは残る', async () => {

@@ -630,20 +630,14 @@ impl Engine {
 
         // Error Handler
         let output_failed = self.stream_failed.clone();
-        let failed_stream_generation = self.current_stream_generation();
+        let output_failure = self.stream_failure.clone();
         let err_fn_ipc = move |err: cpal::StreamError| {
             output_failed.store(true, Ordering::Release);
-            for event in [
-                EngineEvent::Error(format!("Stream Error: {}", err)),
-                EngineEvent::StreamFailed {
-                    stream_generation: failed_stream_generation,
-                    message: err.to_string(),
-                },
-            ] {
-                if let Ok(json) = serde_json::to_string(&OutputMessage::Event(event)) {
-                    println!("IPC:{}", json);
-                    let _ = io::stdout().flush();
-                }
+            output_failure.store(1, Ordering::Release);
+            let msg = OutputMessage::Event(EngineEvent::Error(format!("Stream Error: {}", err)));
+            if let Ok(json) = serde_json::to_string(&msg) {
+                println!("IPC:{}", json);
+                let _ = io::stdout().flush();
             }
         };
 
@@ -792,6 +786,7 @@ impl Engine {
             self.current_sample_rate as u32,
         );
         self.stream_failed.store(false, Ordering::Release);
+        self.stream_failure.store(0, Ordering::Release);
         self.processing_restart_revision = crate::vst_host::instance::processing_restart_revision();
         self.gain_main_device = out_dev.id().ok().map(|id| id.to_string());
         let (capture_tx, capture_rx) = auto_gain::capture_queue();
@@ -1114,6 +1109,7 @@ impl Engine {
         let process_output_shared = process_shared.clone();
         let mut process_starved_at = None;
         let input_failed = self.stream_failed.clone();
+        let input_failure = self.stream_failure.clone();
         let input_process_failed = input_failed.clone();
         let input_resampling_failed = self.resampling_failed.clone();
         let mut worker_generation = 0;
@@ -2091,6 +2087,7 @@ impl Engine {
                 },
                 move |err| {
                     input_failed.store(true, Ordering::Release);
+                    input_failure.store(2, Ordering::Release);
                     let msg = OutputMessage::Event(EngineEvent::Error(format!(
                         "Input Stream Error: {}",
                         err

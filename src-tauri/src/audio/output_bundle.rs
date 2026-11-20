@@ -189,6 +189,7 @@ mod tests {
                     settled: true,
                     running: true,
                     stream_failed: false,
+                    stream_open: true,
                     id: 0,
                     phase: "idle".into(),
                     progress: 0.,

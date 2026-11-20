@@ -62,7 +62,7 @@ export interface SetupWizardModalProps {
 }
 
 /** 適用に失敗したあと、元へ戻す対象。音声の接続・画面が持つ接続・保存した設定。 */
-export type RewindTarget = 'audio' | 'screen' | 'saved';
+export type RewindTarget = 'audio' | 'screen' | 'saved' | 'processing';
 
 export type WizardState = 'welcome' | 'usage_selection' | 'input_selection' | 'output_selection' | 'confirmation' | 'configuring' | 'complete';
 /** 音楽鑑賞の手順4の答え。聞こえた・聞こえない・あとで確かめる。 */

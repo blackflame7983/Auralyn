@@ -487,6 +487,22 @@ pub(crate) async fn commit_music_check(
     .await
 }
 
+/// 声の確認など、自分が始めた音声（番号）だけを止める。番号が一致しなければ止めず、別の音声が動いているかを返す。照合と停止は同じロックの中で行う。
+#[tauri::command]
+pub(crate) async fn stop_own_audio(
+    state: State<'_, audio::AudioState>,
+    stream_generation: Option<String>,
+) -> Result<audio::music_check::StopOwn, String> {
+    let state = state.0.clone();
+    super::run_blocking(move || {
+        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
+        host_instance
+            .stop_if_owned(stream_generation.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
 /// 確認を取り消して元の状態へ戻す。保存設定は書かない。別の音声が動いていれば、止めず、戻さない。
 #[tauri::command]
 pub(crate) async fn cancel_music_check(

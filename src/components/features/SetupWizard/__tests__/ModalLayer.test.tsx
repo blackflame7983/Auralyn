@@ -118,7 +118,7 @@ it('設定が無い初回のセットアップが保存の途中で失敗した�
     };
     try {
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
-        await waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'stop_audio')).toBe(true));
+        await waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'stop_own_audio')).toBe(true));
         await waitFor(() => expect(screen.queryByRole('heading', { name: '音声設定を保存しました' })).not.toBeInTheDocument());
         await waitFor(() => expect(screen.getByTestId('audio-host')).toHaveTextContent(/^$/));
     } finally { Storage.prototype.setItem = original; }

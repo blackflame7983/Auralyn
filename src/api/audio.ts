@@ -110,6 +110,7 @@ export interface AudioStoppedPayload {
 export interface MusicCheckConnection {
     host?: string; input?: string; output?: string; bufferSize?: number; sampleRate?: number; inputId?: string; outputId?: string; channelRouting?: ChannelRouting;
 }
+export type StopOwn = 'stopped' | 'not_own_idle' | 'not_own_busy';
 export type MusicCheckBegin = { outcome: 'needs_consent' } | { outcome: 'started'; config: AudioConfig };
 /** restored_running は元の音声を開き直した、restored_stopped は元が停止中なので開かず設定だけ戻した、kept_other は別の音声が動いていたので触れなかった。 */
 export type MusicCheckCancel = 'nothing_to_restore' | 'restored_running' | 'restored_stopped' | 'kept_other';
@@ -176,6 +177,8 @@ export const audioApi = {
         invoke('begin_music_check', { ...connection, stopRunning }),
     /** 確かめた音声を開き直さずに本番にする。Rust が、番号の照合・処理設定の適用・保存の書き込みを1回の操作で行い、途中で失敗したら処理設定を戻す。 */
     commitMusicCheck: async (streamGeneration: string): Promise<void> => invoke('commit_music_check', { streamGeneration }),
+    /** 自分が始めた音声（番号）だけを止める。照合と停止は Rust が同じロックの中で行う。別の音声が動いていれば止めず、not_own_busy を返す。 */
+    stopOwnAudio: async (streamGeneration: string | null): Promise<StopOwn> => invoke('stop_own_audio', { streamGeneration }),
     /** 確認を取り消して元の状態へ戻す。保存設定は書かない。別の音声が動いていれば止めず、kept_other を返す。 */
     cancelMusicCheck: async (): Promise<MusicCheckCancel> => invoke('cancel_music_check'),
     stop: async () => {

@@ -337,6 +337,8 @@ pub struct Engine {
     gain_preview: Option<auto_gain_preview::Preview>,
     gain_main_device: Option<String>,
     stream_failed: Arc<AtomicBool>,
+    /// ストリームの障害の種類（0 なし、1 出力、2 入力）。コールバックは印を立てるだけで、通知は制御の側が送る。
+    stream_failure: Arc<std::sync::atomic::AtomicU8>,
     stop_fade: Arc<super::stop_fade::StopFade>,
     live_output: Option<super::live_output::Sink>,
     live_output_config: super::live_output::Config,
@@ -505,6 +507,7 @@ impl Engine {
             gain_preview: None,
             gain_main_device: None,
             stream_failed: Arc::new(AtomicBool::new(false)),
+            stream_failure: Arc::default(),
             stop_fade: Arc::default(),
             output_stream: None,
             post_role: false,
@@ -687,6 +690,12 @@ impl Engine {
                     let resampling_failed = self.resampling_failed.swap(false, Ordering::AcqRel);
                     let block_capacity_failed = self.block_capacity_failed.swap(false, Ordering::AcqRel);
                     let nr_failed = self.nr_failed.swap(false, Ordering::AcqRel);
+                    if self.stream_failure.swap(0, Ordering::AcqRel) != 0 {
+                        self.send_event(EngineEvent::StreamFailed {
+                            stream_generation: self.live_stream_generation(),
+                            message: "stream failed".into(),
+                        });
+                    }
                     if let Some(message) = self.input_stream.as_ref().and_then(input::InputStream::failure_message) {
                         self.stop_audio_immediately();
                         self.send_event(EngineEvent::Error(message.into()));
@@ -1341,6 +1350,11 @@ impl Engine {
 
     fn current_stream_generation(&self) -> Option<u64> {
         self.streams.attempt()
+    }
+
+    /// 今動いているストリームの番号。障害は、これを始めた開始の試行に属する。
+    fn live_stream_generation(&self) -> Option<u64> {
+        self.streams.live()
     }
 
     /// 新しいストリームのメーターの受け口を作る。前の音声のピークと無音の省略を持ち越さない。

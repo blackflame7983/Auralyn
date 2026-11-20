@@ -234,6 +234,9 @@ pub struct Snapshot {
     pub settled: bool,
     pub running: bool,
     pub stream_failed: bool,
+    /// 出力のストリームのハンドルが残っているか。障害のフラグとは別に取得する（障害のあとに停止しても、フラグだけが残ることがある）。
+    #[serde(default)]
+    pub stream_open: bool,
     pub id: u64,
     pub phase: String,
     pub progress: f32,

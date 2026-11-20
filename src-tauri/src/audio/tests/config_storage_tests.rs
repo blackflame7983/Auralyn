@@ -877,6 +877,7 @@ fn existing_background_reads_keep_values_and_only_gain_initialize_invalidates_wi
                     settled: true,
                     running: false,
                     stream_failed: false,
+                    stream_open: false,
                     id: 0,
                     phase: "idle".into(),
                     progress: 0.,

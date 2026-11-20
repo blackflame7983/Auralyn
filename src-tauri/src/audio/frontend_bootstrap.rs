@@ -445,6 +445,7 @@ pub(super) mod tests {
             settled: true,
             running,
             stream_failed: failed,
+            stream_open: running || failed,
             id: 0,
             phase: "idle".into(),
             progress: 0.,

@@ -1769,8 +1769,11 @@ impl AudioHost {
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        self.started_generation = None;
         let result = self.stop_primary();
+        // 自分のものだという印（番号）は、停止を確かめてから外す。停止が拒まれたあと、同じ音声を別の音声と取り違えない。
+        if result.is_ok() {
+            self.started_generation = None;
+        }
         let post = self.post_mix.stop();
         result.and(post)
     }
@@ -2193,6 +2196,7 @@ impl AudioHost {
                 settled: false,
                 running: false,
                 stream_failed: false,
+                stream_open: false,
                 id: 0,
                 phase: "idle".into(),
                 progress: 0.0,

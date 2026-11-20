@@ -53,6 +53,7 @@ beforeEach(() => {
     givenEngine(false);
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.warning).mockClear();
+    vi.mocked(toast.error).mockClear();
     vi.mocked(listen).mockReset();
     vi.mocked(listen).mockImplementation((name: string, callback) => {
         const entry = { name, callback: callback as (typeof handlers)[number]['callback'] };
@@ -906,7 +907,7 @@ describe('3回目のレビューの指摘（#806）', () => {
         let view = await toRunningCheck();
         closeSetup();
         await waitFor(() => expect(view.onClose).toHaveBeenCalledOnce());
-        expect(noteIds()).toContain('guide.copy.242');
+        expect(noteIds()).toContain('wizard.restoredStopped');
         cleanup();
         givenEngine(true);
         vi.mocked(toast.info).mockClear();
@@ -916,7 +917,7 @@ describe('3回目のレビューの指摘（#806）', () => {
         closeSetup();
         await waitFor(() => expect(view.onClose).toHaveBeenCalledOnce());
         expect(noteIds()).toContain('guide.copy.241');
-        expect(noteIds()).not.toContain('guide.copy.242');
+        expect(noteIds()).not.toContain('wizard.restoredStopped');
     });
     it('出力側の障害でハンドルが残っていても、「もう一度確かめる」は同意なしで止めて始め直す', async () => {
         await checkedAndAnswered();
@@ -1004,5 +1005,124 @@ describe('3回目のレビューの指摘（#806）', () => {
         await waitFor(() => expect(commandCalls('cancel_music_check')).toHaveLength(1));
         expect(engine.active).toMatchObject({ input: 'B-input' });
         expect(engine.running).toBe(true);
+    });
+});
+
+describe('4回目のレビューの指摘（#806）', () => {
+    const voiceCheckThenMusic = async () => {
+        const view = await renderWizard();
+        fireEvent.click(screen.getByRole('radio', { name: 'OBSで配信' }));
+        await waitFor(() => expect(next()).toBeEnabled());
+        fireEvent.click(next());
+        await waitFor(() => expect(next()).toBeEnabled());
+        fireEvent.click(next());
+        await screen.findByRole('heading', { name: '設定と接続の確認' });
+        fireEvent.click(await screen.findByRole('button', { name: 'マイクの音を流して確認' }));
+        await waitFor(() => expect(commandCalls('start_audio')).toHaveLength(1));
+        return view;
+    };
+    const toMusicListening = async () => {
+        fireEvent.click(await screen.findByRole('button', { name: '使い道へ戻る' }));
+        fireEvent.click(await screen.findByRole('radio', { name: message('ja', 'wizard.musicGoal') }));
+        await screen.findByRole('heading', { name: message('ja', 'wizard.musicInput') });
+        await waitFor(() => expect(next()).toBeEnabled());
+        fireEvent.click(next());
+        await screen.findByRole('heading', { name: message('ja', 'wizard.musicListenHeading') });
+        fireEvent.change(screen.getByRole('combobox', { name: message('ja', 'wizard.musicListenLabel') }), { target: { value: 'Headphones' } });
+    };
+    it('声の確認のあと、別の経路で別の音声が始まっていたら、音楽の確認へ進んでも同意の前にその音声を止めない', async () => {
+        await voiceCheckThenMusic();
+        await toMusicListening();
+        otherAudioStarts();
+        const prior = [...engine.ops];
+        fireEvent.click(next());
+        await waitFor(() => expect(beginCalls()).toHaveLength(1));
+        expect(engine.ops).toEqual(prior);
+        expect(engine.running).toBe(true);
+        expect(await screen.findByRole('button', { name: CONSENT })).toBeVisible();
+    });
+    it('声の確認の音声がすでに止まり、別の音声が始まっていたら、閉じても止める権限を手放していて、その音声に触れない', async () => {
+        const { onClose } = await voiceCheckThenMusic();
+        engine.running = false;
+        act(() => emit('audio-stopped', { ended_stream_generation: engine.startedGeneration ?? fake.own() }));
+        otherAudioStarts();
+        const other = engine.active;
+        const prior = [...engine.ops];
+        closeSetup();
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        expect(engine.ops).toEqual(prior);
+        expect(engine.running).toBe(true);
+        expect(engine.active).toEqual(other);
+    });
+    it('入力側の障害（番号つきの audio-stream-failed と、番号のない文字列の通知）が、音が届いたあとに来たら、止まったことになる', async () => {
+        await toRunningCheck();
+        stream(ownGeneration(), 0.08);
+        await screen.findByText('音が届きました');
+        engine.failed = true;
+        act(() => emit('audio-stream-failed', { stream_generation: ownGeneration(), message: 'input device invalidated' }));
+        act(() => emit('audio-stream-error', 'Input Stream Error: device invalidated'));
+        expect(await screen.findByText(ENDED())).toBeInTheDocument();
+        expect(arrived()).not.toBeInTheDocument();
+    });
+    it('入力側の障害が、開始の応答より先に届いても、応答のあと止まったことになる', async () => {
+        engine.beforeResponse = generation => {
+            stream(generation, 0.08);
+            act(() => emit('audio-stream-failed', { stream_generation: generation, message: 'input device invalidated' }));
+        };
+        await toCheck();
+        expect(await screen.findByText(ENDED())).toBeInTheDocument();
+        expect(arrived()).not.toBeInTheDocument();
+    });
+    it('確認の音声への停止が拒まれたあとに取り消し直しても、同じ音声を別の音声とは判定せず、元へ戻す', async () => {
+        const { onClose } = await toRunningCheck();
+        engine.rejectStop = true;
+        closeSetup();
+        expect(await screen.findByText(/元に戻せなかったものがあります/)).toHaveTextContent('もう一度閉じる');
+        expect(engine.running).toBe(true);
+        expect(engine.session).not.toBeNull();
+        closeSetup();
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        expect(engine.running).toBe(false);
+        expect(engine.session).toBeNull();
+        expect(vi.mocked(toast.warning)).not.toHaveBeenCalled();
+    });
+    it('障害のあとに停止できたが障害のフラグが残り、元の音声の再開に失敗しても、次の取り消しで元の音声を再開する', async () => {
+        givenEngine(true);
+        const { onClose } = await toCheck();
+        fireEvent.click(await screen.findByRole('button', { name: CONSENT }));
+        await screen.findByRole('meter', { name: '入力レベル' });
+        act(() => fake.failStream());
+        await screen.findByText(ENDED());
+        engine.restoreFails = true;
+        closeSetup();
+        expect(await screen.findByText(/元に戻せなかったものがあります/)).toBeInTheDocument();
+        // 確認の音声は止まり、障害のフラグだけが残っている。
+        expect(engine.running).toBe(false);
+        expect(engine.failed).toBe(true);
+        expect(engine.session).not.toBeNull();
+        engine.restoreFails = false;
+        closeSetup();
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        expect(engine.running).toBe(true);
+        expect(engine.active).toMatchObject({ input: 'USB マイク', output: 'Speakers' });
+        expect(vi.mocked(toast.warning)).not.toHaveBeenCalled();
+    });
+    it('内蔵エフェクトの取り消しの記録が失効していて、保存が失敗したときは、戻せなかった処理設定を画面に示す', async () => {
+        engine.noiseOn = true;
+        engine.builtinOn = true;
+        engine.builtinUndoLost = true;
+        await checkedAndAnswered();
+        engine.duringProcessing = () => { engine.failed = true; };
+        fireEvent.click(actions().getByRole('button', { name: SAVE }));
+        const alert = await screen.findByText(/元に戻せなかったものがあります/);
+        expect(alert).toHaveTextContent('処理設定（ノイズ低減・内蔵エフェクト）');
+        expect(engine.noiseOn).toBe(true);
+        expect(engine.builtinOn).toBe(false);
+    });
+    it('音声を開始できなかった案内は、画面の中だけに出し、通知を重ねない', async () => {
+        engine.startFailures = 1;
+        await toCheck();
+        expect(await screen.findByRole('alert')).toHaveTextContent(message('ja', 'wizard.musicStartFailed'));
+        expect(vi.mocked(toast.error)).not.toHaveBeenCalled();
     });
 });

@@ -27,7 +27,7 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
         process: false,
         /** ストリームの稼働。 */
         running: false,
-        /** 出力側の障害。ハンドルは残る。 */
+        /** 出力側の障害のフラグ。停止しても残り、次の開始で消える（Rust と同じ）。ハンドルの有無は running で見る。 */
         failed: false,
         /** 状態の取得（auto_gain の状態）が失敗する。 */
         unreadable: false,
@@ -48,11 +48,15 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
         /** 処理設定（ノイズ低減・内蔵エフェクト）。commit が変え、失敗したら戻す。 */
         noiseOn: false,
         builtinOn: false,
+        /** 処理設定の巻き戻しで、内蔵エフェクトの取り消しの記録が失効している。 */
+        builtinUndoLost: false,
         startFailures: 0,
         restoreFails: false,
         commitFails: false,
         /** 最初の停止が一部だけ成功する（主の音声は止まるが、配信用の停止が失敗する）。 */
         partialStop: false,
+        /** 次の停止が、何も変えずに拒まれる。 */
+        rejectStop: false,
         ops: [] as string[],
         candidates: [] as Candidate[],
         /** 開始の応答を返す直前に呼ぶ。応答より先に届く通知を作る。 */
@@ -66,28 +70,31 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
     const streamState = () => {
         if (!engine.process) return 'stopped' as const;
         if (engine.unreadable) return 'unknown' as const;
-        if (engine.failed) return 'failed' as const;
-        return engine.running ? 'running' as const : 'stopped' as const;
+        // 障害のフラグは、ハンドルが残っているときだけ、障害のストリームとして扱う。
+        if (!engine.running) return 'stopped' as const;
+        return engine.failed ? 'failed' as const : 'running' as const;
     };
     const state = () => ({ is_running: engine.process, config: engine.active, condition_witness: { revision: String(engine.revision), epoch: '1' } });
 
     const stop = () => {
+        if (engine.rejectStop) { engine.rejectStop = false; throw new Error('停止が拒まれました'); }
         engine.ops.push('stop');
-        const ended = engine.running || engine.failed ? { ended_stream_generation: engine.startedGeneration ?? label(engine.attempts) } : {};
+        const ended = engine.running ? { ended_stream_generation: engine.startedGeneration ?? label(engine.attempts) } : {};
         engine.running = false;
-        engine.failed = false;
+        // 障害のフラグは、停止しても残る。
         engine.startedGeneration = null;
         engine.revision += 1;
         emit('audio-stopped', { stream_generation: label(engine.attempts), ...ended });
         if (engine.partialStop) { engine.partialStop = false; throw new Error('配信用の停止に失敗しました'); }
     };
+    /** 開始した音声の登録（process_inputs.selected）。アプリの入力は、候補の ID を対象として持つ。 */
     /** start_internal_with_source。persist が偽の開始は、保存設定を書かない。 */
     const start = (request: { host: string; input: string | null; output: string; input_id?: string; output_id?: string }, requested: Source | undefined, persist: boolean) => {
         // resolve_input_source(None)：入力元を省いた開始は、Rust が持つ active_config の入力元が既定のときだけ通る。
         if (!requested && !isDefaultSource(engine.active?.input_source)) throw new Error('現在の入力はこの操作に対応していません。音声設定から入力を選んでください');
         // 子の validate_input_start：入力元を省いた開始は、子の前の入力元が既定以外なら拒む。動いたままの入力元の変更も拒む。
         if (!requested && !isDefaultSource(engine.source)) throw new Error('入力形式を確認できません。入力元を明示して開始してください');
-        if ((!isDefaultSource(requested) || !isDefaultSource(engine.source)) && (engine.running || engine.failed)) throw new Error('音声を停止してから入力元・用途を変更してください');
+        if ((!isDefaultSource(requested) || !isDefaultSource(engine.source)) && engine.running) throw new Error('音声を停止してから入力元・用途を変更してください');
         // 開始の試行は、失敗しても番号を使い切る。
         engine.attempts += 1;
         if (engine.startFailures > 0) { engine.startFailures -= 1; throw new Error('起動失敗'); }
@@ -120,7 +127,8 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
         const c = original.config;
         start({ host: c.host, input: c.input, output: c.output, input_id: c.input_id, output_id: c.output_id }, source, false);
         if (engine.active) engine.active = { ...engine.active, input_source: c.input_source };
-        engine.selected = original.source;
+        // アプリの入力は、開始が登録した新しい対象をそのまま保持する。古い対象を書き戻さない。
+        if (c.input_source?.kind !== 'process_loopback') engine.selected = original.source;
     };
     const verify = (generation: string) => {
         const session = engine.session;
@@ -135,12 +143,28 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
             case 'auto_gain':
                 // エンジンの子プロセスが無いとき、Rust は状態の取得を拒否する。
                 if (!engine.process || engine.unreadable) throw new Error('音声エンジンに接続していません');
-                return { running: engine.running && !engine.failed, streamFailed: engine.failed };
+                return { running: engine.running && !engine.failed, streamFailed: engine.failed, streamOpen: engine.running };
             case 'stop_audio': stop(); return undefined;
             case 'start_audio': {
                 const request = args as { host: string; input: string; output: string; inputId?: string; outputId?: string; inputSource?: { source: Source } };
                 engine.ops.push('start');
-                return start({ host: request.host, input: request.input, output: request.output, input_id: request.inputId, output_id: request.outputId }, request.inputSource?.source, true);
+                const requested = request.inputSource?.source;
+                const withTarget = (args as { inputSource?: { candidateId?: string } }).inputSource?.candidateId;
+                if (requested?.kind === 'process_loopback') {
+                    // resolve_input_source：候補の ID があれば、その候補の対象を使う。省けば、登録された対象（selected）が今の候補のときだけ使える。
+                    const target = withTarget ?? engine.selected?.target;
+                    if (!target || !engine.candidates.some(candidate => candidate.id === target)) throw new Error('音声設定で起動中のアプリを選び直してください');
+                    return start({ host: request.host, input: request.input, output: request.output, input_id: request.inputId, output_id: request.outputId }, { ...requested, target }, true);
+                }
+                return start({ host: request.host, input: request.input, output: request.output, input_id: request.inputId, output_id: request.outputId }, requested, true);
+            }
+            case 'stop_own_audio': {
+                const generation = (args as { streamGeneration: string | null }).streamGeneration;
+                const stream = streamState();
+                if (stream === 'unknown') throw new Error(NOT_READ);
+                const occupied = stream === 'running' || stream === 'failed';
+                if (occupied && owns(generation)) { stop(); return 'stopped'; }
+                return occupied ? 'not_own_busy' : 'not_own_idle';
             }
             case 'begin_music_check': {
                 const request = args as { host: string; input: string; output: string; inputId?: string; outputId?: string; stopRunning: boolean };
@@ -174,7 +198,10 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
                     verify(generation);
                     if (engine.commitFails) throw new Error('保存設定を書けません');
                 } catch (error) {
-                    engine.noiseOn = before.noiseOn; engine.builtinOn = before.builtinOn;
+                    engine.noiseOn = before.noiseOn;
+                    // 反映待ちのあとでも、反映済みの状態から取り消せる。取り消しの記録が失効していれば、戻せない。
+                    if (engine.builtinUndoLost) throw new Error(`${(error as Error).message}。処理設定を元へ戻せませんでした：内蔵エフェクト`);
+                    engine.builtinOn = before.builtinOn;
                     throw error;
                 }
                 engine.saved = engine.active;
@@ -210,8 +237,8 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
     const given = (running: boolean, source?: Source, config: RunningConfig = { host: 'WASAPI', input: 'USB マイク', output: 'Speakers' }) => {
         const active = running ? { ...config, ...(source ? { input_source: source } : {}), sample_rate: 48000, buffer_size: 512 } : null;
         Object.assign(engine, { process: running, running, failed: false, unreadable: false, engineGen: 1, source, active, selected: source ?? null, attempts: running ? 1 : 0, revision: 1,
-            startedGeneration: running ? '1:1' : null, session: null, saved: running ? { ...config } : null, noiseOn: false, builtinOn: false, startFailures: 0, restoreFails: false,
-            commitFails: false, partialStop: false, ops: [], candidates: [], beforeResponse: null, duringProcessing: null });
+            startedGeneration: running ? '1:1' : null, session: null, saved: running ? { ...config } : null, noiseOn: false, builtinOn: false, builtinUndoLost: false, startFailures: 0, restoreFails: false,
+            commitFails: false, partialStop: false, rejectStop: false, ops: [], candidates: [], beforeResponse: null, duringProcessing: null });
     };
     given(false);
     return {

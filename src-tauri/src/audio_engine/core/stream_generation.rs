@@ -21,6 +21,10 @@ impl StreamGenerations {
         self.attempt = self.attempt.saturating_add(1);
     }
 
+    pub(super) fn live(&self) -> Option<u64> {
+        self.live
+    }
+
     pub(super) fn attempt(&self) -> Option<u64> {
         (self.attempt > 0).then_some(self.attempt)
     }

@@ -449,6 +449,7 @@ pub fn run() {
             commands::audio::begin_music_check,
             commands::audio::commit_music_check,
             commands::audio::cancel_music_check,
+            commands::audio::stop_own_audio,
             commands::audio::get_process_input_sources,
             commands::audio::stop_audio,
             commands::audio::load_plugin,

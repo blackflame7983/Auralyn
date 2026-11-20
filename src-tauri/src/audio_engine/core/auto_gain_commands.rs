@@ -199,6 +199,7 @@ impl Engine {
             settled: self.gain_settled(),
             running: self.output_stream.is_some() && !self.stream_failed.load(Ordering::Acquire),
             stream_failed: self.stream_failed.load(Ordering::Acquire),
+            stream_open: self.output_stream.is_some(),
             id: s.map_or(0, |s| s.id),
             phase: s.map_or("idle".into(), |s| s.phase.clone()),
             progress: s.map_or(0.0, |s| s.samples.len() as f32 / (s.rate as f32 * 10.0)),
