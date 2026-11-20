@@ -114,6 +114,32 @@ describe('確認の音声に音が届いたかを、自分の番号で決める'
         tracker.lost();
         expect(tracker.state().status).toBe('ended');
     });
+    it('開始の応答を待つあいだに届いた、新しい番号の開始とプロセスの異常は、応答のあと自分の音声が終わったものとして扱う', () => {
+        const newer = setup();
+        newer.level('1:2', 0.2, ARRIVAL_MIN_EVENTS);
+        newer.tracker.started('1:2');
+        newer.tracker.started('1:3');
+        newer.tracker.claim('1:2');
+        expect(newer.tracker.state().status).toBe('ended');
+        expect(newer.tracker.levels()).toBeNull();
+        const lost = setup();
+        lost.level('1:2', 0.2, ARRIVAL_MIN_EVENTS);
+        lost.tracker.lost();
+        lost.tracker.claim('1:2');
+        expect(lost.tracker.state().status).toBe('ended');
+        // 自分の開始と、古い番号の開始だけなら、終わっていない。
+        const own = setup();
+        own.tracker.started('1:2');
+        own.tracker.started('1:1');
+        own.tracker.claim('1:2');
+        expect(own.tracker.state().status).toBe('waiting');
+        // 確認を始め直す（release）より前に届いたものは、数えない。
+        own.tracker.started('1:9');
+        own.tracker.lost();
+        own.tracker.release();
+        own.tracker.claim('1:10');
+        expect(own.tracker.state().status).toBe('waiting');
+    });
     it('release で idle へ戻り、以後の自分の番号だった通知は使わない。reset ですべて忘れる', () => {
         const { tracker, level } = setup();
         tracker.claim('1:1');

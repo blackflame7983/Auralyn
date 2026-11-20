@@ -6,6 +6,7 @@ mod live_modes;
 pub(crate) mod mixing;
 mod mixing_bundle;
 mod mode_vst;
+pub(crate) mod music_check;
 mod output_bundle;
 pub(crate) mod post_mix;
 mod post_mix_start;
@@ -266,8 +267,10 @@ pub struct AudioHost {
     active_config: Option<ActiveAudioConfig>,
     /// true の間の開始は、成功しても次回起動用の保存設定を書き換えない（セットアップの確認用）。
     unsaved_start: bool,
-    /// 保存設定を書かずに始めた確認の音声の番号（`"{engine}:{child}"`）。別の開始・停止・子プロセスの作り直しで無くなる。
-    checked_generation: Option<String>,
+    /// 最後に始まった音声の番号（`"{engine}:{child}"`）。停止で無くなる。
+    started_generation: Option<String>,
+    /// 音楽鑑賞のセットアップが持つ確認のセッション。確認の音声と、元の状態の記録を持つ。
+    music_check: Option<music_check::Session>,
     process_inputs: process_inputs::Inputs,
     mixing: mixing::State,
     is_global_muted: bool,
@@ -529,7 +532,8 @@ impl AudioHost {
             device_scan: None,
             active_config: None,
             unsaved_start: false,
-            checked_generation: None,
+            started_generation: None,
+            music_check: None,
             process_inputs: Default::default(),
             mixing: mixing::State::new(&config_dir),
             post_mix: post_mix::State::new(&config_dir),
@@ -1694,6 +1698,9 @@ impl AudioHost {
 
                 self.active_config = Some(config);
                 self.remember_input_source(input_source);
+                let started_generation =
+                    stream_generation_label(self.engine_generation, stream_generation);
+                self.started_generation = started_generation.clone();
                 if let Some(controls) = initial_controls {
                     self.is_global_muted = controls.muted;
                     self.output_gain_initialized = true;
@@ -1704,10 +1711,7 @@ impl AudioHost {
                     buffer_size,
                     routing,
                     channels: 2, // Hardcoded for now, or fetch?
-                    stream_generation: stream_generation_label(
-                        self.engine_generation,
-                        stream_generation,
-                    ),
+                    stream_generation: started_generation,
                 })
             }
             IpcResponse::Success => {
@@ -1739,7 +1743,7 @@ impl AudioHost {
     }
 
     pub fn stop(&mut self) -> Result<()> {
-        self.checked_generation = None;
+        self.started_generation = None;
         let result = self.stop_primary();
         let post = self.post_mix.stop();
         result.and(post)

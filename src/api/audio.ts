@@ -107,6 +107,11 @@ export interface AudioStoppedPayload {
     stream_generation?: string;
     ended_stream_generation?: string;
 }
+export interface MusicCheckConnection {
+    host?: string; input?: string; output?: string; bufferSize?: number; sampleRate?: number; inputId?: string; outputId?: string; channelRouting?: ChannelRouting;
+}
+export type MusicCheckBegin = { outcome: 'needs_consent' } | { outcome: 'started'; config: AudioConfig };
+export type MusicCheckCancel = 'nothing_to_restore' | 'restored' | 'kept_other';
 export interface FrontendBootstrapRequest {
     config: { host: string; input?: string; output?: string; inputId?: string; outputId?: string; sampleRate?: number; bufferSize?: number; inputChannels?: [number, number]; outputRouting?: OutputRouting; inputSource?: InputSource } | null;
     inputGain: number;
@@ -148,8 +153,7 @@ export const audioApi = {
     getDevices: async (forceRefresh: boolean = false): Promise<AudioDeviceList> => {
         return await invoke("get_audio_devices", { forceRefresh });
     },
-    /** persist=false は、成功しても次回起動用の保存設定を書き換えない開始（セットアップの確認用）。 */
-    start: async (host?: string, input?: string, output?: string, bufferSize?: number, sampleRate?: number, inputId?: string, outputId?: string, expectedState?: AudioStateInfo, channelRouting?: ChannelRouting, inputSource?: InputSourceRequest, persist?: boolean): Promise<AudioConfig> => {
+    start: async (host?: string, input?: string, output?: string, bufferSize?: number, sampleRate?: number, inputId?: string, outputId?: string, expectedState?: AudioStateInfo, channelRouting?: ChannelRouting, inputSource?: InputSourceRequest): Promise<AudioConfig> => {
         return await invoke("start_audio", {
             host,
             input,
@@ -161,11 +165,20 @@ export const audioApi = {
             ...(expectedState ? {expectedState} : {}),
             ...(channelRouting ? { channelRouting } : {}),
             ...(inputSource ? { inputSource } : {}),
-            ...(persist === false ? { persist } : {}),
         });
     },
-    /** 動いている音声を開き直さず、その設定を次回起動用の保存設定にする。`expectedState` は直前に読んだ状態、`streamGeneration` は確かめた音声の番号。どちらかが今と違えば書かない。 */
-    saveRunningConfig: async (expectedState: AudioStateInfo, streamGeneration: string): Promise<void> => invoke('save_running_audio_config', { expectedState, streamGeneration }),
+    /**
+     * 音楽鑑賞のセットアップの確認（Rust の確認のセッション）。確認の音声は、保存設定を書かず、音楽の機器入力で始まる。
+     * 別の音声が動いていて stopRunning が false なら、何も変えずに needs_consent を返す。
+     */
+    beginMusicCheck: async (connection: MusicCheckConnection, stopRunning: boolean): Promise<MusicCheckBegin> =>
+        invoke('begin_music_check', { ...connection, stopRunning }),
+    /** 確かめた音声を本番にしてよいかの照合だけ。音声も設定も変えない。 */
+    verifyMusicCheck: async (streamGeneration: string): Promise<void> => invoke('verify_music_check', { streamGeneration }),
+    /** 確かめた音声を開き直さずに本番にする。照合に通ったときだけ、次回起動用の保存設定を書く。 */
+    commitMusicCheck: async (streamGeneration: string): Promise<void> => invoke('commit_music_check', { streamGeneration }),
+    /** 確認を取り消して元の状態へ戻す。保存設定は書かない。別の音声が動いていれば止めず、kept_other を返す。 */
+    cancelMusicCheck: async (): Promise<MusicCheckCancel> => invoke('cancel_music_check'),
     stop: async () => {
         return await invoke("stop_audio");
     },

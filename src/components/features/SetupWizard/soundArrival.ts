@@ -45,6 +45,9 @@ const readLevels = (value: unknown): Pair | null => {
 export function createArrivalTracker(now: () => number = Date.now) {
     const runs = new Map<string, Run>();
     const ended = new Set<string>();
+    // 開始の応答を待っているあいだに届いた、新しい音声の開始と、エンジンのプロセスの異常。応答で番号が分かってから照合する。
+    const startedWhileWaiting = new Set<string>();
+    let lostWhileWaiting = false;
     let own: string | null = null;
     let state: ArrivalState = { generation: null, status: 'idle' };
     let levels: Pair | null = null;
@@ -77,17 +80,22 @@ export function createArrivalTracker(now: () => number = Date.now) {
         /** 開始の応答で分かった自分の音声の番号。それまでに届いたレベル・終了を照合する。 */
         claim(generation: string) {
             own = generation;
+            if (lostWhileWaiting || [...startedWhileWaiting].some(started => isNewer(started, generation))) markEnded(generation);
             const [next, nextLevels] = view(generation);
             publish(next, nextLevels);
         },
         /** 自分の音声を手元で止めた、または確認をやめた。 */
         release() {
             own = null;
+            startedWhileWaiting.clear();
+            lostWhileWaiting = false;
             publish({ generation: null, status: 'idle' }, null);
         },
         reset() {
             runs.clear();
             ended.clear();
+            startedWhileWaiting.clear();
+            lostWhileWaiting = false;
             own = null;
             publish({ generation: null, status: 'idle' }, null);
         },
@@ -108,6 +116,7 @@ export function createArrivalTracker(now: () => number = Date.now) {
         },
         /** 自分より新しい音声が動き始めたら、自分の音声は終わっている。古い番号の通知は無視する。 */
         started(generation: string | undefined) {
+            if (generation && own === null) startedWhileWaiting.add(generation);
             if (!generation || own === null || generation === own || !isNewer(generation, own) || state.status === 'ended') return;
             markEnded(own);
             publish({ generation: own, status: 'ended' }, null);
@@ -118,8 +127,9 @@ export function createArrivalTracker(now: () => number = Date.now) {
             markEnded(generation);
             if (generation === own) publish({ generation, status: 'ended' }, null);
         },
-        /** 音声エンジンのプロセスが失われた。動いていた音声は、すべて終わっている。 */
+        /** 音声エンジンのプロセスが失われた、またはストリームが失敗した。動いていた音声は、すべて終わっている。 */
         lost() {
+            if (own === null) lostWhileWaiting = true;
             if (own === null || state.status === 'ended') return;
             markEnded(own);
             publish({ generation: own, status: 'ended' }, null);

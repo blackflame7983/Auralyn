@@ -1,4 +1,5 @@
 import { useSetupWizard } from '../useSetupWizard';
+import { createFakeEngine, type RunningConfig } from './fakeEngine';
 import { chooseListeningDevice, chooseObsRoute, deferMusicCheck } from './wizardActions';
 import { act, renderHook, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,11 +25,11 @@ let reach: boolean | 'unsupported';
 let startFails: boolean;
 let startError: string;
 let obsFails: boolean;
-// エンジンが実際に動かしている音声。開始・停止で変わり、get_audio_state が返す。開始のたびに音声の番号が進む。
-interface RunningAudio { host: string; input: string | null; output: string; input_id?: string; output_id?: string; input_source?: unknown; sample_rate: number; buffer_size: number }
-let engine: { running: boolean; config: RunningAudio | null; attempts: number };
-const givenRunning = (config: Partial<RunningAudio> & { input: string | null; output: string }) => {
-    engine = { running: true, attempts: 1, config: { host: 'WASAPI', sample_rate: 48000, buffer_size: 512, ...config } };
+// Rust の AudioHost と音声エンジンの模擬（開始・停止と、音楽鑑賞の確認のセッション）。get_audio_state などが返す。
+const fake = createFakeEngine(() => undefined);
+const { engine } = fake;
+const givenRunning = (config: Partial<RunningConfig> & { input: string | null; output: string }) => {
+    fake.given(true, config.input_source, { host: 'WASAPI', ...config });
 };
 
 const vstChoice = 'VSTで音を調整したい（完了後にVSTのページを開く）';
@@ -61,7 +62,7 @@ beforeEach(() => {
     startFails = false;
     startError = '起動失敗';
     obsFails = false;
-    engine = { running: false, config: null, attempts: 0 };
+    fake.given(false);
     vi.mocked(invoke).mockReset();
     vi.mocked(listen).mockClear();
     vi.mocked(invoke).mockImplementation(async (command, args) => {
@@ -69,16 +70,12 @@ beforeEach(() => {
             case 'get_audio_devices': return { inputs, outputs };
             case 'begin_display_locale_session': return 1;
             case 'set_display_locale': return true;
-            case 'get_audio_state': return engine.running ? { is_running: true, config: engine.config } : { is_running: false, config: null };
-            case 'auto_gain': return { running: true, streamFailed: false };
-            case 'stop_audio': engine = { ...engine, running: false }; return;
-            case 'start_audio': {
+            case 'start_audio':
                 if (startFails) throw new Error(startError);
-                const started = args as { host: string; input: string; output: string; inputId?: string; outputId?: string; inputSource?: { source: unknown } };
-                engine = { running: true, attempts: engine.attempts + 1, config: { host: started.host, input: started.input, output: started.output, input_id: started.inputId, output_id: started.outputId,
-                    input_source: started.inputSource?.source, sample_rate: 48000, buffer_size: 512 } };
-                return { sample_rate: 48000, buffer_size: 512, channels: 2, stream_generation: `1:${engine.attempts}` };
-            }
+                return fake.handle(command, args as Record<string, unknown>);
+            case 'get_audio_state': case 'stop_audio': case 'begin_music_check': case 'verify_music_check': case 'commit_music_check': case 'cancel_music_check':
+                return fake.handle(command, args as Record<string, unknown> | undefined);
+            case 'auto_gain': return { running: true, streamFailed: false };
             case 'connect_obs':
                 if (obsFails) throw new Error('接続失敗');
                 return;
@@ -1570,7 +1567,10 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
         fireEvent.click(await advance());
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
         const purpose = { kind: 'device', config: { purpose: 'music' } };
-        expect(invoke).toHaveBeenCalledWith('start_audio', expect.objectContaining({ inputSource: { source: purpose } }));
+        // 確認の音声は、Rust が音楽の入力元で始め、保存では開き直さずにそのまま本番にする。
+        expect(invoke).toHaveBeenCalledWith('begin_music_check', expect.objectContaining({ stopRunning: false }));
+        expect(invoke).not.toHaveBeenCalledWith('start_audio', expect.anything());
+        expect(engine.saved?.input_source).toEqual(purpose);
         expect(onApplyConfig.mock.calls[0][4]).toEqual(purpose);
         expect(storedJson('vst_host_audio_config').inputSource).toEqual(purpose);
         expect(localStorage.getItem('auralyn_display_purpose')).toBe('music');
@@ -1636,10 +1636,10 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             const onApplyConfig = setup();
             const onRestoreConfig = vi.fn<NonNullable<SetupWizardModalProps['onRestoreConfig']>>();
             await failUsageRecord(() => openAndApply(onApplyConfig, onRestoreConfig));
-            // 音の確認で1回だけ開始する。保存して開始では、確かめた音声を開き直さない。
-            expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio')).toHaveLength(1);
-            // 元の音声は動いていないので、確認の開始前には止めない。失敗して元へ戻す1回だけ止める。
-            await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'stop_audio')).toHaveLength(1));
+            // 音の確認で1回だけ開始する。保存して開始では、確かめた音声を開き直さない。元の音声は動いていないので、失敗して取り消す1回だけ止める。
+            expect(engine.ops).toEqual(['start:music', 'stop']);
+            expect(invoke).toHaveBeenCalledWith('cancel_music_check');
+            expect(engine.saved).toBeNull();
             expect(onRestoreConfig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input: 'Old Mic', output: 'Old Speakers', inputSource: voiceSource }));
             expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));
             expect(localStorage.getItem('auralyn_display_purpose')).toBe('voice');
@@ -1651,10 +1651,11 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
         it('元の音声が動いていたときは、元の接続で再開し、入力の用途を明示して再開を拒まれないようにする', async () => {
             const onApplyConfig = setup({}, { input: 'Old Mic', output: 'Old Speakers' });
             await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
-            // 音の確認の開始と、元への再開。
-            await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio')).toHaveLength(2));
-            const [, restart] = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio');
-            expect(restart[1]).toEqual(expect.objectContaining({ input: 'Old Mic', output: 'Old Speakers', inputSource: { source: voiceSource } }));
+            // 同意して止める・確認の開始・確認の音声を止める・元への再開。再開は Rust が、元の接続・元の入力元で、保存設定を書かずに行う。
+            await waitFor(() => expect(engine.ops).toEqual(['stop', 'start:music', 'stop', 'start:restore']));
+            expect(engine.active).toMatchObject({ input: 'Old Mic', output: 'Old Speakers' });
+            expect(engine.saved).toMatchObject({ input: 'Old Mic', output: 'Old Speakers' });
+            expect(engine.saved?.input_source).toBeUndefined();
             expect(screen.queryByText(rewindText)).not.toBeInTheDocument();
         });
 
@@ -1667,7 +1668,7 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
         });
 
         it('音声を元へ戻せなかったときは、その対象を画面に出し、保存値は戻す', async () => {
-            const onApplyConfig = setup({ stop_audio: () => { throw new Error('止められない'); } });
+            const onApplyConfig = setup({ cancel_music_check: () => { throw new Error('戻せない'); } });
             await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
             expect(await screen.findByText(rewindText)).toHaveTextContent('音声の接続');
             expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));
@@ -1676,24 +1677,27 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
         describe('元の音声がアプリの音声だったとき', () => {
             const appSource = { kind: 'process_loopback', config: { appKey: 'a'.repeat(64), appName: 'Player', rawEndpointId: 'endpoint', purpose: 'voice' } };
             const runningApp = { input: null, output: 'Old Speakers', input_source: appSource };
-            const startCalls = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio');
 
             it('起動中のアプリを見つけられたら、その候補を渡して元のアプリの音声を再開する', async () => {
                 const onApplyConfig = setup({
                     get_process_input_sources: () => [{ id: 'app-1', appKey: 'a'.repeat(64), name: 'Player', routes: [] }],
                 }, runningApp);
                 await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
-                await waitFor(() => expect(startCalls()).toHaveLength(2));
-                expect(startCalls()[1][1]).toEqual(expect.objectContaining({ output: 'Old Speakers', inputSource: { source: appSource, candidateId: 'app-1' } }));
+                // 元のアプリの音声は、Rust が、起動したときの入力元（アプリの対象つき）で開き直す。
+                await waitFor(() => expect(engine.ops).toEqual(['stop', 'start:music', 'stop', 'start:restore']));
+                expect(engine.active).toMatchObject({ output: 'Old Speakers', input_source: appSource });
                 expect(screen.queryByText(rewindText)).not.toBeInTheDocument();
             });
 
             it('アプリが終了していたら、再開を試みず、音声の接続を戻せなかったと画面に出す', async () => {
-                const onApplyConfig = setup({ get_process_input_sources: () => [] }, runningApp);
+                fake.engine.restoreFails = true;
+                const onApplyConfig = setup({}, runningApp);
+                fake.engine.restoreFails = true;
                 await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
                 expect(await screen.findByText(rewindText)).toHaveTextContent('音声の接続');
-                // 音の確認の1回だけ。アプリが無いので、元への再開は試みない。
-                expect(startCalls()).toHaveLength(1);
+                // アプリが終了していて、元の音声を開き直せない。セッションは残り、もう一度閉じると戻し直す。
+                expect(engine.ops).toEqual(['stop', 'start:music', 'stop']);
+                expect(engine.session).not.toBeNull();
                 expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));
             });
         });

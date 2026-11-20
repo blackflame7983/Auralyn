@@ -347,9 +347,6 @@ pub(crate) struct AudioStartOptions {
     output_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     channel_routing: Option<crate::ipc::ChannelRouting>,
-    /// false のとき、開始に成功しても次回起動用の保存設定（last_audio_config.json）を書き換えない。セットアップの確認用の開始が使う。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    persist: Option<bool>,
 }
 
 fn command_field<'de, T: serde::Deserialize<'de>, R: tauri::Runtime>(
@@ -379,7 +376,6 @@ impl<'de, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R> for AudioStartOption
             input_id: command_field(&command, "inputId")?,
             output_id: command_field(&command, "outputId")?,
             channel_routing: command_field(&command, "channelRouting")?,
-            persist: command_field(&command, "persist")?,
         })
     }
 }
@@ -400,7 +396,6 @@ pub(crate) async fn start_audio(
         input_id,
         output_id,
         channel_routing,
-        persist,
     } = options;
     let state = state.0.clone();
     super::run_blocking(move || {
@@ -419,8 +414,47 @@ pub(crate) async fn start_audio(
             .resolve_input_source(input_source)
             .map_err(|e| e.to_string())?;
         host_instance
-            .start_without_saving(persist == Some(false), |engine| {
-                engine.start_with_input_source(
+            .start_with_input_source(
+                host,
+                input,
+                output,
+                buffer_size,
+                sample_rate,
+                input_id,
+                output_id,
+                channel_routing,
+                input_source,
+            )
+            .map_err(|e| audio::localize_audio_error(e.to_string()))
+    })
+    .await
+}
+
+/// 音楽鑑賞のセットアップの確認を始める。入力元は音楽の機器入力に固定し、保存設定は書かない。
+/// 別の音声が動いていて `stop_running` が false なら、何も変えずに `needs_consent` を返す。
+#[tauri::command]
+pub(crate) async fn begin_music_check(
+    state: State<'_, audio::AudioState>,
+    options: AudioStartOptions,
+    stop_running: bool,
+) -> Result<audio::music_check::BeginOutcome, String> {
+    let AudioStartOptions {
+        input_source: _,
+        input,
+        output,
+        host,
+        buffer_size,
+        sample_rate,
+        input_id,
+        output_id,
+        channel_routing,
+    } = options;
+    let state = state.0.clone();
+    super::run_blocking(move || {
+        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
+        host_instance
+            .begin_music_check(
+                audio::music_check::CheckStart {
                     host,
                     input,
                     output,
@@ -429,29 +463,57 @@ pub(crate) async fn start_audio(
                     input_id,
                     output_id,
                     channel_routing,
-                    input_source,
-                )
-            })
+                },
+                stop_running,
+            )
             .map_err(|e| audio::localize_audio_error(e.to_string()))
     })
     .await
 }
 
-/// 確認のために動かした音声を、開き直さず、そのまま次回起動用の保存設定にする。
-/// 呼び出し側が読んだ状態（条件の識別を含む）と今の状態が一致し、動いている音声が呼び出し側の確認した音声の番号のときだけ書く。
+/// 確認した音声を本番にしてよいかを、ロックの中で照合する。音声や設定は変えない。
 #[tauri::command]
-pub(crate) async fn save_running_audio_config(
+pub(crate) async fn verify_music_check(
     state: State<'_, audio::AudioState>,
-    expected_state: serde_json::Value,
     stream_generation: String,
 ) -> Result<(), String> {
     let state = state.0.clone();
     super::run_blocking(move || {
-        let host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
-        validate_expected_start_state(&host_instance.get_state(), &expected_state)?;
+        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
         host_instance
-            .save_running_config(&stream_generation)
+            .verify_music_check(&stream_generation)
             .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// 確認した音声を、開き直さずに本番にする。照合に通ったときだけ、次回起動用の保存設定を書く。
+#[tauri::command]
+pub(crate) async fn commit_music_check(
+    state: State<'_, audio::AudioState>,
+    stream_generation: String,
+) -> Result<(), String> {
+    let state = state.0.clone();
+    super::run_blocking(move || {
+        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
+        host_instance
+            .commit_music_check(&stream_generation)
+            .map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// 確認を取り消して元の状態へ戻す。保存設定は書かない。別の音声が動いていれば、止めず、戻さない。
+#[tauri::command]
+pub(crate) async fn cancel_music_check(
+    state: State<'_, audio::AudioState>,
+) -> Result<audio::music_check::CancelOutcome, String> {
+    let state = state.0.clone();
+    super::run_blocking(move || {
+        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
+        host_instance
+            .cancel_music_check()
+            .map_err(|e| audio::localize_audio_error(e.to_string()))
     })
     .await
 }
@@ -662,7 +724,6 @@ pub(crate) async fn restart_audio_engine(
         input_id,
         output_id,
         channel_routing,
-        persist: _,
     } = options;
     let state = state.0.clone();
     super::run_blocking(move || {
@@ -1278,15 +1339,6 @@ mod start_options_ipc_tests {
         });
         let expected_state =
             json!({ "is_running": true, "condition_witness": { "revision": "9" } });
-        let mut unsaved = options.clone();
-        unsaved["persist"] = json!(false);
-        assert_eq!(
-            invoke(tauri::ipc::InvokeBody::Json(unsaved.clone()))
-                .unwrap()
-                .deserialize::<Value>()
-                .unwrap(),
-            json!({ "options": unsaved, "expectedState": null })
-        );
         let mut routed = options.clone();
         routed["channelRouting"] = json!({ "inputChannels": [2, 3], "outputRouting": { "mode": "independent", "channels": [0, 1] } });
         assert_eq!(
@@ -1326,7 +1378,6 @@ mod start_options_ipc_tests {
             ("sampleRate", json!("48000")),
             ("inputId", json!({})),
             ("outputId", json!(42)),
-            ("persist", json!("false")),
         ] {
             let mut payload = options.clone();
             payload[key] = invalid;

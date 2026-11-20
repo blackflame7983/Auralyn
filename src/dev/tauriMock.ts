@@ -83,6 +83,7 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
     // 実エンジンの active_config。開始で入れ替わり、停止で無くなる。セットアップが確かめた音声を、そのまま本番にできるか照合するのに使う。
     let startedConfig: Record<string, unknown> | null = null;
     const savedRunning: unknown[] = [];
+    let musicSession: { generation: string | null } | null = null;
     Object.assign(window, { __e2eSavedRunning: savedRunning });
     // 実エンジンと同じく、開始の試行ごとに番号を進め、失敗した試行も番号を使い切る。親（エンジンのプロセス）の番号は 1 に固定する。
     // レベルと停止の「終わった音声」には、最後に動き始めた試行の番号を使う（失敗した試行の番号は使わない）。
@@ -150,7 +151,7 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
     Object.assign(window, { __e2eModeWrites: modeWrites });
     const openedUrls: string[] = [];
     Object.assign(window, { __e2eOpenedUrls: openedUrls });
-    const invoke = async (command: string, args: Record<string, unknown> = {}) => {
+    const invoke = async (command: string, args: Record<string, unknown> = {}): Promise<unknown> => {
         const request = () => asRecord(args.request);
         const action = () => text(request()?.action);
         // 計測Host自身の窓の観測・配置は実WebView2へ渡す。音声操作はモックのままにする。
@@ -213,10 +214,30 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
                 return { is_running: true, config: running ?? (liveHome ? { host: 'WASAPI', input: current.input.name, output: current.output.name, sample_rate: 48000, buffer_size: 512 } : null),
                     ...(running ? { condition_witness: { revision: String(starts.length), epoch: '1' } } : {}) };
             }
-            case 'save_running_audio_config':
-                if (!audioRunning || !startedConfig) throw new Error('テスト用: 動いている音声がありません');
-                savedRunning.push(startedConfig);
+            // 音楽鑑賞のセットアップの確認のセッション。Rust の music_check.rs と同じ判断をする（番号が一致する確認の音声だけを本番にする・止める）。
+            case 'begin_music_check': {
+                const own = audioRunning && musicSession?.generation === label(liveAttempt);
+                if (audioRunning && !own && args.stopRunning !== true) return { outcome: 'needs_consent' };
+                musicSession ??= { generation: null };
+                if (audioRunning) await invoke('stop_audio');
+                const config: unknown = await invoke('start_audio', { ...args, inputSource: { source: { kind: 'device', config: { purpose: 'music' } } } });
+                musicSession.generation = text(asRecord(config)?.stream_generation) || null;
+                return { outcome: 'started', config };
+            }
+            case 'verify_music_check':
+            case 'commit_music_check': {
+                if (!audioRunning || !startedConfig || musicSession?.generation !== text(args.streamGeneration) || musicSession.generation !== label(liveAttempt)) throw new Error('確認した音声ではないため、設定を保存できません。もう一度確かめてください');
+                if (command === 'commit_music_check') { savedRunning.push(startedConfig); musicSession = null; }
                 return;
+            }
+            case 'cancel_music_check': {
+                if (!musicSession) return 'nothing_to_restore';
+                const own = audioRunning && musicSession.generation === label(liveAttempt);
+                if (audioRunning && !own) { musicSession = null; return 'kept_other'; }
+                if (own) await invoke('stop_audio');
+                musicSession = null;
+                return 'restored';
+            }
             case 'get_audio_devices': {
                 const listed = audioRoute();
                 return { inputs: listed.inputs, outputs: listed.outputs };
