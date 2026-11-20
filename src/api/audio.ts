@@ -164,8 +164,8 @@ export const audioApi = {
             ...(persist === false ? { persist } : {}),
         });
     },
-    /** 動いている音声を開き直さず、その設定を次回起動用の保存設定にする。`expectedState` は直前に読んだ状態で、変わっていれば書かない。 */
-    saveRunningConfig: async (expectedState: AudioStateInfo): Promise<void> => invoke('save_running_audio_config', { expectedState }),
+    /** 動いている音声を開き直さず、その設定を次回起動用の保存設定にする。`expectedState` は直前に読んだ状態、`streamGeneration` は確かめた音声の番号。どちらかが今と違えば書かない。 */
+    saveRunningConfig: async (expectedState: AudioStateInfo, streamGeneration: string): Promise<void> => invoke('save_running_audio_config', { expectedState, streamGeneration }),
     stop: async () => {
         return await invoke("stop_audio");
     },

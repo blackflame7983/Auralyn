@@ -266,6 +266,8 @@ pub struct AudioHost {
     active_config: Option<ActiveAudioConfig>,
     /// true の間の開始は、成功しても次回起動用の保存設定を書き換えない（セットアップの確認用）。
     unsaved_start: bool,
+    /// 保存設定を書かずに始めた確認の音声の番号（`"{engine}:{child}"`）。別の開始・停止・子プロセスの作り直しで無くなる。
+    checked_generation: Option<String>,
     process_inputs: process_inputs::Inputs,
     mixing: mixing::State,
     is_global_muted: bool,
@@ -527,6 +529,7 @@ impl AudioHost {
             device_scan: None,
             active_config: None,
             unsaved_start: false,
+            checked_generation: None,
             process_inputs: Default::default(),
             mixing: mixing::State::new(&config_dir),
             post_mix: post_mix::State::new(&config_dir),
@@ -1736,6 +1739,7 @@ impl AudioHost {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        self.checked_generation = None;
         let result = self.stop_primary();
         let post = self.post_mix.stop();
         result.and(post)

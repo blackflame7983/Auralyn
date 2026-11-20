@@ -438,18 +438,19 @@ pub(crate) async fn start_audio(
 }
 
 /// 確認のために動かした音声を、開き直さず、そのまま次回起動用の保存設定にする。
-/// 呼び出し側が読んだ状態（条件の識別を含む）と今の状態が一致するときだけ書く。
+/// 呼び出し側が読んだ状態（条件の識別を含む）と今の状態が一致し、動いている音声が呼び出し側の確認した音声の番号のときだけ書く。
 #[tauri::command]
 pub(crate) async fn save_running_audio_config(
     state: State<'_, audio::AudioState>,
     expected_state: serde_json::Value,
+    stream_generation: String,
 ) -> Result<(), String> {
     let state = state.0.clone();
     super::run_blocking(move || {
         let host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
         validate_expected_start_state(&host_instance.get_state(), &expected_state)?;
         host_instance
-            .save_running_config()
+            .save_running_config(&stream_generation)
             .map_err(|e| e.to_string())
     })
     .await

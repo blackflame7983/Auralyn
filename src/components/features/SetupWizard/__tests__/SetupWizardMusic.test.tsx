@@ -117,6 +117,8 @@ beforeEach(() => {
                 if (saveFails) throw new Error('音声の条件が変わりました。現在の設定を確認してから再試行してください。');
                 // validate_expected_start_state: 動いていて、呼び出し側が読んだ状態と今の状態が一致するときだけ書く。
                 const expected = (args as { expectedState: unknown }).expectedState;
+                // Rust は、動いている音声が、呼び出し側の確認した音声の番号のときだけ書く。
+                if ((args as { streamGeneration?: string }).streamGeneration !== label(engine.attempts)) throw new Error('確認した音声ではないため、設定を保存できません。もう一度確かめてください');
                 if (!engine.process || !engine.config || JSON.stringify(expected) !== JSON.stringify(stateNow())) throw new Error('音声の条件が変わりました。現在の設定を確認してから再試行してください。');
                 savedFile = engine.config;
                 return;
@@ -279,10 +281,9 @@ const closeSetup = () => {
     fireEvent.click(screen.getByRole('button', { name: 'セットアップを閉じる' }));
     fireEvent.click(within(screen.getByRole('alertdialog', { name: 'セットアップを中断しますか？' })).getByRole('button', { name: '中断する' }));
 };
-// 元へ戻すための開始は、元の接続で保存設定を書き直す。確認の開始（音楽の入力元）は書かない。
+// 保存の前にやめたなら、確認の開始も元へ戻す開始も、保存設定を書かない。
 const expectOriginalSaved = () => {
-    expect(savedFile).toMatchObject({ host: 'WASAPI', input: 'USB マイク', output: 'Speakers' });
-    expect(savedFile?.input_source?.config.purpose).not.toBe('music');
+    expect(savedFile).toEqual(originalConfig);
 };
 // 描画の更新を待つ。通知が画面に反映されないことを確かめるときも、反映される時間は待つ。
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 60)); });
@@ -602,7 +603,7 @@ describe('やめたときの戻し（#806）', () => {
         // 止める（同意）→確認の開始→止める（確認の音声）→元の開始。
         expect(startOrder).toEqual(['stop', 'start', 'stop', 'start']);
         expect(startCalls()[1][1]).toMatchObject({ host: 'WASAPI', input: 'USB マイク', output: 'Speakers', inputSource: { source: voiceSource } });
-        expect(startCalls()[1][1]).not.toHaveProperty('persist');
+        expect(startCalls()[1][1]).toHaveProperty('persist', false);
         expect(engine.running).toBe(true);
         expectOriginalSaved();
     });
@@ -701,6 +702,36 @@ describe('保存の時点で、確かめた音声をそのまま本番にする�
         expect(sent.expectedState.config).toEqual(engine.config);
         expect(sent.expectedState.config.input_source).toEqual(musicSource);
         expect(sent.expectedState.condition_witness).toBeDefined();
+    });
+    it('同じ設定で別の経路から始まった、別の番号の音声は、保存しない。確かめた音声の番号を渡して、Rust 側で拒まれる', async () => {
+        const { onApplyConfig } = await toRunningCheck();
+        stream(ownGeneration(), 0.2);
+        await screen.findByText('音が届きました');
+        answer('聞こえる');
+        const checked = ownGeneration();
+        // 通知のないまま、同じ接続・入力元で、番号の違う音声に入れ替わった。
+        engine = { ...engine, attempts: engine.attempts + 1, revision: engine.revision + 1 };
+        fireEvent.click(actions().getByRole('button', { name: SAVE }));
+        await waitFor(() => expect(screen.getByText(message('ja', 'wizard.musicFailure'))).toBeInTheDocument());
+        expect(commandCalls('save_running_audio_config')[0][1]).toMatchObject({ streamGeneration: checked });
+        expect(savedFile).toBeNull();
+        expect(localStorage.getItem('vst_host_wizard_done')).toBeNull();
+        expect(onApplyConfig).toHaveBeenCalledOnce();
+    });
+    it('確かめた音声が終わったあとは、保存を求めない', async () => {
+        await toRunningCheck();
+        stream(ownGeneration(), 0.2);
+        await screen.findByText('音が届きました');
+        answer('聞こえる');
+        const checked = ownGeneration();
+        act(() => emit('audio-stopped', { ended_stream_generation: checked }));
+        // 同じ設定の別の音声が、すぐ動き出した。
+        engine = { ...engine, attempts: engine.attempts + 1 };
+        await screen.findByText(message('ja', 'wizard.musicEnded'));
+        expect(actions().getByRole('button', { name: SAVE })).toBeDisabled();
+        fireEvent.click(actions().getByRole('button', { name: SAVE }));
+        expect(commandCalls('save_running_audio_config')).toHaveLength(0);
+        expect(savedFile).toBeNull();
     });
     it('動いている音声が、確かめた音声から別の接続へ変わっていたら、保存せず、元へ戻す', async () => {
         const { onApplyConfig } = await toRunningCheck();

@@ -4,7 +4,7 @@
     {
       "file": "src-tauri/src/audio.rs",
       "rule": "rust/suppression",
-      "hash": "2f3e550dbc01519b03c567dbd7fcf7e45beeb9022f15e2ee98665c691e35cb4c",
+      "hash": "a1f7ecc57331fe5c1b8df07ebc4c26980402b14aa9536ff371edb76aaf653b5a",
       "count": 8,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },

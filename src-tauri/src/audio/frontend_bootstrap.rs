@@ -417,7 +417,9 @@ impl AudioHost {
 
 impl AudioHost {
     /// 開始に成功した設定を、次回起動の自動開始が読む保存設定へ書く。`start_without_saving` の中の開始では書かない。
-    pub(super) fn persist_started_config(&self, config: &ActiveAudioConfig) {
+    pub(super) fn persist_started_config(&mut self, config: &ActiveAudioConfig) {
+        // どの開始も、前の確認の音声を本番にする資格を失わせる。確認の音声の番号は、開始のあとで改めて記録する。
+        self.checked_generation = None;
         if self.unsaved_start {
             return;
         }
@@ -428,24 +430,40 @@ impl AudioHost {
 
     /// セットアップの確認のための開始を包む。`unsaved` が true のとき、開始に成功しても保存設定を書き換えない。
     /// 保存せずに終了しても、確認のための入力元・機器が次回の起動に残らない。
-    pub(crate) fn start_without_saving<T>(
+    /// 保存設定を書かずに始めた音声の番号を、確認の音声として覚える。保存の要求は、この番号と一致するときだけ通る。
+    pub(crate) fn start_without_saving(
         &mut self,
         unsaved: bool,
-        start: impl FnOnce(&mut Self) -> Result<T>,
-    ) -> Result<T> {
+        start: impl FnOnce(&mut Self) -> Result<AudioConfig>,
+    ) -> Result<AudioConfig> {
+        self.checked_generation = None;
         self.unsaved_start = unsaved;
         let started = start(self);
         self.unsaved_start = false;
+        if let (true, Ok(config)) = (unsaved, &started) {
+            self.checked_generation = config.stream_generation.clone();
+        }
         started
     }
 
     /// 確認のために動かした音声を、そのまま本番の保存設定にする。音声は止めず、開き直さない。
-    pub(crate) fn save_running_config(&self) -> Result<()> {
+    /// `generation` は呼び出し側が確認した音声の番号。今動いている確認の音声がその番号でなければ書かない。
+    pub(crate) fn save_running_config(&self, generation: &str) -> Result<()> {
         anyhow::ensure!(
             self.child.is_some(),
             "音声が動いていないため、設定を保存できません"
         );
+        self.ensure_checked_audio(generation)?;
         self.save_active_config()
+    }
+
+    fn ensure_checked_audio(&self, generation: &str) -> Result<()> {
+        anyhow::ensure!(
+            self.checked_generation.as_deref() == Some(generation)
+                && generation.starts_with(&format!("{}:", self.engine_generation)),
+            "確認した音声ではないため、設定を保存できません。もう一度確かめてください"
+        );
+        Ok(())
     }
 
     fn save_active_config(&self) -> Result<()> {
@@ -492,6 +510,16 @@ mod unsaved_start_tests {
         }
     }
 
+    fn started(generation: &str) -> AudioConfig {
+        AudioConfig {
+            sample_rate: 48000,
+            buffer_size: 512,
+            channels: 2,
+            routing: None,
+            stream_generation: Some(generation.into()),
+        }
+    }
+
     fn saved_input(host: &AudioHost) -> Option<String> {
         let bytes = std::fs::read(&host.last_config_path).ok()?;
         serde_json::from_slice::<ActiveAudioConfig>(&bytes)
@@ -505,12 +533,12 @@ mod unsaved_start_tests {
         let mut host = AudioHost::new(dir.0.clone());
         host.persist_started_config(&config("saved-microphone"));
         let before = std::fs::read(&host.last_config_path).unwrap();
-        let result: Result<()> = host.start_without_saving(true, |engine| {
+        host.start_without_saving(true, |engine| {
             assert!(engine.unsaved_start);
             engine.persist_started_config(&config("cable-output"));
-            Ok(())
-        });
-        result.unwrap();
+            Ok(started("1:2"))
+        })
+        .unwrap();
         assert_eq!(std::fs::read(&host.last_config_path).unwrap(), before);
         assert!(!host.unsaved_start);
     }
@@ -519,7 +547,7 @@ mod unsaved_start_tests {
     fn a_failed_unsaved_start_also_resets_the_flag() {
         let dir = TempDir::new("failed");
         let mut host = AudioHost::new(dir.0.clone());
-        let result: Result<()> = host.start_without_saving(true, |_| Err(anyhow!("起動失敗")));
+        let result = host.start_without_saving(true, |_| Err(anyhow!("起動失敗")));
         assert!(result.is_err());
         assert!(!host.unsaved_start);
         host.persist_started_config(&config("saved-microphone"));
@@ -530,11 +558,11 @@ mod unsaved_start_tests {
     fn a_normal_start_saves_the_started_config() {
         let dir = TempDir::new("normal");
         let mut host = AudioHost::new(dir.0.clone());
-        let result: Result<()> = host.start_without_saving(false, |engine| {
+        host.start_without_saving(false, |engine| {
             engine.persist_started_config(&config("cable-output"));
-            Ok(())
-        });
-        result.unwrap();
+            Ok(started("1:2"))
+        })
+        .unwrap();
         assert_eq!(saved_input(&host).as_deref(), Some("cable-output"));
     }
 
@@ -548,13 +576,78 @@ mod unsaved_start_tests {
         assert_eq!(saved_input(&host).as_deref(), Some("cable-output"));
     }
 
+    fn checked(host: &mut AudioHost, generation: &str) {
+        host.start_without_saving(true, |engine| {
+            engine.persist_started_config(&config("cable-output"));
+            Ok(started(generation))
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn only_the_checked_audio_may_be_saved() {
+        let dir = TempDir::new("generation");
+        let mut host = AudioHost::new(dir.0.clone());
+        host.engine_generation = 1;
+        checked(&mut host, "1:2");
+        assert!(host.ensure_checked_audio("1:2").is_ok());
+        // 同じ設定で別の経路から始まった、別の番号の音声は通さない。
+        assert!(host.ensure_checked_audio("1:3").is_err());
+        assert!(host.ensure_checked_audio("2:2").is_err());
+        assert!(host.ensure_checked_audio("").is_err());
+    }
+
+    #[test]
+    fn a_later_start_a_stop_or_a_new_child_ends_the_checked_audio() {
+        let dir = TempDir::new("ended");
+        let mut host = AudioHost::new(dir.0.clone());
+        host.engine_generation = 1;
+        checked(&mut host, "1:2");
+        host.persist_started_config(&config("other"));
+        assert!(host.ensure_checked_audio("1:2").is_err());
+        checked(&mut host, "1:2");
+        host.checked_generation = None;
+        assert!(host.ensure_checked_audio("1:2").is_err());
+        checked(&mut host, "1:2");
+        host.engine_generation = 2;
+        assert!(host.ensure_checked_audio("1:2").is_err());
+        host.engine_generation = 1;
+        host.start_without_saving(false, |engine| {
+            engine.persist_started_config(&config("normal"));
+            Ok(started("1:3"))
+        })
+        .unwrap();
+        assert!(host.ensure_checked_audio("1:3").is_err());
+    }
+
+    #[test]
+    fn an_unsaved_restore_leaves_the_saved_file_byte_for_byte() {
+        let dir = TempDir::new("restore");
+        let mut host = AudioHost::new(dir.0.clone());
+        host.persist_started_config(&config("saved-microphone"));
+        let before = std::fs::read(&host.last_config_path).unwrap();
+        // 元の音声を開き直す開始も、保存設定を書かない。元の音声の設定は、保存された設定と同じとは限らない。
+        host.start_without_saving(true, |engine| {
+            engine.persist_started_config(&ActiveAudioConfig {
+                host: "WASAPI".into(),
+                input: Some("running-microphone".into()),
+                sample_rate: Some(44100),
+                ..Default::default()
+            });
+            Ok(started("1:4"))
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&host.last_config_path).unwrap(), before);
+    }
+
     #[test]
     fn saving_requires_running_audio_and_leaves_the_saved_config_when_it_is_missing() {
         let dir = TempDir::new("missing");
         let mut host = AudioHost::new(dir.0.clone());
         host.persist_started_config(&config("saved-microphone"));
         host.active_config = Some(config("cable-output"));
-        assert!(host.save_running_config().is_err());
+        host.checked_generation = Some("1:2".into());
+        assert!(host.save_running_config("1:2").is_err());
         assert_eq!(saved_input(&host).as_deref(), Some("saved-microphone"));
         host.active_config = None;
         assert!(host.save_active_config().is_err());

@@ -91,7 +91,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
                     init.config.buffer_size || undefined,
                     init.config.sample_rate || undefined,
                     init.config.input_id, init.config.output_id, undefined, init.config.routing,
-                    ...(source ? [source] as const : [])
+                    source || undefined,
+                    // 音楽鑑賞は保存設定を書いていない。元の音声の設定は保存された設定と同じとは限らないので、戻しも書かない。
+                    musicGoalRef.current ? false : undefined
                 );
                 toast.info(createElement(LocalizedMessage, { id: 'guide.copy.241' }));
             } else {
@@ -568,7 +570,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     // 確かめた音声の開始の応答と、動いている音声の状態（条件の識別を含む）を返す。保存の直前に読み直し、確かめたあとに変わっていないことを保つ。
     const readConfirmedAudio = async (): Promise<{ started: AudioConfig; state: AudioStateInfo }> => {
         const started = confirmedRef.current;
-        if (!config.input || !config.output || !started || !isOwnAudioRunning()) throw new Error('The checked audio is no longer running');
+        if (!config.input || !config.output || !started?.stream_generation || !isOwnAudioRunning() || tracker.state().generation !== started.stream_generation) throw new Error('The checked audio is no longer running');
         const state = await audioApi.getAudioState();
         const stream = await audioApi.getAudioStreamState();
         if (!isConfirmedAudio(state, { host: config.host, input: config.input, output: config.output }) || !stream.running || stream.streamFailed || !isOwnAudioRunning()) {
@@ -682,7 +684,10 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
                 rememberSetupUsage(directedSource.config.purpose, leaving);
             }
             // 次回起動用の保存設定は、最後に書く。確かめた音声を開き直さず、いま動いている音声の設定をそのまま書く。
-            if (music) await audioApi.saveRunningConfig((await readConfirmedAudio()).state);
+            if (music) {
+                const { started, state } = await readConfirmedAudio();
+                await audioApi.saveRunningConfig(state, started.stream_generation ?? '');
+            }
             hasTouchedEngineRef.current = false;
 
             setState('complete');
