@@ -642,7 +642,7 @@ function InputLevelBar({ label }: { label: string }) {
 
 /**
  * 音楽鑑賞の手順4（#806）。再生アプリの出力先を1文で案内し、確認の音声を始めて、その音声に音が届くのを待つ。
- * 別の用途で動いている音声は、利用者が「今の音声を止めて確かめる」を押すまで止めない。
+ * 別の用途で動いている音声は、利用者が「実行中の音声を止めて確かめる」を押すまで止めない。
  * 届いたかは、自分が始めた音声の番号がついた通知だけで決める（soundArrival.ts）。
  */
 function MusicSoundCheck({ check, playbackName, deviceName, busy, canStart, applyFailed }: {
@@ -684,7 +684,7 @@ function MusicSoundCheck({ check, playbackName, deviceName, busy, canStart, appl
             {live && (
                 <div className="space-y-2">
                     <Button variant="outline" size="sm" type="button" aria-pressed={answer === 'later'} onClick={() => setAnswer('later')}>{t('wizard.musicLater')}</Button>
-                    {answer === 'later' && <p className="text-ui-support text-muted-foreground">{t('wizard.musicLaterHint', { name: t('music.listenTitle') })}</p>}
+                    {answer === 'later' && <p className="text-ui-support text-muted-foreground">{t('wizard.musicLaterHint', { save: t('wizard.saveStart'), name: t('music.listenTitle') })}</p>}
                 </div>
             )}
         </div>

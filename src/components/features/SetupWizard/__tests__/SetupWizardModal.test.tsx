@@ -117,7 +117,7 @@ describe('セットアップの接続チェック', () => {
         expect(next).toHaveAccessibleDescription('マイクを選ぶと次へ進めます');
         fireEvent.click(screen.getByRole('radio', { name: 'PCの音' }));
         // 仮想ケーブルが見つからないときは、選ぶのではなく導入を案内する（#806）。
-        expect(next).toHaveAccessibleDescription('仮想ケーブルを入れて再検出すると、次へ進めます');
+        expect(next).toHaveAccessibleDescription('仮想ケーブルを入れて「機器を再検出」を押すと、次へ進めます');
         expect(next).toHaveClass('disabled:bg-muted', 'disabled:text-muted-foreground');
     });
 
@@ -154,7 +154,7 @@ describe('セットアップの接続チェック', () => {
         const next = within(screen.getByTestId('setup-actions')).getByRole('button', { name: locale === 'ja' ? '次へ' : 'Next' });
         expect(next).toHaveAccessibleDescription(locale === 'ja' ? 'マイクを選ぶと次へ進めます' : 'Select a microphone to continue');
         fireEvent.click(screen.getByRole('radio', { name: locale === 'ja' ? 'PCの音' : 'PC audio' }));
-        expect(next).toHaveAccessibleDescription(locale === 'ja' ? '仮想ケーブルを入れて再検出すると、次へ進めます' : 'Install a virtual cable and refresh devices to continue');
+        expect(next).toHaveAccessibleDescription(locale === 'ja' ? '仮想ケーブルを入れて「機器を再検出」を押すと、次へ進めます' : 'Install a virtual cable and select “Detect devices again” to continue');
         expect(next).toBeDisabled();
     });
 
@@ -903,7 +903,7 @@ describe('PC audio purpose', () => {
         back.focus();
         expect(back).toHaveFocus();
         fireEvent.click(back);
-        expect(actions.getByRole('status')).toHaveTextContent(locale === 'ja' ? '仮想ケーブルを入れて再検出すると、次へ進めます' : 'Install a virtual cable and refresh devices to continue');
+        expect(actions.getByRole('status')).toHaveTextContent(locale === 'ja' ? '仮想ケーブルを入れて「機器を再検出」を押すと、次へ進めます' : 'Install a virtual cable and select “Detect devices again” to continue');
         expect(screen.getByRole('heading')).toHaveFocus();
     });
 

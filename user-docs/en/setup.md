@@ -2,7 +2,7 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Open Setup","Skip setup","Listen to music (apply VST to PC audio)","Hear my own voice","How you will use it","I want to listen here","Use","Microphone","Output device","Check","PC audio","Listening device","Check the sound","Sound is arriving","I can hear it","I can't hear it","Stop the current audio and check","Check later","Input level","Save settings and start","What will you use it for?","Running","Start audio","Start listening","Playback source","Bypass VST","Status and history","Check the connection"]
+uiLabels: ["Open Setup","Skip setup","Listen to music (apply VST to PC audio)","Hear my own voice","How you will use it","I want to listen here","Use","Microphone","Output device","Check","PC audio","Listening device","Check the sound","Sound arrived","I can hear it","I can't hear it","Stop running audio and check sound","Check later","Input level","Save settings and start","What will you use it for?","Running","Start audio","Start listening","Playback source","Bypass VST","Status and history","Check the connection"]
 ---
 
 ## What to do first {#first-steps}
@@ -17,7 +17,7 @@ If it does not arrive, see [Others cannot hear you](./troubleshooting.md#not-rec
 
 ### For listening to music {#first-steps-music}
 
-1. In the Setup that opens first, choose “Listen to music (apply VST to PC audio)” for Use and pick your listening device. In the last step, set your player's output to the virtual cable and wait for the sound to arrive. If you closed it, open it again from “Open Setup” in “Status and history” under “Check the connection”.
+1. In the Setup that opens first, choose “Listen to music (apply VST to PC audio)” for Use and pick your listening device. In the last step, set your player's output to the virtual cable and check that the sound arrives. If you closed it, open it again from “Open Setup” in “Status and history” under “Check the connection”.
 2. If the status on the top band says “Running”, audio is already on. If it is stopped, press “Start listening” on Home.
 3. Play a song in your music app. If you hear it on your own headphones or speakers and the “Playback source” bar on the right of the screen moves, sound is coming in. When you have added a VST, press “Bypass VST” to compare; if the sound changes, the VST is applied.
 
@@ -49,8 +49,8 @@ The steps on the left of Setup run “Use”, “Microphone”, “Output device
 
 1. “PC audio” selects the virtual cable's recording side for you. Only when none is found does it show how to install one, with a link to the download page.
 2. In “Listening device”, choose your headphones or speakers by name. Virtual cables are not listed.
-3. In “Check the sound”, set your player's output to the virtual cable's playback side shown on screen, then play some music. When the “Input level” bar moves and “Sound is arriving” appears, answer whether you can hear it from your listening device. If other audio, such as a stream or a call, is running, Auralyn does not stop it until you press “Stop the current audio and check”. If you close Setup without saving, that audio is started again with its original settings.
-4. Choose “I can hear it” or “Check later” to enable “Save settings and start”. The audio you checked keeps running as it is. If you choose “I can't hear it”, check that the right listening device is selected, its volume, and double playback.
+3. In “Check the sound”, set your player's output to the virtual cable's playback side shown on screen, then play some music. When the “Input level” bar moves and “Sound arrived” appears, answer whether you can hear it on your listening device. If Auralyn audio is running, it is not stopped until you press “Stop running audio and check sound”. If you close Setup without saving, that audio resumes with its original settings.
+4. Choose “I can hear it” or “Check later” to enable “Save settings and start”. The audio keeps running without stopping. If you choose “I can't hear it”, check that the right listening device is selected, check its volume, and check for double playback.
 
 If you continue with “Check later”, you can check from Home.
 

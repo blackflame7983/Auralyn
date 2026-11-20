@@ -58,6 +58,10 @@ for (const locale of ['ja', 'en'] as const) {
             await emitLevel(page, 0.1);
             await expect(dialog.getByText(t('wizard.musicArrived'), { exact: true })).toBeVisible();
             await expect(dialog.getByText(t('wizard.musicHearQuestion'), { exact: true })).toBeVisible();
+            // 狭い窓（900×600）でも、手順4の説明とボタンが窓からはみ出さない。
+            const overflowing = await page.evaluate(() => [...document.querySelectorAll('[role=dialog] *')]
+                .filter(element => { const box = element.getBoundingClientRect(); return box.width > 0 && box.right > window.innerWidth + 1; }).length);
+            expect(overflowing).toBe(0);
             await expect(save).toBeDisabled();
             await dialog.getByRole('button', { name: t('wizard.musicHeard'), exact: true }).click();
             await expect(save).toBeEnabled();

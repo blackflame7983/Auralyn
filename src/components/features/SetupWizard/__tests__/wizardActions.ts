@@ -27,7 +27,7 @@ export async function chooseListeningDevice(name = 'Headphones') {
 // 音が届くのを待たずに、保存して開始へ進める。別の音声が動いているときは、止めて確かめることに同意してから、確認の音声が動くのを待つ。
 export async function deferMusicCheck() {
     const later = () => screen.queryByRole('button', { name: 'あとで確かめる' });
-    const consent = () => screen.queryByRole('button', { name: '今の音声を止めて確かめる' });
+    const consent = () => screen.queryByRole('button', { name: '実行中の音声を止めて確かめる' });
     await waitFor(() => { if (!later() && !consent()) throw new Error('確認の音声も、同意の操作も、まだ出ていません'); });
     const stop = consent();
     if (stop) fireEvent.click(stop);

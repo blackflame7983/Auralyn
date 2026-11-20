@@ -65,7 +65,7 @@ it('対になる名前が分からない機器では、機器名を出さない�
     vi.useFakeTimers();
     render(<MusicSourceHint running source="ステレオ ミキサー" fromApp={false} />);
     wait(SOURCE_HINT_AFTER_MS);
-    expect(hint()).toHaveTextContent('再生アプリの出力を仮想ケーブルの入力側にすると、音が届きます。');
+    expect(hint()).toHaveTextContent('再生アプリの出力を仮想ケーブルの再生側にすると、音が届きます。');
     expect(hint()).not.toHaveTextContent('ステレオ');
 });
 

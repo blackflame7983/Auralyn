@@ -424,7 +424,7 @@ describe('自分の音声の番号で見る（#806）', () => {
         await toRunningCheck();
         answer('あとで確かめる');
         expect(actions().getByRole('button', { name: SAVE })).toBeEnabled();
-        expect(screen.getByText(message('ja', 'wizard.musicLaterHint', { name: message('ja', 'music.listenTitle') }))).toBeInTheDocument();
+        expect(screen.getByText(message('ja', 'wizard.musicLaterHint', { save: message('ja', 'wizard.saveStart'), name: message('ja', 'music.listenTitle') }))).toBeInTheDocument();
     });
 });
 
@@ -524,7 +524,7 @@ describe('別の用途で動いている音声があるとき（#806）', () => 
     it('利用者が操作するまで、動いている音声を止めず、確認も始めない。止めて確かめる操作で、止めてから確認を始める', async () => {
         givenEngine(true);
         await toCheck();
-        const consent = await screen.findByRole('button', { name: '今の音声を止めて確かめる' });
+        const consent = await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' });
         expect(screen.getByText(message('ja', 'wizard.musicConsent'))).toBeInTheDocument();
         expect(startCalls()).toHaveLength(0);
         expect(stopCalls()).toHaveLength(0);
@@ -541,7 +541,7 @@ describe('別の用途で動いている音声があるとき（#806）', () => 
     it('操作しないで戻る・閉じるときは、動いている音声に触れない', async () => {
         givenEngine(true);
         const { onClose } = await toCheck();
-        await screen.findByRole('button', { name: '今の音声を止めて確かめる' });
+        await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' });
         fireEvent.click(actions().getByRole('button', { name: '戻る' }));
         await screen.findByRole('heading', { name: '聴く機器を選んでください' });
         closeSetup();
@@ -554,7 +554,7 @@ describe('別の用途で動いている音声があるとき（#806）', () => 
     it('音楽の入力で動いている音声も、同じ操作を待つ', async () => {
         givenEngine(true, musicSource, { host: 'WASAPI', input: 'CABLE Output (VB-Audio Virtual Cable)', output: 'Headphones' });
         await toCheck();
-        await screen.findByRole('button', { name: '今の音声を止めて確かめる' });
+        await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' });
         expect(stopCalls()).toHaveLength(0);
     });
     it('エンジンの子プロセスが無いときは、状態の取得を拒まれずに確認を始め、止めない', async () => {
@@ -568,7 +568,7 @@ describe('別の用途で動いている音声があるとき（#806）', () => 
         givenEngine(true);
         const { onClose } = await toCheck();
         startFailures = 1;
-        fireEvent.click(await screen.findByRole('button', { name: '今の音声を止めて確かめる' }));
+        fireEvent.click(await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' }));
         expect(await screen.findByRole('alert')).toHaveTextContent(message('ja', 'wizard.musicStartFailed'));
         expect(engine.running).toBe(false);
         closeSetup();
@@ -596,7 +596,7 @@ describe('やめたときの戻し（#806）', () => {
     it('動いていた音声は、確認の音声を止めてから、元の接続・元の入力元を明示して戻す。保存設定は元のまま', async () => {
         givenEngine(true);
         const { onClose } = await toCheck();
-        fireEvent.click(await screen.findByRole('button', { name: '今の音声を止めて確かめる' }));
+        fireEvent.click(await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' }));
         await screen.findByRole('meter', { name: '入力レベル' });
         closeSetup();
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
@@ -611,7 +611,7 @@ describe('やめたときの戻し（#806）', () => {
         const saved = { host: 'WASAPI', input: 'CABLE Output (VB-Audio Virtual Cable)', output: 'Speakers' };
         givenEngine(true, musicSource, saved);
         const { onClose } = await toCheck();
-        fireEvent.click(await screen.findByRole('button', { name: '今の音声を止めて確かめる' }));
+        fireEvent.click(await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' }));
         await screen.findByRole('meter', { name: '入力レベル' });
         closeSetup();
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
@@ -620,7 +620,7 @@ describe('やめたときの戻し（#806）', () => {
     it('音を確かめる途中に戻って閉じても、動いていた音声を元へ戻す', async () => {
         givenEngine(true);
         const { onClose } = await toCheck();
-        fireEvent.click(await screen.findByRole('button', { name: '今の音声を止めて確かめる' }));
+        fireEvent.click(await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' }));
         await screen.findByRole('meter', { name: '入力レベル' });
         fireEvent.click(actions().getByRole('button', { name: '戻る' }));
         await screen.findByRole('heading', { name: '聴く機器を選んでください' });
@@ -634,7 +634,7 @@ describe('やめたときの戻し（#806）', () => {
     it('戻しに失敗したときは、閉じずに残し、戻せなかった対象を画面に出す。やり直して閉じられる', async () => {
         givenEngine(true);
         const { onClose } = await toCheck();
-        fireEvent.click(await screen.findByRole('button', { name: '今の音声を止めて確かめる' }));
+        fireEvent.click(await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' }));
         await screen.findByRole('meter', { name: '入力レベル' });
         const base = vi.mocked(invoke).getMockImplementation();
         let restoreFails = true;
@@ -750,7 +750,7 @@ describe('保存の時点で、確かめた音声をそのまま本番にする�
     it('音声の保存設定への書き込みに失敗したら、保存の失敗として知らせ、画面の保存値も戻し、音声も元へ戻す', async () => {
         givenEngine(true);
         const { onApplyConfig } = await toCheck();
-        fireEvent.click(await screen.findByRole('button', { name: '今の音声を止めて確かめる' }));
+        fireEvent.click(await screen.findByRole('button', { name: '実行中の音声を止めて確かめる' }));
         await screen.findByRole('meter', { name: '入力レベル' });
         stream(ownGeneration(), 0.2);
         await screen.findByText('音が届きました');
@@ -772,12 +772,12 @@ describe('保存の時点で、確かめた音声をそのまま本番にする�
         const steps = within(screen.getByRole('navigation', { name: 'Setup progress' })).getAllByRole('listitem').map(item => item.textContent);
         expect(steps).toEqual(['Use (completed)', 'PC audio (completed)', 'Listening device (completed)', '4Check the sound']);
         expect(screen.getByText("Set your player's output to “CABLE Input”, then play some music.")).toBeInTheDocument();
-        fireEvent.click(await screen.findByRole('button', { name: 'Stop the current audio and check' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Stop running audio and check sound' }));
         await screen.findByRole('meter', { name: 'Input level' });
         expect(screen.getByText('Waiting for sound')).toBeInTheDocument();
         stream(ownGeneration(), 0.2);
-        expect(await screen.findByText('Sound is arriving')).toBeInTheDocument();
-        expect(screen.getByText('Can you hear it from your listening device?')).toBeInTheDocument();
+        expect(await screen.findByText('Sound arrived')).toBeInTheDocument();
+        expect(screen.getByText('Can you hear it on your listening device?')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'I can hear it' }));
         expect(within(screen.getByTestId('setup-actions')).getByRole('button', { name: 'Save settings and start' })).toBeEnabled();
     });
@@ -806,6 +806,6 @@ describe('配信・通話と「自分の声を聴く」は変えない（#806）
         fireEvent.click(next());
         await screen.findByRole('heading', { name: '設定と接続の確認' });
         expect(startCalls()).toHaveLength(0);
-        expect(screen.queryByRole('button', { name: '今の音声を止めて確かめる' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: '実行中の音声を止めて確かめる' })).not.toBeInTheDocument();
     });
 });
