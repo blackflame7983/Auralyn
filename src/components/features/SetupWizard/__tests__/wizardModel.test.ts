@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { AudioDevice } from '@/api/audio';
-import { isGenericAsioDriver, recommendMicrophone, sortWizardInputs, verifiedDefaultOutput } from '../wizardModel';
+import { isConfirmedAudio, isGenericAsioDriver, recommendMicrophone, recommendPcAudioInput, sortWizardInputs, verifiedDefaultOutput } from '../wizardModel';
 
 const device = (name: string, isDefault = false): AudioDevice => ({
     name, host: 'WASAPI', is_input: true, index: 0, channels: 2, is_default: isDefault,
@@ -64,4 +64,43 @@ it('既定の物理出力が一意な場合だけ使い、仮想出力や既定�
     expect(verifiedDefaultOutput([{ ...speaker, is_default: false }, cable])).toBeNull();
     expect(verifiedDefaultOutput([speaker, cable])).toBe(speaker);
     expect(verifiedDefaultOutput([speaker, { ...speaker, name: 'ヘッドホン' }])).toBeNull();
+});
+
+it('PCの音は、名前の対応が既知の仮想ケーブルの録音側を一意に選び、標準の組を優先する', () => {
+    const standard = device('CABLE Output (VB-Audio Virtual Cable)');
+    const a = device('CABLE-A Output (VB-Audio Cable A)');
+    const b = device('CABLE-B Output (VB-Audio Cable B)');
+    const mic = device('USB マイク', true);
+    expect(recommendPcAudioInput([mic, standard])).toBe(standard);
+    expect(recommendPcAudioInput([mic, a])).toBe(a);
+    expect(recommendPcAudioInput([a, standard, b])).toBe(standard);
+    expect(recommendPcAudioInput([a, b])).toBeNull();
+    expect(recommendPcAudioInput([mic])).toBeNull();
+    expect(recommendPcAudioInput([])).toBeNull();
+});
+
+it('PCの音は、組の分からない仮想入力は1つだけのときに選び、既知の組があればそちらを優先する', () => {
+    const standard = device('CABLE Output');
+    const mixer = device('Voicemeeter Output');
+    expect(recommendPcAudioInput([mixer])).toBe(mixer);
+    expect(recommendPcAudioInput([mixer, standard])).toBe(standard);
+    expect(recommendPcAudioInput([device('CABLE Output A'), device('CABLE Output B')])).toBeNull();
+    expect(recommendPcAudioInput([device('Stereo Mix')])).toBeNull();
+});
+
+it('確かめた音声をそのまま本番にしてよいのは、選んだ接続・機器ID・音楽の入力元で動いているときだけ', () => {
+    const input = { ...device('CABLE Output'), id: 'in-1' };
+    const output = { ...device('Headphones'), is_input: false, id: 'out-1' };
+    const music = { kind: 'device' as const, config: { purpose: 'music' as const } };
+    const running = { is_running: true, config: { host: 'WASAPI', input: 'CABLE Output', output: 'Headphones', input_id: 'in-1', output_id: 'out-1', input_source: music, sample_rate: 48000, buffer_size: 512 } };
+    const expected = { host: 'WASAPI', input, output };
+    expect(isConfirmedAudio(running, expected)).toBe(true);
+    expect(isConfirmedAudio({ ...running, is_running: false }, expected)).toBe(false);
+    expect(isConfirmedAudio({ ...running, config: null }, expected)).toBe(false);
+    expect(isConfirmedAudio({ ...running, config: { ...running.config, input: 'USB マイク' } }, expected)).toBe(false);
+    expect(isConfirmedAudio({ ...running, config: { ...running.config, output: 'Speakers' } }, expected)).toBe(false);
+    expect(isConfirmedAudio({ ...running, config: { ...running.config, output_id: 'out-2' } }, expected)).toBe(false);
+    expect(isConfirmedAudio({ ...running, config: { ...running.config, input_source: { kind: 'device', config: { purpose: 'voice' } } } }, expected)).toBe(false);
+    expect(isConfirmedAudio({ ...running, config: { ...running.config, input_source: undefined } }, expected)).toBe(false);
+    expect(isConfirmedAudio({ ...running, config: { ...running.config, host: 'ASIO' } }, expected)).toBe(false);
 });

@@ -415,6 +415,153 @@ impl AudioHost {
     }
 }
 
+impl AudioHost {
+    /// 開始に成功した設定を、次回起動の自動開始が読む保存設定へ書く。`start_without_saving` の中の開始では書かない。
+    pub(super) fn persist_started_config(&self, config: &ActiveAudioConfig) {
+        if self.unsaved_start {
+            return;
+        }
+        if let Err(error) = persist_audio_config(&self.last_config_path, config) {
+            log::warn!("Failed to save last audio config: {}", error);
+        }
+    }
+
+    /// セットアップの確認のための開始を包む。`unsaved` が true のとき、開始に成功しても保存設定を書き換えない。
+    /// 保存せずに終了しても、確認のための入力元・機器が次回の起動に残らない。
+    pub(crate) fn start_without_saving<T>(
+        &mut self,
+        unsaved: bool,
+        start: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        self.unsaved_start = unsaved;
+        let started = start(self);
+        self.unsaved_start = false;
+        started
+    }
+
+    /// 確認のために動かした音声を、そのまま本番の保存設定にする。音声は止めず、開き直さない。
+    pub(crate) fn save_running_config(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.child.is_some(),
+            "音声が動いていないため、設定を保存できません"
+        );
+        self.save_active_config()
+    }
+
+    fn save_active_config(&self) -> Result<()> {
+        let config = self
+            .active_config
+            .as_ref()
+            .ok_or_else(|| anyhow!("動いている音声の設定がありません"))?;
+        persist_audio_config(&self.last_config_path, config)
+    }
+}
+
+#[cfg(test)]
+mod unsaved_start_tests {
+    use super::*;
+
+    /// 試験が作る一時のディレクトリ。終わったら消す。
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "auralyn-unsaved-start-{name}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn config(input: &str) -> ActiveAudioConfig {
+        ActiveAudioConfig {
+            host: "WASAPI".into(),
+            input: Some(input.into()),
+            ..Default::default()
+        }
+    }
+
+    fn saved_input(host: &AudioHost) -> Option<String> {
+        let bytes = std::fs::read(&host.last_config_path).ok()?;
+        serde_json::from_slice::<ActiveAudioConfig>(&bytes)
+            .ok()?
+            .input
+    }
+
+    #[test]
+    fn an_unsaved_start_leaves_the_saved_config_alone_and_resets_the_flag() {
+        let dir = TempDir::new("unsaved");
+        let mut host = AudioHost::new(dir.0.clone());
+        host.persist_started_config(&config("saved-microphone"));
+        let before = std::fs::read(&host.last_config_path).unwrap();
+        let result: Result<()> = host.start_without_saving(true, |engine| {
+            assert!(engine.unsaved_start);
+            engine.persist_started_config(&config("cable-output"));
+            Ok(())
+        });
+        result.unwrap();
+        assert_eq!(std::fs::read(&host.last_config_path).unwrap(), before);
+        assert!(!host.unsaved_start);
+    }
+
+    #[test]
+    fn a_failed_unsaved_start_also_resets_the_flag() {
+        let dir = TempDir::new("failed");
+        let mut host = AudioHost::new(dir.0.clone());
+        let result: Result<()> = host.start_without_saving(true, |_| Err(anyhow!("起動失敗")));
+        assert!(result.is_err());
+        assert!(!host.unsaved_start);
+        host.persist_started_config(&config("saved-microphone"));
+        assert_eq!(saved_input(&host).as_deref(), Some("saved-microphone"));
+    }
+
+    #[test]
+    fn a_normal_start_saves_the_started_config() {
+        let dir = TempDir::new("normal");
+        let mut host = AudioHost::new(dir.0.clone());
+        let result: Result<()> = host.start_without_saving(false, |engine| {
+            engine.persist_started_config(&config("cable-output"));
+            Ok(())
+        });
+        result.unwrap();
+        assert_eq!(saved_input(&host).as_deref(), Some("cable-output"));
+    }
+
+    #[test]
+    fn saving_the_running_audio_writes_its_config_without_a_new_start() {
+        let dir = TempDir::new("adopt");
+        let mut host = AudioHost::new(dir.0.clone());
+        host.persist_started_config(&config("saved-microphone"));
+        host.active_config = Some(config("cable-output"));
+        host.save_active_config().unwrap();
+        assert_eq!(saved_input(&host).as_deref(), Some("cable-output"));
+    }
+
+    #[test]
+    fn saving_requires_running_audio_and_leaves_the_saved_config_when_it_is_missing() {
+        let dir = TempDir::new("missing");
+        let mut host = AudioHost::new(dir.0.clone());
+        host.persist_started_config(&config("saved-microphone"));
+        host.active_config = Some(config("cable-output"));
+        assert!(host.save_running_config().is_err());
+        assert_eq!(saved_input(&host).as_deref(), Some("saved-microphone"));
+        host.active_config = None;
+        assert!(host.save_active_config().is_err());
+        assert_eq!(saved_input(&host).as_deref(), Some("saved-microphone"));
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;

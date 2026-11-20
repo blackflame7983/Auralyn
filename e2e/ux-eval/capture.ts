@@ -26,8 +26,12 @@ interface Shot {
     outputMuted?: boolean;
     /** 接続ページの「仮想ケーブルの案内」を開いて撮る。 */
     cableHelp?: boolean;
-    /** first-run のセットアップで音楽鑑賞を選び、この手順まで進めて撮る。wizard.musicRoute の文が見えていることも確かめる。 */
-    musicWizardStep?: 'input' | 'output';
+    /**
+     * first-run のセットアップで音楽鑑賞を選び、この手順まで進めて撮る（#806）。
+     * input=PCの音（仮想ケーブルが自動で選ばれている）、output=聴く機器（名前で選んだあと）、
+     * check=音を確かめる（音を待っている）、arrived=音が届いて「聞こえますか」を聞いている。
+     */
+    musicWizardStep?: 'input' | 'output' | 'check' | 'arrived';
     surface: Surface;
     purposeLabel: string;
     runningLabel: string;
@@ -45,8 +49,14 @@ const music = [musicInput, musicOutput];
 
 const shots: Shot[] = [
     { name: 'setup-first', mock: 'first-run', theme: 'dark', locale: 'ja', purpose: 'voice', surface: 'wizard', purposeLabel: '配信', runningLabel: '未設定', registeredLabel: '未登録', expects: ['何に使いますか？'] },
-    { name: 'setup-music-input', mock: 'first-run', theme: 'dark', locale: 'ja', purpose: 'voice', musicWizardStep: 'input', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('ja', 'wizard.musicRoute')] },
-    { name: 'setup-music-output', mock: 'first-run', theme: 'dark', locale: 'ja', purpose: 'voice', musicWizardStep: 'output', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('ja', 'wizard.musicRoute')] },
+    { name: 'setup-music-input', mock: 'first-run', theme: 'dark', locale: 'ja', purpose: 'voice', musicWizardStep: 'input', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('ja', 'wizard.musicInput')] },
+    { name: 'setup-music-output', mock: 'first-run', theme: 'dark', locale: 'ja', purpose: 'voice', musicWizardStep: 'output', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('ja', 'wizard.musicListenHeading')] },
+    { name: 'setup-music-check-waiting', mock: 'first-run', theme: 'dark', locale: 'ja', purpose: 'voice', musicWizardStep: 'check', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('ja', 'wizard.musicWaiting')] },
+    { name: 'setup-music-check', mock: 'first-run', theme: 'dark', locale: 'ja', purpose: 'voice', musicWizardStep: 'arrived', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('ja', 'wizard.musicArrived')] },
+    { name: 'setup-music-input-en', mock: 'first-run', theme: 'dark', locale: 'en', purpose: 'voice', musicWizardStep: 'input', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('en', 'wizard.musicInput')] },
+    { name: 'setup-music-output-en', mock: 'first-run', theme: 'dark', locale: 'en', purpose: 'voice', musicWizardStep: 'output', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('en', 'wizard.musicListenHeading')] },
+    { name: 'setup-music-check-waiting-en', mock: 'first-run', theme: 'dark', locale: 'en', purpose: 'voice', musicWizardStep: 'check', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('en', 'wizard.musicWaiting')] },
+    { name: 'setup-music-check-en', mock: 'first-run', theme: 'dark', locale: 'en', purpose: 'voice', musicWizardStep: 'arrived', surface: 'wizard', purposeLabel: '音楽鑑賞（セットアップで選ぶ）', runningLabel: '未設定', registeredLabel: '未登録', expects: [message('en', 'wizard.musicArrived')] },
     { name: 'home-voice', mock: 'live-home', theme: 'dark', locale: 'ja', purpose: 'voice', registered: false, surface: 'home', purposeLabel: '配信', runningLabel: '実行中', registeredLabel: '未登録', expects: ['いまの声', ...voice] },
     { name: 'home-voice-registered', mock: 'live-home', theme: 'dark', locale: 'ja', purpose: 'voice', registered: true, surface: 'home', purposeLabel: '配信', runningLabel: '実行中', registeredLabel: '登録済み', expects: ['いまの調整', ...voice] },
     { name: 'home-voice-unmuted', mock: 'live-home', theme: 'dark', locale: 'ja', purpose: 'voice', registered: true, outputMuted: false, surface: 'home', purposeLabel: '配信', runningLabel: '実行中', registeredLabel: '登録済み', expects: ['いまの調整', ...voice] },
@@ -122,22 +132,36 @@ async function clearTextSelection(page: Page) {
     await page.evaluate(() => window.getSelection()?.removeAllRanges());
 }
 
-// 初回のセットアップで音楽鑑賞を選び、入力の手順（2番目）か出力の手順（3番目）まで、利用者と同じ操作で進める。
-// どちらの手順にも、再生アプリから VST までの経路（wizard.musicRoute）が出る。
+// 初回のセットアップで音楽鑑賞を選び、PCの音（2番目）・聴く機器（3番目）・音を確かめる（4番目）まで、利用者と同じ操作で進める（#806）。
+// PCの音は、仮想ケーブルの録音側が自動で選ばれる。矢印の説明と「マイク／PCの音」の切替は出ない。
 async function advanceMusicWizard(page: Page, shot: Shot) {
     const dialog = page.getByRole('dialog').first();
-    const route = dialog.getByText(message(shot.locale, 'wizard.musicRoute'), { exact: true });
+    const t = (key: MessageKey) => message(shot.locale, key);
     // カードの題を2回押して、選んで進む。入場後も続く注意の動きで「静止」が成立しないので、静止の待ちだけを外す。
-    await dialog.getByText(message(shot.locale, 'wizard.musicGoal'), { exact: true }).dblclick({ force: true });
-    await expect(dialog.getByRole('heading', { name: message(shot.locale, 'wizard.musicInput'), exact: true })).toBeVisible();
-    await expect(route).toBeVisible();
+    await dialog.getByText(t('wizard.musicGoal'), { exact: true }).dblclick({ force: true });
+    await expect(dialog.getByRole('heading', { name: t('wizard.musicInput'), exact: true })).toBeVisible();
+    await expect(dialog.getByRole('combobox', { name: t('guide.copy.188') }).locator('option:checked')).toHaveText(musicInput);
+    await expect(dialog.getByRole('radio', { name: t('wizard.sourcePc'), exact: true })).toHaveCount(0);
     await clearTextSelection(page);
     if (shot.musicWizardStep === 'input') return;
-    const input = dialog.getByRole('combobox', { name: message(shot.locale, 'guide.copy.188') });
-    await input.selectOption({ label: musicInput });
-    await dialog.getByRole('button', { name: message(shot.locale, 'common.next') }).click();
-    await expect(dialog.getByRole('heading', { name: message(shot.locale, 'wizard.destination'), exact: true })).toBeVisible();
-    await expect(route).toBeVisible();
+    await dialog.getByRole('button', { name: t('common.next') }).click();
+    await expect(dialog.getByRole('heading', { name: t('wizard.musicListenHeading'), exact: true })).toBeVisible();
+    await dialog.getByRole('combobox', { name: t('wizard.musicListenLabel') }).selectOption({ label: musicOutput });
+    await clearTextSelection(page);
+    if (shot.musicWizardStep === 'output') return;
+    await dialog.getByRole('button', { name: t('common.next') }).click();
+    await expect(dialog.getByRole('heading', { name: t('wizard.musicCheck'), exact: true })).toBeVisible();
+    await expect(dialog.getByRole('meter', { name: t('wizard.musicLevel') })).toBeVisible();
+    await expect(dialog.getByRole('status').filter({ hasText: t('wizard.musicWaiting') })).toBeVisible();
+    if (shot.musicWizardStep === 'check') return;
+    // 模擬の音声レベルで、再生アプリの音が届いた状態にする。
+    await page.evaluate(() => {
+        const host = window as Window & { __e2eEmitLevel?: (level: number) => void };
+        if (!host.__e2eEmitLevel) throw new Error('模擬の __e2eEmitLevel がありません');
+        window.setInterval(() => host.__e2eEmitLevel?.(0.1), 50);
+    });
+    await expect(dialog.getByRole('status').filter({ hasText: t('wizard.musicArrived') })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: t('wizard.musicHeard'), exact: true })).toBeVisible();
     await clearTextSelection(page);
 }
 

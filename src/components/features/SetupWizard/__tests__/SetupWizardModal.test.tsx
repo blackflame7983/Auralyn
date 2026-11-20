@@ -1,5 +1,5 @@
 import { useSetupWizard } from '../useSetupWizard';
-import { chooseObsRoute } from './wizardActions';
+import { chooseListeningDevice, chooseObsRoute, deferMusicCheck } from './wizardActions';
 import { act, renderHook, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
@@ -24,6 +24,12 @@ let reach: boolean | 'unsupported';
 let startFails: boolean;
 let startError: string;
 let obsFails: boolean;
+// エンジンが実際に動かしている音声。開始・停止で変わり、get_audio_state が返す。開始のたびに音声の番号が進む。
+interface RunningAudio { host: string; input: string | null; output: string; input_id?: string; output_id?: string; input_source?: unknown; sample_rate: number; buffer_size: number }
+let engine: { running: boolean; config: RunningAudio | null; attempts: number };
+const givenRunning = (config: Partial<RunningAudio> & { input: string | null; output: string }) => {
+    engine = { running: true, attempts: 1, config: { host: 'WASAPI', sample_rate: 48000, buffer_size: 512, ...config } };
+};
 
 const vstChoice = 'VSTで音を調整したい（完了後にVSTのページを開く）';
 const invokeBase = () => {
@@ -55,18 +61,24 @@ beforeEach(() => {
     startFails = false;
     startError = '起動失敗';
     obsFails = false;
+    engine = { running: false, config: null, attempts: 0 };
     vi.mocked(invoke).mockReset();
     vi.mocked(listen).mockClear();
-    vi.mocked(invoke).mockImplementation(async (command) => {
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
         switch (command) {
             case 'get_audio_devices': return { inputs, outputs };
             case 'begin_display_locale_session': return 1;
             case 'set_display_locale': return true;
-            case 'get_audio_state': return { is_running: false, config: null };
+            case 'get_audio_state': return engine.running ? { is_running: true, config: engine.config } : { is_running: false, config: null };
             case 'auto_gain': return { running: true, streamFailed: false };
-            case 'start_audio':
+            case 'stop_audio': engine = { ...engine, running: false }; return;
+            case 'start_audio': {
                 if (startFails) throw new Error(startError);
-                return { sample_rate: 48000, buffer_size: 512, channels: 2 };
+                const started = args as { host: string; input: string; output: string; inputId?: string; outputId?: string; inputSource?: { source: unknown } };
+                engine = { running: true, attempts: engine.attempts + 1, config: { host: started.host, input: started.input, output: started.output, input_id: started.inputId, output_id: started.outputId,
+                    input_source: started.inputSource?.source, sample_rate: 48000, buffer_size: 512 } };
+                return { sample_rate: 48000, buffer_size: 512, channels: 2, stream_generation: `1:${engine.attempts}` };
+            }
             case 'connect_obs':
                 if (obsFails) throw new Error('接続失敗');
                 return;
@@ -91,7 +103,7 @@ describe('セットアップの接続チェック', () => {
         expect(choices[2]).toHaveAccessibleDescription('マイクの声を加工して手元で聴きます。');
         expect(music).toHaveAccessibleDescription('再生アプリの音を仮想ケーブル経由で取り込み、ヘッドホンで聴きます。');
         fireEvent.click(music);
-        expect(screen.getByRole('radio', { name: 'PCの音' })).toBeChecked();
+        expect(await screen.findByRole('heading', { name: 'PCの音を受ける仮想ケーブル' })).toBeVisible();
         expect(localStorage.getItem('vst_host_setup_goal')).toBe('music');
         expect(invoke).not.toHaveBeenCalledWith('start_audio', expect.anything());
     });
@@ -104,7 +116,8 @@ describe('セットアップの接続チェック', () => {
         expect(next).toBeDisabled();
         expect(next).toHaveAccessibleDescription('マイクを選ぶと次へ進めます');
         fireEvent.click(screen.getByRole('radio', { name: 'PCの音' }));
-        expect(next).toHaveAccessibleDescription('PCの音を選ぶと次へ進めます');
+        // 仮想ケーブルが見つからないときは、選ぶのではなく導入を案内する（#806）。
+        expect(next).toHaveAccessibleDescription('仮想ケーブルを入れて再検出すると、次へ進めます');
         expect(next).toHaveClass('disabled:bg-muted', 'disabled:text-muted-foreground');
     });
 
@@ -141,7 +154,7 @@ describe('セットアップの接続チェック', () => {
         const next = within(screen.getByTestId('setup-actions')).getByRole('button', { name: locale === 'ja' ? '次へ' : 'Next' });
         expect(next).toHaveAccessibleDescription(locale === 'ja' ? 'マイクを選ぶと次へ進めます' : 'Select a microphone to continue');
         fireEvent.click(screen.getByRole('radio', { name: locale === 'ja' ? 'PCの音' : 'PC audio' }));
-        expect(next).toHaveAccessibleDescription(locale === 'ja' ? 'PCの音を選ぶと次へ進めます' : 'Select the PC audio input to continue');
+        expect(next).toHaveAccessibleDescription(locale === 'ja' ? '仮想ケーブルを入れて再検出すると、次へ進めます' : 'Install a virtual cable and refresh devices to continue');
         expect(next).toBeDisabled();
     });
 
@@ -824,6 +837,10 @@ describe('自分の声を聴くと音楽鑑賞の確認', () => {
         fireEvent.click(screen.getByRole('radio', { name }));
         await waitFor(() => expect(screen.getByRole('button', { name: /次へ/ })).toBeEnabled());
         fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
+        if (name === '音楽を聴く（PCの音にVSTをかける）') {
+            await chooseListeningDevice();
+            return;
+        }
         fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
         await screen.findByRole('heading', { name: '設定と接続の確認' });
     };
@@ -843,7 +860,6 @@ describe('自分の声を聴くと音楽鑑賞の確認', () => {
         inputs = [device('CABLE Output', true)];
         outputs = [device('Headphones')];
         await toConfirm('音楽を聴く（PCの音にVSTをかける）');
-        expect(screen.getByText('自分で聴く')).toBeInTheDocument();
         expect(screen.queryByText('自分の声を聴く')).not.toBeInTheDocument();
         expect(screen.getByRole('radio', { name: '音を手軽に調整したい' })).toBeChecked();
         expect(screen.queryByText('受け側に届いたかは、次の手順で確認します。')).not.toBeInTheDocument();
@@ -859,12 +875,13 @@ describe('PC audio purpose', () => {
         fireEvent.click(screen.getByRole('radio', { name: 'PCの音' }));
         await screen.findByRole('combobox', { name: '機器' });
     };
+    // 音楽鑑賞は、聴く機器を選び、音を確かめる手順で「あとで確かめる」を選んで保存へ進む（#806）。
     const toConfirm = async () => {
         await chooseMusic();
         await waitFor(() => expect(screen.getByRole('button', { name: /次へ/ })).toBeEnabled());
         fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
-        fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
-        await screen.findByRole('heading', { name: '設定と接続の確認' });
+        await chooseListeningDevice();
+        await deferMusicCheck();
     };
     it.each(['ja', 'en'] as const)('出力手順でPCの入力が失われたら戻って選び直す理由を伝える（%s）', async locale => {
         inputs = [device('CABLE Output', true)];
@@ -886,7 +903,7 @@ describe('PC audio purpose', () => {
         back.focus();
         expect(back).toHaveFocus();
         fireEvent.click(back);
-        expect(actions.getByRole('status')).toHaveTextContent(locale === 'ja' ? 'PCの音を選ぶと次へ進めます' : 'Select the PC audio input to continue');
+        expect(actions.getByRole('status')).toHaveTextContent(locale === 'ja' ? '仮想ケーブルを入れて再検出すると、次へ進めます' : 'Install a virtual cable and refresh devices to continue');
         expect(screen.getByRole('heading')).toHaveFocus();
     });
 
@@ -898,17 +915,21 @@ describe('PC audio purpose', () => {
         expect(screen.getByRole('button', { name: /次へ/ })).toBeDisabled();
         expect(localStorage.getItem('vst_host_setup_goal')).toBe('obs');
         expect(invoke).not.toHaveBeenCalledWith('set_noise_control_config', expect.anything());
-        expect(screen.getByText(/再生アプリ → CABLE Input/)).toBeInTheDocument();
+        expect(screen.getByText('PCの音を選ぶと次へ進めます')).toBeInTheDocument();
+        expect(screen.queryByText(message('ja', 'guide.copy.215'))).not.toBeInTheDocument();
     });
-    it('OBS の仮想出力から music に切り替えると物理出力を選び直す', async () => {
-        inputs = [mic, device('CABLE Output', true)]; outputs = [cable, device('Headphones')];
+    it('OBS の仮想出力から music に切り替えても、仮想ケーブルを聴く機器へ持ち越さず、実機は名前で選ぶ', async () => {
+        inputs = [mic, device('CABLE Output', true)]; outputs = [cable, device('Headphones'), device('Speakers')];
         await openWizard(); await chooseObsRoute();
         // 確認から入力へ戻る操作は、左の手順になった（#543）。
         fireEvent.click(screen.getByRole('button', { name: 'マイクへ戻る' }));
         fireEvent.click(screen.getByRole('button', { name: /^戻る$/ }));
-        await toConfirm();
-        expect(screen.getByText('Headphones')).toBeInTheDocument();
-        expect(screen.queryByText('CABLE Input (VB-Audio)')).not.toBeInTheDocument();
+        await chooseMusic();
+        await waitFor(() => expect(screen.getByRole('button', { name: /次へ/ })).toBeEnabled());
+        fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
+        const select = await screen.findByRole('combobox', { name: '聴く機器' });
+        expect(select).toHaveValue('');
+        expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['聴く機器を選択してください', 'Headphones', 'Speakers']);
     });
     it('明示適用で両処理をOFFにし、その他の設定を保持する', async () => {
         inputs = [mic, device('CABLE Output', true)]; outputs = [device('Headphones')];
@@ -1367,18 +1388,18 @@ it.each(['obs', 'listening', 'music'] as const)('マイクとPCの音の選択�
     expect(screen.getByLabelText('機器', { exact: true })).toBe(select);
     expect(select).not.toHaveAttribute('aria-label');
     expect(screen.getByText('機器', { selector: 'label' })).toHaveAttribute('for', select.id);
-    expect(screen.getByRole('heading', { name: goal === 'music' ? 'PCの音を選んでください' : 'マイクを選んでください' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: goal === 'music' ? 'PCの音を受ける仮想ケーブル' : 'マイクを選んでください' })).toBeVisible();
     select.focus();
     act(() => { store.setLocale('en'); });
     expect(screen.getByRole('combobox', { name: 'Device' })).toBe(select);
     expect(screen.getByLabelText('Device', { exact: true })).toBe(select);
-    expect(screen.getByRole('heading', { name: goal === 'music' ? 'Choose PC audio' : 'Choose a microphone' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: goal === 'music' ? 'Virtual cable for PC audio' : 'Choose a microphone' })).toBeVisible();
     expect(select).toHaveFocus();
     expect(invoke).not.toHaveBeenCalledWith('start_audio', expect.anything());
 });
 
 
-it('ASIOからPCの音へ切り替えるとWASAPIの既定出力を選ぶ', async () => {
+it('ASIOからPCの音へ切り替えるとWASAPIへ戻し、聴く機器は選ばずに利用者の選択を待つ', async () => {
     const asio = { ...device('ASIO interface'), host: 'ASIO', id: 'asio' };
     const speaker = { ...device('Windows speaker'), id: 'speaker' };
     inputs = [mic, { ...asio, is_input: true }]; outputs = [asio, speaker];
@@ -1389,20 +1410,9 @@ it('ASIOからPCの音へ切り替えるとWASAPIの既定出力を選ぶ', asyn
     expect(view.result.current.config.host).toBe('ASIO');
     act(() => view.result.current.selectGoal('music'));
     expect(view.result.current.config.host).toBe('WASAPI');
-    expect(view.result.current.config.output?.id).toBe('speaker');
-});
-
-it('PCの音の出力先は2択を2列で並べる', async () => {
-    inputs = [device('CABLE Output', true)]; outputs = [device('Headphones')];
-    await openWizard();
-    fireEvent.click(screen.getByRole('radio', { name: '自分の声を聴く' }));
-    fireEvent.click(screen.getByRole('radio', { name: 'PCの音' }));
-    const next = screen.getByRole('button', { name: /次へ/ });
-    await waitFor(() => expect(next).toBeEnabled());
-    fireEvent.click(next);
-    const option = screen.getByRole('radio', { name: message('ja', 'guide.copy.198') });
-    expect(option.closest('[role=radiogroup]')).toHaveClass('grid-cols-2');
-    expect(within(option.closest('[role=radiogroup]') as HTMLElement).getAllByRole('radio')).toHaveLength(2);
+    // 聴く機器は利用者が名前で選ぶ。Windows既定の機器を黙って選ばない（#806）。
+    expect(view.result.current.config.output).toBeNull();
+    expect(view.result.current.config.outputMode).toBe('monitor');
 });
 
 it('戻って同じ送り先を決定でき、矢印選択では最初の手順を保つ', async () => {
@@ -1453,11 +1463,15 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
     const storedJson = (key: string) => JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, { inputSource?: unknown; output?: string } | undefined> & { inputSource?: unknown };
     const advance = async () => {
         for (let step = 0; step < 4 && !screen.queryByRole('button', { name: '設定を保存して開始' }); step += 1) {
+            const listening = screen.queryByRole('combobox', { name: '聴く機器' });
+            if (listening) fireEvent.change(listening, { target: { value: 'Headphones' } });
             const next = await screen.findByRole('button', { name: /次へ/ });
             await waitFor(() => expect(next).toBeEnabled());
             fireEvent.click(next);
             await act(async () => {});
         }
+        // 音楽鑑賞は、音を確かめる手順で答えるまで保存へ進めない。
+        if (screen.queryByRole('heading', { name: '音を確かめる' })) await deferMusicCheck();
         return screen.findByRole('button', { name: '設定を保存して開始' });
     };
 
@@ -1569,7 +1583,10 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
         const onApplyConfig = vi.fn<SetupWizardModalProps['onApplyConfig']>();
         saveLikeApp(onApplyConfig);
         render(<SetupWizardModal isOpen initialGoal="music" onClose={vi.fn()} onSkip={vi.fn()} onApplyConfig={onApplyConfig} />);
-        fireEvent.click(await screen.findByRole('radio', { name: 'マイク' }));
+        // 音楽鑑賞の入力にマイクの切替は無い。戻って使い道を選び直す。
+        await screen.findByRole('heading', { name: 'PCの音を受ける仮想ケーブル' });
+        fireEvent.click(within(screen.getByTestId('setup-actions')).getByRole('button', { name: '戻る' }));
+        fireEvent.click(await screen.findByRole('radio', { name: '自分の声を聴く' }));
         fireEvent.click(await advance());
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
         const purpose = { kind: 'device', config: { purpose: 'voice' } };
@@ -1596,8 +1613,9 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             try { await run(); } finally { Storage.prototype.setItem = original; }
         };
         const rewindText = /元に戻せなかったものがあります/;
-        const setup = (handlers: Record<string, () => unknown> = {}) => {
+        const setup = (handlers: Record<string, () => unknown> = {}, running?: Parameters<typeof givenRunning>[0]) => {
             inputs = [device('CABLE Output', true)]; outputs = [device('Headphones')];
+            if (running) givenRunning(running);
             const base = vi.mocked(invoke).getMockImplementation();
             vi.mocked(invoke).mockImplementation(async (command, args, options) => command in handlers
                 ? handlers[command]() : musicRuntime(command) ?? base?.(command, args, options));
@@ -1618,8 +1636,10 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             const onApplyConfig = setup();
             const onRestoreConfig = vi.fn<NonNullable<SetupWizardModalProps['onRestoreConfig']>>();
             await failUsageRecord(() => openAndApply(onApplyConfig, onRestoreConfig));
+            // 音の確認で1回だけ開始する。保存して開始では、確かめた音声を開き直さない。
             expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio')).toHaveLength(1);
-            await waitFor(() => expect(vi.mocked(invoke).mock.calls.some(([command]) => command === 'stop_audio')).toBe(true));
+            // 元の音声は動いていないので、確認の開始前には止めない。失敗して元へ戻す1回だけ止める。
+            await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'stop_audio')).toHaveLength(1));
             expect(onRestoreConfig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input: 'Old Mic', output: 'Old Speakers', inputSource: voiceSource }));
             expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));
             expect(localStorage.getItem('auralyn_display_purpose')).toBe('voice');
@@ -1629,8 +1649,9 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
         });
 
         it('元の音声が動いていたときは、元の接続で再開し、入力の用途を明示して再開を拒まれないようにする', async () => {
-            const onApplyConfig = setup({ get_audio_state: () => ({ is_running: true, config: { host: 'WASAPI', input: 'Old Mic', output: 'Old Speakers', sample_rate: 48000, buffer_size: 512 } }) });
+            const onApplyConfig = setup({}, { input: 'Old Mic', output: 'Old Speakers' });
             await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
+            // 音の確認の開始と、元への再開。
             await waitFor(() => expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio')).toHaveLength(2));
             const [, restart] = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio');
             expect(restart[1]).toEqual(expect.objectContaining({ input: 'Old Mic', output: 'Old Speakers', inputSource: { source: voiceSource } }));
@@ -1654,14 +1675,13 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
 
         describe('元の音声がアプリの音声だったとき', () => {
             const appSource = { kind: 'process_loopback', config: { appKey: 'a'.repeat(64), appName: 'Player', rawEndpointId: 'endpoint', purpose: 'voice' } };
-            const runningApp = { is_running: true, config: { host: 'WASAPI', output: 'Old Speakers', sample_rate: 48000, buffer_size: 512, input_source: appSource } };
+            const runningApp = { input: null, output: 'Old Speakers', input_source: appSource };
             const startCalls = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio');
 
             it('起動中のアプリを見つけられたら、その候補を渡して元のアプリの音声を再開する', async () => {
                 const onApplyConfig = setup({
-                    get_audio_state: () => runningApp,
                     get_process_input_sources: () => [{ id: 'app-1', appKey: 'a'.repeat(64), name: 'Player', routes: [] }],
-                });
+                }, runningApp);
                 await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
                 await waitFor(() => expect(startCalls()).toHaveLength(2));
                 expect(startCalls()[1][1]).toEqual(expect.objectContaining({ output: 'Old Speakers', inputSource: { source: appSource, candidateId: 'app-1' } }));
@@ -1669,9 +1689,10 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             });
 
             it('アプリが終了していたら、再開を試みず、音声の接続を戻せなかったと画面に出す', async () => {
-                const onApplyConfig = setup({ get_audio_state: () => runningApp, get_process_input_sources: () => [] });
+                const onApplyConfig = setup({ get_process_input_sources: () => [] }, runningApp);
                 await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
                 expect(await screen.findByText(rewindText)).toHaveTextContent('音声の接続');
+                // 音の確認の1回だけ。アプリが無いので、元への再開は試みない。
                 expect(startCalls()).toHaveLength(1);
                 expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));
             });

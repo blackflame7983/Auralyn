@@ -264,6 +264,8 @@ pub struct AudioHost {
     frontend_bootstrap: frontend_bootstrap::Startup,
     device_scan: Option<DeviceScanTicket>,
     active_config: Option<ActiveAudioConfig>,
+    /// true の間の開始は、成功しても次回起動用の保存設定を書き換えない（セットアップの確認用）。
+    unsaved_start: bool,
     process_inputs: process_inputs::Inputs,
     mixing: mixing::State,
     is_global_muted: bool,
@@ -524,6 +526,7 @@ impl AudioHost {
             frontend_bootstrap: frontend_bootstrap::Startup::default(),
             device_scan: None,
             active_config: None,
+            unsaved_start: false,
             process_inputs: Default::default(),
             mixing: mixing::State::new(&config_dir),
             post_mix: post_mix::State::new(&config_dir),
@@ -1684,9 +1687,7 @@ impl AudioHost {
                 };
 
                 // Persist for fast auto-start on next launch
-                if let Err(e) = persist_audio_config(&self.last_config_path, &config) {
-                    log::warn!("Failed to save last audio config: {}", e);
-                }
+                self.persist_started_config(&config);
 
                 self.active_config = Some(config);
                 self.remember_input_source(input_source);

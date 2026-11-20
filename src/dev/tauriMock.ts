@@ -80,6 +80,10 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
     let definitions: { schemaVersion: number; version: string; singing: unknown; talk: unknown } = { schemaVersion: 1, version: '1', singing: liveHome && registeredModes ? builtin : null, talk: liveHome && registeredModes ? builtin : null };
     const modeWrites: unknown[] = [];
     let audioRunning = liveHome && !stoppedHome;
+    // 実エンジンの active_config。開始で入れ替わり、停止で無くなる。セットアップが確かめた音声を、そのまま本番にできるか照合するのに使う。
+    let startedConfig: Record<string, unknown> | null = null;
+    const savedRunning: unknown[] = [];
+    Object.assign(window, { __e2eSavedRunning: savedRunning });
     // 実エンジンと同じく、開始の試行ごとに番号を進め、失敗した試行も番号を使い切る。親（エンジンのプロセス）の番号は 1 に固定する。
     // レベルと停止の「終わった音声」には、最後に動き始めた試行の番号を使う（失敗した試行の番号は使わない）。
     let streamAttempt = audioRunning ? 1 : 0;
@@ -179,6 +183,7 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
                 if (page.__e2eStopFailure) throw new Error('テスト用: 音声を止められません');
                 const ended = audioRunning && liveAttempt > 0 ? { ended_stream_generation: label(liveAttempt) } : {};
                 audioRunning = false;
+                startedConfig = null;
                 page.__e2eEmit?.('audio-stopped', { ...streamGeneration(), ...ended });
                 return;
             }
@@ -192,6 +197,9 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
                 page.__e2eEmit?.('audio-started', { sample_rate: 48000, buffer_size: 512, ...streamGeneration() });
                 const started = audioRoute();
                 const routing = asRecord(args.channelRouting);
+                startedConfig = { host: text(args.host) || 'WASAPI', input: text(args.input) || started.input.name, output: text(args.output) || started.output.name,
+                    ...(text(args.inputId) ? { input_id: text(args.inputId) } : {}), ...(text(args.outputId) ? { output_id: text(args.outputId) } : {}),
+                    ...(asRecord(args.inputSource)?.source ? { input_source: asRecord(args.inputSource)?.source } : {}), sample_rate: 48000, buffer_size: 512 };
                 return { host: 'WASAPI', input: started.input.name, output: started.output.name, sample_rate: 48000, buffer_size: 512,
                     routing: routing ? { ...routing, inputChannels: routing.inputChannels ?? [0, 1] } : undefined, ...streamGeneration() };
             }
@@ -201,8 +209,14 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
             case 'get_audio_state': {
                 if (page.__e2eAudioUnknown) throw new Error('テスト用: 状態を取得できません');
                 const current = audioRoute();
-                return { is_running: true, config: liveHome ? { host: 'WASAPI', input: current.input.name, output: current.output.name, sample_rate: 48000, buffer_size: 512 } : null };
+                const running = audioRunning ? startedConfig : null;
+                return { is_running: true, config: running ?? (liveHome ? { host: 'WASAPI', input: current.input.name, output: current.output.name, sample_rate: 48000, buffer_size: 512 } : null),
+                    ...(running ? { condition_witness: { revision: String(starts.length), epoch: '1' } } : {}) };
             }
+            case 'save_running_audio_config':
+                if (!audioRunning || !startedConfig) throw new Error('テスト用: 動いている音声がありません');
+                savedRunning.push(startedConfig);
+                return;
             case 'get_audio_devices': {
                 const listed = audioRoute();
                 return { inputs: listed.inputs, outputs: listed.outputs };
