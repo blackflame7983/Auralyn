@@ -627,6 +627,14 @@ impl Engine {
                 self.stop_audio();
                 self.send_response(Response::Success);
             }
+            Command::ResetInputSource => {
+                if self.output_stream.is_some() {
+                    self.send_error("音声を停止してから入力元を戻してください".into());
+                } else {
+                    self.input_source = None;
+                    self.send_response(Response::Success);
+                }
+            }
             Command::LoadPlugin { path, class_id } => {
                 self.last_processing_preparation = "load_plugin";
                 // Delegated to PluginManager

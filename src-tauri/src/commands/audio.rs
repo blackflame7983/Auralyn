@@ -471,23 +471,7 @@ pub(crate) async fn begin_music_check(
     .await
 }
 
-/// 確認した音声を本番にしてよいかを、ロックの中で照合する。音声や設定は変えない。
-#[tauri::command]
-pub(crate) async fn verify_music_check(
-    state: State<'_, audio::AudioState>,
-    stream_generation: String,
-) -> Result<(), String> {
-    let state = state.0.clone();
-    super::run_blocking(move || {
-        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
-        host_instance
-            .verify_music_check(&stream_generation)
-            .map_err(|e| e.to_string())
-    })
-    .await
-}
-
-/// 確認した音声を、開き直さずに本番にする。照合に通ったときだけ、次回起動用の保存設定を書く。
+/// 確認した音声を、開き直さずに本番にする。番号の照合・処理設定の適用・保存の書き込みを1回の操作で行い、途中で失敗したら処理設定を戻す。
 #[tauri::command]
 pub(crate) async fn commit_music_check(
     state: State<'_, audio::AudioState>,

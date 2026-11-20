@@ -630,12 +630,20 @@ impl Engine {
 
         // Error Handler
         let output_failed = self.stream_failed.clone();
+        let failed_stream_generation = self.current_stream_generation();
         let err_fn_ipc = move |err: cpal::StreamError| {
             output_failed.store(true, Ordering::Release);
-            let msg = OutputMessage::Event(EngineEvent::Error(format!("Stream Error: {}", err)));
-            if let Ok(json) = serde_json::to_string(&msg) {
-                println!("IPC:{}", json);
-                let _ = io::stdout().flush();
+            for event in [
+                EngineEvent::Error(format!("Stream Error: {}", err)),
+                EngineEvent::StreamFailed {
+                    stream_generation: failed_stream_generation,
+                    message: err.to_string(),
+                },
+            ] {
+                if let Ok(json) = serde_json::to_string(&OutputMessage::Event(event)) {
+                    println!("IPC:{}", json);
+                    let _ = io::stdout().flush();
+                }
             }
         };
 

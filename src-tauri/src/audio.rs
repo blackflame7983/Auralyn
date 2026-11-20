@@ -856,6 +856,23 @@ impl AudioHost {
                                     }
                                 }
                                 EngineEvent::Log(s) => log::info!("[Engine] {}", s),
+                                EngineEvent::StreamFailed {
+                                    stream_generation,
+                                    message,
+                                } => {
+                                    if let Some(h) = emitter_clone.lock().unwrap().as_ref() {
+                                        let _ = h.emit(
+                                            "audio-stream-failed",
+                                            serde_json::json!({
+                                                "stream_generation": stream_generation_label(
+                                                    engine_generation,
+                                                    stream_generation,
+                                                ),
+                                                "message": message,
+                                            }),
+                                        );
+                                    }
+                                }
                                 EngineEvent::Error(s) => {
                                     if !conditions.engine_event(condition_epoch, false) {
                                         continue;
@@ -1060,6 +1077,10 @@ impl AudioHost {
                 let _ = h.emit("audio-conditions-changed", ());
                 let _ = h.emit("audio-engine-exited", exit);
                 let _ = h.emit("audio-error", "Audio Engine Process Exited (Crash?)");
+                let _ = h.emit(
+                    "audio-engine-lost",
+                    serde_json::json!({ "engine_generation": engine_generation }),
+                );
             }
 
             // 終了時は待機中の呼出しを直ちに解放する。
@@ -1182,10 +1203,15 @@ impl AudioHost {
             self.vst_operations
                 .response(&IpcResponse::Error(error.to_string()));
             // 書きかけのJSONや遅い応答が残る接続を再利用しない。
+            let lost_generation = self.engine_generation;
             self.kill_engine();
             if let Ok(emitter) = self.emitter.lock() {
                 if let Some(handle) = emitter.as_ref() {
                     let _ = handle.emit("audio-error", "音声エンジンとの通信が切れました");
+                    let _ = handle.emit(
+                        "audio-engine-lost",
+                        serde_json::json!({ "engine_generation": lost_generation }),
+                    );
                 }
             }
             return Err(error.into());

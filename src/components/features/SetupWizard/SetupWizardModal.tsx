@@ -142,7 +142,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                     <div key={state} className="setup-step flex flex-1 flex-col" data-dir={direction}>
                     {state === 'usage_selection' && <LanguageSelector />}
                     {initialStateError && <p role="alert" className="text-ui-support text-warning mb-4">{t('guide.copy.180')}</p>}
-                    {rewindFailed.length > 0 && <p role="alert" className="text-ui-support text-destructive-text mb-4">{t('wizard.rewindFailed', { targets: rewindFailed.map(target => t(`wizard.rewind.${target}`)).join(t('wizard.rewindSeparator')) })}</p>}
+                    {rewindFailed.length > 0 && <p role="alert" className="text-ui-support text-destructive-text mb-4">{t('wizard.rewindFailed', { targets: rewindFailed.map(target => t(`wizard.rewind.${target}`)).join(t('wizard.rewindSeparator')) })}{rewindFailed.includes('audio') && ` ${t('wizard.rewindRetryAudio')}`}</p>}
 
                     {/* --- STEP 2: USAGE SELECTION --- */}
                     {state === 'usage_selection' && (

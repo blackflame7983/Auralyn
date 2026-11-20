@@ -928,29 +928,22 @@ describe('PC audio purpose', () => {
         expect(select).toHaveValue('');
         expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['聴く機器を選択してください', 'Headphones', 'Speakers']);
     });
-    it('明示適用で両処理をOFFにし、その他の設定を保持する', async () => {
+    it('明示適用で、確かめた音声を開き直さず、Rust の commit が処理設定の適用と保存を行う。フロントは処理設定を個別に変えない', async () => {
         inputs = [mic, device('CABLE Output', true)]; outputs = [device('Headphones')];
-        const original = vi.mocked(invoke).getMockImplementation();
-        let applied = false;
-        vi.mocked(invoke).mockImplementation(async (command, args) => {
-            if (command === 'get_engine_runtime_stats') return { latencyMetadata: { streamRunning: true }, noiseReductionEnabled: false, noiseReductionMode: 'venue', noiseControlStrength: 0.8, noiseVoiceGuard: true };
-            if (command === 'builtin_effects') {
-                if ((args as { request: { action: string } }).request.action === 'apply') applied = true;
-                return applied ? { ...snapshot, revision: '2', appliedRevision: '2', undoToken: 'undo', config: { ...fx, active: false, reverb: {...fx.reverb, enabled: false} } } : snapshot;
-            }
-            return original?.(command, args);
-        });
         const { onApplyConfig } = await openWizard();
         onApplyConfig.mockImplementation((host, input, output, actual, source) => {
             localStorage.setItem('vst_host_audio_config', JSON.stringify({ host, input, output, sampleRate: actual.sample_rate, bufferSize: actual.buffer_size, inputChannels: actual.routing?.inputChannels, outputRouting: actual.routing?.outputRouting, ...(source ? { inputSource: source } : {}) }));
             localStorage.setItem('vst_host_wizard_done', 'true');
         });
+        fake.engine.noiseOn = true; fake.engine.builtinOn = true;
         await toConfirm();
         expect(screen.queryByRole('button', { name: 'マイクの音を流して確認' })).not.toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
-        expect(invoke).toHaveBeenCalledWith('set_noise_control_config', { active: false, mode: 'venue', strength: 0.8, voiceGuard: true });
-        expect(invoke).toHaveBeenCalledWith('builtin_effects', { request: { action: 'apply', epoch: 'epoch', expectedRevision: '1', config: { ...fx, active: false, reverb: {...fx.reverb, enabled: false} } } });
+        expect(invoke).toHaveBeenCalledWith('commit_music_check', { streamGeneration: '1:1' });
+        for (const command of ['set_noise_control_config', 'builtin_effects', 'get_engine_runtime_stats', 'start_audio', 'stop_audio']) expect(invoke).not.toHaveBeenCalledWith(command, expect.anything());
+        expect(engine.noiseOn).toBe(false); expect(engine.builtinOn).toBe(false);
+        expect(engine.saved?.input_source).toEqual({ kind: 'device', config: { purpose: 'music' } });
         expect(onApplyConfig).toHaveBeenCalledOnce(); expect(localStorage.getItem('vst_host_setup_goal')).toBe('music');
     });
     it.each([
@@ -1036,24 +1029,20 @@ describe('PC audio purpose', () => {
         expect(localStorage.getItem('vst_host_setup_goal')).toBe('obs');
         expect(localStorage.getItem('vst_host_wizard_done')).toBeNull();
     });
-    it.each([false, undefined])('最終確認時にストリームが稼働中でなければ保存しない (%s)', async (running) => {
+    it('保存の直前に確認の音声が止まっていたら、Rust の照合で拒まれ、保存済みの用途と処理設定を変えない', async () => {
         inputs = [device('CABLE Output', true)]; outputs = [device('Headphones')];
         localStorage.setItem('vst_host_setup_goal', 'obs');
-        const original = vi.mocked(invoke).getMockImplementation();
-        let applied = false;
-        vi.mocked(invoke).mockImplementation(async (command, args) => {
-            if (command === 'get_engine_runtime_stats') return { latencyMetadata: { streamRunning: running }, noiseReductionEnabled: false, noiseReductionMode: 'high', noiseControlStrength: 0.6, noiseVoiceGuard: false };
-            if (command === 'builtin_effects') {
-                if ((args as { request: { action: string } }).request.action === 'apply') applied = true;
-                return applied ? { ...snapshot, revision: '2', appliedRevision: '2', config: { ...fx, active: false, reverb: {...fx.reverb, enabled: false} } } : snapshot;
-            }
-            return original?.(command, args);
-        });
+        fake.engine.noiseOn = true;
         const { onApplyConfig } = await openWizard(); await toConfirm();
+        // 出力側の障害が、通知より先に起きた。
+        fake.engine.failed = true;
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
         await screen.findByRole('alert');
-        expect(onApplyConfig).not.toHaveBeenCalled();
+        expect(onApplyConfig).toHaveBeenCalledOnce();
         expect(localStorage.getItem('vst_host_setup_goal')).toBe('obs');
+        expect(localStorage.getItem('vst_host_wizard_done')).toBeNull();
+        expect(engine.noiseOn).toBe(true);
+        expect(engine.saved).toBeNull();
     });
     it('通常の目的でも反映に失敗したら保存済みの用途を変えない', async () => {
         localStorage.setItem('vst_host_setup_goal', 'listening');
@@ -1064,39 +1053,18 @@ describe('PC audio purpose', () => {
         await waitFor(() => expect(screen.getByRole('button', { name: '設定を保存して開始' })).toBeEnabled());
         expect(localStorage.getItem('vst_host_setup_goal')).toBe('listening');
     });
-    it('反映待ちの内蔵効果は保存完了にせず、確認を促す', async () => {
+    it('Rust の保存（処理設定の適用を含む）が失敗したら、保存完了にせず、確認を促し、処理設定を元へ戻す', async () => {
         inputs = [device('CABLE Output', true)]; outputs = [device('Headphones')];
         localStorage.setItem('vst_host_setup_goal', 'obs');
-        const original = vi.mocked(invoke).getMockImplementation();
-        let applied = false;
-        vi.mocked(invoke).mockImplementation(async (command, args) => {
-            if (command === 'get_engine_runtime_stats') return { latencyMetadata: { streamRunning: true }, noiseReductionEnabled: false, noiseReductionMode: 'high', noiseControlStrength: 0.6, noiseVoiceGuard: false };
-            if (command === 'builtin_effects') {
-                if ((args as { request: { action: string } }).request.action === 'apply') applied = true;
-                return applied ? { ...snapshot, revision: '2', pending: true, config: { ...fx, active: false, reverb: {...fx.reverb, enabled: false} } } : snapshot;
-            }
-            return original?.(command, args);
-        });
+        fake.engine.noiseOn = true; fake.engine.builtinOn = true;
+        fake.engine.commitFails = true;
         const { onApplyConfig } = await openWizard(); await toConfirm();
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
         expect(await screen.findByRole('alert')).toHaveTextContent('一部変わった可能性');
-        expect(onApplyConfig).not.toHaveBeenCalled(); expect(localStorage.getItem('vst_host_setup_goal')).toBe('obs');
-    });
-    it('NR適用失敗は内蔵効果の条件付きundoを試み、保存完了しない', async () => {
-        inputs = [device('CABLE Output', true)]; outputs = [device('Headphones')];
-        localStorage.setItem('vst_host_setup_goal', 'obs');
-        const original = vi.mocked(invoke).getMockImplementation();
-        vi.mocked(invoke).mockImplementation(async (command, args) => {
-            if (command === 'get_engine_runtime_stats') return { noiseReductionMode: 'high', noiseControlStrength: 0.6, noiseVoiceGuard: false };
-            if (command === 'set_noise_control_config') throw new Error('failure');
-            if (command === 'builtin_effects') return (args as { request: { action: string } }).request.action === 'snapshot' ? snapshot : { ...snapshot, revision: '2', undoToken: 'undo', config: { ...fx, active: false, reverb: {...fx.reverb, enabled: false} } };
-            return original?.(command, args);
-        });
-        const { onApplyConfig } = await openWizard(); await toConfirm();
-        fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
-        await screen.findByRole('alert');
-        expect(invoke).toHaveBeenCalledWith('builtin_effects', { request: { action: 'undo', epoch: 'epoch', expectedRevision: '2', undoToken: 'undo' } });
-        expect(onApplyConfig).not.toHaveBeenCalled(); expect(localStorage.getItem('vst_host_setup_goal')).toBe('obs');
+        expect(onApplyConfig).toHaveBeenCalledOnce();
+        expect(localStorage.getItem('vst_host_setup_goal')).toBe('obs');
+        expect(engine.noiseOn).toBe(true); expect(engine.builtinOn).toBe(true);
+        expect(engine.saved).toBeNull();
     });
 });
 
@@ -1637,7 +1605,7 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             const onRestoreConfig = vi.fn<NonNullable<SetupWizardModalProps['onRestoreConfig']>>();
             await failUsageRecord(() => openAndApply(onApplyConfig, onRestoreConfig));
             // 音の確認で1回だけ開始する。保存して開始では、確かめた音声を開き直さない。元の音声は動いていないので、失敗して取り消す1回だけ止める。
-            expect(engine.ops).toEqual(['start:music', 'stop']);
+            expect(engine.ops).toEqual(['start:music', 'stop', 'reset-input-source']);
             expect(invoke).toHaveBeenCalledWith('cancel_music_check');
             expect(engine.saved).toBeNull();
             expect(onRestoreConfig).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ input: 'Old Mic', output: 'Old Speakers', inputSource: voiceSource }));
@@ -1664,6 +1632,8 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn().mockRejectedValue(new Error('戻せない'))));
             expect(await screen.findByText(rewindText)).toHaveTextContent('画面が持つ接続');
             expect(screen.getByText(rewindText)).not.toHaveTextContent('音声の接続');
+            // 画面の保持値だけが戻せなかったときは、音声を戻し直す案内を出さない。
+            expect(screen.getByText(rewindText)).not.toHaveTextContent('もう一度閉じる');
             expect(localStorage.getItem('vst_host_audio_config')).toBe(JSON.stringify(previous));
         });
 
@@ -1678,15 +1648,22 @@ describe('使い道の切り替えからのセットアップ（#723）', () => 
             const appSource = { kind: 'process_loopback', config: { appKey: 'a'.repeat(64), appName: 'Player', rawEndpointId: 'endpoint', purpose: 'voice' } };
             const runningApp = { input: null, output: 'Old Speakers', input_source: appSource };
 
-            it('起動中のアプリを見つけられたら、その候補を渡して元のアプリの音声を再開する', async () => {
-                const onApplyConfig = setup({
-                    get_process_input_sources: () => [{ id: 'app-1', appKey: 'a'.repeat(64), name: 'Player', routes: [] }],
-                }, runningApp);
+            it('起動中のアプリを、今の候補からアプリの識別子と出力で照合し直し、1つに特定できたときだけ再開する', async () => {
+                // アプリを起動し直し、候補の PID が変わっている。
+                const onApplyConfig = setup({}, runningApp);
+                fake.engine.candidates = [{ id: 'app-2', appKey: 'A'.repeat(64), outputIds: ['endpoint'] }, { id: 'app-3', appKey: 'b'.repeat(64), outputIds: ['endpoint'] }];
                 await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
-                // 元のアプリの音声は、Rust が、起動したときの入力元（アプリの対象つき）で開き直す。
                 await waitFor(() => expect(engine.ops).toEqual(['stop', 'start:music', 'stop', 'start:restore']));
                 expect(engine.active).toMatchObject({ output: 'Old Speakers', input_source: appSource });
                 expect(screen.queryByText(rewindText)).not.toBeInTheDocument();
+            });
+
+            it('同じアプリの候補が複数あり、出力でも絞れないときは、再開せず、戻せなかったと画面に出す。セッションは残る', async () => {
+                const onApplyConfig = setup({}, runningApp);
+                fake.engine.candidates = [{ id: 'app-2', appKey: 'a'.repeat(64), outputIds: ['other'] }, { id: 'app-3', appKey: 'a'.repeat(64), outputIds: ['other-2'] }];
+                await failUsageRecord(() => openAndApply(onApplyConfig, vi.fn()));
+                expect(await screen.findByText(rewindText)).toHaveTextContent('音声の接続');
+                expect(engine.session).not.toBeNull();
             });
 
             it('アプリが終了していたら、再開を試みず、音声の接続を戻せなかったと画面に出す', async () => {

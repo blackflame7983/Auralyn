@@ -1,8 +1,7 @@
 import { createElement } from 'react';
 import { LocalizedMessage } from '@/i18n/LocaleProvider';
 import { useState, useEffect, useRef, useSyncExternalStore } from 'react';
-import { audioApi, type AudioConfig, type AudioDevice, type AudioStateInfo, type AudioStoppedPayload, type NoiseControlMode } from '../../../api/audio';
-import { builtinApi, type BuiltinSnapshot } from '@/api/builtinEffects';
+import { audioApi, type AudioConfig, type AudioDevice, type AudioStateInfo, type AudioStoppedPayload } from '../../../api/audio';
 import { saveBeginnerMode } from '../../../hooks/useBeginnerMode';
 import { toast } from 'sonner';
 import { listen } from '@tauri-apps/api/event';
@@ -79,7 +78,8 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             setMusicCheckAnswer(null);
             setMusicPhase('idle');
             if (outcome === 'kept_other') toast.warning(createElement(LocalizedMessage, { id: 'wizard.musicKeptOther' }));
-            else if (outcome === 'restored') toast.info(createElement(LocalizedMessage, { id: initialStateRef.current?.is_running ? 'guide.copy.241' : 'guide.copy.242' }));
+            else if (outcome === 'restored_running') toast.info(createElement(LocalizedMessage, { id: 'guide.copy.241' }));
+            else if (outcome === 'restored_stopped') toast.info(createElement(LocalizedMessage, { id: 'guide.copy.242' }));
             return true;
         } catch (e) {
             console.error('Failed to cancel the music check', e);
@@ -88,9 +88,8 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         }
     };
 
-    // 開いた時点の音声へ戻す。入力の用途を持つ音声へ切り替えたあとは、用途を明示しないと再開を拒まれる。
-    const revertEngine = async (explicitSource: boolean): Promise<boolean> => {
-        if (musicSessionRef.current && !await cancelMusic()) return false;
+    // 声の確認（配信・通話・自分の声を聴く）が変えた音声を、開いた時点の音声へ戻す。入力の用途を持つ音声へ切り替えたあとは、用途を明示しないと再開を拒まれる。
+    const revertLegacyAudio = async (explicitSource: boolean): Promise<boolean> => {
         const init = initialStateRef.current;
         if (!init || !hasTouchedEngineRef.current) return true;
         try {
@@ -119,6 +118,13 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             toast.error(createElement(LocalizedMessage, { id: 'guide.copy.243' }));
             return false;
         }
+    };
+
+    // 音楽の確認のセッションがあるあいだは、音声の戻しを取り消しの結果だけで決める。声の確認の停止・再開の権限は持ち込まない
+    // （声の確認が変えた音声は、音楽の確認を始める前に戻してある）。
+    const revertEngine = async (explicitSource: boolean): Promise<boolean> => {
+        if (musicSessionRef.current) return cancelMusic();
+        return revertLegacyAudio(explicitSource);
     };
 
     const performClose = async (next = onClose) => {
@@ -253,8 +259,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             listen<{ input?: unknown; stream_generation?: string }>('audio-level', event => tracker.level(event.payload?.stream_generation, event.payload?.input)),
             listen<{ stream_generation?: string }>('audio-started', event => tracker.started(event.payload?.stream_generation)),
             listen<AudioStoppedPayload>('audio-stopped', event => tracker.stopped(event.payload)),
-            listen('audio-error', () => tracker.lost()),
-            listen('audio-stream-error', () => tracker.lost()),
+            // 番号のない通知（audio-error・audio-stream-error）では、終わった扱いにしない。エンジンの番号か、ストリームの番号がついた通知だけを使う。
+            listen<{ engine_generation?: number }>('audio-engine-lost', event => tracker.lost(event.payload?.engine_generation)),
+            listen<{ stream_generation?: string }>('audio-stream-failed', event => tracker.failed(event.payload?.stream_generation)),
         ];
         listenersReadyRef.current = Promise.all(subscriptions);
         return () => {
@@ -485,6 +492,11 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         tracker.release();
         try {
             await listenersReadyRef.current;
+            // 声の確認が変えた音声は、Rust が「元の状態」を記録する前に、開いた時点へ戻す。
+            if (hasTouchedEngineRef.current) {
+                if (!await revertLegacyAudio(false)) throw new Error('The audio changed by the voice check could not be restored');
+                hasTouchedEngineRef.current = false;
+            }
             musicSessionRef.current = true;
             const begun = await audioApi.beginMusicCheck({ host: config.host, input: config.input.name, output: config.output.name,
                 inputId: config.input.id, outputId: config.output.id, channelRouting: initialRouting() }, stopRunning);
@@ -582,14 +594,6 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         return failed;
     };
 
-    // 確かめた音声が、いまも自分の音声のまま動いているかを、Rust がロックの中で照合する（番号・接続・ストリームの稼働と障害）。通らなければ例外にして、何も変えない。
-    const verifyConfirmedAudio = async (): Promise<AudioConfig> => {
-        const started = confirmedRef.current;
-        if (!started?.stream_generation || !isOwnAudioRunning() || tracker.state().generation !== started.stream_generation) throw new Error('The checked audio is no longer running');
-        await audioApi.verifyMusicCheck(started.stream_generation);
-        return started;
-    };
-
     const finalApply = async () => {
         const music = config.goal === 'music';
         if (!config.input || !config.output || !initialStateReady || operationRef.current || isCheckingConnection || (music && (isVirtualOutput(config.output) || !musicLive))) return;
@@ -604,8 +608,6 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         const leaving = currentUsage();
         const rewindStorage = snapshotStorage(['vst_host_audio_config', 'vst_host_wizard_done', 'vst_host_setup_goal', 'vst_host_beginner_mode', USAGE_DEVICES_KEY, DISPLAY_PURPOSE_KEY]);
         let engineStarted = false;
-        // 音楽鑑賞で変えた処理設定。あとの手順が失敗したら、元へ戻す。
-        let processingChanged: { builtin: BuiltinSnapshot | null; noise: { active: boolean; mode: NoiseControlMode; strength: number; voiceGuard: boolean } } | null = null;
         try {
             // 音楽鑑賞は、確かめた音声を止めず、そのまま本番にする。それ以外は、確認の音声を止めてから開始する。
             if (!music && isTestingSound) {
@@ -625,41 +627,16 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             const persistedSource = directedSource && (recordUsage || JSON.stringify(previousConfig?.inputSource ?? deviceInput()) !== JSON.stringify(directedSource)) ? directedSource : undefined;
             let startedConfig: AudioConfig;
             if (music) {
-                startedConfig = await verifyConfirmedAudio();
+                // 確かめた音声を、開き直さずにそのまま使う。番号・処理設定・保存の書き込みの照合は、最後の commit が Rust の中で行う。
+                const confirmed = confirmedRef.current;
+                if (!confirmed?.stream_generation || !isOwnAudioRunning() || tracker.state().generation !== confirmed.stream_generation) throw new Error('The checked audio is no longer running');
+                startedConfig = confirmed;
             } else {
                 startedConfig = await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
                     config.input.id, config.output.id, undefined, initialRouting(), ...(directedSource ? [{ source: directedSource }] : []));
             }
             engineStarted = true;
             const actualConfig = { ...startedConfig, routing: startedConfig.routing ?? initialRouting() };
-            if (config.goal === 'music') {
-                const stats = await audioApi.getEngineRuntimeStats();
-                const mode = stats.noiseReductionMode;
-                if (!['low', 'high', 'smart', 'venue'].includes(mode) || !Number.isFinite(stats.noiseControlStrength) || typeof stats.noiseVoiceGuard !== 'boolean') throw new Error('Noise control state unavailable');
-                const before = await builtinApi.request({ action: 'snapshot' });
-                const musicConfig = { ...before.config, active: false, reverb: before.config.reverb ? { ...before.config.reverb, enabled: false } : before.config.reverb };
-                let applied: BuiltinSnapshot | null = null;
-                if (before.config.active || before.config.reverb?.enabled) applied = await builtinApi.request({ action: 'apply', epoch: before.epoch, expectedRevision: before.revision, config: musicConfig });
-                try {
-                    await audioApi.setNoiseControlConfig({ active: false, mode: mode as NoiseControlMode, strength: stats.noiseControlStrength, voiceGuard: stats.noiseVoiceGuard });
-                } catch (error) {
-                    if (applied?.undoToken) {
-                        try { await builtinApi.request({ action: 'undo', epoch: applied.epoch, expectedRevision: applied.revision, undoToken: applied.undoToken }); } catch { /* 並行編集や状態不明では上書きしない */ }
-                    }
-                    throw error;
-                }
-                processingChanged = { builtin: applied, noise: { active: stats.noiseReductionEnabled, mode: mode as NoiseControlMode, strength: stats.noiseControlStrength, voiceGuard: stats.noiseVoiceGuard } };
-                const [confirmedNoise, confirmedBuiltin] = await Promise.all([
-                    audioApi.getEngineRuntimeStats(), builtinApi.request({ action: 'snapshot' }),
-                ]);
-                if (confirmedNoise.latencyMetadata?.streamRunning !== true || confirmedNoise.noiseReductionEnabled !== false || confirmedNoise.noiseReductionMode !== mode
-                    || confirmedNoise.noiseControlStrength !== stats.noiseControlStrength || confirmedNoise.noiseVoiceGuard !== stats.noiseVoiceGuard
-                    || confirmedBuiltin.epoch !== before.epoch || confirmedBuiltin.pending || confirmedBuiltin.error
-                    || confirmedBuiltin.revision !== confirmedBuiltin.appliedRevision || confirmedBuiltin.config.active !== false
-                    || JSON.stringify(confirmedBuiltin.config) !== JSON.stringify(musicConfig)) {
-                    throw new Error('Music processing settings could not be confirmed');
-                }
-            }
             if (config.goal === 'music') {
                 const expected: Record<string, string> = {
                     vst_host_audio_config: JSON.stringify({ host: config.host, input: config.input.name, output: config.output.name, sampleRate: actualConfig.sample_rate, bufferSize: actualConfig.buffer_size,
@@ -699,7 +676,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             }
             // 次回起動用の保存設定は、最後に書く。確かめた音声を開き直さず、いま動いている音声の設定をそのまま書く。
             if (music) {
-                // 確かめた音声を開き直さず、Rust がロックの中で照合して、そのまま本番にする。通らなければ、処理設定も戻す。
+                // 確かめた音声を開き直さず、Rust がロックの中で、番号の照合・処理設定の適用・保存の書き込みを1回の操作で行う。途中で失敗したら、処理設定を戻す。
                 const generation = confirmedRef.current?.stream_generation;
                 if (!generation || !isOwnAudioRunning()) throw new Error('The checked audio is no longer running');
                 await audioApi.commitMusicCheck(generation);
@@ -714,15 +691,6 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             setAudioStartError(String(e));
             console.error(e);
             toast.error(createElement(LocalizedMessage, { id: 'guide.copy.255' }));
-            if (processingChanged) {
-                const changed = processingChanged;
-                try {
-                    if (changed.builtin?.undoToken) await builtinApi.request({ action: 'undo', epoch: changed.builtin.epoch, expectedRevision: changed.builtin.revision, undoToken: changed.builtin.undoToken });
-                    await audioApi.setNoiseControlConfig(changed.noise);
-                } catch (restoreError) {
-                    console.error('Failed to restore the processing settings', restoreError);
-                }
-            }
             // 開始した音声・画面が持つ接続・保存した設定を一体で元へ戻し、戻せなかった対象は画面に出す。
             if (engineStarted) setRewindFailed(await rewindSetup({ rewindStorage, previousConfig, explicitSource: true }));
             setState('confirmation');

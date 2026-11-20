@@ -447,7 +447,6 @@ pub fn run() {
             commands::audio::clear_blacklist,
             commands::audio::start_audio,
             commands::audio::begin_music_check,
-            commands::audio::verify_music_check,
             commands::audio::commit_music_check,
             commands::audio::cancel_music_check,
             commands::audio::get_process_input_sources,

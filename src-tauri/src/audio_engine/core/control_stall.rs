@@ -31,7 +31,7 @@ command_kinds! {
     PostMixStart, Mixing, ModeMonitor, ModeSilence, LiveOutput, GetPluginRack,
     RestoreSessionPlugin, GetDevices, LiveMode, ConfigureLiveModes, BeginDeviceScan,
     PollDeviceScan, CancelDeviceScan, StartIdentityCapability, ProcessInputCapability,
-    AutoGain, Start, Stop, LoadPlugin, RestorePlugin, UnloadPlugin, ReorderPlugins,
+    AutoGain, Start, Stop, ResetInputSource, LoadPlugin, RestorePlugin, UnloadPlugin, ReorderPlugins,
     OpenEditor, SetBypass, SetMute, SetGain, ResumePlugin, SetGlobalMute, SetInputGain,
     SetNoiseReduction, StartNoiseLearning, CancelNoiseLearning, PeakProtection,
     BroadcastTruePeak, NoiseMeasurement, SetNoiseControlConfig, SetBuiltInEffects,

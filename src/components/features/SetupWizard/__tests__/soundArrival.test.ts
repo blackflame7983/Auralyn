@@ -106,13 +106,39 @@ describe('確認の音声に音が届いたかを、自分の番号で決める'
         other.tracker.started('2:1');
         expect(other.tracker.state().status).toBe('ended');
     });
-    it('エンジンのプロセスが失われたら ended。確認の音声が無いときは何も変えない', () => {
+    it('エンジンの番号つきの喪失で、そのエンジンの音声だけが ended になる。別のエンジンの番号や、番号のない喪失は数えない', () => {
         const { tracker } = setup();
-        tracker.lost();
-        expect(tracker.state().status).toBe('idle');
-        tracker.claim('1:1');
-        tracker.lost();
+        tracker.claim('2:1');
+        tracker.lost(1);
+        tracker.lost(undefined);
+        expect(tracker.state().status).toBe('waiting');
+        tracker.lost(2);
         expect(tracker.state().status).toBe('ended');
+    });
+    it('ストリームの障害は、番号が自分の音声のときだけ ended にする。番号のない障害と別の番号の障害は数えない', () => {
+        const { tracker } = setup();
+        tracker.claim('1:2');
+        tracker.failed(undefined);
+        tracker.failed('1:1');
+        expect(tracker.state().status).toBe('waiting');
+        tracker.failed('1:2');
+        expect(tracker.state().status).toBe('ended');
+    });
+    it('応答を待つあいだに届いた、自分の番号の障害と、自分のエンジンの喪失は、応答のあと ended にする。前の音声の障害では ended にしない', () => {
+        const failed = setup();
+        failed.tracker.failed('1:2');
+        failed.tracker.claim('1:2');
+        expect(failed.tracker.state().status).toBe('ended');
+        const lost = setup();
+        lost.tracker.lost(3);
+        lost.tracker.claim('3:1');
+        expect(lost.tracker.state().status).toBe('ended');
+        // 切り替えの直前の、前の音声の障害・前のエンジンの喪失は、新しい確認を終わらせない。
+        const previous = setup();
+        previous.tracker.failed('1:1');
+        previous.tracker.lost(1);
+        previous.tracker.claim('2:2');
+        expect(previous.tracker.state().status).toBe('waiting');
     });
     it('開始の応答を待つあいだに届いた、新しい番号の開始とプロセスの異常は、応答のあと自分の音声が終わったものとして扱う', () => {
         const newer = setup();
@@ -124,7 +150,7 @@ describe('確認の音声に音が届いたかを、自分の番号で決める'
         expect(newer.tracker.levels()).toBeNull();
         const lost = setup();
         lost.level('1:2', 0.2, ARRIVAL_MIN_EVENTS);
-        lost.tracker.lost();
+        lost.tracker.lost(1);
         lost.tracker.claim('1:2');
         expect(lost.tracker.state().status).toBe('ended');
         // 自分の開始と、古い番号の開始だけなら、終わっていない。
@@ -135,7 +161,7 @@ describe('確認の音声に音が届いたかを、自分の番号で決める'
         expect(own.tracker.state().status).toBe('waiting');
         // 確認を始め直す（release）より前に届いたものは、数えない。
         own.tracker.started('1:9');
-        own.tracker.lost();
+        own.tracker.lost(1);
         own.tracker.release();
         own.tracker.claim('1:10');
         expect(own.tracker.state().status).toBe('waiting');

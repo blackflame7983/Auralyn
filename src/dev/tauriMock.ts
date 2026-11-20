@@ -224,10 +224,10 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
                 musicSession.generation = text(asRecord(config)?.stream_generation) || null;
                 return { outcome: 'started', config };
             }
-            case 'verify_music_check':
             case 'commit_music_check': {
                 if (!audioRunning || !startedConfig || musicSession?.generation !== text(args.streamGeneration) || musicSession.generation !== label(liveAttempt)) throw new Error('確認した音声ではないため、設定を保存できません。もう一度確かめてください');
-                if (command === 'commit_music_check') { savedRunning.push(startedConfig); musicSession = null; }
+                savedRunning.push(startedConfig);
+                musicSession = null;
                 return;
             }
             case 'cancel_music_check': {
@@ -236,7 +236,7 @@ export function installTauriMock({ liveHome, stoppedHome, registeredModes, built
                 if (audioRunning && !own) { musicSession = null; return 'kept_other'; }
                 if (own) await invoke('stop_audio');
                 musicSession = null;
-                return 'restored';
+                return 'restored_stopped';
             }
             case 'get_audio_devices': {
                 const listed = audioRoute();

@@ -111,7 +111,8 @@ export interface MusicCheckConnection {
     host?: string; input?: string; output?: string; bufferSize?: number; sampleRate?: number; inputId?: string; outputId?: string; channelRouting?: ChannelRouting;
 }
 export type MusicCheckBegin = { outcome: 'needs_consent' } | { outcome: 'started'; config: AudioConfig };
-export type MusicCheckCancel = 'nothing_to_restore' | 'restored' | 'kept_other';
+/** restored_running は元の音声を開き直した、restored_stopped は元が停止中なので開かず設定だけ戻した、kept_other は別の音声が動いていたので触れなかった。 */
+export type MusicCheckCancel = 'nothing_to_restore' | 'restored_running' | 'restored_stopped' | 'kept_other';
 export interface FrontendBootstrapRequest {
     config: { host: string; input?: string; output?: string; inputId?: string; outputId?: string; sampleRate?: number; bufferSize?: number; inputChannels?: [number, number]; outputRouting?: OutputRouting; inputSource?: InputSource } | null;
     inputGain: number;
@@ -173,9 +174,7 @@ export const audioApi = {
      */
     beginMusicCheck: async (connection: MusicCheckConnection, stopRunning: boolean): Promise<MusicCheckBegin> =>
         invoke('begin_music_check', { ...connection, stopRunning }),
-    /** 確かめた音声を本番にしてよいかの照合だけ。音声も設定も変えない。 */
-    verifyMusicCheck: async (streamGeneration: string): Promise<void> => invoke('verify_music_check', { streamGeneration }),
-    /** 確かめた音声を開き直さずに本番にする。照合に通ったときだけ、次回起動用の保存設定を書く。 */
+    /** 確かめた音声を開き直さずに本番にする。Rust が、番号の照合・処理設定の適用・保存の書き込みを1回の操作で行い、途中で失敗したら処理設定を戻す。 */
     commitMusicCheck: async (streamGeneration: string): Promise<void> => invoke('commit_music_check', { streamGeneration }),
     /** 確認を取り消して元の状態へ戻す。保存設定は書かない。別の音声が動いていれば止めず、kept_other を返す。 */
     cancelMusicCheck: async (): Promise<MusicCheckCancel> => invoke('cancel_music_check'),

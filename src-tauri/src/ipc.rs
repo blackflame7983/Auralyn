@@ -547,6 +547,8 @@ pub enum Command {
         channel_routing: Option<ChannelRouting>,
     },
     Stop,
+    /// 停止している子が持つ前の入力元を、既定へ戻す。ストリームが動いていれば拒む。音声の処理には触れない。
+    ResetInputSource,
     LoadPlugin {
         path: String,
         #[serde(default, rename = "classId", skip_serializing_if = "Option::is_none")]
@@ -901,6 +903,12 @@ pub enum EngineEvent {
     MixingOutputFailed,
     Log(String),
     Error(String),
+    /// 出力側のストリームの障害。番号は、そのストリームを始めた開始の試行。既存の `Error` と別に送る。
+    StreamFailed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stream_generation: Option<u64>,
+        message: String,
+    },
     // Peak Meters (Input L/R, Output L/R)。番号は、そのレベルを出した開始の試行。
     LevelMeter {
         // 子の JSON を直接読む実機の検証スクリプトのため、input・output を payload の最上位に保つ。
