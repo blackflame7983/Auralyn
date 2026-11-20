@@ -110,8 +110,8 @@ export interface AudioStoppedPayload {
 export interface MusicCheckConnection {
     host?: string; input?: string; output?: string; bufferSize?: number; sampleRate?: number; inputId?: string; outputId?: string; channelRouting?: ChannelRouting;
 }
-export type StopOwn = 'stopped' | 'not_own_idle' | 'not_own_busy';
-export type MusicCheckBegin = { outcome: 'needs_consent' } | { outcome: 'started'; config: AudioConfig };
+/** needs_consent の generation は、そのとき動いている音声の番号。同意と一緒に送り返し、停止の直前に照合させる。 */
+export type MusicCheckBegin = { outcome: 'needs_consent'; generation: string | null } | { outcome: 'started'; config: AudioConfig };
 /** restored_running は元の音声を開き直した、restored_stopped は元が停止中なので開かず設定だけ戻した、kept_other は別の音声が動いていたので触れなかった。 */
 export type MusicCheckCancel = 'nothing_to_restore' | 'restored_running' | 'restored_stopped' | 'kept_other';
 export interface FrontendBootstrapRequest {
@@ -171,14 +171,14 @@ export const audioApi = {
     },
     /**
      * 音楽鑑賞のセットアップの確認（Rust の確認のセッション）。確認の音声は、保存設定を書かず、音楽の機器入力で始まる。
-     * 別の音声が動いていて stopRunning が false なら、何も変えずに needs_consent を返す。
+     * 別の音声が動いていて、同意（stopRunning と、見せた音声の番号 consentGeneration）が今の音声と一致しないときは、何も変えずに needs_consent を返す。
      */
-    beginMusicCheck: async (connection: MusicCheckConnection, stopRunning: boolean): Promise<MusicCheckBegin> =>
-        invoke('begin_music_check', { ...connection, stopRunning }),
+    beginMusicCheck: async (connection: MusicCheckConnection, stopRunning: boolean, consentGeneration: string | null): Promise<MusicCheckBegin> =>
+        invoke('begin_music_check', { ...connection, stopRunning, consentGeneration }),
     /** 確かめた音声を開き直さずに本番にする。Rust が、番号の照合・処理設定の適用・保存の書き込みを1回の操作で行い、途中で失敗したら処理設定を戻す。 */
     commitMusicCheck: async (streamGeneration: string): Promise<void> => invoke('commit_music_check', { streamGeneration }),
-    /** 自分が始めた音声（番号）だけを止める。照合と停止は Rust が同じロックの中で行う。別の音声が動いていれば止めず、not_own_busy を返す。 */
-    stopOwnAudio: async (streamGeneration: string | null): Promise<StopOwn> => invoke('stop_own_audio', { streamGeneration }),
+    /** 声の確認（配信・通話・自分の声を聴く）を始める。保存設定は書かず、元の状態を確認のセッションに記録する。 */
+    beginVoiceCheck: async (connection: MusicCheckConnection): Promise<MusicCheckBegin> => invoke('begin_voice_check', { ...connection }),
     /** 確認を取り消して元の状態へ戻す。保存設定は書かない。別の音声が動いていれば止めず、kept_other を返す。 */
     cancelMusicCheck: async (): Promise<MusicCheckCancel> => invoke('cancel_music_check'),
     stop: async () => {

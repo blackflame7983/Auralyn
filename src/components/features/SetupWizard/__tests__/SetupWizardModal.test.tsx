@@ -70,10 +70,10 @@ beforeEach(() => {
             case 'get_audio_devices': return { inputs, outputs };
             case 'begin_display_locale_session': return 1;
             case 'set_display_locale': return true;
-            case 'start_audio':
+            case 'start_audio': case 'begin_voice_check':
                 if (startFails) throw new Error(startError);
                 return fake.handle(command, args as Record<string, unknown>);
-            case 'get_audio_state': case 'stop_audio': case 'stop_own_audio': case 'begin_music_check': case 'verify_music_check': case 'commit_music_check': case 'cancel_music_check':
+            case 'get_audio_state': case 'stop_audio': case 'begin_music_check': case 'verify_music_check': case 'commit_music_check': case 'cancel_music_check':
                 return fake.handle(command, args as Record<string, unknown> | undefined);
             case 'auto_gain': return { running: true, streamFailed: false };
             case 'connect_obs':
@@ -214,13 +214,13 @@ describe('セットアップの接続チェック', () => {
         const input = screen.getByRole('combobox', {name: '機器'});
         fireEvent.change(input, {target: {value: 'Second microphone'}});
         const dialog = screen.getByRole('dialog');
-        const before = vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_own_audio','voice_check_preview','save_preset'].includes(String(command))).length;
+        const before = vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_audio','voice_check_preview','save_preset'].includes(String(command))).length;
         // 表示言語の選択は最初の画面だけに置く。途中の切替は外観設定など別経路のlocale変更で確かめる。
         expect(screen.queryByLabelText('表示言語')).not.toBeInTheDocument();
         act(() => { store.setLocale('en'); });
         await screen.findByRole('heading', {name: 'Choose a microphone'});
         expect(screen.getByRole('dialog')).toBe(dialog); expect(input).toHaveValue('Second microphone');
-        expect(vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_own_audio','voice_check_preview','save_preset'].includes(String(command)))).toHaveLength(before);
+        expect(vi.mocked(invoke).mock.calls.filter(([command]) => ['start_audio','stop_audio','voice_check_preview','save_preset'].includes(String(command)))).toHaveLength(before);
         expect(onApplyConfig).not.toHaveBeenCalled(); expect(onClose).not.toHaveBeenCalled();
     });
     it('プロセスが常駐していても開始前が停止中なら、中断時に音声を開始しない', async () => {
@@ -236,7 +236,8 @@ describe('セットアップの接続チェック', () => {
         fireEvent.click(screen.getByRole('button', { name: 'セットアップを閉じる' }));
         fireEvent.click(screen.getByRole('button', { name: '中断する' }));
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-        expect(invoke).toHaveBeenLastCalledWith('stop_own_audio', expect.anything());
+        // 取り消しは Rust が1回の操作で行う。開始前が停止中なら、音声は開かない。
+        expect(invoke).toHaveBeenLastCalledWith('cancel_music_check');
         expect(invoke).not.toHaveBeenCalledWith('start_audio', expect.objectContaining({ host: 'ASIO' }));
     });
 
@@ -585,7 +586,7 @@ describe('セットアップの接続チェック', () => {
         fireEvent.click(screen.getByRole('button', { name: 'マイクの音を流して確認' }));
         await screen.findByRole('button', { name: 'マイクの確認を停止' });
         const base = invokeBase();
-        vi.mocked(invoke).mockImplementation((command, args, options) => command === 'stop_own_audio'
+        vi.mocked(invoke).mockImplementation((command, args, options) => command === 'cancel_music_check'
             ? Promise.reject(new Error('停止失敗')) : base(command, args, options));
         // 確認から入力へ戻る操作は、左の手順になった（#543）。
         fireEvent.click(screen.getByRole('button', { name: 'マイクへ戻る' }));
@@ -594,17 +595,20 @@ describe('セットアップの接続チェック', () => {
     });
 
     it('中断時は起動前の音声設定を復元してから閉じる', async () => {
-        const base = invokeBase();
-        vi.mocked(invoke).mockImplementation((command, args, options) => command === 'get_audio_state'
-            ? Promise.resolve({ is_running: true, config: { host: 'ASIO', input: '元の入力', output: '元の出力', buffer_size: 256, sample_rate: 44100 } })
-            : base(command, args, options));
+        // 開始前の音声が動いていた。確認は、元の状態を Rust のセッションに記録して始める。
+        givenRunning({ input: '元の入力', output: '元の出力' });
         const { onClose, onApplyConfig } = await quickStart();
         fireEvent.click(screen.getByRole('button', { name: 'マイクの音を流して確認' }));
         await screen.findByRole('button', { name: 'マイクの確認を停止' });
         fireEvent.click(screen.getByRole('button', { name: 'セットアップを閉じる' }));
         fireEvent.click(screen.getByRole('button', { name: '中断する' }));
         await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-        expect(invoke).toHaveBeenLastCalledWith('start_audio', expect.objectContaining({ host: 'ASIO', input: '元の入力', output: '元の出力', bufferSize: 256, sampleRate: 44100 }));
+        // 取り消しが、元の設定で開き直す（保存設定は書かない）。フロントは取り消しを1回呼ぶだけ。
+        expect(invoke).toHaveBeenLastCalledWith('cancel_music_check');
+        expect(engine.running).toBe(true);
+        expect(engine.active).toMatchObject({ input: '元の入力', output: '元の出力' });
+        expect(engine.saved).toMatchObject({ input: '元の入力', output: '元の出力' });
+        expect(engine.saved?.input_source).toBeUndefined();
         expect(onApplyConfig).not.toHaveBeenCalled();
         expect(localStorage.getItem('vst_host_wizard_done')).toBeNull();
     });
@@ -665,7 +669,7 @@ describe('セットアップの接続チェック', () => {
         // 確認の「戻る」は出力先の手順へ戻し、テスト音を止めてから移る（#543）。
         fireEvent.click(screen.getByRole('button', { name: /^戻る$/ }));
         await screen.findByRole('heading', { name: '音の出力先を選んでください' });
-        expect(invoke).toHaveBeenCalledWith('stop_own_audio', expect.anything());
+        expect(invoke).toHaveBeenCalledWith('cancel_music_check');
         fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
@@ -1200,11 +1204,11 @@ describe('セットアップでの ASIO（#291）', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'マイクの音を流して確認' }));
         await screen.findByRole('button', { name: 'マイクの確認を停止' });
         const routing = { inputChannels: [2, 2], outputRouting: { mode: 'independent', channels: [2, 2] } };
-        expect(invoke).toHaveBeenCalledWith('start_audio', expect.objectContaining({ host: 'ASIO', channelRouting: routing }));
+        expect(invoke).toHaveBeenCalledWith('begin_voice_check', expect.objectContaining({ host: 'ASIO', channelRouting: routing }));
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
-        const starts = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio');
-        expect(starts.length).toBeGreaterThan(0);
+        const starts = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'start_audio' || command === 'begin_voice_check');
+        expect(starts.length).toBeGreaterThan(1);
         for (const [, payload] of starts) expect(payload).toEqual(expect.objectContaining({ channelRouting: routing }));
         expect(onApplyConfig).toHaveBeenCalledExactlyOnceWith('ASIO', 'Test ASIO', 'Test ASIO', expect.objectContaining({ routing }));
     });
@@ -1286,7 +1290,7 @@ describe('セットアップでの ASIO（#291）', () => {
         fireEvent.click(screen.getByRole('button', { name: 'マイクの音を流して確認' }));
         await screen.findByRole('button', { name: 'マイクの確認を停止' });
         const routing = { inputChannels: [2, 3], outputRouting: { mode: 'independent', channels: [4, 5] } };
-        expect(invoke).toHaveBeenCalledWith('start_audio', expect.objectContaining({ host: 'ASIO', input: 'Test ASIO', output: 'Test ASIO', channelRouting: routing }));
+        expect(invoke).toHaveBeenCalledWith('begin_voice_check', expect.objectContaining({ host: 'ASIO', input: 'Test ASIO', output: 'Test ASIO', channelRouting: routing }));
         fireEvent.click(screen.getByRole('button', { name: '設定を保存して開始' }));
         await screen.findByRole('heading', { name: '音声設定を保存しました' });
         expect(onApplyConfig).toHaveBeenCalledWith('ASIO', 'Test ASIO', 'Test ASIO', expect.objectContaining({ routing }));
@@ -1325,7 +1329,7 @@ describe('セットアップでの ASIO（#291）', () => {
         fireEvent.click(screen.getByRole('button', { name: /次へ/ }));
         fireEvent.click(await screen.findByRole('button', { name: 'マイクの音を流して確認' }));
         await screen.findByRole('button', { name: 'マイクの確認を停止' });
-        expect(invoke).toHaveBeenCalledWith('start_audio', expect.objectContaining({ input: 'Mono ASIO',
+        expect(invoke).toHaveBeenCalledWith('begin_voice_check', expect.objectContaining({ input: 'Mono ASIO',
             channelRouting: { inputChannels: [0, 0], outputRouting: { mode: 'independent', channels: [0, 0] } } }));
     });
 

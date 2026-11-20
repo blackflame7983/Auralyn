@@ -37,9 +37,11 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
     const listenersReadyRef = useRef<Promise<unknown>>(Promise.resolve());
     const musicGoalRef = useRef(false);
     // 音楽鑑賞の確認のセッションが Rust にあるか。元の状態は Rust が持つので、戻す・取り消す操作は、取り消しを1回呼ぶだけにする。
-    const musicSessionRef = useRef(false);
-    // 声の確認が自分で始めた音声の番号。戻す・止めるのは、今動いているのがこの番号のときだけ（照合と停止は Rust が同じロックの中で行う）。
-    const legacyGenerationRef = useRef<string | null>(null);
+    const checkSessionRef = useRef(false);
+    // 見せた同意が、どの音声に対するものか。停止の直前に Rust が照合し、入れ替わっていたら止めずに同意を求め直す。
+    const consentGenerationRef = useRef<string | null>(null);
+    // 取り消し（戻る）で、元の音声を戻せなかったこと。再試行の操作を画面に示す。
+    const [backFailed, setBackFailed] = useState(false);
 
     // State Preservation Logic
     const initialStateRef = useRef<AudioStateInfo | null>(null);
@@ -70,11 +72,11 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         return status === 'waiting' || status === 'arrived';
     };
 
-    // 音楽鑑賞の確認を取り消す。止める・元へ戻す・別の音声に触れないの判断は、Rust がロックの中で行う。結果を画面に示す。
+    // 確認（音楽・声）を取り消す。止める・元へ戻す・別の音声に触れないの判断は、Rust がロックの中で1回の操作として行う。結果を画面に示す。
     const cancelMusic = async (): Promise<boolean> => {
         try {
             const outcome = await audioApi.cancelMusicCheck();
-            musicSessionRef.current = false;
+            checkSessionRef.current = false;
             tracker.release();
             confirmedRef.current = null;
             setMusicCheckAnswer(null);
@@ -84,21 +86,18 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             else if (outcome === 'restored_stopped') toast.info(createElement(LocalizedMessage, { id: 'wizard.restoredStopped' }));
             return true;
         } catch (e) {
-            console.error('Failed to cancel the music check', e);
-            toast.error(createElement(LocalizedMessage, { id: 'guide.copy.243' }));
+            // 失敗は、画面の中で、失敗した操作（戻し）と再試行の方法を示す。通知は重ねない。
+            console.error('Failed to cancel the check', e);
             return false;
         }
     };
 
-    // 声の確認（配信・通話・自分の声を聴く）が変えた音声を、開いた時点の音声へ戻す。入力の用途を持つ音声へ切り替えたあとは、用途を明示しないと再開を拒まれる。
-    // 止めるのは、自分が始めた音声（番号が一致する）だけ。別の音声が動いていれば、止めず、元の音声も開かない。
+    // 保存を確定した開始（声のセットアップの最終の保存）が失敗したあとの戻し。確認のセッションは、その開始で終わっている。
+    // 入力の用途を持つ音声へ切り替えたあとは、用途を明示しないと再開を拒まれる。
     const revertLegacyAudio = async (explicitSource: boolean): Promise<boolean> => {
         const init = initialStateRef.current;
         if (!init || !hasTouchedEngineRef.current) return true;
         try {
-            const owned = await audioApi.stopOwnAudio(legacyGenerationRef.current);
-            legacyGenerationRef.current = null;
-            if (owned === 'not_own_busy') return true;
             if (init.is_running && init.config) {
                 const saved = init.config.input_source ?? (explicitSource ? deviceInput() : undefined);
                 // アプリの音声は、いま起動しているアプリの候補を引き直さないと再開できない。見つからなければ、戻せなかったとして扱う。
@@ -114,7 +113,8 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
                     ...(source ? [source] as const : [])
                 );
                 toast.info(createElement(LocalizedMessage, { id: 'guide.copy.241' }));
-            } else if (owned === 'stopped') {
+            } else {
+                await audioApi.stop();
                 toast.info(createElement(LocalizedMessage, { id: 'guide.copy.242' }));
             }
             return true;
@@ -125,10 +125,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         }
     };
 
-    // 音楽の確認のセッションがあるあいだは、音声の戻しを取り消しの結果だけで決める。声の確認の停止・再開の権限は持ち込まない
-    // （声の確認が変えた音声は、音楽の確認を始める前に戻してある）。
+    // 確認のセッション（音楽・声）があるあいだは、音声の戻しを取り消しの結果だけで決める。停止・再開の判断は Rust が1回の操作で行う。
     const revertEngine = async (explicitSource: boolean): Promise<boolean> => {
-        if (musicSessionRef.current) return cancelMusic();
+        if (checkSessionRef.current) return cancelMusic();
         return revertLegacyAudio(explicitSource);
     };
 
@@ -139,7 +138,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         setRewindFailed([]);
 
         // Revert if needed
-        if ((hasTouchedEngineRef.current || musicSessionRef.current) && initialStateRef.current && !await revertEngine(false)) {
+        if ((hasTouchedEngineRef.current || checkSessionRef.current) && initialStateRef.current && !await revertEngine(false)) {
             // 閉じずに残し、戻せなかったことを画面に示す。
             setRewindFailed(['audio']);
             operationRef.current = false;
@@ -229,8 +228,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             setMusicPhase('idle');
             tracker.reset();
             confirmedRef.current = null;
-            musicSessionRef.current = false;
-            legacyGenerationRef.current = null;
+            checkSessionRef.current = false;
+            consentGenerationRef.current = null;
+            setBackFailed(false);
             hasTouchedEngineRef.current = false;
             initialStateRef.current = null;
         }
@@ -462,11 +462,11 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         operationRef.current = true;
         setIsBusy(true);
         setAudioStartError('');
-        hasTouchedEngineRef.current = true;
         try {
-            const started = await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
-                config.input.id, config.output.id, undefined, initialRouting());
-            legacyGenerationRef.current = started.stream_generation ?? null;
+            // 声の確認は、保存設定を書かず、元の状態を Rust の確認のセッションに記録して始める。保存は、利用者が確定したときの開始だけが書く。
+            checkSessionRef.current = true;
+            await audioApi.beginVoiceCheck({ host: config.host, input: config.input.name, output: config.output.name,
+                inputId: config.input.id, outputId: config.output.id, channelRouting: initialRouting() });
             setIsTestingSound(true);
             setRunningInput(config.input.name);
             toast.success(createElement(LocalizedMessage, { id: 'guide.copy.251' }));
@@ -499,24 +499,18 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         tracker.release();
         try {
             await listenersReadyRef.current;
-            // 声の確認が変えた音声は、Rust が「元の状態」を記録する前に、開いた時点へ戻す。
-            if (hasTouchedEngineRef.current) {
-                if (!await revertLegacyAudio(false)) throw new Error('The audio changed by the voice check could not be restored');
-                hasTouchedEngineRef.current = false;
-            }
-            musicSessionRef.current = true;
+            checkSessionRef.current = true;
             const begun = await audioApi.beginMusicCheck({ host: config.host, input: config.input.name, output: config.output.name,
-                inputId: config.input.id, outputId: config.output.id, channelRouting: initialRouting() }, stopRunning);
+                inputId: config.input.id, outputId: config.output.id, channelRouting: initialRouting() }, stopRunning, consentGenerationRef.current);
             if (begun.outcome === 'needs_consent') {
+                // 同意は、見せた音声に対するもの。入れ替わっていたら、止めずに、今の音声について同意を求め直す。
+                consentGenerationRef.current = begun.generation;
                 setMusicPhase('consent');
                 return false;
             }
+            consentGenerationRef.current = null;
             const started = begun.config;
-            if (!started.stream_generation) {
-                await audioApi.cancelMusicCheck();
-                musicSessionRef.current = false;
-                throw new Error('The started audio has no stream generation');
-            }
+            if (!started.stream_generation) throw new Error('The started audio has no stream generation');
             confirmedRef.current = started;
             tracker.claim(started.stream_generation);
             setRunningInput(config.input.name);
@@ -534,24 +528,23 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
         }
     };
 
+    // 声の確認を止める。確認のセッションを取り消し、元の状態へ戻す（Rust が、別の音声に触れずに判断する）。
     const stopSoundTest = async () => {
         if (operationRef.current) return false;
         operationRef.current = true;
         setIsBusy(true);
         try {
-            // 自分が始めた音声だけを止める。別の音声が動いていれば、止めない。
-            await audioApi.stopOwnAudio(legacyGenerationRef.current);
-            legacyGenerationRef.current = null;
+            const restored = !checkSessionRef.current || await cancelMusic();
+            if (!restored) {
+                setBackFailed(true);
+                return false;
+            }
             setIsTestingSound(false);
             setInputLevel(0);
             setRunningInput(null);
             tracker.release();
             setMusicCheckAnswer(null);
             return true;
-        } catch (e) {
-            console.error(e);
-            toast.error(createElement(LocalizedMessage, { id: 'guide.copy.253' }));
-            return false;
         } finally {
             operationRef.current = false;
             setIsBusy(false);
@@ -560,18 +553,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
 
     const reselectDevices = async (target: WizardState) => {
         if (isCheckingConnection || operationRef.current) return;
-        // 音楽鑑賞では、確認を取り消して元の状態へ戻す（Rust が、別の音声に触れずに判断する）。
-        if (musicSessionRef.current) {
-            operationRef.current = true;
-            setIsBusy(true);
-            const restored = await cancelMusic();
-            operationRef.current = false;
-            setIsBusy(false);
-            if (!restored) {
-                setRewindFailed(['audio']);
-                return;
-            }
-        } else if (hasTouchedEngineRef.current && !await stopSoundTest()) return;
+        // 確認のセッション（音楽・声）があれば、取り消して元の状態へ戻す。戻せなかったら、移らず、再試行の方法を画面に示す。
+        setBackFailed(false);
+        if (checkSessionRef.current && !await stopSoundTest()) return;
         tracker.release();
         setMusicCheckAnswer(null);
         setMusicPhase('idle');
@@ -643,7 +627,9 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
             } else {
                 startedConfig = await audioApi.start(config.host, config.input.name, config.output.name, undefined, undefined,
                     config.input.id, config.output.id, undefined, initialRouting(), ...(directedSource ? [{ source: directedSource }] : []));
-                legacyGenerationRef.current = startedConfig.stream_generation ?? null;
+                // 保存を確定した開始は、確認のセッションを終わらせる（Rust が元の記録を捨てる）。以後の戻しは、元の音声を開き直す形になる。
+                checkSessionRef.current = false;
+                hasTouchedEngineRef.current = true;
             }
             engineStarted = true;
             const actualConfig = { ...startedConfig, routing: startedConfig.routing ?? initialRouting() };
@@ -690,7 +676,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
                 const generation = confirmedRef.current?.stream_generation;
                 if (!generation || !isOwnAudioRunning()) throw new Error('The checked audio is no longer running');
                 await audioApi.commitMusicCheck(generation);
-                musicSessionRef.current = false;
+                checkSessionRef.current = false;
             }
             hasTouchedEngineRef.current = false;
 
@@ -715,7 +701,7 @@ export function useSetupWizard({ isOpen, onClose, onApplyConfig, onRestoreConfig
 
 
     const musicCheck = { tracker, arrival: arrivalState, live: musicLive, phase: musicPhase, answer: musicLive ? musicCheckAnswer : null, setAnswer: setMusicCheckAnswer, start: startMusicCheck };
-    return { audioStartError, musicCheck, enterConfirmation, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
+    return { audioStartError, backFailed, musicCheck, enterConfirmation, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
         initialStateReady, initialStateError, isCloseConfirmOpen, setIsCloseConfirmOpen, handleCloseRequest,
         performClose, state, setState, config, setConfig, savedGoal, availableInputs, availableOutputs,
         isLoadingDevices, isTestingSound, inputLevel, runningInput, loadDevices, handleRescanVirtualDevices,

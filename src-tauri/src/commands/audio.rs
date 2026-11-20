@@ -431,12 +431,14 @@ pub(crate) async fn start_audio(
 }
 
 /// 音楽鑑賞のセットアップの確認を始める。入力元は音楽の機器入力に固定し、保存設定は書かない。
-/// 別の音声が動いていて `stop_running` が false なら、何も変えずに `needs_consent` を返す。
+/// 別の音声が動いていて、同意（`stop_running` と、見せられた音声の番号 `consent_generation`）が今の音声と一致しないときは、
+/// 何も変えずに、今の音声の番号つきで `needs_consent` を返す。
 #[tauri::command]
 pub(crate) async fn begin_music_check(
     state: State<'_, audio::AudioState>,
     options: AudioStartOptions,
     stop_running: bool,
+    consent_generation: Option<String>,
 ) -> Result<audio::music_check::BeginOutcome, String> {
     let AudioStartOptions {
         input_source: _,
@@ -465,7 +467,45 @@ pub(crate) async fn begin_music_check(
                     channel_routing,
                 },
                 stop_running,
+                consent_generation,
             )
+            .map_err(|e| audio::localize_audio_error(e.to_string()))
+    })
+    .await
+}
+
+/// 声の確認（配信・通話・自分の声を聴く）を始める。保存設定は書かず、元の状態を、音楽の確認と同じセッションに記録する。
+/// 保存設定は、利用者が保存を確定するときの開始だけが書く。
+#[tauri::command]
+pub(crate) async fn begin_voice_check(
+    state: State<'_, audio::AudioState>,
+    options: AudioStartOptions,
+) -> Result<audio::music_check::BeginOutcome, String> {
+    let AudioStartOptions {
+        input_source: _,
+        input,
+        output,
+        host,
+        buffer_size,
+        sample_rate,
+        input_id,
+        output_id,
+        channel_routing,
+    } = options;
+    let state = state.0.clone();
+    super::run_blocking(move || {
+        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
+        host_instance
+            .begin_voice_check(audio::music_check::CheckStart {
+                host,
+                input,
+                output,
+                buffer_size,
+                sample_rate,
+                input_id,
+                output_id,
+                channel_routing,
+            })
             .map_err(|e| audio::localize_audio_error(e.to_string()))
     })
     .await
@@ -482,22 +522,6 @@ pub(crate) async fn commit_music_check(
         let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
         host_instance
             .commit_music_check(&stream_generation)
-            .map_err(|e| e.to_string())
-    })
-    .await
-}
-
-/// 声の確認など、自分が始めた音声（番号）だけを止める。番号が一致しなければ止めず、別の音声が動いているかを返す。照合と停止は同じロックの中で行う。
-#[tauri::command]
-pub(crate) async fn stop_own_audio(
-    state: State<'_, audio::AudioState>,
-    stream_generation: Option<String>,
-) -> Result<audio::music_check::StopOwn, String> {
-    let state = state.0.clone();
-    super::run_blocking(move || {
-        let mut host_instance = state.lock().map_err(|_| "Failed to lock audio state")?;
-        host_instance
-            .stop_if_owned(stream_generation.as_deref())
             .map_err(|e| e.to_string())
     })
     .await

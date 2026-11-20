@@ -42,7 +42,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
     const inputDeviceId = useId();
     const listenDeviceId = useId();
     const { isOpen, onClose, onSkip, onOpenSettings, onOpenTroubleshoot, onOpenVoiceCheck } = props;
-    const { audioStartError, musicCheck, enterConfirmation, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
+    const { audioStartError, backFailed, musicCheck, enterConfirmation, rewindFailed, panelChoice, setPanelChoice, isBusy, isCheckingConnection, setIsCheckingConnection,
         initialStateReady, initialStateError, isCloseConfirmOpen, setIsCloseConfirmOpen, handleCloseRequest,
         performClose, state, setState, config, setConfig, savedGoal, availableInputs, availableOutputs,
         isLoadingDevices, isTestingSound, runningInput, loadDevices, handleRescanVirtualDevices,
@@ -142,6 +142,7 @@ export const SetupWizardModal: React.FC<SetupWizardModalProps> = (props) => {
                     <div key={state} className="setup-step flex flex-1 flex-col" data-dir={direction}>
                     {state === 'usage_selection' && <LanguageSelector />}
                     {initialStateError && <p role="alert" className="text-ui-support text-warning mb-4">{t('guide.copy.180')}</p>}
+                    {backFailed && <p role="alert" className="text-ui-support text-destructive-text mb-4">{t('wizard.backRestoreFailed')}</p>}
                     {rewindFailed.length > 0 && <p role="alert" className="text-ui-support text-destructive-text mb-4">{t(rewindFailed.includes('audio') ? 'wizard.rewindFailedRetry' : 'wizard.rewindFailed', { targets: rewindFailed.map(target => t(`wizard.rewind.${target}`)).join(t('wizard.rewindSeparator')) })}</p>}
 
                     {/* --- STEP 2: USAGE SELECTION --- */}

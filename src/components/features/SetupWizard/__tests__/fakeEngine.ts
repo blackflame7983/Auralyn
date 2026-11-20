@@ -57,6 +57,8 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
         partialStop: false,
         /** 次の停止が、何も変えずに拒まれる。 */
         rejectStop: false,
+        /** 開始の応答に音声の番号が無い。 */
+        omitGeneration: false,
         ops: [] as string[],
         candidates: [] as Candidate[],
         /** 開始の応答を返す直前に呼ぶ。応答より先に届く通知を作る。 */
@@ -104,7 +106,11 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
         engine.source = requested; engine.active = config; engine.selected = requested ?? null;
         engine.startedGeneration = own();
         engine.revision += 1;
-        if (persist) engine.saved = config;
+        if (persist) {
+            engine.saved = config;
+            // 保存を確定した開始は、確認のセッションを終わらせる。
+            engine.session = null;
+        }
         emit('audio-started', { sample_rate: 48000, buffer_size: 512, stream_generation: own() });
         return { sample_rate: 48000, buffer_size: 512, channels: 2, stream_generation: own() };
     };
@@ -137,6 +143,38 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
         if (streamState() !== 'running') throw new Error('確認した音声が止まっているため、設定を保存できません。もう一度確かめてください');
     };
 
+    interface BeginArgs { host: string; input: string; output: string; inputId?: string; outputId?: string; stopRunning?: boolean; consentGeneration?: string | null }
+    /** begin_check：確認の音声を、保存設定を書かずに始める。同意は、見せた音声の番号が今の音声と一致するときだけ有効（声の確認は、同意なしで置き換える）。 */
+    const beginCheck = (source: Source, request: BeginArgs, consent: 'consent' | 'implied') => {
+        const stream = streamState();
+        if (stream === 'unknown') throw new Error(NOT_READ);
+        const occupied = stream === 'running' || stream === 'failed';
+        const isOwn = occupied && owns(engine.session?.generation ?? null);
+        const consented = consent === 'implied' || (!!request.stopRunning && (request.consentGeneration ?? null) === engine.startedGeneration);
+        if (occupied && !isOwn && !consented) return { outcome: 'needs_consent', generation: engine.startedGeneration };
+        if (!engine.session) {
+            engine.session = { original: stream === 'running' && engine.active ? { config: engine.active, source: engine.selected } : null,
+                previousActive: engine.active, previousSource: engine.selected, generation: null, config: null };
+        }
+        // 止めることに手をつけたら、結果に関わらず、記録を残す。
+        if (occupied) stop();
+        engine.session.generation = null; engine.session.config = null;
+        engine.ops.push(source === musicSource ? 'start:music' : 'start:voice');
+        const config = start({ host: request.host, input: request.input, output: request.output, input_id: request.inputId, output_id: request.outputId }, source, false);
+        if (engine.omitGeneration) {
+            // 番号の無い開始は、同じロックの中で片付けて、元へ戻してから、失敗を返す。
+            stop();
+            const session = engine.session;
+            if (session.original) reopen(session.original);
+            else { engine.active = session.previousActive; engine.selected = session.previousSource; if (engine.process) { engine.ops.push('reset-input-source'); engine.source = undefined; } }
+            engine.session = null;
+            throw new Error('開始した音声の番号を確認できないため、確認を取り消しました');
+        }
+        engine.session.generation = config.stream_generation; engine.session.config = engine.active;
+        engine.beforeResponse?.(config.stream_generation);
+        return { outcome: 'started', config };
+    };
+
     const handle = (command: string, args: Record<string, unknown> | undefined): unknown => {
         switch (command) {
             case 'get_audio_state': return state();
@@ -158,34 +196,8 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
                 }
                 return start({ host: request.host, input: request.input, output: request.output, input_id: request.inputId, output_id: request.outputId }, requested, true);
             }
-            case 'stop_own_audio': {
-                const generation = (args as { streamGeneration: string | null }).streamGeneration;
-                const stream = streamState();
-                if (stream === 'unknown') throw new Error(NOT_READ);
-                const occupied = stream === 'running' || stream === 'failed';
-                if (occupied && owns(generation)) { stop(); return 'stopped'; }
-                return occupied ? 'not_own_busy' : 'not_own_idle';
-            }
-            case 'begin_music_check': {
-                const request = args as { host: string; input: string; output: string; inputId?: string; outputId?: string; stopRunning: boolean };
-                const stream = streamState();
-                if (stream === 'unknown') throw new Error(NOT_READ);
-                const occupied = stream === 'running' || stream === 'failed';
-                const isOwn = occupied && owns(engine.session?.generation ?? null);
-                if (occupied && !isOwn && !request.stopRunning) return { outcome: 'needs_consent' };
-                if (!engine.session) {
-                    engine.session = { original: stream === 'running' && engine.active ? { config: engine.active, source: engine.selected } : null,
-                        previousActive: engine.active, previousSource: engine.selected, generation: null, config: null };
-                }
-                // 止めることに手をつけたら、結果に関わらず、記録を残す。
-                if (occupied) stop();
-                engine.session.generation = null; engine.session.config = null;
-                engine.ops.push('start:music');
-                const config = start({ host: request.host, input: request.input, output: request.output, input_id: request.inputId, output_id: request.outputId }, musicSource, false);
-                engine.session.generation = config.stream_generation; engine.session.config = engine.active;
-                engine.beforeResponse?.(config.stream_generation);
-                return { outcome: 'started', config };
-            }
+            case 'begin_music_check': return beginCheck(musicSource, args as unknown as BeginArgs, 'consent');
+            case 'begin_voice_check': return beginCheck(voiceSource, args as unknown as BeginArgs, 'implied');
             case 'commit_music_check': {
                 const generation = (args as { streamGeneration: string }).streamGeneration;
                 verify(generation);
@@ -238,7 +250,7 @@ export function createFakeEngine(emit: (name: string, payload?: unknown) => void
         const active = running ? { ...config, ...(source ? { input_source: source } : {}), sample_rate: 48000, buffer_size: 512 } : null;
         Object.assign(engine, { process: running, running, failed: false, unreadable: false, engineGen: 1, source, active, selected: source ?? null, attempts: running ? 1 : 0, revision: 1,
             startedGeneration: running ? '1:1' : null, session: null, saved: running ? { ...config } : null, noiseOn: false, builtinOn: false, builtinUndoLost: false, startFailures: 0, restoreFails: false,
-            commitFails: false, partialStop: false, rejectStop: false, ops: [], candidates: [], beforeResponse: null, duringProcessing: null });
+            commitFails: false, partialStop: false, rejectStop: false, omitGeneration: false, ops: [], candidates: [], beforeResponse: null, duringProcessing: null });
     };
     given(false);
     return {

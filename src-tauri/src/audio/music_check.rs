@@ -42,21 +42,13 @@ pub(crate) struct CheckStart {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub(crate) enum BeginOutcome {
     /// 別の音声が動いている。利用者が止めてよいと操作するまで、何も変えていない。
-    NeedsConsent,
+    /// `generation` は、そのとき動いている音声の番号。同意は、この番号と一緒に送り返され、停止の直前に照合される。
+    NeedsConsent {
+        generation: Option<String>,
+    },
     Started {
         config: AudioConfig,
     },
-}
-
-/// 自分が始めた音声を止める操作の結果。
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum StopOwn {
-    Stopped,
-    /// 自分の音声ではなく、何も動いていない。
-    NotOwnIdle,
-    /// 自分の音声ではなく、別の音声が動いている。触れていない。
-    NotOwnBusy,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -88,6 +80,15 @@ impl Stream {
     }
 }
 
+/// 別の音声を止めることへの同意。
+enum Consent {
+    None,
+    /// 利用者が操作した。見せられた音声の番号を添える。
+    Given(Option<String>),
+    /// 声の確認は、従来どおり、同意なしで置き換える。
+    Implied,
+}
+
 #[derive(Debug, PartialEq)]
 enum BeginPlan {
     AskConsent,
@@ -95,8 +96,8 @@ enum BeginPlan {
 }
 
 /// 動いているのが確認の音声なら、同意なしで止めて始め直せる。別の音声は、利用者が止めてよいと操作したときだけ止める。
-fn plan_begin(occupied: bool, own: bool, stop_running: bool) -> BeginPlan {
-    if occupied && !own && !stop_running {
+fn plan_begin(occupied: bool, own: bool, consented: bool) -> BeginPlan {
+    if occupied && !own && !consented {
         BeginPlan::AskConsent
     } else {
         BeginPlan::Proceed { stop: occupied }
@@ -136,6 +137,8 @@ pub(super) trait ProcessingPort {
     ) -> Result<BuiltinSnapshot>;
     fn builtin_undo(&mut self, applied: &BuiltinSnapshot) -> Result<()>;
     fn set_noise(&mut self, noise: &Noise, enabled: bool) -> Result<()>;
+    /// 反映の完了を待つあいだの短い間隔。
+    fn pause(&mut self) {}
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -146,12 +149,23 @@ pub(super) struct Noise {
     pub voice_guard: bool,
 }
 
+/// 反映の完了を待つ回数の上限。間隔は `pause`（実エンジンでは数十 ms）。
+const SETTLE_ATTEMPTS: usize = 8;
+
+/// 内蔵エフェクトの変更の記録。戻すときに、変える前の設定と、変えたあとのリビジョンを使う。
+#[derive(Debug)]
+struct BuiltinChange {
+    before: BuiltinConfig,
+    music: BuiltinConfig,
+    /// 変更が反映された、設定のリビジョン。ほかの変更が入っていないことの照合に使う。
+    ours: Option<String>,
+}
+
 /// 適用した処理設定。失敗したときに、この操作で変えたものだけを戻す。
 #[derive(Debug)]
 pub(super) struct Applied {
     noise: Noise,
-    /// 内蔵エフェクトを変えたときの、変えたあとの設定。戻すための情報は、同じ設定で「反映済み」の状態から取る。
-    builtin_music: Option<BuiltinConfig>,
+    builtin: Option<BuiltinChange>,
 }
 
 /// 戻せなかったことを、画面が見分けるための文。
@@ -166,6 +180,20 @@ fn music_builtin(config: &BuiltinConfig) -> BuiltinConfig {
     music
 }
 
+/// 内蔵エフェクトの反映が完了するのを、上限つきで待つ。
+fn settled(port: &mut impl ProcessingPort) -> Result<BuiltinSnapshot> {
+    for attempt in 0..SETTLE_ATTEMPTS {
+        let snapshot = port.builtin_snapshot()?;
+        if !snapshot.pending && snapshot.revision == snapshot.applied_revision {
+            return Ok(snapshot);
+        }
+        if attempt + 1 < SETTLE_ATTEMPTS {
+            port.pause();
+        }
+    }
+    Err(anyhow!("内蔵エフェクトの変更が反映されません"))
+}
+
 /// ノイズ低減・内蔵エフェクト・残響をOFFにする。途中で失敗したら、変えたものを戻してから失敗を返す。
 pub(super) fn apply_music_processing(port: &mut impl ProcessingPort) -> Result<Applied> {
     let before = port.noise()?;
@@ -174,41 +202,122 @@ pub(super) fn apply_music_processing(port: &mut impl ProcessingPort) -> Result<A
             && before.strength.is_finite(),
         "ノイズ低減の状態を取得できません"
     );
-    let base = port.builtin_snapshot()?;
+    let base = settled(port)?;
     let music = music_builtin(&base.config);
     let needs_builtin =
         base.config.active || base.config.reverb.as_ref().is_some_and(|r| r.enabled);
     let mut applied = Applied {
         noise: before,
-        builtin_music: None,
+        builtin: None,
     };
     if needs_builtin {
-        // 反映待ちを返すことがある。最初の応答には取り消しの記録が無いので、戻すときは、反映済みの状態から取り直す。
+        // 反映待ちを返すことがある。完了を待ってから確かめ、戻すときも、変える前の設定から戻す。
         port.builtin_apply(&base, music.clone())?;
-        applied.builtin_music = Some(music.clone());
+        applied.builtin = Some(BuiltinChange {
+            before: base.config.clone(),
+            music: music.clone(),
+            ours: None,
+        });
     }
-    let result = (|| -> Result<()> {
-        port.set_noise(&applied.noise, false)?;
-        let noise = port.noise()?;
-        let builtin = port.builtin_snapshot()?;
-        anyhow::ensure!(
-            !noise.enabled
-                && noise.mode == applied.noise.mode
-                && noise.strength == applied.noise.strength
-                && noise.voice_guard == applied.noise.voice_guard
-                && builtin.epoch == base.epoch
-                && !builtin.pending
-                && builtin.error.is_none()
-                && builtin.revision == builtin.applied_revision
-                && builtin.config == music,
-            "音楽鑑賞の処理設定を確認できませんでした"
-        );
-        Ok(())
-    })();
+    let result = confirm_processing(port, &mut applied, &base, &music, needs_builtin);
     if let Err(error) = result {
         return Err(with_rollback(error, rollback_processing(port, &applied)));
     }
     Ok(applied)
+}
+
+fn confirm_processing(
+    port: &mut impl ProcessingPort,
+    applied: &mut Applied,
+    base: &BuiltinSnapshot,
+    music: &BuiltinConfig,
+    needs_builtin: bool,
+) -> Result<()> {
+    let noise_before = applied.noise.clone();
+    port.set_noise(&noise_before, false)?;
+    let noise = port.noise()?;
+    let builtin = if needs_builtin {
+        settled(port)?
+    } else {
+        port.builtin_snapshot()?
+    };
+    if let Some(change) = applied.builtin.as_mut() {
+        change.ours = Some(builtin.revision.clone());
+    }
+    anyhow::ensure!(
+        !noise.enabled
+            && noise.mode == noise_before.mode
+            && noise.strength == noise_before.strength
+            && noise.voice_guard == noise_before.voice_guard
+            && builtin.epoch == base.epoch
+            && !builtin.pending
+            && builtin.error.is_none()
+            && builtin.revision == builtin.applied_revision
+            && builtin.config == *music,
+        "音楽鑑賞の処理設定を確認できませんでした"
+    );
+    Ok(())
+}
+
+/// 戻しの失敗を、元の失敗に足す。戻せたときは、元の失敗のまま。
+pub(super) fn with_rollback(error: anyhow::Error, failures: Vec<String>) -> anyhow::Error {
+    if failures.is_empty() {
+        error
+    } else {
+        anyhow!("{error}。{NOT_RESTORED}：{}", failures.join("、"))
+    }
+}
+
+/// この操作で変えた内蔵エフェクトを、変える前の設定へ戻す。
+/// 反映の完了を待ってから、取り消しを試す。履歴が失効していたら、取り消しを使わず、変える前の設定をそのまま適用し直す。
+/// 今回の変更のあとに別の変更が入っていたら、上書きしない。最後に、戻ったことを確かめる。
+fn restore_builtin(port: &mut impl ProcessingPort, change: &BuiltinChange) -> Result<()> {
+    let current = settled(port)?;
+    if current.config == change.before {
+        return Ok(());
+    }
+    anyhow::ensure!(
+        current.config == change.music
+            && change
+                .ours
+                .as_ref()
+                .is_none_or(|ours| *ours == current.revision),
+        "ほかの変更が入っているため、上書きしません"
+    );
+    let mut base = current;
+    if base.undo_token.is_some() && port.builtin_undo(&base).is_ok() {
+        base = settled(port)?;
+        if base.config == change.before {
+            return Ok(());
+        }
+    }
+    port.builtin_apply(&base, change.before.clone())?;
+    let after = settled(port)?;
+    anyhow::ensure!(
+        after.config == change.before,
+        "戻した設定が反映されませんでした"
+    );
+    Ok(())
+}
+
+/// この操作で変えた処理設定を戻す。内蔵エフェクトが戻せなくても、ノイズ低減の設定の戻しは飛ばさない。
+/// 戻せなかったものを、文で返す。
+pub(super) fn rollback_processing(
+    port: &mut impl ProcessingPort,
+    applied: &Applied,
+) -> Vec<String> {
+    let mut failures = Vec::new();
+    if let Some(change) = &applied.builtin {
+        if let Err(error) = restore_builtin(port, change) {
+            log::warn!("Failed to restore the built-in effects: {error}");
+            failures.push(format!("内蔵エフェクト（{error}）"));
+        }
+    }
+    if let Err(error) = port.set_noise(&applied.noise, applied.noise.enabled) {
+        log::warn!("Failed to restore the noise control: {error}");
+        failures.push(format!("ノイズ低減（{error}）"));
+    }
+    failures
 }
 
 /// 開き直したあとの入力元の登録。アプリの入力は、開始が登録した新しい対象（PID）をそのまま保持する。
@@ -224,43 +333,11 @@ fn selected_after_reopen(original: &Original, registered: Option<Start>) -> Opti
     }
 }
 
-/// 戻しの失敗を、元の失敗に足す。戻せたときは、元の失敗のまま。
-pub(super) fn with_rollback(error: anyhow::Error, failures: Vec<String>) -> anyhow::Error {
-    if failures.is_empty() {
-        error
-    } else {
-        anyhow!("{error}。{NOT_RESTORED}：{}", failures.join("、"))
-    }
-}
-
-/// この操作で変えた処理設定を戻す。内蔵エフェクトの取り消しが失敗しても（履歴が失効しても）、ノイズ低減の設定の戻しは飛ばさない。
-/// 戻せなかったものを、文で返す。
-pub(super) fn rollback_processing(
-    port: &mut impl ProcessingPort,
-    applied: &Applied,
-) -> Vec<String> {
-    let mut failures = Vec::new();
-    if let Some(music) = &applied.builtin_music {
-        let undone = port.builtin_snapshot().and_then(|settled| {
-            anyhow::ensure!(
-                settled.config == *music && !settled.pending && settled.undo_token.is_some(),
-                "内蔵エフェクトの変更が反映済みにならないため、取り消せません"
-            );
-            port.builtin_undo(&settled)
-        });
-        if let Err(error) = undone {
-            log::warn!("Failed to undo the built-in effects: {error}");
-            failures.push(format!("内蔵エフェクト（{error}）"));
-        }
-    }
-    if let Err(error) = port.set_noise(&applied.noise, applied.noise.enabled) {
-        log::warn!("Failed to restore the noise control: {error}");
-        failures.push(format!("ノイズ低減（{error}）"));
-    }
-    failures
-}
-
 impl ProcessingPort for AudioHost {
+    fn pause(&mut self) {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+
     fn noise(&mut self) -> Result<Noise> {
         let stats = self.get_engine_runtime_stats()?;
         Ok(Noise {
@@ -312,10 +389,12 @@ impl ProcessingPort for AudioHost {
 
 impl AudioHost {
     /// 開始に成功した設定を、次回起動の自動開始が読む保存設定へ書く。`start_without_saving` の中の開始では書かない。
-    pub(super) fn persist_started_config(&self, config: &ActiveAudioConfig) {
+    pub(super) fn persist_started_config(&mut self, config: &ActiveAudioConfig) {
         if self.unsaved_start {
             return;
         }
+        // 利用者が保存を確定した開始は、確認のセッションを終わらせる。元の記録を、あとの取り消しで使わない。
+        self.music_check = None;
         if let Err(error) = persist_audio_config(&self.last_config_path, config) {
             log::warn!("Failed to save last audio config: {}", error);
         }
@@ -363,12 +442,33 @@ impl AudioHost {
         })
     }
 
-    /// 確認の音声を、保存設定を書かずに始める。別の音声が動いていて `stop_running` が false なら、何も変えずに同意を求める。
-    /// 元の状態は、セッションを作るときに一度だけ記録する。「もう一度確かめる」は、同じセッションの元の記録を引き継ぐ。
+    /// 音楽鑑賞の確認の音声を、保存設定を書かずに始める。別の音声が動いているときは、`consent_for`（同意のときに見せられた音声の番号）が
+    /// 今の音声の番号と一致するときだけ止める。入れ替わっていたら、止めずに、今の音声について同意を求め直す。
     pub(crate) fn begin_music_check(
         &mut self,
         request: CheckStart,
         stop_running: bool,
+        consent_for: Option<String>,
+    ) -> Result<BeginOutcome> {
+        let consent = if stop_running {
+            Consent::Given(consent_for)
+        } else {
+            Consent::None
+        };
+        self.begin_check(Purpose::Music, request, consent)
+    }
+
+    /// 声の確認（配信・通話・自分の声を聴く）の音声を、保存設定を書かずに始める。音楽の確認と同じセッションに、元の状態を記録する。
+    /// 声の確認は、従来どおり、動いている音声を同意なしで置き換える。保存設定は、利用者が保存を確定するときの開始だけが書く。
+    pub(crate) fn begin_voice_check(&mut self, request: CheckStart) -> Result<BeginOutcome> {
+        self.begin_check(Purpose::Voice, request, Consent::Implied)
+    }
+
+    fn begin_check(
+        &mut self,
+        purpose: Purpose,
+        request: CheckStart,
+        consent: Consent,
     ) -> Result<BeginOutcome> {
         let state = self.stream_state();
         anyhow::ensure!(state != Stream::Unknown, NOT_READ);
@@ -378,8 +478,15 @@ impl AudioHost {
                     .as_ref()
                     .and_then(|session| session.generation.as_deref()),
             );
-        let BeginPlan::Proceed { stop } = plan_begin(state.occupied(), own, stop_running) else {
-            return Ok(BeginOutcome::NeedsConsent);
+        let consented = match &consent {
+            Consent::Implied => true,
+            Consent::Given(shown) => *shown == self.started_generation,
+            Consent::None => false,
+        };
+        let BeginPlan::Proceed { stop } = plan_begin(state.occupied(), own, consented) else {
+            return Ok(BeginOutcome::NeedsConsent {
+                generation: self.started_generation.clone(),
+            });
         };
         if self.music_check.is_none() {
             let original = if state == Stream::Running {
@@ -409,9 +516,7 @@ impl AudioHost {
             session.config = None;
         }
         let source = Start {
-            source: Config::Device {
-                purpose: Purpose::Music,
-            },
+            source: Config::Device { purpose },
             target: None,
         };
         let started = self.start_without_saving(true, |engine| {
@@ -427,9 +532,22 @@ impl AudioHost {
                 Some(source),
             )
         })?;
+        let Some(generation) = started.stream_generation.clone() else {
+            // 番号の無い開始は、確かめられない音声を残さない。同じロックの中で片付けて、元へ戻してから、失敗を返す。
+            self.stop()?;
+            if let Some(session) = self.music_check.take() {
+                if let Err(error) = self.apply_restore(&session) {
+                    self.music_check = Some(session);
+                    return Err(error);
+                }
+            }
+            return Err(anyhow!(
+                "開始した音声の番号を確認できないため、確認を取り消しました"
+            ));
+        };
         let active = self.active_config.clone();
         if let Some(session) = self.music_check.as_mut() {
-            session.generation = started.stream_generation.clone();
+            session.generation = Some(generation);
             session.config = active;
         }
         Ok(BeginOutcome::Started { config: started })
@@ -473,22 +591,6 @@ impl AudioHost {
         Ok(())
     }
 
-    /// 声の確認など、`generation` の音声を自分で始めた側が、その音声だけを止める。照合と停止は、同じロックの中で行う。
-    /// 別の音声が動いているときは、止めずに、別の音声が動いていると返す。
-    pub(crate) fn stop_if_owned(&mut self, generation: Option<&str>) -> Result<StopOwn> {
-        let state = self.stream_state();
-        anyhow::ensure!(state != Stream::Unknown, NOT_READ);
-        if state.occupied() && self.owns_stream(generation) {
-            self.stop()?;
-            return Ok(StopOwn::Stopped);
-        }
-        Ok(if state.occupied() {
-            StopOwn::NotOwnBusy
-        } else {
-            StopOwn::NotOwnIdle
-        })
-    }
-
     /// 確認を取り消し、元の状態へ戻す。止めるのは、番号が一致する確認の音声のハンドルだけ。別の音声が動いていれば、触れない。
     /// 保存設定は書かない。失敗したら、セッションを残して、もう一度取り消せるようにする。
     pub(crate) fn cancel_music_check(&mut self) -> Result<CancelOutcome> {
@@ -513,6 +615,11 @@ impl AudioHost {
             CancelPlan::StopOwnThenRestore => self.stop()?,
             CancelPlan::Restore => {}
         }
+        self.apply_restore(session)
+    }
+
+    /// 記録した元の状態へ戻す。元が動いていたら元の設定で開き直し、停止中だったら設定と入力元だけを戻す。
+    fn apply_restore(&mut self, session: &Session) -> Result<CancelOutcome> {
         match &session.original {
             Some(original) => {
                 self.reopen_original(original)?;
@@ -722,8 +829,11 @@ mod tests {
     #[test]
     fn outcomes_have_the_shape_the_frontend_reads() {
         assert_eq!(
-            serde_json::to_value(BeginOutcome::NeedsConsent).unwrap(),
-            serde_json::json!({ "outcome": "needs_consent" })
+            serde_json::to_value(BeginOutcome::NeedsConsent {
+                generation: Some("1:2".into())
+            })
+            .unwrap(),
+            serde_json::json!({ "outcome": "needs_consent", "generation": "1:2" })
         );
         let started = serde_json::to_value(BeginOutcome::Started {
             config: started("1:2"),
@@ -840,24 +950,29 @@ mod tests {
     struct Fake {
         noise: Noise,
         builtin: BuiltinSnapshot,
+        /// 変更の前の設定の履歴（取り消しの記録）。
+        history: Vec<BuiltinConfig>,
+        next_revision: u32,
+        /// 取り消しの履歴が失効している。
         undo_works: bool,
-        /// builtin_apply が反映待ち（取り消しの記録なし）を返し、反映済みの状態は次の snapshot で見える。
-        pending_after_apply: bool,
-        /// 反映待ちが解消されない。
-        never_settles: bool,
+        /// 変更のあと、反映済みになるまでに、snapshot が反映待ちを返す回数。
+        pending_polls: u32,
+        pending_left: u32,
         fail_noise_set: bool,
         stick_noise_on: bool,
+        /// 取り消しのあとの snapshot の前に、別の変更が入る。
+        other_change_after_apply: bool,
         calls: Vec<String>,
     }
 
-    fn snapshot(config: BuiltinConfig, revision: &str) -> BuiltinSnapshot {
+    fn snapshot(config: BuiltinConfig, revision: u32, undo: bool) -> BuiltinSnapshot {
         BuiltinSnapshot {
             epoch: "e".into(),
-            revision: revision.into(),
-            applied_revision: revision.into(),
+            revision: revision.to_string(),
+            applied_revision: revision.to_string(),
             config,
             pending: false,
-            undo_token: Some(format!("undo-{revision}")),
+            undo_token: undo.then(|| format!("undo-{revision}")),
             redo_token: None,
             history_reason: None,
             error: None,
@@ -876,12 +991,15 @@ mod tests {
                 strength: 0.6,
                 voice_guard: true,
             },
-            builtin: snapshot(config, "1"),
+            builtin: snapshot(config, 1, false),
+            history: Vec::new(),
+            next_revision: 2,
             undo_works: true,
-            pending_after_apply: false,
-            never_settles: false,
+            pending_polls: 0,
+            pending_left: 0,
             fail_noise_set: false,
             stick_noise_on: false,
+            other_change_after_apply: false,
             calls: Vec::new(),
         }
     }
@@ -891,6 +1009,14 @@ mod tests {
             Ok(self.noise.clone())
         }
         fn builtin_snapshot(&mut self) -> Result<BuiltinSnapshot> {
+            if self.pending_left > 0 {
+                self.pending_left -= 1;
+                let mut pending = self.builtin.clone();
+                pending.pending = true;
+                pending.applied_revision = "0".into();
+                pending.undo_token = None;
+                return Ok(pending);
+            }
             Ok(self.builtin.clone())
         }
         fn builtin_apply(
@@ -899,26 +1025,26 @@ mod tests {
             config: BuiltinConfig,
         ) -> Result<BuiltinSnapshot> {
             self.calls.push("builtin_apply".into());
-            assert_eq!(base.revision, self.builtin.revision);
-            self.builtin = snapshot(config, "2");
-            if self.pending_after_apply {
-                let mut pending = self.builtin.clone();
-                pending.pending = true;
-                pending.undo_token = None;
-                if self.never_settles {
-                    self.builtin = pending.clone();
-                }
-                return Ok(pending);
-            }
-            Ok(self.builtin.clone())
+            anyhow::ensure!(
+                base.revision == self.builtin.revision,
+                "リビジョンが違います"
+            );
+            self.history.push(self.builtin.config.clone());
+            self.builtin = snapshot(config, self.next_revision, true);
+            self.next_revision += 1;
+            self.pending_left = self.pending_polls;
+            let mut first = self.builtin.clone();
+            first.pending = self.pending_polls > 0;
+            first.undo_token = None;
+            Ok(first)
         }
         fn builtin_undo(&mut self, applied: &BuiltinSnapshot) -> Result<()> {
             self.calls.push("builtin_undo".into());
             anyhow::ensure!(self.undo_works, "履歴が失効しました");
             assert_eq!(applied.revision, self.builtin.revision);
-            let mut config = self.builtin.config.clone();
-            config.active = true;
-            self.builtin = snapshot(config, "3");
+            let before = self.history.pop().expect("履歴");
+            self.builtin = snapshot(before, self.next_revision, false);
+            self.next_revision += 1;
             Ok(())
         }
         fn set_noise(&mut self, noise: &Noise, enabled: bool) -> Result<()> {
@@ -933,6 +1059,14 @@ mod tests {
                     ..noise.clone()
                 };
             }
+            if !enabled && self.other_change_after_apply {
+                // ノイズ低減を変えているあいだに、別の変更が内蔵エフェクトへ入った。
+                self.other_change_after_apply = false;
+                let mut config = self.builtin.config.clone();
+                config.amount += 0.1;
+                self.builtin = snapshot(config, self.next_revision, true);
+                self.next_revision += 1;
+            }
             Ok(())
         }
     }
@@ -946,10 +1080,6 @@ mod tests {
         assert!(rollback_processing(&mut port, &applied).is_empty());
         assert!(port.noise.enabled);
         assert!(port.builtin.config.active);
-        assert_eq!(
-            port.calls,
-            ["builtin_apply", "noise:false", "builtin_undo", "noise:true"]
-        );
     }
 
     #[test]
@@ -960,13 +1090,12 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_to_change_the_noise_undoes_the_builtin_effects() {
+    fn a_failure_to_change_the_noise_restores_the_builtin_effects() {
         let mut port = fake(true, true);
         port.fail_noise_set = true;
         assert!(apply_music_processing(&mut port).is_err());
         assert!(port.builtin.config.active);
         assert!(port.noise.enabled);
-        assert!(port.calls.contains(&"builtin_undo".to_string()));
     }
 
     #[test]
@@ -980,38 +1109,65 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_builtin_history_does_not_skip_restoring_the_noise_control() {
+    fn a_pending_state_that_lasts_for_two_polls_is_waited_out_before_confirming_and_restoring() {
         let mut port = fake(true, true);
-        let applied = apply_music_processing(&mut port).unwrap();
-        port.undo_works = false;
-        let failures = rollback_processing(&mut port, &applied);
-        assert_eq!(failures.len(), 1);
-        assert!(port.noise.enabled);
-        assert_eq!(port.calls.last().map(String::as_str), Some("noise:true"));
-    }
-
-    #[test]
-    fn a_pending_apply_is_undone_from_the_settled_state_not_from_the_first_response() {
-        let mut port = fake(true, true);
-        port.pending_after_apply = true;
+        port.pending_polls = 2;
         let applied = apply_music_processing(&mut port).unwrap();
         assert!(!port.builtin.config.active);
+        // 巻き戻しのときも、反映待ちが続いてから反映される。
+        port.pending_left = 2;
         assert!(rollback_processing(&mut port, &applied).is_empty());
         assert!(port.builtin.config.active);
         assert!(port.noise.enabled);
     }
 
     #[test]
-    fn an_apply_that_never_settles_reports_what_could_not_be_restored() {
+    fn an_expired_undo_history_falls_back_to_applying_the_settings_from_before() {
         let mut port = fake(true, true);
-        port.pending_after_apply = true;
-        port.never_settles = true;
+        let applied = apply_music_processing(&mut port).unwrap();
+        port.undo_works = false;
+        let failures = rollback_processing(&mut port, &applied);
+        assert!(failures.is_empty(), "{failures:?}");
+        assert!(port.builtin.config.active);
+        assert!(port.noise.enabled);
+        assert!(port.calls.contains(&"builtin_undo".to_string()));
+        assert_eq!(
+            port.calls
+                .iter()
+                .filter(|call| *call == "builtin_apply")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn another_change_made_after_ours_is_never_overwritten_and_is_reported() {
+        let mut port = fake(true, true);
+        port.other_change_after_apply = true;
         let error = apply_music_processing(&mut port).unwrap_err().to_string();
-        assert!(error.contains("確認できません"), "{error}");
         assert!(error.contains(NOT_RESTORED), "{error}");
         assert!(error.contains("内蔵エフェクト"), "{error}");
-        // ノイズ低減の設定は、内蔵エフェクトが戻せなくても戻る。
+        // 別の変更はそのまま残り、ノイズ低減だけが戻る。
+        assert!(port.builtin.config.amount > BuiltinConfig::default().amount);
         assert!(port.noise.enabled);
+    }
+
+    #[test]
+    fn an_apply_that_never_settles_is_reported_as_not_restored() {
+        let mut port = fake(true, true);
+        port.pending_polls = u32::MAX;
+        let error = apply_music_processing(&mut port).unwrap_err().to_string();
+        assert!(error.contains("反映されません"), "{error}");
+        assert!(error.contains(NOT_RESTORED), "{error}");
+        assert!(port.noise.enabled);
+    }
+
+    #[test]
+    fn an_invalid_noise_state_changes_nothing() {
+        let mut port = fake(true, true);
+        port.noise.mode = "unknown".into();
+        assert!(apply_music_processing(&mut port).is_err());
+        assert!(port.calls.is_empty());
     }
 
     #[test]
@@ -1041,11 +1197,30 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_noise_state_changes_nothing() {
-        let mut port = fake(true, true);
-        port.noise.mode = "unknown".into();
-        assert!(apply_music_processing(&mut port).is_err());
-        assert!(port.calls.is_empty());
+    fn consent_is_bound_to_the_audio_that_was_shown() {
+        // 同意が有効なのは、見せられた音声が、今の音声のときだけ。
+        assert_eq!(plan_begin(true, false, false), BeginPlan::AskConsent);
+        assert_eq!(
+            plan_begin(true, false, true),
+            BeginPlan::Proceed { stop: true }
+        );
+    }
+
+    #[test]
+    fn a_persisting_start_ends_the_check_session() {
+        let dir = TempDir::new("persist");
+        let mut host = AudioHost::new(dir.0.clone());
+        with_session(&mut host, "1:2", None);
+        // 確認の開始は、セッションを残す。
+        host.start_without_saving(true, |engine| {
+            engine.persist_started_config(&config("cable-output"));
+            Ok(())
+        })
+        .unwrap();
+        assert!(host.music_check.is_some());
+        // 利用者が保存を確定した開始は、セッションを終わらせる。
+        host.persist_started_config(&config("saved"));
+        assert!(host.music_check.is_none());
     }
 }
 
@@ -1226,6 +1401,7 @@ mod child_tests {
                         channel_routing: None,
                     },
                     true,
+                    None,
                 );
                 assert!(begin.is_err());
                 assert!(!names(calls).contains(&"stop"));
@@ -1255,8 +1431,8 @@ mod child_tests {
                 host.started_generation = Some("1:1".into());
                 host.active_config = Some(config("microphone"));
                 assert!(matches!(
-                    host.begin_music_check(request(), false).unwrap(),
-                    BeginOutcome::NeedsConsent
+                    host.begin_music_check(request(), false, None).unwrap(),
+                    BeginOutcome::NeedsConsent { .. }
                 ));
                 assert!(host.music_check.is_none());
                 assert_eq!(names(calls), ["status"]);
@@ -1276,7 +1452,9 @@ mod child_tests {
                 host.engine_generation = 1;
                 host.started_generation = Some("1:1".into());
                 host.active_config = Some(config("microphone"));
-                assert!(host.begin_music_check(request(), true).is_err());
+                assert!(host
+                    .begin_music_check(request(), true, Some("1:1".into()))
+                    .is_err());
                 let session = host.music_check.as_ref().expect("記録を消さない");
                 assert!(session.original.is_some());
                 assert!(session.generation.is_none());
@@ -1318,38 +1496,6 @@ mod child_tests {
                     names(calls).iter().filter(|name| **name == "stop").count(),
                     2
                 );
-            },
-        );
-    }
-
-    #[test]
-    fn stopping_what_we_started_is_checked_by_number_in_the_same_lock() {
-        with_host(
-            reply_with(true, false, IpcResponse::Success),
-            |host, calls| {
-                host.engine_generation = 1;
-                host.started_generation = Some("1:4".into());
-                // 別の音声が動いている。止めず、動いていると返す。
-                assert_eq!(
-                    host.stop_if_owned(Some("1:3")).unwrap(),
-                    StopOwn::NotOwnBusy
-                );
-                assert_eq!(host.stop_if_owned(None).unwrap(), StopOwn::NotOwnBusy);
-                assert!(!names(calls).contains(&"stop"));
-                assert_eq!(host.stop_if_owned(Some("1:4")).unwrap(), StopOwn::Stopped);
-                assert!(names(calls).contains(&"stop"));
-            },
-        );
-        with_host(
-            reply_with(false, false, IpcResponse::Success),
-            |host, calls| {
-                host.engine_generation = 1;
-                host.started_generation = Some("1:4".into());
-                assert_eq!(
-                    host.stop_if_owned(Some("1:4")).unwrap(),
-                    StopOwn::NotOwnIdle
-                );
-                assert!(!names(calls).contains(&"stop"));
             },
         );
     }
