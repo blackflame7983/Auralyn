@@ -141,7 +141,8 @@ impl ScenePanel {
                     move |strategy, window, cx| on(Edit::Strategy(strategy), window, cx)
                 },
             ))
-            .child(
+            .child(crate::part::check_action(
+                "scene-enabled-why",
                 Checkbox::new("scene-enabled")
                     .checked(self.enabled && self.strategy != Strategy::None)
                     .disabled(self.strategy == Strategy::None)
@@ -150,7 +151,8 @@ impl ScenePanel {
                         let on = on.clone();
                         move |checked, window, cx| on(Edit::Enabled(*checked), window, cx)
                     }),
-            )
+                (self.strategy == Strategy::None).then(|| core(lang, keys::REASON_SCENE_STRATEGY)),
+            ))
             .when(self.strategy == Strategy::Mode, |this| {
                 this.child(note(core(lang, keys::SCENE_MODE_LEAD)))
                     .children(self.rows.iter().enumerate().map(|(index, (name, mode))| {

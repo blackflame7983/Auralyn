@@ -404,18 +404,21 @@ impl PrepPanel {
                         )
                         .child({
                             let on = on.clone();
-                            Checkbox::new(SharedString::from(format!("prep-ack-{stage:?}")))
-                                .checked(false)
-                                .disabled(
-                                    self.confirming.is_some()
-                                        || availability != Availability::Ready,
-                                )
-                                .label(core(lang, ack))
-                                .on_click(move |checked, window, cx| {
-                                    if *checked {
-                                        on(Action::Confirm(stage), window, cx);
-                                    }
-                                })
+                            crate::part::check_action(
+                                "prep-ack-why",
+                                Checkbox::new(SharedString::from(format!("prep-ack-{stage:?}")))
+                                    .checked(false)
+                                    .disabled(self.confirming.is_some())
+                                    .label(core(lang, ack))
+                                    .on_click(move |checked, window, cx| {
+                                        if *checked {
+                                            on(Action::Confirm(stage), window, cx);
+                                        }
+                                    }),
+                                self.confirming
+                                    .is_some()
+                                    .then(|| core(lang, keys::PREP_CHECKING)),
+                            )
                         }),
                 )
             })

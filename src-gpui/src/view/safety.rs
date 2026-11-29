@@ -236,20 +236,11 @@ impl MainView {
 
     pub(super) fn render_safety_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
-        div()
-            .id("safety-column")
-            .role(Role::Complementary)
-            .aria_label(core(lang, keys::SAFETY_COLUMN))
-            .w(px(SAFETY_COLUMN_WIDTH))
-            .flex_none()
-            .h_full()
+        let column = div()
             .flex()
             .flex_col()
             .gap_3()
             .p_3()
-            .border_l_1()
-            .border_color(color::border())
-            .bg(color::card())
             .child(self.render_mute(cx))
             .child(self.render_input(cx))
             .child(self.render_output(cx))
@@ -262,8 +253,22 @@ impl MainView {
                         cx.notify();
                     })
                 })
-            }))
-            .overflow_y_scrollbar()
+            }));
+        crate::part::scroll_y(
+            &self.safety_scroll,
+            div()
+                .id("safety-column")
+                .role(Role::Complementary)
+                .aria_label(core(lang, keys::SAFETY_COLUMN))
+                .child(column),
+            color::card(),
+        )
+        .w(px(SAFETY_COLUMN_WIDTH))
+        .flex_none()
+        .h_full()
+        .border_l_1()
+        .border_color(color::border())
+        .bg(color::card())
     }
 }
 

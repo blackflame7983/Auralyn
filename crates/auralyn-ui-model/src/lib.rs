@@ -22,6 +22,7 @@ pub mod rack;
 pub mod recovery;
 pub mod scan_folders;
 pub mod scene_routing;
+pub mod scroll;
 pub mod session;
 pub mod setup;
 pub mod shortcuts;

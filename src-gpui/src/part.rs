@@ -9,6 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -426,21 +427,97 @@ pub fn action<R: Into<SharedString>>(
         .items_center()
         .gap_3()
         .child(div().flex_none().child(button))
-        .when_some(reason, |this, reason| {
-            let reason: SharedString = reason.into();
+        .when_some(reason, |this, reason| this.child(why(id, reason)))
+}
+
+/// チェックボックスと、押せないときの理由。文言は列の幅で折り返し、理由は下の1行に出す（その行はいつも取っておく）。
+pub fn check_action<R: Into<SharedString>>(
+    id: impl Into<ElementId>,
+    checkbox: impl IntoElement,
+    reason: Option<R>,
+) -> Div {
+    div().flex().flex_col().gap_1().child(checkbox).child(
+        div()
+            .h_5()
+            .flex()
+            .children(reason.map(|reason| why(id, reason))),
+    )
+}
+
+/// 押せない理由の1行。並びの残りの幅に収め、収まらなければ省いて全文をツールチップに出す。
+pub fn why(id: impl Into<ElementId>, reason: impl Into<SharedString>) -> Stateful<Div> {
+    let reason: SharedString = reason.into();
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .text_sm()
+        .text_color(color::muted())
+        .truncate()
+        .tooltip({
+            let reason = reason.clone();
+            move |window, cx| Tooltip::new(reason.clone()).build(window, cx)
+        })
+        .child(reason)
+}
+
+/// 縦に送る領域。`area` は id を持つ中身で、送り位置は `handle` が覚える。
+/// 下に続きがあるときだけ、下端にうすいフェードと動かない下向きの山形を重ねる（DESIGN 10.3、#1001）。
+/// フェードは押せず、下の操作の邪魔をしない。`behind` は領域の背景の色。
+pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div {
+    let more_below = |handle: &ScrollHandle| {
+        auralyn_ui_model::scroll::more_below(
+            handle.offset().y.as_f32(),
+            handle.max_offset().y.as_f32(),
+        )
+    };
+    let more = more_below(handle);
+    div()
+        .relative()
+        .min_h_0()
+        .child(
+            area.size_full()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(handle),
+        )
+        // 送れる量は描くたびの配置で決まる。窓の大きさや中身が変わって印と食い違ったら、次の描画でやり直す。
+        .child({
+            let handle = handle.clone();
+            canvas(
+                move |_, window, _| {
+                    if more_below(&handle) != more {
+                        window.on_next_frame(|window, _| window.refresh());
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        })
+        .when(more, |this| {
             this.child(
                 div()
-                    .id(id)
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(color::muted())
-                    .truncate()
-                    .tooltip({
-                        let reason = reason.clone();
-                        move |window, cx| Tooltip::new(reason.clone()).build(window, cx)
-                    })
-                    .child(reason),
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(40.))
+                    .flex()
+                    .justify_center()
+                    .items_end()
+                    .pb_1()
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(behind.opacity(0.), 0.),
+                        linear_color_stop(behind, 1.),
+                    ))
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .xsmall()
+                            .text_color(color::muted()),
+                    ),
             )
         })
+        .vertical_scrollbar(handle)
 }
