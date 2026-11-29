@@ -30,6 +30,7 @@ const OPS: Ops = Ops {
     gain: |id, gain| Command::PostMix(PostAction::Gain { id, gain }, None),
     // 配信音を仕上げる並びは、版を数えて書き換える仕組みなので、離したときだけ送る。
     preview_gain: None,
+    inset: true,
 };
 
 pub struct PostMixPanel {
