@@ -249,7 +249,7 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 
 - 新しい文言は、この表の使う語を使う。守られていない語は、補足の列に印を付ける。
 - `scripts/check-ui-terms.cjs` が、`config/ui-terms.json` の使う語がすべて表の2列目にあるかを確かめる。語を変えるときは、`config/ui-terms.json` も同じ変更で直す。
-- 2列目の「VST を外して比較」などの空白は、`config/ui-terms.json` の表記に合わせたもの。画面の文言では、日本語とVSTの間に空白を入れない（COPY_GUIDELINES.md）〔一部 #1020：「VSTミュート中」「ミュートした VST を開く」〕。
+- 2列目の「VST を外して比較」などの空白は、`config/ui-terms.json` の表記に合わせたもの。画面の文言では、日本語とVSTの間に空白を入れない（COPY_GUIDELINES.md）。
 
 | 概念 | 使う語 | 使わない語 | 補足 |
 | :--- | :--- | :--- | :--- |
