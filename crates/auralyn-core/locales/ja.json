@@ -692,6 +692,8 @@
   "home.flowBefore": "加工前",
   "home.flowAfter": "加工後",
   "home.flowGraph": "加工前と加工後の音量",
+  "home.voicePath": "声の通り道",
+  "home.voicePathStage": "{name}：{value}",
   "home.levelLow": "小さめ",
   "home.levelOk": "適正",
   "home.levelHigh": "大きすぎ",

@@ -449,6 +449,8 @@ pub struct LevelSlot {
     pub output: [f32; 2],
     /// 出力音量・ピーク保護・ミュートの前の値。テスト音などで子が送らないときは無い。
     pub processed: Option<[f32; 2]>,
+    /// 各段が掛けたゲイン（dB）。働いていない段は無い。
+    pub reductions: vst_host_lib::ipc::StageReductions,
     pub received_at: Option<Instant>,
 }
 

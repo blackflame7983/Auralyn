@@ -1,14 +1,19 @@
-//! ホームの区画（DESIGN.md 10.5）。今は音の流れの帯だけ。
+//! ホームの区画（DESIGN.md 10.5）。音の流れの帯と、声の通り道（#1010 の試作）。
 
+use std::rc::Rc;
+
+use auralyn_ui_model::chain::Shown;
 use auralyn_ui_model::flow::{Flow, Mode, Sample};
 use auralyn_ui_model::meter;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::Icon;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
-use crate::i18n::{core, keys, Lang};
+use crate::i18n::{core, core_with, keys, Lang};
+use crate::sound::Part;
 
 /// 帯の波形の段の高さ。凡例の段（20px）と合わせて 72px。
 const WAVE_HEIGHT: f32 = 52.;
@@ -21,6 +26,8 @@ const AFTER_ALPHA: f32 = 0.95;
 const BAND_ALPHA: f32 = 0.12;
 /// 波形の片側の高さの上限（段の半分に対する割合）。
 const WAVE_SPAN: f32 = 0.92;
+/// 声の通り道の段の高さ。値と名前の2行。
+const STAGE_HEIGHT: f32 = 44.;
 
 /// 音の流れの帯。停止中と、まだ値が届いていないあいだは区画ごと出さない。
 /// `music` のときは声と呼ばず、話し声の大きさの帯も敷かない（音楽の大きさの目安ではない）。
@@ -219,4 +226,123 @@ fn fill_quad(bounds: Bounds<Pixels>) -> PaintQuad {
         ),
         color::foreground(),
     )
+}
+
+/// 声の通り道の段を押した先。
+#[derive(Clone, Copy)]
+pub enum Goto {
+    Sound(Part),
+    Vst,
+}
+
+/// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数。
+pub struct Stage {
+    pub id: &'static str,
+    pub icon: IconName,
+    pub name: &'static str,
+    pub on: bool,
+    pub value: SharedString,
+    pub goto: Goto,
+}
+
+/// 段の値の文字。下げた量は数字の幅だけ変わる（数字は等幅、段の幅は固定）。
+pub fn value(shown: Shown, lang: Lang) -> SharedString {
+    match shown {
+        Shown::Off => core(lang, keys::POST_OFF).into(),
+        Shown::On => core(lang, keys::POST_ON).into(),
+        Shown::Down(db) => format!("\u{2212}{db} dB").into(),
+    }
+}
+
+/// 入力から出力まで、声が通る順に段を並べる。押すと段の画面へ（ON/OFF はここでは変えない）。
+pub fn voice_path(
+    stages: Vec<Stage>,
+    lang: Lang,
+    on_open: impl Fn(Goto, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let on_open = Rc::new(on_open);
+    let arrow = || {
+        Icon::new(IconName::ChevronRight)
+            .xsmall()
+            .text_color(color::muted())
+            .flex_shrink_0()
+    };
+    div()
+        .id("voice-path")
+        .role(Role::Group)
+        .aria_label(core(lang, keys::VOICE_PATH))
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py_2()
+        .rounded(px(color::radius("card")))
+        .bg(color::card())
+        .child(
+            Icon::new(IconName::MicVocal)
+                .text_color(color::muted())
+                .flex_shrink_0(),
+        )
+        .children(stages.into_iter().flat_map(|stage| {
+            let on_open = on_open.clone();
+            let label = core_with(
+                lang,
+                keys::VOICE_PATH_STAGE,
+                &[("name", &stage.name), ("value", &stage.value)],
+            );
+            let tint = if stage.on {
+                color::primary()
+            } else {
+                color::muted()
+            };
+            [
+                arrow().into_any_element(),
+                Button::new(stage.id)
+                    .ghost()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(STAGE_HEIGHT))
+                    .tooltip(label.clone())
+                    .accessibility_label(label)
+                    .on_click(move |_, window, cx| on_open(stage.goto, window, cx))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(Icon::new(stage.icon).small().text_color(tint))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(tint)
+                                            .child(stage.value),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .text_xs()
+                                    .text_color(color::muted())
+                                    .text_center()
+                                    .truncate()
+                                    .child(stage.name),
+                            ),
+                    )
+                    .into_any_element(),
+            ]
+        }))
+        .child(arrow())
+        .child(
+            Icon::new(IconName::Cast)
+                .text_color(color::muted())
+                .flex_shrink_0(),
+        )
 }
