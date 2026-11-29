@@ -24,7 +24,7 @@ Auralyn の画面（GPUI Kit）。窓の外枠（左のレール・先頭の帯�
 | `src/voice.rs` | ボイスチェック（音づくりの画面の下）。声を最大 10 秒録り、加工前・加工後を WAV で保存し、配信に乗らない別の出力先で聴き比べる（出力先が配信・通話に取り込まれていないと確かめるまで鳴らさない）。録音・保存・試聴は音声が流れているときだけで、画面を離れる・窓を隠すと録音を止め試聴を閉じる。試聴のセッションは `engine/voice.rs`。波形・解析・候補の比較はまだ無い。規則は `auralyn-ui-model` の `voice_check` |
 | `src/vst.rs` | VST の画面。並び（ON/OFF・音量・ミュート・上へ／下へ・編集・削除）と、スキャンした候補からの追加。候補の検索と入れ替えの規則は `auralyn-ui-model` の `rack`。並びは `engine/slots.rs` が設定のフォルダの `gpui_rack.json` に保存する |
 | `src/assets.rs` | アイコン。GPUI Kit の既定の組に無いものだけを `icon_assets!` で足す |
-| `src/home.rs` | ホームの区画。今は音の流れの帯（加工前の包絡線と、加工後＝`processed` の塗り）。DESIGN.md 10.5 の「入力か出力が live」は、GPUI 版では「入力か加工後が live」と読む |
+| `src/home.rs` | ホームの区画。今は音の流れの帯（加工前の包絡線と、加工後＝`processed` の塗り）。出す条件は DESIGN.md 10.5 |
 | `src/color.rs` | 色。`crates/auralyn-core/tokens.json` から名前で取る |
 | `src/part.rs` | 画面どうしで同じ形の部品（見出しつきの区画・補足の文） |
 | `src/store.rs` | 設定のファイルを、一時ファイルに書いてから置き換える |
