@@ -10,7 +10,7 @@ use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
@@ -679,13 +679,16 @@ fn volume(
         .items_center()
         .gap_3()
         .pl(px(INDENT))
-        .child(
-            div().flex_1().child(
-                Slider::new(gain)
-                    .horizontal()
-                    .accessibility_label(named(keys::VST_GAIN_NAMED)),
-            ),
-        )
+        .child(div().flex_1().child(crate::part::slider(
+            gain,
+            crate::part::Guide {
+                range: (0., 200.),
+                value: percent,
+                mark: Some(100.),
+                disabled: false,
+                label: named(keys::VST_GAIN_NAMED).into(),
+            },
+        )))
         .child(
             div()
                 .flex_none()

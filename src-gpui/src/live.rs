@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{Disableable as _, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -384,14 +384,16 @@ fn trim_row(
         .items_center()
         .gap_3()
         .child(div().flex_none().text_sm().child(core(lang, label)))
-        .child(
-            div().flex_1().child(
-                Slider::new(state)
-                    .horizontal()
-                    .disabled(disabled)
-                    .accessibility_label(core(lang, label)),
-            ),
-        )
+        .child(div().flex_1().child(crate::part::slider(
+            state,
+            crate::part::Guide {
+                range: (0., 100.),
+                value,
+                mark: None,
+                disabled,
+                label: core(lang, label).into(),
+            },
+        )))
         .child(
             div()
                 .flex_none()

@@ -26,6 +26,7 @@ pub mod scroll;
 pub mod session;
 pub mod setup;
 pub mod shortcuts;
+pub mod slider;
 pub mod sound;
 pub mod typed;
 pub mod voice_check;
