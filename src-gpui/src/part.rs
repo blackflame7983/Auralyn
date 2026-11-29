@@ -427,23 +427,24 @@ pub fn action<R: Into<SharedString>>(
         .items_center()
         .gap_3()
         .child(div().flex_none().child(button))
-        .when_some(reason, |this, reason| {
-            let reason: SharedString = reason.into();
-            this.child(
-                div()
-                    .id(id)
-                    .flex_1()
-                    .min_w_0()
-                    .text_sm()
-                    .text_color(color::muted())
-                    .truncate()
-                    .tooltip({
-                        let reason = reason.clone();
-                        move |window, cx| Tooltip::new(reason.clone()).build(window, cx)
-                    })
-                    .child(reason),
-            )
+        .when_some(reason, |this, reason| this.child(why(id, reason)))
+}
+
+/// 押せない理由の1行。並びの残りの幅に収め、収まらなければ省いて全文をツールチップに出す。
+pub fn why(id: impl Into<ElementId>, reason: impl Into<SharedString>) -> Stateful<Div> {
+    let reason: SharedString = reason.into();
+    div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .text_sm()
+        .text_color(color::muted())
+        .truncate()
+        .tooltip({
+            let reason = reason.clone();
+            move |window, cx| Tooltip::new(reason.clone()).build(window, cx)
         })
+        .child(reason)
 }
 
 /// 縦に送る領域。`area` は id を持つ中身で、送り位置は `handle` が覚える。

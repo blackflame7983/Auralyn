@@ -147,6 +147,13 @@ impl ModesPanel {
                         .on_click(move |_, _, cx| {
                             send(Command::Modes(ModeAction::Select(mode)), cx)
                         })
+                }))
+                .children(modes.unregistered().map(|mode| {
+                    crate::part::why(
+                        "mode-select-why",
+                        core_with(lang, keys::REASON_MODE_SAVE, &[("mode", &name(mode))]),
+                    )
+                    .self_center()
                 })),
         )
         .when_some(status, |this, status| this.child(note(status)))
@@ -247,7 +254,13 @@ impl ModesPanel {
                                     cx,
                                 )
                             })
-                    })),
+                    }))
+                    .when(modes.save_needs_audio(), |this| {
+                        this.child(
+                            crate::part::why("mode-save-why", core(lang, keys::REASON_START_AUDIO))
+                                .self_center(),
+                        )
+                    }),
             )
             .when(self.keeps_reverb.get(), |this| {
                 let asking = self.keeps_reverb.clone();

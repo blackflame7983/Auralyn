@@ -86,6 +86,24 @@ impl LiveModes {
         self.running && !self.blocked()
     }
 
+    /// 選べない理由を言葉にするモード：片方だけ未登録のとき。
+    /// 両方とも未登録なら最初の案内、途中の切り替えは別の知らせが理由を出す（#999）。
+    pub fn unregistered(&self) -> Option<Mode> {
+        if self.blocked() {
+            return None;
+        }
+        match (self.singing_saved, self.talk_saved) {
+            (false, true) => Some(Mode::Singing),
+            (true, false) => Some(Mode::Talk),
+            _ => None,
+        }
+    }
+
+    /// 登録できないのは音声が止まっているからか（途中の切り替えは別の知らせが理由を出す）。
+    pub fn save_needs_audio(&self) -> bool {
+        !self.running && !self.blocked()
+    }
+
     /// 本番保護を切り替えられる。外すのはいつでもできる（ホストも外すことだけは断らない）。
     pub fn can_protect(&self) -> bool {
         self.armed || (self.running && !self.blocked())
@@ -150,6 +168,43 @@ mod tests {
             transaction: None,
             error: None,
         }
+    }
+
+    #[test]
+    fn reasons_are_given_only_when_nothing_else_explains_them() {
+        let busy = Some(Transaction {
+            phase: "applying".to_owned(),
+            recovery_available: false,
+            error: None,
+        });
+        assert_eq!(modes().unregistered(), Some(Mode::Talk));
+        let both = LiveModes {
+            talk_saved: true,
+            ..modes()
+        };
+        assert_eq!(both.unregistered(), None);
+        let none = LiveModes {
+            singing_saved: false,
+            ..modes()
+        };
+        assert_eq!(none.unregistered(), None);
+        let switching = LiveModes {
+            transaction: busy.clone(),
+            ..modes()
+        };
+        assert_eq!(switching.unregistered(), None);
+
+        assert!(!modes().save_needs_audio());
+        let stopped = LiveModes {
+            running: false,
+            ..modes()
+        };
+        assert!(stopped.save_needs_audio());
+        assert!(!LiveModes {
+            transaction: busy,
+            ..stopped
+        }
+        .save_needs_audio());
     }
 
     #[test]

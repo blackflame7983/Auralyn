@@ -7,6 +7,7 @@ use auralyn_ui_model::recovery::{Choice, Exit, Summary, VstOp};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::Disableable as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
@@ -62,7 +63,22 @@ pub fn render(
                     suspect.path
                 ))
             }))
-            .child(div().flex().flex_wrap().gap_2().children(buttons))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(buttons)
+                    .when(!stopped, |this| {
+                        this.child(
+                            crate::part::why(
+                                "recovery-why",
+                                core(lang, keys::REASON_RECOVERY_WAIT),
+                            )
+                            .self_center(),
+                        )
+                    }),
+            )
             .child(note(core(lang, keys::RECOVERY_SAFETY))),
     )
     .icon(IconName::TriangleAlert)
