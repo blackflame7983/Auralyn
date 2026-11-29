@@ -71,6 +71,16 @@ impl Phase {
     }
 }
 
+/// 帯の経過時間。時間の桁も常に出し、10時間まで幅を変えない。
+pub fn elapsed_label(seconds: u64) -> String {
+    format!(
+        "{}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    )
+}
+
 /// 比較（効果を外して聴く）を入れられない理由。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompareBlocker {
@@ -95,6 +105,14 @@ pub fn compare_blocker(bypass: bool, running: bool, locked: bool) -> Option<Comp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn elapsed_label_keeps_hours() {
+        assert_eq!(elapsed_label(0), "0:00:00");
+        assert_eq!(elapsed_label(59), "0:00:59");
+        assert_eq!(elapsed_label(3_661), "1:01:01");
+        assert_eq!(elapsed_label(36_000), "10:00:00");
+    }
 
     #[test]
     fn compare_can_always_be_undone_but_not_started_while_locked() {

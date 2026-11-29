@@ -59,7 +59,7 @@ use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Exit};
 use auralyn_ui_model::scene_routing::Action as SceneAction;
-use auralyn_ui_model::session::{compare_blocker, Event as SessionEvent, Phase};
+use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
 
@@ -125,6 +125,10 @@ pub struct MainView {
     asio_pair: Option<[usize; 2]>,
     /// 入力のペアを替えて始め直している。途中の止まった知らせでは止まった表示にしない。
     restarting: bool,
+    /// 音声が始まった時刻（帯の経過時間）。入力のペアを替えて始め直しても続ける。
+    running_since: Option<Instant>,
+    /// 帯に出している経過時間（秒）。1秒進んだときだけ描き直す。
+    elapsed_shown: Option<u64>,
     /// 窓をトレイへ隠している。隠れている間はメーターを計算しない（DESIGN.md 10.6）。
     hidden: Rc<Cell<bool>>,
     input_gain: Entity<SliderState>,
@@ -464,6 +468,8 @@ impl MainView {
             channel_heard: Vec::new(),
             asio_pair: None,
             restarting: false,
+            running_since: None,
+            elapsed_shown: None,
             hidden,
             input_gain,
             output_gain,
@@ -510,6 +516,11 @@ impl MainView {
             changed = true;
         }
         changed |= self.obs.poll(window, cx);
+        let elapsed = self.running_since.map(|since| since.elapsed().as_secs());
+        if elapsed != self.elapsed_shown {
+            self.elapsed_shown = elapsed;
+            changed = true;
+        }
         if let Some(scene) = self.obs.take_scene() {
             match self.scenes.action(&scene) {
                 Some(SceneAction::Profile(name)) => self.engine.send(Command::SceneProfile(name)),
@@ -814,6 +825,13 @@ impl MainView {
         }
         let was_running = self.phase.running();
         self.phase = self.phase.next(event);
+        match self.phase {
+            Phase::Running => {
+                self.running_since.get_or_insert_with(Instant::now);
+            }
+            Phase::Stopped | Phase::Unconfigured => self.running_since = None,
+            Phase::Starting | Phase::Stopping => {}
+        }
         match (was_running, self.phase.running()) {
             (false, true) => [&mut self.input, &mut self.output, &mut self.processed]
                 .into_iter()
@@ -1345,6 +1363,8 @@ impl Render for MainView {
         });
         let band = shell::band(
             self.phase,
+            self.elapsed_shown
+                .map(|seconds| elapsed_label(seconds).into()),
             self.modes.badges(lang),
             route,
             on_open_muted,
