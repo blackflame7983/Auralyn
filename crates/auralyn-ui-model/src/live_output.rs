@@ -40,10 +40,13 @@ pub enum Change {
 }
 
 impl Change {
-    /// 音の行き先を変えるか（配信用の出力・分けるか）。変えるときだけ、付けた確認の印を外す。
-    /// 音量と自分用のミュートは経路を変えないので、二重取り込みの確認をやり直させない（#1011）。
+    /// 音の行き先を変えるか（配信用の出力・分けるか・自分用へ声を戻すか）。変えるときだけ、付けた確認の印を外す。
+    /// 音量と自分用を止めるのは二重取り込みを増やさないので、確認をやり直させない（#1011）。
     pub fn reroutes(&self) -> bool {
-        matches!(self, Change::Device(_) | Change::Split(_))
+        matches!(
+            self,
+            Change::Device(_) | Change::Split(_) | Change::MonitorMuted(false)
+        )
     }
 }
 
@@ -216,6 +219,7 @@ mod tests {
         assert!(!Change::MonitorTrim(0.5).reroutes());
         assert!(!Change::BroadcastTrim(0.5).reroutes());
         assert!(!Change::MonitorMuted(true).reroutes());
+        assert!(Change::MonitorMuted(false).reroutes());
     }
 
     #[test]
