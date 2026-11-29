@@ -133,7 +133,7 @@ pub fn new_catalog<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Enti
     cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true))
 }
 
-/// 候補を入れ替える（選択は外す）。
+/// 候補を入れ替える。選んでいた候補が新しい並びにもあれば、選んだまま残す。
 pub fn fill_catalog(
     catalog: &Entity<Choices>,
     candidates: &[Candidate],
@@ -141,10 +141,7 @@ pub fn fill_catalog(
     cx: &mut App,
 ) {
     let choices = SearchableVec::new(candidates.iter().cloned().map(Choice).collect::<Vec<_>>());
-    catalog.update(cx, |state, cx| {
-        state.set_items(choices, window, cx);
-        state.set_selected_index(None, window, cx);
-    });
+    catalog.update(cx, |state, cx| state.set_items(choices, window, cx));
 }
 
 /// 並びの一覧。
@@ -218,8 +215,13 @@ impl VstPage {
         self.rack.iter().any(Slot::silenced)
     }
 
-    pub fn set_catalog(&mut self, candidates: &[Candidate], window: &mut Window, cx: &mut App) {
+    /// スキャンの結果が届いた（候補は `refill` で入れる）。
+    pub fn scan_done(&mut self) {
         self.scanning = Some(false);
+    }
+
+    /// 候補を並べ直す（スキャン中かどうかは変えない）。
+    pub fn refill(&self, candidates: &[Candidate], window: &mut Window, cx: &mut App) {
         fill_catalog(&self.catalog, candidates, window, cx);
     }
 

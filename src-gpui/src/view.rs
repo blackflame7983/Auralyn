@@ -681,6 +681,7 @@ impl MainView {
             Notice::Measurement(reading) => self.sound.measure.set(reading),
             Notice::Catalog(Ok((candidates, skipped))) => {
                 self.candidates = candidates;
+                self.vst.scan_done();
                 self.fill_catalogs(window, cx);
                 self.scan_folders.set_skipped(skipped);
             }
@@ -1019,6 +1020,7 @@ impl MainView {
         if matches!(command, Command::ScanPlugins) {
             self.vst.scan_started();
         }
+        // 足した結果は待たずに覚える（読み込めなかった VST も、もう一度足そうとする候補として先頭に出す）。
         if let Command::AddPlugin(candidate) | Command::PostMix(PostAction::Add(candidate), _) =
             &command
         {
@@ -1047,7 +1049,7 @@ impl MainView {
     fn fill_catalogs(&mut self, window: &mut Window, cx: &mut App) {
         let mut candidates = self.candidates.clone();
         rack::recent_first(&mut candidates, &self.recent);
-        self.vst.set_catalog(&candidates, window, cx);
+        self.vst.refill(&candidates, window, cx);
         self.post.set_catalog(&candidates, window, cx);
     }
 

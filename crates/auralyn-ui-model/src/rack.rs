@@ -13,6 +13,9 @@ pub struct Candidate {
     pub class_id: Option<String>,
 }
 
+/// 種類の表示から外す、VST3 の大きな区分と声の数。
+const BROAD: [&str; 4] = ["Fx", "Instrument", "Mono", "Stereo"];
+
 impl Candidate {
     /// 一覧に出す名前。同じ名前の VST を見分けられるよう、メーカーと種類を添える。
     pub fn title(&self) -> String {
@@ -26,15 +29,14 @@ impl Candidate {
         }
     }
 
-    /// 種類（VST3 の分類「Fx|Dynamics」の「Dynamics」）。大きな区分（Fx・Instrument）だけなら `None`。
+    /// 種類（VST3 の分類「Fx|Dynamics」の「Dynamics」）。大きな区分と声の数（[`BROAD`]）は外し、それしか無ければ `None`。
     pub fn kind(&self) -> Option<String> {
         let parts: Vec<&str> = self
             .category
             .as_deref()?
             .split('|')
-            .skip(1)
             .map(str::trim)
-            .filter(|part| !part.is_empty())
+            .filter(|part| !part.is_empty() && !BROAD.contains(part))
             .collect();
         (!parts.is_empty()).then(|| parts.join(" / "))
     }
@@ -151,6 +153,16 @@ mod tests {
                 .kind()
                 .as_deref(),
             Some("Reverb / Spatial")
+        );
+        assert_eq!(
+            candidate("D", "", Some("Delay|Fx")).kind().as_deref(),
+            Some("Delay")
+        );
+        assert_eq!(
+            candidate("S", "", Some("Instrument|Synth|Stereo"))
+                .kind()
+                .as_deref(),
+            Some("Synth")
         );
     }
 
