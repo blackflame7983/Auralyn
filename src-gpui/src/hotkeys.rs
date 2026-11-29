@@ -7,6 +7,7 @@ use std::rc::Rc;
 use auralyn_ui_model::shortcuts::{self, Action, Pressed, Refusal};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,13 +16,53 @@ use gpui_kit::*;
 use crate::color;
 use crate::desktop::Desktop;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::card;
+use crate::part::{card, Fold};
 
 pub enum Edit {
     Capture(Action),
     Cancel,
     Pressed(Keystroke),
     Clear(Action),
+    /// 一覧で選んだ組を割り当てる。
+    Pick,
+}
+
+/// 一覧の1行。値は並びの中の位置（操作は `Action::ALL`、修飾キーは `LIST_MODIFIERS`、キーは `LIST_KEYS`）。
+#[derive(Clone)]
+pub struct Pick {
+    title: SharedString,
+    index: usize,
+}
+
+impl SelectItem for Pick {
+    type Value = usize;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &usize {
+        &self.index
+    }
+}
+
+fn picks(titles: impl IntoIterator<Item = String>) -> Vec<Pick> {
+    titles
+        .into_iter()
+        .enumerate()
+        .map(|(index, title)| Pick {
+            title: title.into(),
+            index,
+        })
+        .collect()
+}
+
+fn action_picks(lang: Lang) -> Vec<Pick> {
+    picks(
+        Action::ALL
+            .iter()
+            .map(|&action| core(lang, action_label(action)).to_owned()),
+    )
 }
 
 pub type OnEdit = Rc<dyn Fn(Edit, &mut Window, &mut App)>;
@@ -30,6 +71,8 @@ pub type OnEdit = Rc<dyn Fn(Edit, &mut Window, &mut App)>;
 struct Message {
     text: String,
     warning: bool,
+    /// 一覧から選んで出た結果（一覧のカードに出す）。
+    list: bool,
 }
 
 pub struct Hotkeys {
@@ -38,15 +81,52 @@ pub struct Hotkeys {
     /// キーを受ける場所（カード全体）。待つ間はここへフォーカスを移す。
     pub focus: FocusHandle,
     message: Option<Message>,
+    /// 一覧から選ぶ（押して取れないキーの代わり）。普段は畳む。
+    pub list: Fold,
+    pick_action: Entity<SelectState<Vec<Pick>>>,
+    pick_modifiers: Entity<SelectState<Vec<Pick>>>,
+    pick_key: Entity<SelectState<SearchableVec<Pick>>>,
 }
 
 impl Hotkeys {
-    pub fn new(focus: FocusHandle) -> Self {
+    pub fn new<V: 'static>(lang: Lang, window: &mut Window, cx: &mut Context<V>) -> Self {
+        let at = |row| Some(gpui_kit::component::IndexPath::new(row));
+        let modifiers = picks(
+            shortcuts::LIST_MODIFIERS
+                .iter()
+                .map(|&m| shortcuts::modifiers_label(m)),
+        );
+        let keys_list = picks(
+            shortcuts::LIST_KEYS
+                .iter()
+                .map(|key| shortcuts::key_label(key)),
+        );
+        // 初めは「緊急ミュート（切替）・Ctrl + Alt・M」を選んでおき、割り当てるボタンを常に押せるようにする。
+        let key_m = shortcuts::LIST_KEYS.iter().position(|&k| k == "m");
         Self {
             capturing: None,
-            focus,
+            focus: cx.focus_handle(),
             message: None,
+            list: Fold::default(),
+            pick_action: cx.new(|cx| SelectState::new(action_picks(lang), at(0), window, cx)),
+            pick_modifiers: cx.new(|cx| SelectState::new(modifiers, at(2), window, cx)),
+            pick_key: cx.new(|cx| {
+                SelectState::new(
+                    SearchableVec::new(keys_list),
+                    key_m.and_then(at),
+                    window,
+                    cx,
+                )
+                .searchable(true)
+            }),
         }
+    }
+
+    /// 言語を替えたら、操作の名前を入れ直す（選んでいるものは位置で保つ）。
+    pub fn set_lang(&self, lang: Lang, window: &mut Window, cx: &mut App) {
+        self.pick_action.update(cx, |state, cx| {
+            state.set_items(action_picks(lang), window, cx)
+        });
     }
 
     pub fn capturing(&self) -> bool {
@@ -99,7 +179,7 @@ impl Hotkeys {
                         // 先に止めを解く。止めたままだと登録の結果が分からない。
                         self.capturing = None;
                         desktop.set_paused(false);
-                        self.apply(desktop, bindings, action, lang);
+                        self.apply(desktop, bindings, action, lang, false);
                     }
                     // 修飾キーだけのあいだは、案内のまま待つ。
                     Err(Refusal::Incomplete) => {}
@@ -107,6 +187,7 @@ impl Hotkeys {
                         self.message = Some(Message {
                             text: refusal_text(lang, refusal),
                             warning: true,
+                            list: false,
                         })
                     }
                 }
@@ -114,7 +195,37 @@ impl Hotkeys {
             Edit::Clear(action) => {
                 self.cancel(desktop);
                 if let Ok(bindings) = shortcuts::assign(&desktop.bindings(), action, None) {
-                    self.apply(desktop, bindings, action, lang);
+                    self.apply(desktop, bindings, action, lang, false);
+                }
+            }
+            Edit::Pick => {
+                self.cancel(desktop);
+                let picked = |state: &Entity<SelectState<Vec<Pick>>>| {
+                    state.read(cx).selected_value().copied()
+                };
+                let (Some(a), Some(m), Some(k)) = (
+                    picked(&self.pick_action),
+                    picked(&self.pick_modifiers),
+                    self.pick_key.read(cx).selected_value().copied(),
+                ) else {
+                    return;
+                };
+                let action = Action::ALL[a];
+                let pressed = Pressed {
+                    key: shortcuts::LIST_KEYS[k],
+                    ..shortcuts::LIST_MODIFIERS[m]
+                };
+                match shortcuts::shortcut(pressed).and_then(|shortcut| {
+                    shortcuts::assign(&desktop.bindings(), action, Some(shortcut))
+                }) {
+                    Ok(bindings) => self.apply(desktop, bindings, action, lang, true),
+                    Err(refusal) => {
+                        self.message = Some(Message {
+                            text: refusal_text(lang, refusal),
+                            warning: true,
+                            list: true,
+                        })
+                    }
                 }
             }
         }
@@ -127,12 +238,14 @@ impl Hotkeys {
         bindings: Vec<shortcuts::Binding>,
         action: Action,
         lang: Lang,
+        list: bool,
     ) {
         let name = core(lang, action_label(action));
         self.message = Some(match desktop.apply(bindings) {
             Err(error) => Message {
                 text: format!("{}: {error}", core(lang, keys::HOTKEY_SAVE_FAILED)),
                 warning: true,
+                list,
             },
             Ok(()) => match desktop
                 .shortcuts
@@ -142,6 +255,7 @@ impl Hotkeys {
                 None => Message {
                     text: core_with(lang, keys::HOTKEY_REMOVED, &[("action", &name)]),
                     warning: false,
+                    list,
                 },
                 Some(saved) => {
                     let keys_label = shortcuts::label(&saved.binding.shortcut);
@@ -152,6 +266,7 @@ impl Hotkeys {
                                 core(lang, keys::UNAVAILABLE)
                             ),
                             warning: true,
+                            list,
                         },
                         None => Message {
                             text: core_with(
@@ -160,6 +275,7 @@ impl Hotkeys {
                                 &[("action", &name), ("keys", &keys_label)],
                             ),
                             warning: false,
+                            list,
                         },
                     }
                 }
@@ -171,7 +287,7 @@ impl Hotkeys {
     /// `error` は保存を読めなかった理由（このときは1つも登録していない）。
     pub fn render(&self, lang: Lang, desktop: &Desktop, on: OnEdit) -> impl IntoElement {
         let error = desktop.shortcuts_error.as_deref();
-        let status = match (&self.message, self.capturing) {
+        let status = match (self.message.as_ref().filter(|m| !m.list), self.capturing) {
             (Some(message), _) => Some((message.text.clone(), message.warning)),
             (None, Some(_)) => Some((core(lang, keys::HOTKEY_HINT).to_owned(), false)),
             (None, None) => None,
@@ -214,6 +330,68 @@ impl Hotkeys {
                 },
             ));
         card(core(lang, keys::SETTINGS_SHORTCUTS), div(), body).icon(IconName::Keyboard)
+    }
+
+    /// 一覧から選ぶ（操作・修飾キー・キー）。押して取れないキーの代わり。普段は畳む。
+    pub fn render_list(&self, lang: Lang, on: OnEdit) -> impl IntoElement {
+        let status = self.message.as_ref().filter(|m| m.list);
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().w(px(220.)).child(
+                            Select::new(&self.pick_action)
+                                .small()
+                                .accessibility_label(core(lang, keys::HOTKEY_LIST_ACTION)),
+                        ),
+                    )
+                    .child(
+                        div().w(px(170.)).child(
+                            Select::new(&self.pick_modifiers)
+                                .small()
+                                .accessibility_label(core(lang, keys::HOTKEY_LIST_MODIFIERS)),
+                        ),
+                    )
+                    .child(
+                        div().w(px(110.)).child(
+                            Select::new(&self.pick_key)
+                                .small()
+                                .accessibility_label(core(lang, keys::HOTKEY_LIST_KEY)),
+                        ),
+                    )
+                    .child(
+                        Button::new("hotkey-pick")
+                            .small()
+                            .outline()
+                            .label(core(lang, keys::HOTKEY_ASSIGN))
+                            .on_click(move |_, window, cx| on(Edit::Pick, window, cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .h(px(20.))
+                    .truncate()
+                    .text_sm()
+                    .when_some(status, |this, message| {
+                        this.text_color(if message.warning {
+                            color::warning()
+                        } else {
+                            color::muted()
+                        })
+                        .child(message.text.clone())
+                    }),
+            );
+        card(core(lang, keys::HOTKEY_LIST), div(), body)
+            .icon(IconName::Keyboard)
+            .hint(lang, core(lang, keys::HOTKEY_LIST_HINT))
+            .fold(&self.list, false)
     }
 
     fn row(

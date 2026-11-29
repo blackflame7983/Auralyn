@@ -2,7 +2,7 @@
 title: "Hotkeys"
 description: "Learn the available keyboard actions and assignment precautions."
 order: 9
-uiLabels: ["Help", "How to use", "Keyboard shortcuts", "Settings", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Switch to Sing mode", "Switch to Talk mode", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set"]
+uiLabels: ["Help", "How to use", "Keyboard shortcuts", "Settings", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Switch to Sing mode", "Switch to Talk mode", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign"]
 ---
 
 ## Open help {#help}
@@ -38,6 +38,7 @@ These actions can be assigned. Keys are not automatically assigned to every acti
 1. Open “Settings” → “Hotkeys”.
 2. On the action's row, select “Change”, then press a key together with Ctrl, Alt or Windows. It is saved and works right away. Press Esc to cancel.
 3. To remove keys, select × at the end of the row. A row without keys shows “Not set”.
+4. For keys that can't be pressed in (such as Shift+digit, which some layouts turn into a symbol), open “Choose from a list”, pick the action, modifier keys and key, then select “Assign”.
 
 You can use letters, digits, F1–F24, arrows, Space, Home, End, PageUp, PageDown and Insert. There is a total limit of 8 bindings. Keys already used by another action, keys Windows uses (Alt+F4, Windows+L, Windows+D) and keys in the app (Ctrl+1–5) are refused, with the reason shown below the list. If another app is using a key, the row gets a mark; hover it to see why. Singing and talking switches require saved modes.
 

@@ -202,34 +202,7 @@ pub enum Refusal {
 
 /// 押したキーを保存の書き方（`Control+Alt+KeyM`）にする。
 pub fn shortcut(pressed: Pressed) -> Result<String, Refusal> {
-    let key = pressed.key;
-    if matches!(key, "control" | "alt" | "shift" | "platform" | "function") {
-        return Err(Refusal::Incomplete);
-    }
-    let code = match key {
-        "up" => "ArrowUp".to_owned(),
-        "down" => "ArrowDown".to_owned(),
-        "left" => "ArrowLeft".to_owned(),
-        "right" => "ArrowRight".to_owned(),
-        "space" => "Space".to_owned(),
-        "home" => "Home".to_owned(),
-        "end" => "End".to_owned(),
-        "pageup" => "PageUp".to_owned(),
-        "pagedown" => "PageDown".to_owned(),
-        "insert" => "Insert".to_owned(),
-        _ => match key.as_bytes() {
-            [c @ b'a'..=b'z'] => format!("Key{}", c.to_ascii_uppercase() as char),
-            [c @ b'0'..=b'9'] => format!("Digit{}", *c as char),
-            [b'f', rest @ ..] => match std::str::from_utf8(rest)
-                .ok()
-                .and_then(|n| n.parse::<u8>().ok())
-            {
-                Some(n @ 1..=24) if !rest.starts_with(b"0") => format!("F{n}"),
-                _ => return Err(Refusal::Unsupported),
-            },
-            _ => return Err(Refusal::Unsupported),
-        },
-    };
+    let code = code(pressed.key)?;
     if !(pressed.control || pressed.alt || pressed.windows) {
         return Err(Refusal::NeedsModifier);
     }
@@ -254,6 +227,89 @@ pub fn shortcut(pressed: Pressed) -> Result<String, Refusal> {
         return Err(Refusal::AppKey);
     }
     Ok(text)
+}
+
+/// GPUI のキーの名前を、保存の書き方のキー（`KeyM`・`F5`・`ArrowUp`）にする。
+fn code(key: &str) -> Result<String, Refusal> {
+    if matches!(key, "control" | "alt" | "shift" | "platform" | "function") {
+        return Err(Refusal::Incomplete);
+    }
+    Ok(match key {
+        "up" => "ArrowUp".to_owned(),
+        "down" => "ArrowDown".to_owned(),
+        "left" => "ArrowLeft".to_owned(),
+        "right" => "ArrowRight".to_owned(),
+        "space" => "Space".to_owned(),
+        "home" => "Home".to_owned(),
+        "end" => "End".to_owned(),
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        "insert" => "Insert".to_owned(),
+        _ => match key.as_bytes() {
+            [c @ b'a'..=b'z'] => format!("Key{}", c.to_ascii_uppercase() as char),
+            [c @ b'0'..=b'9'] => format!("Digit{}", *c as char),
+            [b'f', rest @ ..] => match std::str::from_utf8(rest)
+                .ok()
+                .and_then(|n| n.parse::<u8>().ok())
+            {
+                Some(n @ 1..=24) if !rest.starts_with(b"0") => format!("F{n}"),
+                _ => return Err(Refusal::Unsupported),
+            },
+            _ => return Err(Refusal::Unsupported),
+        },
+    })
+}
+
+/// 一覧から選ぶときのキー（GPUI のキーの名前）。押して取れないキー（配列で記号になる Shift+数字など）の代わり。
+pub const LIST_KEYS: [&str; 70] = [
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
+    "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "f1",
+    "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15",
+    "f16", "f17", "f18", "f19", "f20", "f21", "f22", "f23", "f24", "up", "down", "left", "right",
+    "space", "home", "end", "pageup", "pagedown", "insert",
+];
+
+const fn modifiers(control: bool, alt: bool, shift: bool, windows: bool) -> Pressed<'static> {
+    Pressed {
+        control,
+        alt,
+        shift,
+        windows,
+        key: "",
+    }
+}
+
+/// 一覧から選ぶときの修飾キーの組。
+pub const LIST_MODIFIERS: [Pressed<'static>; 9] = [
+    modifiers(false, true, false, false),
+    modifiers(true, false, false, false),
+    modifiers(true, true, false, false),
+    modifiers(true, false, true, false),
+    modifiers(false, true, true, false),
+    modifiers(true, true, true, false),
+    modifiers(false, false, false, true),
+    modifiers(false, false, true, true),
+    modifiers(true, false, false, true),
+];
+
+/// 修飾キーの組の表記（`Ctrl + Alt`）。
+pub fn modifiers_label(pressed: Pressed) -> String {
+    [
+        (pressed.control, "Ctrl"),
+        (pressed.alt, "Alt"),
+        (pressed.shift, "Shift"),
+        (pressed.windows, "Windows"),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, name)| *name)
+    .collect::<Vec<_>>()
+    .join(" + ")
+}
+
+/// キーの表記（`M`・`F5`・`↑`）。読めないキーはそのまま。
+pub fn key_label(key: &str) -> String {
+    code(key).map_or_else(|_| key.to_owned(), |code| label(&code))
 }
 
 /// 書き方の違う同じ組合せ（`Ctrl+Alt+M` と `Alt+Control+KeyM`）を同じ文字列にする。
@@ -493,6 +549,24 @@ mod tests {
             Err(Refusal::TooMany)
         );
         assert!(assign(&full, Action::ALL[0], Some("Alt+KeyZ".into())).is_ok());
+    }
+
+    #[test]
+    fn every_listed_key_and_modifier_set_can_be_chosen() {
+        for key in LIST_KEYS {
+            assert!(code(key).is_ok(), "{key}");
+        }
+        for modifiers in LIST_MODIFIERS {
+            assert!(shortcut(Pressed {
+                key: "m",
+                ..modifiers
+            })
+            .is_ok());
+        }
+        assert_eq!(modifiers_label(LIST_MODIFIERS[5]), "Ctrl + Alt + Shift");
+        assert_eq!(key_label("pageup"), "PageUp");
+        assert_eq!(key_label("up"), "↑");
+        assert_eq!(key_label("q"), "Q");
     }
 
     #[test]

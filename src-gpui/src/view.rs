@@ -27,7 +27,7 @@ use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith,
 };
 use crate::home;
-use crate::hotkeys::Hotkeys;
+use crate::hotkeys::{self, Hotkeys};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::live::LivePanel;
 use crate::locale_file;
@@ -406,8 +406,8 @@ impl MainView {
             detail: None,
             connect: false,
         });
-        let hotkeys_focus = cx.focus_handle();
-        let hotkeys_blur = cx.on_blur(&hotkeys_focus, window, |this, _, cx| {
+        let hotkeys = Hotkeys::new(lang, window, cx);
+        let hotkeys_blur = cx.on_blur(&hotkeys.focus, window, |this, _, cx| {
             this.hotkeys.cancel(&mut this.desktop);
             cx.notify();
         });
@@ -479,7 +479,7 @@ impl MainView {
             obs,
             scenes,
             prep,
-            hotkeys: Hotkeys::new(hotkeys_focus),
+            hotkeys,
             _hotkeys_blur: hotkeys_blur,
             _hotkeys_away: hotkeys_away,
             _ticker: ticker,
@@ -1229,6 +1229,7 @@ impl MainView {
         self.lang = lang;
         gpui_kit::component::set_locale(locale_file::code(lang));
         self.desktop.set_lang(lang);
+        self.hotkeys.set_lang(lang, window, cx);
         self.mix.relabel(lang, window, cx);
         self.live.relabel(lang, window, cx);
         self.connect.set_lang(lang, window, cx);
@@ -1680,15 +1681,19 @@ impl Render for MainView {
                                             .flex()
                                             .flex_col()
                                             .gap_6()
-                                            .child(self.hotkeys.render(lang, &self.desktop, {
-                                                let entity = entity.clone();
-                                                Rc::new(move |edit, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
-                                                        cx.notify();
+                                            .map(|this| {
+                                                let on: hotkeys::OnEdit = {
+                                                    let entity = entity.clone();
+                                                    Rc::new(move |edit, window, cx| {
+                                                        entity.update(cx, |this, cx| {
+                                                            this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
+                                                            cx.notify();
+                                                        })
                                                     })
-                                                })
-                                            }))
+                                                };
+                                                this.child(self.hotkeys.render(lang, &self.desktop, on.clone()))
+                                                    .child(self.hotkeys.render_list(lang, on))
+                                            })
                                             .child(settings::app_keys(lang))
                                             .into_any_element(),
                                         Section::System => div()
