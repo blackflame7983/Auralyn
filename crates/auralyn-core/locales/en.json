@@ -847,7 +847,6 @@
   "gpuiShell.obsChangesCard": "OBS settings",
   "gpuiShell.reasonLocked": "Unavailable while locked",
   "gpuiShell.reasonSceneStrategy": "Choose how to link scenes to use this",
-  "gpuiShell.reasonPrepSound": "Available while audio is playing",
   "gpuiShell.reasonRecoveryWait": "Available once the restart finishes",
   "gpuiShell.reasonModeSave": "Register {mode} to choose it",
   "gpuiShell.vstMutedBand": "VST muted",

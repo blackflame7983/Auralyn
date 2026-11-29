@@ -730,7 +730,6 @@ pub mod keys {
     pub const REASON_TIMING_TARGET: &str = "gpuiShell.reasonTimingTarget";
     pub const REASON_LOCKED: &str = "gpuiShell.reasonLocked";
     pub const REASON_SCENE_STRATEGY: &str = "gpuiShell.reasonSceneStrategy";
-    pub const REASON_PREP_SOUND: &str = "gpuiShell.reasonPrepSound";
     pub const REASON_RECOVERY_WAIT: &str = "gpuiShell.reasonRecoveryWait";
     pub const REASON_MODE_SAVE: &str = "gpuiShell.reasonModeSave";
     pub const VST_MUTED_BAND: &str = "gpuiShell.vstMutedBand";
@@ -748,9 +747,8 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 735] = [
+    pub const ALL: [&str; 734] = [
         REASON_SCENE_STRATEGY,
-        REASON_PREP_SOUND,
         REASON_RECOVERY_WAIT,
         REASON_MODE_SAVE,
         REASON_CONFIRM,

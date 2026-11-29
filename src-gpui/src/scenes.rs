@@ -141,7 +141,7 @@ impl ScenePanel {
                     move |strategy, window, cx| on(Edit::Strategy(strategy), window, cx)
                 },
             ))
-            .child(crate::part::action(
+            .child(crate::part::check_action(
                 "scene-enabled-why",
                 Checkbox::new("scene-enabled")
                     .checked(self.enabled && self.strategy != Strategy::None)

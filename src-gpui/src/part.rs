@@ -430,6 +430,20 @@ pub fn action<R: Into<SharedString>>(
         .when_some(reason, |this, reason| this.child(why(id, reason)))
 }
 
+/// チェックボックスと、押せないときの理由。文言は列の幅で折り返し、理由は下の1行に出す（その行はいつも取っておく）。
+pub fn check_action<R: Into<SharedString>>(
+    id: impl Into<ElementId>,
+    checkbox: impl IntoElement,
+    reason: Option<R>,
+) -> Div {
+    div().flex().flex_col().gap_1().child(checkbox).child(
+        div()
+            .h_5()
+            .flex()
+            .children(reason.map(|reason| why(id, reason))),
+    )
+}
+
 /// 押せない理由の1行。並びの残りの幅に収め、収まらなければ省いて全文をツールチップに出す。
 pub fn why(id: impl Into<ElementId>, reason: impl Into<SharedString>) -> Stateful<Div> {
     let reason: SharedString = reason.into();
@@ -451,15 +465,36 @@ pub fn why(id: impl Into<ElementId>, reason: impl Into<SharedString>) -> Statefu
 /// 下に続きがあるときだけ、下端にうすいフェードと動かない下向きの山形を重ねる（DESIGN 10.3、#1001）。
 /// フェードは押せず、下の操作の邪魔をしない。`behind` は領域の背景の色。
 pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div {
-    let more = auralyn_ui_model::scroll::more_below(
-        handle.offset().y.as_f32(),
-        handle.max_offset().y.as_f32(),
-    );
+    let more_below = |handle: &ScrollHandle| {
+        auralyn_ui_model::scroll::more_below(
+            handle.offset().y.as_f32(),
+            handle.max_offset().y.as_f32(),
+        )
+    };
+    let more = more_below(handle);
     div()
         .relative()
         .min_h_0()
-        .child(area.size_full().overflow_y_scroll().track_scroll(handle))
-        .vertical_scrollbar(handle)
+        .child(
+            area.size_full()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(handle),
+        )
+        // 送れる量は描くたびの配置で決まる。窓の大きさや中身が変わって印と食い違ったら、次の描画でやり直す。
+        .child({
+            let handle = handle.clone();
+            canvas(
+                move |_, window, _| {
+                    if more_below(&handle) != more {
+                        window.on_next_frame(|window, _| window.refresh());
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        })
         .when(more, |this| {
             this.child(
                 div()
@@ -484,4 +519,5 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
                     ),
             )
         })
+        .vertical_scrollbar(handle)
 }
