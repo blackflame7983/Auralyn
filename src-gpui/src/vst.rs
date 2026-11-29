@@ -565,7 +565,7 @@ impl Render for Dragged {
             .text_color(color::foreground())
             .font_family(crate::typeface::FAMILY)
             .text_sm()
-            .opacity(0.9)
+            .opacity(color::opacity("hover"))
             .child(self.name.clone())
     }
 }
@@ -590,7 +590,7 @@ fn grip(slot: &Slot, look: Look) -> impl IntoElement {
         .flex()
         .justify_center()
         .text_color(color::muted())
-        .when(!movable, |this| this.opacity(0.4))
+        .when(!movable, |this| this.opacity(color::opacity("half")))
         .child(Icon::new(IconName::GripVertical).small())
         .when(movable, |this| {
             this.cursor_grab()

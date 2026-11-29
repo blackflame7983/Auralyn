@@ -1404,8 +1404,8 @@ impl Render for MainView {
                                 .pl_4()
                                 .py_1()
                                 .border_b_1()
-                                .border_color(color::warning().opacity(0.4))
-                                .bg(color::warning().opacity(0.1))
+                                .border_color(color::warning().opacity(color::opacity("edge")))
+                                .bg(color::warning().opacity(color::opacity("wash")))
                                 .child(
                                     Icon::new(IconName::TriangleAlert)
                                         .text_color(color::warning()),

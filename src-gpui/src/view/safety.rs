@@ -359,7 +359,7 @@ fn meter_bar(id: &'static str, reading: &Meter, lang: Lang) -> impl IntoElement 
                     .bottom_0()
                     .left(relative(peak))
                     .w(px(2.))
-                    .bg(color::foreground().opacity(0.8)),
+                    .bg(color::foreground().opacity(color::opacity("press"))),
             )
         })
         .when(!matches!(state, MeterState::Live), |this| {

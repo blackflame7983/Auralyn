@@ -36,7 +36,7 @@ pub fn set_theme(theme: Theme, cx: &mut App) {
 /// 部品（gpui-kit）の色も同じトークンから塗る。既定の灰色・青のままだと、選んだ印やスイッチにブランドの色が出ない。
 fn paint_parts(kit: &mut ThemeColor) {
     let primary = primary();
-    let tint = primary.opacity(0.16);
+    let tint = primary.opacity(opacity("tint"));
     let destructive = token("destructive");
     kit.background = background();
     kit.foreground = foreground();
@@ -46,7 +46,7 @@ fn paint_parts(kit: &mut ThemeColor) {
     kit.input = border();
     kit.ring = token("ring");
     kit.caret = primary;
-    kit.selection = primary.opacity(0.35);
+    kit.selection = primary.opacity(opacity("selection"));
     kit.popover = token("popover");
     kit.popover_foreground = token("popover-foreground");
     kit.group_box = card();
@@ -62,11 +62,11 @@ fn paint_parts(kit: &mut ThemeColor) {
     kit.secondary_active = tint;
     kit.list_active = tint;
     kit.link = primary;
-    kit.link_hover = primary.opacity(0.85);
-    kit.link_active = primary.opacity(0.7);
+    kit.link_hover = primary.opacity(opacity("hover"));
+    kit.link_active = primary.opacity(opacity("press"));
     kit.slider_bar = primary;
     kit.progress_bar = primary;
-    kit.switch = token("input").opacity(0.55);
+    kit.switch = token("input").opacity(opacity("half"));
     // 暗い地では、地と同じ色のつまみが OFF の溝に沈むので、文字の色にする。
     kit.switch_thumb = foreground();
     for (fill, text, hover, active, color, on) in [
@@ -129,8 +129,8 @@ fn paint_parts(kit: &mut ThemeColor) {
     ] {
         *fill = color;
         *text = on;
-        *hover = color.opacity(0.88);
-        *active = color.opacity(0.76);
+        *hover = color.opacity(opacity("hover"));
+        *active = color.opacity(opacity("press"));
     }
 }
 
@@ -203,6 +203,13 @@ pub fn radius(name: &str) -> f32 {
         .unwrap_or_else(|| panic!("design/tokens.json に角丸 {name} がありません"))
 }
 
+/// 不透明度の段。値は `tokens.json` の `opacity` から取る。
+pub fn opacity(name: &str) -> f32 {
+    tokens()
+        .opacity(name)
+        .unwrap_or_else(|| panic!("tokens.json に不透明度 {name} がありません"))
+}
+
 /// 幅（px）。値は `tokens.json` の `width` から取る。
 pub fn width(name: &str) -> Pixels {
     px(tokens()
@@ -247,6 +254,17 @@ mod tests {
         assert!(super::radius("control") > 0.0 && super::radius("lg") > 0.0);
         for name in ["content", "column", "flex-min", "field"] {
             assert!(super::width(name) > gpui_kit::px(0.));
+        }
+        for name in [
+            "wash",
+            "tint",
+            "selection",
+            "edge",
+            "half",
+            "press",
+            "hover",
+        ] {
+            assert!(super::opacity(name) > 0.0);
         }
     }
 }

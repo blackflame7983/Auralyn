@@ -83,6 +83,8 @@ pub struct Tokens {
     pub radius: BTreeMap<String, f32>,
     /// 幅（px）：`content` は1列の中身の最大幅、`column` は2列の最小幅、`flex-min` は伸びる欄の最小幅、`field` は短い欄の幅。
     pub width: BTreeMap<String, f32>,
+    /// 不透明度の段：`wash` 薄い地、`tint` 選んだ・乗せた地、`selection` 文字の選択、`edge` 縁、`half` 押せない・OFF、`press` 押している、`hover` 乗せている。
+    pub opacity: BTreeMap<String, f32>,
 }
 
 impl Tokens {
@@ -100,6 +102,10 @@ impl Tokens {
 
     pub fn width(&self, name: &str) -> Option<f32> {
         self.width.get(name).copied()
+    }
+
+    pub fn opacity(&self, name: &str) -> Option<f32> {
+        self.opacity.get(name).copied()
     }
 }
 
@@ -129,6 +135,7 @@ mod tests {
         }
         assert_eq!(tokens.radius("card"), Some(12.0));
         assert_eq!(tokens.width("content"), Some(560.0));
+        assert!(tokens.opacity.values().all(|v| (0.0..1.0).contains(v)));
     }
 
     /// WCAG の相対輝度。
