@@ -324,7 +324,7 @@ fn meter_bar(id: &'static str, reading: &Meter, lang: Lang) -> impl IntoElement 
         .relative()
         .w_full()
         .h(px(16.))
-        .rounded(px(4.))
+        .rounded(px(color::radius("xs")))
         .overflow_hidden()
         .bg(color::track())
         .child(
@@ -359,7 +359,7 @@ fn meter_bar(id: &'static str, reading: &Meter, lang: Lang) -> impl IntoElement 
                     .bottom_0()
                     .left(relative(peak))
                     .w(px(2.))
-                    .bg(color::foreground().opacity(0.8)),
+                    .bg(color::foreground().opacity(color::opacity("press"))),
             )
         })
         .when(!matches!(state, MeterState::Live), |this| {

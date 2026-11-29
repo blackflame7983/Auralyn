@@ -298,7 +298,7 @@ impl SoundPage {
             .flex()
             .flex_col()
             .gap_6()
-            .max_w(px(560.))
+            .max_w(color::width("content"))
             // ON/OFF のある区画（ノイズ低減・声を整える）だけの補足。
             .when(matches!(part, Part::Noise | Part::Voice), |this| {
                 this.child(
@@ -673,9 +673,11 @@ pub(crate) fn slider_row(lang: Lang, row: Row, cx: &App) -> impl IntoElement {
                                         .focusable()
                                         .tab_stop(true)
                                         .cursor_pointer()
-                                        .hover(|style| style.bg(color::muted().opacity(0.15)))
+                                        .hover(|style| {
+                                            style.bg(color::muted().opacity(color::opacity("tint")))
+                                        })
                                         .focus_visible(|style| {
-                                            style.bg(color::muted().opacity(0.15))
+                                            style.bg(color::muted().opacity(color::opacity("tint")))
                                         })
                                         .on_click(move |_, window, cx| {
                                             crate::value_edit::open(
