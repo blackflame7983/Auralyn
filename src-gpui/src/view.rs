@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputEvent;
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Icon, Sizable as _};
@@ -87,6 +86,9 @@ pub struct MainView {
     page: Page,
     /// 画面を開いた回数。変わるたびに中身を下からふわっと出す。
     page_epoch: u64,
+    /// 中央の列と右の列の送り位置（続きの印に使う）。
+    page_scroll: ScrollHandle,
+    safety_scroll: ScrollHandle,
     /// 行き先（レール）を替えた回数。子の列を出し直すのに使う。
     page_opened: u64,
     /// 設定の画面で開いている区切り。
@@ -391,6 +393,8 @@ impl MainView {
             lang,
             page: Page::Home,
             page_epoch: 0,
+            page_scroll: ScrollHandle::default(),
+            safety_scroll: ScrollHandle::default(),
             page_opened: 0,
             settings_section: Section::default(),
             sound_part: Part::default(),
@@ -1319,14 +1323,10 @@ impl Render for MainView {
                     })
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            div()
+                            crate::part::scroll_y(&self.page_scroll, div()
                                 .id("page")
-                                .h_full()
-                                .min_w_0()
                                 .role(Role::Main)
                                 .aria_label(self.page.label(lang))
-                                .flex_1()
-                                .min_h_0()
                                 .p_4()
                                 .child(crate::part::reveal(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
@@ -1689,8 +1689,10 @@ impl Render for MainView {
                                 )),
                             }
                                     }),
-                                ))
-                                .overflow_y_scrollbar(),
+                                )), color::background())
+                                .h_full()
+                                .min_w_0()
+                                .flex_1(),
                         ),
                     ),
             )

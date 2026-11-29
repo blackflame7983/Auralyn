@@ -9,6 +9,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::{Radio, RadioGroup};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -441,6 +442,45 @@ pub fn action<R: Into<SharedString>>(
                         move |window, cx| Tooltip::new(reason.clone()).build(window, cx)
                     })
                     .child(reason),
+            )
+        })
+}
+
+/// 縦に送る領域。`area` は id を持つ中身で、送り位置は `handle` が覚える。
+/// 下に続きがあるときだけ、下端にうすいフェードと動かない下向きの山形を重ねる（DESIGN 10.3、#1001）。
+/// フェードは押せず、下の操作の邪魔をしない。`behind` は領域の背景の色。
+pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div {
+    let more = auralyn_ui_model::scroll::more_below(
+        handle.offset().y.as_f32(),
+        handle.max_offset().y.as_f32(),
+    );
+    div()
+        .relative()
+        .min_h_0()
+        .child(area.size_full().overflow_y_scroll().track_scroll(handle))
+        .vertical_scrollbar(handle)
+        .when(more, |this| {
+            this.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(40.))
+                    .flex()
+                    .justify_center()
+                    .items_end()
+                    .pb_1()
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(behind.opacity(0.), 0.),
+                        linear_color_stop(behind, 1.),
+                    ))
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .xsmall()
+                            .text_color(color::muted()),
+                    ),
             )
         })
 }
