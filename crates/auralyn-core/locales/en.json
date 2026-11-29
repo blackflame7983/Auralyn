@@ -785,6 +785,8 @@
   "gpuiShell.resetTo100": "Reset to 100%",
   "gpuiShell.resetNamed": "Reset {name} to 100%",
   "gpuiShell.typeValue": "Type a value for {name}",
+  "gpuiShell.appKeys": "Keys in the app",
+  "gpuiShell.appKeysValue": "Confirm or cancel a typed value",
   "gpuiShell.stopShort": "Stop",
   "rail.help": "Help",
   "gpuiShell.quickAdjust": "Adjust {name} in detail",

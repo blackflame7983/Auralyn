@@ -1604,12 +1604,17 @@ impl Render for MainView {
                                                 })
                                             }))
                                             .into_any_element(),
-                                        Section::Shortcuts => settings::shortcuts(
-                                            lang,
-                                            &self.desktop.shortcuts,
-                                            self.desktop.shortcuts_error.as_deref(),
-                                        )
-                                        .into_any_element(),
+                                        Section::Shortcuts => div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_6()
+                                            .child(settings::shortcuts(
+                                                lang,
+                                                &self.desktop.shortcuts,
+                                                self.desktop.shortcuts_error.as_deref(),
+                                            ))
+                                            .child(settings::app_keys(lang))
+                                            .into_any_element(),
                                         Section::System => div()
                                             .flex()
                                             .flex_col()
