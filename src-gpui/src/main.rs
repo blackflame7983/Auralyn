@@ -36,6 +36,8 @@ mod setup;
 mod setups;
 mod shell;
 mod sound;
+#[cfg(test)]
+mod source_rules;
 mod store;
 mod theme_file;
 mod typeface;

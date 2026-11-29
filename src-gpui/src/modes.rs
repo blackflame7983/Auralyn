@@ -137,17 +137,16 @@ impl ModesPanel {
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .children(Mode::ALL.map(|mode| {
-                    let send = send.clone();
-                    Button::new(SharedString::from(format!("mode-{mode:?}")))
-                        .label(name(mode))
-                        .outline()
-                        .selected(selected == Some(mode))
-                        .disabled(!modes.can_select(mode))
-                        .on_click(move |_, _, cx| {
-                            send(Command::Modes(ModeAction::Select(mode)), cx)
-                        })
-                }))
+                .child(crate::part::segment_when(
+                    "mode",
+                    Mode::ALL
+                        .map(|mode| (mode, SharedString::from(name(mode)), modes.can_select(mode))),
+                    selected,
+                    {
+                        let send = send.clone();
+                        move |mode, _, cx| send(Command::Modes(ModeAction::Select(mode)), cx)
+                    },
+                ))
                 .children(modes.unregistered().map(|mode| {
                     crate::part::why(
                         "mode-select-why",

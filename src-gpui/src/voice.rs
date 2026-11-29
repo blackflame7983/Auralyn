@@ -10,7 +10,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Selectable as _};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -298,27 +298,23 @@ impl VoicePanel {
             .recording_id
             .filter(|_| listening.can_play(device_id.is_some(), safe));
         let playing = listening.can_stop();
-        let source_button = |id: &'static str, label: &'static str, source: Source| {
+        let on_source = {
             let send = send.clone();
             let chosen = self.source.clone();
             let looped = self.looped.clone();
-            Button::new(id)
-                .label(core(lang, label))
-                .outline()
-                .selected(self.source.get() == source)
-                .on_click(move |_, window, cx| {
-                    chosen.set(source);
-                    if playing {
-                        send(
-                            Command::Listen(Listen::Change {
-                                source,
-                                looped: looped.get(),
-                            }),
-                            cx,
-                        );
-                    }
-                    window.refresh();
-                })
+            move |source, window: &mut Window, cx: &mut App| {
+                chosen.set(source);
+                if playing {
+                    send(
+                        Command::Listen(Listen::Change {
+                            source,
+                            looped: looped.get(),
+                        }),
+                        cx,
+                    );
+                }
+                window.refresh();
+            }
         };
         let status = if playing {
             format!(
@@ -398,11 +394,15 @@ impl VoicePanel {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(source_button("listen-raw", keys::VOICE_BEFORE, Source::Raw))
-                    .child(source_button(
-                        "listen-processed",
-                        keys::VOICE_AFTER,
-                        Source::Processed,
+                    .child(crate::part::segment(
+                        "listen-source",
+                        lang,
+                        &[
+                            (Source::Raw, keys::VOICE_BEFORE),
+                            (Source::Processed, keys::VOICE_AFTER),
+                        ],
+                        Some(self.source.get()),
+                        on_source,
                     ))
                     .child(
                         Switch::new("listen-loop")
