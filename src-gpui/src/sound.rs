@@ -6,6 +6,7 @@ use auralyn_ui_model::peak::Limit;
 use auralyn_ui_model::sound::{self, Change, Knob, NoiseMode, Preset, Sound};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
@@ -626,8 +627,65 @@ pub(crate) fn slider_row(lang: Lang, row: Row, cx: &App) -> impl IntoElement {
                     Slider::new(row.state)
                         .horizontal()
                         .disabled(disabled)
-                        .accessibility_label(row.named),
+                        .accessibility_label(row.named.clone()),
                 ),
         )
-        .child(div().flex_none().w(px(48.)).text_sm().child(value))
+        // 値を押すと数を入れる欄になる。欄と値で幅と高さを同じにし、行をずらさない。
+        .child(
+            div()
+                .flex_none()
+                .w(px(64.))
+                .h(px(24.))
+                .flex()
+                .items_center()
+                .text_sm()
+                .child(
+                    match crate::value_edit::editing(row.state, cx).filter(|_| !disabled) {
+                        // Input は Esc を受けても閉じない（伝えるだけ）ので、外側で受けて閉じる。
+                        Some(input) => div()
+                            .w_full()
+                            .on_action(|_: &Escape, window, cx| {
+                                crate::value_edit::close(window, cx)
+                            })
+                            .child(Input::new(&input).xsmall().aria_label(row.named))
+                            .into_any_element(),
+                        None => {
+                            let state = row.state.clone();
+                            let shown = value.clone();
+                            div()
+                                .id(ElementId::NamedInteger(
+                                    "slider-value".into(),
+                                    row.state.entity_id().as_u64(),
+                                ))
+                                .px_1()
+                                .rounded_sm()
+                                .when(!disabled, |this| {
+                                    this.role(Role::Button)
+                                        .aria_label(core_with(
+                                            lang,
+                                            keys::TYPE_VALUE,
+                                            &[("name", &row.named)],
+                                        ))
+                                        .focusable()
+                                        .tab_stop(true)
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(color::muted().opacity(0.15)))
+                                        .focus_visible(|style| {
+                                            style.bg(color::muted().opacity(0.15))
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            crate::value_edit::open(
+                                                &state,
+                                                shown.clone(),
+                                                window,
+                                                cx,
+                                            )
+                                        })
+                                })
+                                .child(value)
+                                .into_any_element()
+                        }
+                    },
+                ),
+        )
 }
