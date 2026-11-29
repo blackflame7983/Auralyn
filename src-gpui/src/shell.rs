@@ -12,7 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
-use crate::i18n::{core, keys, Lang};
+use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{REVEAL, REVEAL_RISE};
 
 /// レールの幅（76px）。
@@ -153,7 +153,8 @@ pub fn rail(
         .gap_1()
         .border_r_1()
         .border_color(color::border())
-        .bg(color::card())
+        // 面は3段（地・カード・ポップアップ）。レールは地の色にして、カードと明るさで分ける（DESIGN 5.1）。
+        .bg(color::background())
         .children(Page::ALL.map(|page| {
             let on_select = on_select.clone();
             rail_item(
@@ -294,14 +295,22 @@ pub fn subnav(
         )
 }
 
-/// 中央の先頭の帯。状態の札、経過時間（音声が動いている間だけ渡す。場所は常に取る）、歌・雑談や操作ロックの札、入出力の機器名（音が流れているときだけ渡す）、開始・停止のボタン。
+/// 帯の入出力の機器名。
+pub enum Route {
+    /// 音が流れている経路。
+    Flowing(SharedString),
+    /// 止まっている間の、開始で使う経路。薄く出す。
+    Next(SharedString),
+}
+
+/// 中央の先頭の帯。状態の札、経過時間（音声が動いている間だけ渡す。場所は常に取る）、歌・雑談や操作ロックの札、入出力の機器名、開始・停止のボタン。
 /// ボタンは今の状態で決まる（未設定・停止中なら開始、実行中なら停止）。
 /// `on_open_muted` は音を消している VST があるときだけ渡す（押すとその VST を開く）。
 pub struct Band {
     pub phase: Phase,
     pub elapsed: Option<SharedString>,
     pub badges: Vec<SharedString>,
-    pub route: Option<SharedString>,
+    pub route: Option<Route>,
     pub lang: Lang,
 }
 
@@ -367,8 +376,17 @@ pub fn band(
                 .text_color(color::muted())
                 // 細い窓では切れるので、ツールチップで全部を出す。
                 .when_some(route, |this, route| {
-                    let full = route.clone();
-                    this.child(route)
+                    let (route, full, next) = match route {
+                        Route::Flowing(route) => (route.clone(), route, false),
+                        Route::Next(route) => {
+                            let full: SharedString =
+                                core_with(lang, keys::BAND_NEXT_ROUTE, &[("route", &route)]).into();
+                            (route, full, true)
+                        }
+                    };
+                    this.aria_label(full.clone())
+                        .when(next, |this| this.opacity(color::opacity("half")))
+                        .child(route)
                         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 }),
         )

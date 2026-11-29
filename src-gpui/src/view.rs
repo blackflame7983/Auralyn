@@ -1412,17 +1412,27 @@ impl Render for MainView {
                 },
             )
         });
-        let route = match (self.phase.running(), &self.input_name, &self.output_name) {
-            // 周波数の札（「 [44/48/96 kHz]」）は帯に収まらず機器名が切れるので外す。
-            (true, Some(input), Some(output)) => Some(
-                format!(
-                    "{} → {}",
-                    auralyn_ui_model::music::without_rate(input),
-                    auralyn_ui_model::music::without_rate(output)
-                )
-                .into(),
-            ),
-            _ => None,
+        // 周波数の札（「 [44/48/96 kHz]」）は帯に収まらず機器名が切れるので外す。
+        let route_of = |input: &str, output: &str| -> SharedString {
+            format!(
+                "{} → {}",
+                auralyn_ui_model::music::without_rate(input),
+                auralyn_ui_model::music::without_rate(output)
+            )
+            .into()
+        };
+        // 止まっている間は、開始で使う保存した経路を出す（流れている経路と見分けて薄くする）。
+        let route = if self.phase.running() {
+            self.input_name
+                .as_deref()
+                .zip(self.output_name.as_deref())
+                .map(|(input, output)| shell::Route::Flowing(route_of(input, output)))
+        } else {
+            self.connect
+                .running
+                .as_ref()
+                .and_then(|saved| saved.input.as_deref().zip(saved.output.as_deref()))
+                .map(|(input, output)| shell::Route::Next(route_of(input, output)))
         };
         // 声の並びを先に開く（ミックス後の VST はホームにある）。
         let muted_page = if self.vst.silenced() {

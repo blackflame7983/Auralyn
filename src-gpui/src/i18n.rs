@@ -454,6 +454,7 @@ pub mod keys {
     pub const APP_KEYS_VALUE: &str = "gpuiShell.appKeysValue";
     pub const APP_KEYS_NOTICE: &str = "gpuiShell.appKeysNotice";
     pub const BAND_ELAPSED: &str = "gpuiShell.bandElapsed";
+    pub const BAND_NEXT_ROUTE: &str = "gpuiShell.bandNextRoute";
     pub const VST_ON: &str = "gpuiShell.vstOn";
     pub const VST_DRAG: &str = "gpuiShell.vstDrag";
     pub const SCAN_FAILED: &str = "pluginNotices.scanFailed";
@@ -775,9 +776,10 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 762] = [
+    pub const ALL: [&str; 763] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
+        BAND_NEXT_ROUTE,
         VOICE_PATH,
         VOICE_PATH_STAGE,
         HOTKEY_LIST,
