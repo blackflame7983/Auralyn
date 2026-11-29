@@ -36,6 +36,17 @@ pub enum Page {
 }
 
 impl Page {
+    /// 行き先へ移るキー（`bind_keys` と同じ並び）。
+    fn shortcut(self) -> &'static str {
+        match self {
+            Page::Home => "Ctrl+1",
+            Page::Sound => "Ctrl+2",
+            Page::Vst => "Ctrl+3",
+            Page::Connect => "Ctrl+4",
+            Page::Settings => "Ctrl+5",
+        }
+    }
+
     const ALL: [Page; 5] = [
         Page::Home,
         Page::Sound,
@@ -87,6 +98,25 @@ impl Page {
     }
 }
 
+actions!(
+    auralyn,
+    [GoHome, GoSound, GoVst, GoConnect, GoSettings, OpenHelp, Dismiss]
+);
+
+/// 画面の中のキー（#985）。行き先はレールの並びの順に Ctrl+1〜5、F1 はヘルプ、Esc は上のお知らせを閉じる。
+/// 範囲を付けないので、入力欄や開いた小窓が同じキーを使うときは、そちらが先に受ける（範囲のある割り当てが優先）。
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-1", GoHome, None),
+        KeyBinding::new("ctrl-2", GoSound, None),
+        KeyBinding::new("ctrl-3", GoVst, None),
+        KeyBinding::new("ctrl-4", GoConnect, None),
+        KeyBinding::new("ctrl-5", GoSettings, None),
+        KeyBinding::new("f1", OpenHelp, None),
+        KeyBinding::new("escape", Dismiss, None),
+    ]);
+}
+
 /// 左のレール。窓の高さいっぱいで、縦にはスクロールしない。下の端に、困ったとき（ヘルプ）の入口を置く。
 /// `help` は困ったときを開いているか（そのときは設定でなくヘルプを今の行き先として示す）。
 pub fn rail(
@@ -119,6 +149,7 @@ pub fn rail(
                 page.icon(),
                 page.label(lang),
                 page.name(lang),
+                Some(page.shortcut()),
                 page == current && !help,
             )
             .on_click(move |_, window, cx| on_select(page, window, cx))
@@ -130,6 +161,7 @@ pub fn rail(
                 IconName::LifeBuoy,
                 core(lang, keys::RAIL_HELP),
                 core(lang, keys::RAIL_HELP),
+                Some("F1"),
                 help,
             )
             .on_click(move |_, window, cx| on_help(window, cx)),
@@ -142,13 +174,18 @@ fn rail_item(
     icon: IconName,
     label: &'static str,
     name: &'static str,
+    shortcut: Option<&'static str>,
     active: bool,
 ) -> Button {
+    let tip = match shortcut {
+        Some(keys) => Some(format!("{name}  {keys}")),
+        None => (name != label).then(|| name.to_owned()),
+    };
     Button::new(id)
         .ghost()
         .selected(active)
         .accessibility_label(name)
-        .when(name != label, |this| this.tooltip(name))
+        .when_some(tip, |this, tip| this.tooltip(tip))
         .w_full()
         .h(px(RAIL_ITEM_HEIGHT))
         .child(

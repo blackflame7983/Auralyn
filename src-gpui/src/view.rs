@@ -831,6 +831,45 @@ impl MainView {
         }
     }
 
+    /// 画面の中のキー（`shell::bind_keys`）を受ける。アプリ全体で受けるので、フォーカスがどこにあっても（消えた部品にあっても）届く。
+    pub fn handle_keys(view: &Entity<Self>, cx: &mut App) {
+        let on = |view: &Entity<Self>, act: fn(&mut Self)| {
+            let view = view.downgrade();
+            move |cx: &mut App| {
+                view.update(cx, |this, cx| {
+                    act(this);
+                    cx.notify();
+                })
+                .ok();
+            }
+        };
+        let go = on(view, |this| this.select(Page::Home));
+        cx.on_action(move |_: &shell::GoHome, cx| go(cx));
+        let go = on(view, |this| this.select(Page::Sound));
+        cx.on_action(move |_: &shell::GoSound, cx| go(cx));
+        let go = on(view, |this| this.select(Page::Vst));
+        cx.on_action(move |_: &shell::GoVst, cx| go(cx));
+        let go = on(view, |this| this.select(Page::Connect));
+        cx.on_action(move |_: &shell::GoConnect, cx| go(cx));
+        let go = on(view, |this| this.select(Page::Settings));
+        cx.on_action(move |_: &shell::GoSettings, cx| go(cx));
+        let help = on(view, |this| {
+            this.open(Page::Settings);
+            this.open_section(Section::Help);
+        });
+        cx.on_action(move |_: &shell::OpenHelp, cx| help(cx));
+        let close = on(view, |this| this.message = None);
+        cx.on_action(move |_: &shell::Dismiss, cx| close(cx));
+    }
+
+    /// レールで行き先を選ぶ（押す・Ctrl+数字）。設定はヘルプでなく、ふつうの区切りから開く。
+    fn select(&mut self, page: Page) {
+        self.open(page);
+        if page == Page::Settings && self.settings_section == Section::Help {
+            self.open_section(Section::default());
+        }
+    }
+
     fn open(&mut self, page: Page) {
         if self.page == Page::Sound && page != Page::Sound {
             self.leave_sound();
@@ -1129,10 +1168,7 @@ impl Render for MainView {
                 let entity = entity.clone();
                 move |page, _, cx| {
                     entity.update(cx, |this, cx| {
-                        this.open(page);
-                        if page == Page::Settings && this.settings_section == Section::Help {
-                            this.open_section(Section::default());
-                        }
+                        this.select(page);
                         cx.notify();
                     })
                 }
