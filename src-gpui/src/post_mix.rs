@@ -89,7 +89,7 @@ impl PostMixPanel {
         self.post.as_ref().is_some_and(|post| post.enabled) && self.rack.iter().any(Slot::silenced)
     }
 
-    /// 畳んでいたカードを開く（帯の「VST ミュート中」から来たとき）。
+    /// 畳んでいたカードを開く（帯の「VSTミュート中」から来たとき）。
     pub fn unfold(&self) {
         self.fold.set(true);
     }
