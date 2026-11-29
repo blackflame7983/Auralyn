@@ -63,7 +63,7 @@ When no VST is loaded, open the page with “Add”. Otherwise use “Open VST�
 
 The Sound page is split into “Basics”, “Save modes”, “Singing tuning”, and “Loudness protection”.
 
-On and off for “Loudness protection” is the switch beside the heading. Ceiling and release are in “Detailed settings”.
+On and off for “Loudness protection” is the switch beside the heading. Upper limit and release are in “Detailed settings”.
 
 “Add VST” searches VST3 plugins only.
 
@@ -143,7 +143,7 @@ One band stacks the level before processing and the level after. The heading sho
 
 When no VST is loaded, open the page with “Add”. Otherwise use “Open VST”. The note about changing noise reduction and voice shaping is not shown here. “Add” stays available while audio is stopped.
 
-On and off for “Loudness protection” is the switch beside the heading. Ceiling and release are in “Detailed settings”.
+On and off for “Loudness protection” is the switch beside the heading. Upper limit and release are in “Detailed settings”.
 
 “Add VST” searches VST3 plugins only.
 
