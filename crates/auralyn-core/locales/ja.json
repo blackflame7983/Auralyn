@@ -785,6 +785,8 @@
   "gpuiShell.resetTo100": "100% に戻す",
   "gpuiShell.resetNamed": "{name}を 100% に戻す",
   "gpuiShell.typeValue": "{name}の値を入力",
+  "gpuiShell.appKeys": "画面の中のキー",
+  "gpuiShell.appKeysValue": "スライダーの値を確定・取り消す",
   "gpuiShell.stopShort": "停止",
   "rail.help": "ヘルプ",
   "gpuiShell.quickAdjust": "{name}を詳しく調整",

@@ -2,12 +2,20 @@
 title: "Hotkeys"
 description: "Learn the available keyboard actions and assignment precautions."
 order: 9
-uiLabels: ["How to use", "Help", "Keyboard shortcuts", "Emergency mute (toggle)", "Bypass VST (toggle)", "Switch to Sing mode", "Switch to Talk mode", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Settings", "Hotkeys", "Enter keys", "Not set", "Choose from a list", "Remove binding", "Fill recommended keys", "Save key settings"]
+uiLabels: ["Keys in the app", "How to use", "Help", "Keyboard shortcuts", "Emergency mute (toggle)", "Bypass VST (toggle)", "Switch to Sing mode", "Switch to Talk mode", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Settings", "Hotkeys", "Enter keys", "Not set", "Choose from a list", "Remove binding", "Fill recommended keys", "Save key settings"]
 ---
 
 ## Open help {#help}
 
 Press F1, or use “Help” at the bottom of the left rail, to open “How to use”, including when an input field has focus. View current assignments in “Keyboard shortcuts”.
+
+## Keys in the app {#app-keys}
+
+These work while the Auralyn window is in front and cannot be changed. You can also see them in “Settings” → “Hotkeys”.
+
+- Ctrl+1–5: go to Home, Sound, VST, Connection or Settings (the left rail from the top)
+- F1: open Help
+- Select a slider's value to type a number. Press Enter to confirm or Esc to cancel.
 
 ## Actions {#actions}
 

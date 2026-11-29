@@ -117,6 +117,17 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// 画面の中のキーの一覧：名前とキー。設定のショートカットに出す（`bind_keys` と同じ並び）。
+pub fn app_keys(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)> {
+    Page::ALL
+        .into_iter()
+        .map(move |page| (page.name(lang), page.shortcut()))
+        .chain([
+            (core(lang, keys::RAIL_HELP), "F1"),
+            (core(lang, keys::APP_KEYS_VALUE), "Enter / Esc"),
+        ])
+}
+
 /// 左のレール。窓の高さいっぱいで、縦にはスクロールしない。下の端に、困ったとき（ヘルプ）の入口を置く。
 /// `help` は困ったときを開いているか（そのときは設定でなくヘルプを今の行き先として示す）。
 pub fn rail(

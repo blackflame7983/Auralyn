@@ -220,6 +220,28 @@ pub fn shortcuts(lang: Lang, saved: &[Registered], error: Option<&str>) -> impl 
     .icon(IconName::Keyboard)
 }
 
+/// 画面の中のキー（#985）。変えられないので一覧だけ。
+pub fn app_keys(lang: Lang) -> impl IntoElement {
+    card(
+        core(lang, keys::APP_KEYS),
+        div(),
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(crate::shell::app_keys(lang).map(|(name, key)| {
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap_3()
+                    .text_sm()
+                    .child(div().min_w_0().child(name))
+                    .child(div().flex_none().text_color(color::muted()).child(key))
+            })),
+    )
+    .icon(IconName::Keyboard)
+}
+
 fn action_label(action: Action) -> &'static str {
     match action {
         Action::MuteToggle => keys::SHORTCUT_MUTE_TOGGLE,
