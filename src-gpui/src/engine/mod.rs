@@ -83,9 +83,10 @@ pub enum Command {
     RemovePlugin(String),
     /// 読めていない VST を、並びの同じ位置でもう一度読む。
     ReloadMissing,
+    /// 並びの1つを、その位置へ動かす。
     MovePlugin {
         id: String,
-        up: bool,
+        to: usize,
     },
     SetPluginEnabled {
         id: String,
@@ -876,7 +877,7 @@ impl Control {
             }
             Command::RemovePlugin(ref id) => return self.remove(id),
             Command::ReloadMissing => return self.reload_missing(),
-            Command::MovePlugin { ref id, up } => return self.shift(id, up),
+            Command::MovePlugin { ref id, to } => return self.place(id, to),
             Command::SetPluginEnabled { ref id, enabled } => {
                 return self.edit(
                     id,

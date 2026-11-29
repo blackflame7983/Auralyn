@@ -18,9 +18,10 @@ pub enum PostAction {
     Restore,
     Add(Candidate),
     Remove(String),
+    /// その位置へ動かす。
     Move {
         id: String,
-        up: bool,
+        to: usize,
     },
     Enabled {
         id: String,
@@ -113,10 +114,10 @@ fn request(
 ) -> Option<PostRequest> {
     Some(match action {
         PostAction::Read => return None,
-        PostAction::Move { id, up } => PostRequest::Reorder {
+        PostAction::Move { id, to } => PostRequest::Reorder {
             expected_epoch,
             expected_revision,
-            ids: moved(posted?, &id, up)?,
+            ids: moved(posted?, &id, to)?,
         },
         PostAction::Enable(enabled) => PostRequest::Enable {
             expected_epoch,
@@ -176,14 +177,11 @@ fn request(
     })
 }
 
-/// 1つ上（下）へ動かしたあとの順。端なら `None`。
-fn moved(snapshot: &PostSnapshot, id: &str, up: bool) -> Option<Vec<String>> {
-    let ids: Vec<&str> = snapshot.plugins.iter().map(|p| p.id.as_str()).collect();
-    let index = ids.iter().position(|other| *other == id)?;
-    let other = rack::neighbour(ids.len(), index, up)?;
-    let mut ids: Vec<String> = ids.into_iter().map(str::to_owned).collect();
-    ids.swap(index, other);
-    Some(ids)
+/// `to` の位置へ動かしたあとの順。動かせないなら `None`。
+fn moved(snapshot: &PostSnapshot, id: &str, to: usize) -> Option<Vec<String>> {
+    let mut ids: Vec<String> = snapshot.plugins.iter().map(|p| p.id.clone()).collect();
+    let index = ids.iter().position(|other| other == id)?;
+    rack::place(&mut ids, index, to).then_some(ids)
 }
 
 fn view(snapshot: &PostSnapshot) -> (PostMix, Vec<Slot>) {

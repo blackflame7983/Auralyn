@@ -37,32 +37,28 @@ impl Candidate {
     }
 }
 
-/// `index` の項目を1つ上（または下）へ動かすときの、入れ替える相手の位置。端なら動かさない。
-pub fn neighbour(len: usize, index: usize, up: bool) -> Option<usize> {
-    if index >= len {
-        return None;
+/// `from` の項目を `to` の位置へ動かす（間の項目は1つずつずれる）。同じ位置・範囲の外なら動かさず `false`。
+/// 上へ・下へのボタンは隣の位置、ドラッグは落とした枠の位置を `to` にする。
+pub fn place<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+    if from == to || from >= items.len() || to >= items.len() {
+        return false;
     }
-    if up {
-        index.checked_sub(1)
-    } else {
-        Some(index + 1).filter(|&next| next < len)
-    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    true
 }
 
-/// `index` の項目を1つ上（または下）へ動かすときの、入れ替える相手の位置と、動かしたあとに子へ送る順。`items` は（ID, 子に読めているか）で、
-/// 読めていない項目は並びには残すが、子へ送る順には入れない。端なら動かさない。
-pub fn reordered<T: Clone>(items: &[(T, bool)], index: usize, up: bool) -> Option<(usize, Vec<T>)> {
-    let other = neighbour(items.len(), index, up)?;
-    let mut swapped: Vec<&(T, bool)> = items.iter().collect();
-    swapped.swap(index, other);
-    Some((
-        other,
-        swapped
+/// 動かしたあとに子へ送る順。`items` は（ID, 子に読めているか）で、読めていない項目は並びには残すが、子へ送る順には入れない。
+/// 動かせないなら `None`。
+pub fn reordered<T: Clone>(items: &[(T, bool)], from: usize, to: usize) -> Option<Vec<T>> {
+    let mut moved = items.to_vec();
+    place(&mut moved, from, to).then(|| {
+        moved
             .into_iter()
             .filter(|(_, loaded)| *loaded)
-            .map(|(id, _)| id.clone())
-            .collect(),
-    ))
+            .map(|(id, _)| id)
+            .collect()
+    })
 }
 
 /// VST ごとの音量の上限（200%）。
@@ -122,12 +118,16 @@ mod tests {
     }
 
     #[test]
-    fn neighbour_stays_inside_the_list() {
-        assert_eq!(neighbour(3, 0, true), None);
-        assert_eq!(neighbour(3, 1, true), Some(0));
-        assert_eq!(neighbour(3, 1, false), Some(2));
-        assert_eq!(neighbour(3, 2, false), None);
-        assert_eq!(neighbour(3, 3, true), None);
+    fn place_moves_one_item_and_shifts_the_rest() {
+        let mut items = vec!["a", "b", "c", "d"];
+        assert!(place(&mut items, 0, 2));
+        assert_eq!(items, ["b", "c", "a", "d"]);
+        assert!(place(&mut items, 3, 0));
+        assert_eq!(items, ["d", "b", "c", "a"]);
+        assert!(!place(&mut items, 1, 1));
+        assert!(!place(&mut items, 4, 0));
+        assert!(!place(&mut items, 0, 4));
+        assert_eq!(items, ["d", "b", "c", "a"]);
     }
 
     #[test]
@@ -142,12 +142,9 @@ mod tests {
     #[test]
     fn reordered_skips_items_the_engine_does_not_have() {
         let items = [("a", true), ("m", false), ("b", true)];
-        assert_eq!(reordered(&items, 2, true), Some((1, vec!["a", "b"])));
-        assert_eq!(reordered(&items, 0, false), Some((1, vec!["a", "b"])));
-        assert_eq!(
-            reordered(&[("a", true), ("b", true)], 1, true),
-            Some((0, vec!["b", "a"]))
-        );
-        assert_eq!(reordered(&items, 0, true), None);
+        assert_eq!(reordered(&items, 2, 1), Some(vec!["a", "b"]));
+        assert_eq!(reordered(&items, 2, 0), Some(vec!["b", "a"]));
+        assert_eq!(reordered(&items, 0, 2), Some(vec!["b", "a"]));
+        assert_eq!(reordered(&items, 0, 0), None);
     }
 }

@@ -23,7 +23,7 @@ use crate::vst::{self, Choices, Gains, Look, Ops};
 const OPS: Ops = Ops {
     prefix: "post",
     enable: |id, enabled| Command::PostMix(PostAction::Enabled { id, enabled }, None),
-    shift: |id, up| Command::PostMix(PostAction::Move { id, up }, None),
+    place: |id, to| Command::PostMix(PostAction::Move { id, to }, None),
     edit: |id| Command::PostMix(PostAction::Editor(id), None),
     remove: |id| Command::PostMix(PostAction::Remove(id), None),
     mute: |id, muted| Command::PostMix(PostAction::Muted { id, muted }, None),

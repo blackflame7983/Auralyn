@@ -430,6 +430,8 @@ pub mod keys {
     pub const TYPE_VALUE: &str = "gpuiShell.typeValue";
     pub const APP_KEYS: &str = "gpuiShell.appKeys";
     pub const APP_KEYS_VALUE: &str = "gpuiShell.appKeysValue";
+    pub const VST_ON: &str = "gpuiShell.vstOn";
+    pub const VST_DRAG: &str = "gpuiShell.vstDrag";
     pub const QUICK_ADJUST: &str = "gpuiShell.quickAdjust";
     pub const SCAN_FAILED: &str = "pluginNotices.scanFailed";
     pub const CHANNEL_HEARD: &str = "gpuiShell.channelHeard";
@@ -750,7 +752,9 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 737] = [
+    pub const ALL: [&str; 739] = [
+        VST_ON,
+        VST_DRAG,
         TYPE_VALUE,
         APP_KEYS,
         APP_KEYS_VALUE,
