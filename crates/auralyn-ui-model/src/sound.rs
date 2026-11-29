@@ -201,6 +201,20 @@ impl Knob {
         (min / self.scale(), max / self.scale())
     }
 
+    /// ダブルクリックで戻す値（画面の単位）。各設定の既定と同じ。
+    pub fn default_shown(self) -> f32 {
+        let value = match self {
+            Knob::LowCut => Singing::default().low_cut_hz,
+            Knob::Dynamics => Singing::default().dynamics,
+            Knob::Brightness => Singing::default().brightness_db,
+            Knob::ReverbMix => Reverb::default().mix,
+            Knob::ReverbDecay => Reverb::default().decay_seconds,
+            Knob::ReverbDamping => Reverb::default().damping,
+            Knob::DeEsser => DeEsser::default().amount,
+        };
+        value * self.scale()
+    }
+
     /// 画面に出す値。
     pub fn shown(self, sound: &Sound) -> f32 {
         let value = match self {
@@ -284,8 +298,10 @@ pub struct EffectsRequest {
     pub deesser: Option<Option<f32>>,
 }
 
-/// 抑制の強さの既定（80%）。統計が 0 以下（まだ設定していない）のときに使う。
-const DEFAULT_STRENGTH: f32 = 0.8;
+/// 抑制の強さの既定（80%）。統計が 0 以下（まだ設定していない）のときと、ダブルクリックで戻すときに使う。
+pub const DEFAULT_STRENGTH: f32 = 0.8;
+/// 整え具合の既定（70%、エンジンの `builtin` の既定と同じ）。ダブルクリックで戻す値。
+pub const DEFAULT_AMOUNT: f32 = 0.7;
 
 /// 音づくりの設定。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -477,6 +493,17 @@ pub fn strength_percent(strength: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_knob_default_lies_within_its_range() {
+        for knob in Knob::ALL {
+            let (min, max, _) = knob.range();
+            let value = knob.default_shown();
+            assert!((min..=max).contains(&value), "{knob:?}: {value}");
+        }
+        assert_eq!(Knob::Brightness.default_shown(), 0.0);
+        assert_eq!(Knob::DeEsser.default_shown(), 50.0);
+    }
 
     fn sound() -> Sound {
         Sound {

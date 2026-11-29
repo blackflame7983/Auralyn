@@ -12,7 +12,7 @@ use gpui_kit::*;
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note, paragraphs, OnCommand};
-use crate::sound::{range, slider_row, unknown};
+use crate::sound::{range, slider_row, unknown, Row};
 
 pub struct LimiterPanel {
     limit: Limit,
@@ -155,28 +155,36 @@ impl LimiterPanel {
                 )
                 .child(slider_row(
                     lang,
-                    keys::PEAK_CEILING,
-                    format!("{} {}", core(lang, title), core(lang, keys::PEAK_CEILING)),
-                    &self.ceiling,
-                    if unread {
-                        unknown
-                    } else {
-                        |v| format!("{v:.1}")
+                    Row {
+                        label: keys::PEAK_CEILING,
+                        named: format!("{} {}", core(lang, title), core(lang, keys::PEAK_CEILING))
+                            .into(),
+                        state: &self.ceiling,
+                        default: peak::DEFAULT_CEILING_DB,
+                        show: if unread {
+                            unknown
+                        } else {
+                            |v| format!("{v:.1}")
+                        },
+                        disabled,
                     },
-                    disabled,
                     cx,
                 ))
                 .child(slider_row(
                     lang,
-                    keys::PEAK_RELEASE,
-                    format!("{} {}", core(lang, title), core(lang, keys::PEAK_RELEASE)),
-                    &self.release,
-                    if unread {
-                        unknown
-                    } else {
-                        |v| format!("{v:.0}")
+                    Row {
+                        label: keys::PEAK_RELEASE,
+                        named: format!("{} {}", core(lang, title), core(lang, keys::PEAK_RELEASE))
+                            .into(),
+                        state: &self.release,
+                        default: peak::DEFAULT_RELEASE_MS,
+                        show: if unread {
+                            unknown
+                        } else {
+                            |v| format!("{v:.0}")
+                        },
+                        disabled,
                     },
-                    disabled,
                     cx,
                 )),
         )

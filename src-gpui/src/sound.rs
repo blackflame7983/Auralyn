@@ -6,7 +6,7 @@ use auralyn_ui_model::peak::Limit;
 use auralyn_ui_model::sound::{self, Change, Knob, NoiseMode, Preset, Sound};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::slider::{Slider, SliderState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -133,11 +133,14 @@ impl SoundPage {
         // `knobs` は `Knob::ALL` の順（宣言の順と同じ）。
         slider_row(
             lang,
-            label,
-            name,
-            &self.knobs[knob as usize],
-            show,
-            false,
+            Row {
+                label,
+                named: name.into(),
+                state: &self.knobs[knob as usize],
+                default: knob.default_shown(),
+                show,
+                disabled: false,
+            },
             cx,
         )
     }
@@ -395,11 +398,14 @@ impl SoundPage {
                                 )
                                 .child(slider_row(
                                     lang,
-                                    keys::STRENGTH,
-                                    core(lang, keys::STRENGTH_NAMED),
-                                    &self.strength,
-                                    percent,
-                                    current.noise_mode.is_none(),
+                                    Row {
+                                        label: keys::STRENGTH,
+                                        named: core(lang, keys::STRENGTH_NAMED).into(),
+                                        state: &self.strength,
+                                        default: sound::DEFAULT_STRENGTH * 100.0,
+                                        show: percent,
+                                        disabled: current.noise_mode.is_none(),
+                                    },
                                     cx,
                                 ))
                                 .child(
@@ -468,11 +474,14 @@ impl SoundPage {
                                     } else {
                                         this.child(slider_row(
                                             lang,
-                                            keys::EFFECTS_AMOUNT,
-                                            core(lang, keys::EFFECTS_AMOUNT),
-                                            &self.amount,
-                                            percent,
-                                            false,
+                                            Row {
+                                                label: keys::EFFECTS_AMOUNT,
+                                                named: core(lang, keys::EFFECTS_AMOUNT).into(),
+                                                state: &self.amount,
+                                                default: sound::DEFAULT_AMOUNT * 100.0,
+                                                show: percent,
+                                                disabled: false,
+                                            },
                                             cx,
                                         ))
                                     }
@@ -580,29 +589,45 @@ fn tenth(value: f32) -> String {
     format!("{value:.1}")
 }
 
-/// 名前・スライダー・値の1行。値はスライダーのもので、動かしている間もついてくる。`named` は読み上げの名前。
-pub(crate) fn slider_row(
-    lang: Lang,
-    label: &'static str,
-    named: impl Into<SharedString>,
-    state: &Entity<SliderState>,
-    show: fn(f32) -> String,
-    disabled: bool,
-    cx: &App,
-) -> impl IntoElement {
-    let value = show(state.read(cx).value().end());
+/// スライダーの1行の中身。`named` は読み上げの名前、`default` はダブルクリックで戻す値（画面の単位）。
+pub(crate) struct Row<'a> {
+    pub label: &'static str,
+    pub named: SharedString,
+    pub state: &'a Entity<SliderState>,
+    pub default: f32,
+    pub show: fn(f32) -> String,
+    pub disabled: bool,
+}
+
+/// 名前・スライダー・値の1行。値はスライダーのもので、動かしている間もついてくる。
+/// ダブルクリックで既定に戻す（離したときと同じく、送って保存する。#988）。
+pub(crate) fn slider_row(lang: Lang, row: Row, cx: &App) -> impl IntoElement {
+    let value = (row.show)(row.state.read(cx).value().end());
+    let state = row.state.clone();
+    let (default, disabled) = (row.default, row.disabled);
     div()
         .flex()
         .items_center()
         .gap_3()
-        .child(div().flex_none().text_sm().child(core(lang, label)))
+        .child(div().flex_none().text_sm().child(core(lang, row.label)))
         .child(
-            div().flex_1().child(
-                Slider::new(state)
-                    .horizontal()
-                    .disabled(disabled)
-                    .accessibility_label(named),
-            ),
+            div()
+                .flex_1()
+                .on_mouse_up(MouseButton::Left, move |event, window, cx| {
+                    if event.click_count == 2 && !disabled {
+                        state.update(cx, |state, cx| {
+                            state.set_value(default, window, cx);
+                            cx.emit(SliderEvent::Change(state.value()));
+                            cx.emit(SliderEvent::Release(state.value()));
+                        });
+                    }
+                })
+                .child(
+                    Slider::new(row.state)
+                        .horizontal()
+                        .disabled(disabled)
+                        .accessibility_label(row.named),
+                ),
         )
         .child(div().flex_none().w(px(48.)).text_sm().child(value))
 }

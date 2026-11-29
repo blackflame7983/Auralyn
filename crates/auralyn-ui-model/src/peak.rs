@@ -56,6 +56,9 @@ pub enum Note {
 pub const CEILING_DB: (f32, f32, f32) = (-12.0, -0.1, 0.1);
 /// 復帰時間の範囲と刻み。
 pub const RELEASE_MS: (f32, f32, f32) = (20.0, 1000.0, 10.0);
+/// ダブルクリックで戻す値。エンジンの既定（sample・true-peak とも）と同じ。
+pub const DEFAULT_CEILING_DB: f32 = -1.0;
+pub const DEFAULT_RELEASE_MS: f32 = 100.0;
 
 /// スライダーの値を、刻みにそろえて範囲に収める（浮動小数の誤差でエンジンに断られないように）。
 pub fn snap((min, max, step): (f32, f32, f32), value: f32) -> f32 {
