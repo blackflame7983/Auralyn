@@ -90,6 +90,11 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = parse_args();
     log::info!("設定のフォルダ: {}", args.config_dir.display());
+    // × はトレイへ隠すだけなので、閉じたつもりでもう一度起動されやすい。2つ目は先の窓を前に出して終わる（#991）。
+    if !desktop::claim(&args.config_dir) {
+        log::info!("同じ設定のフォルダの Auralyn が動いているので、その窓を前に出して終わります");
+        return;
+    }
     let lang = args
         .lang
         .or_else(|| locale_file::load(&args.config_dir))

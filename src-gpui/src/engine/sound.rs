@@ -193,6 +193,23 @@ impl Control {
         }
     }
 
+    /// 送るだけ。動かしている間に何度も知らせないよう、断られたら記録だけ残す（離したときの `SetPeakLimits` が知らせる）。
+    pub(super) fn preview_peak(&mut self, limit: Limit, ceiling_db: f32, release_ms: f32) {
+        let result = self.limit(limit, None).and_then(|peak| {
+            self.limit(
+                limit,
+                Some(PeakConfig {
+                    enabled: peak.enabled,
+                    ceiling_db,
+                    release_ms,
+                }),
+            )
+        });
+        if let Err(e) = result {
+            log::warn!("{}: {e}", limit_command(limit));
+        }
+    }
+
     /// 変わった区画だけを送る。終わったら、エンジンが受け付けた結果を読み直して画面へ送り、保存する。
     pub(super) fn set_sound(&mut self, change: Change) {
         if self.sound.is_none() {

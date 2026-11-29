@@ -53,6 +53,8 @@ pub struct Ops {
     pub remove: fn(String) -> Command,
     pub mute: fn(String, bool) -> Command,
     pub gain: fn(String, f32) -> Command,
+    /// 動かしている間の音量（送るだけ）。`None` は離したときだけ送る。
+    pub preview_gain: Option<fn(String, f32) -> Command>,
 }
 
 /// 声用の並び。
@@ -64,6 +66,7 @@ const VOICE: Ops = Ops {
     remove: Command::RemovePlugin,
     mute: |id, muted| Command::SetPluginMuted { id, muted },
     gain: |id, gain| Command::SetPluginGain { id, gain },
+    preview_gain: Some(|id, gain| Command::PreviewPluginGain { id, gain }),
 };
 
 /// 並びの描き方：どの並びか、追加・削除・並べ替えを止めるか（ミックス後の VST は音声を止めてから）、表示言語。
@@ -74,12 +77,12 @@ pub struct Look {
     pub lang: Lang,
 }
 
-/// 読めている VST ごとの音量のスライダー（ID で引く）。離したときに音量を送る。
+/// 読めている VST ごとの音量のスライダー（ID で引く）。動かしている間は送るだけ、離したら保存する。
 #[derive(Default)]
 pub struct Gains(HashMap<String, (Entity<SliderState>, Subscription)>);
 
 impl Gains {
-    /// 並びに合わせてスライダーを作り直し、値をエンジンの値に合わせる。`send` はスライダーを離したときの送り先。
+    /// 並びに合わせてスライダーを作り直し、値をエンジンの値に合わせる。`send` はスライダーの音量の送り先。
     pub fn sync<V: 'static>(
         &mut self,
         rack: &[Slot],
@@ -94,13 +97,17 @@ impl Gains {
                 let state = cx.new(|_| SliderState::new().min(0.).max(200.).step(1.));
                 let id = slot.id.clone();
                 let subscription = cx.subscribe(&state, move |this, _, event: &SliderEvent, _| {
-                    let SliderEvent::Release(value) = event else {
-                        return;
+                    let command = match event {
+                        SliderEvent::Change(_) => ops.preview_gain,
+                        SliderEvent::Release(_) => Some(ops.gain),
                     };
-                    send(
-                        this,
-                        (ops.gain)(id.clone(), rack::gain_from_percent(value.end())),
-                    );
+                    let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                    if let Some(command) = command {
+                        send(
+                            this,
+                            command(id.clone(), rack::gain_from_percent(value.end())),
+                        );
+                    }
                 });
                 (state, subscription)
             });
@@ -191,7 +198,7 @@ impl VstPage {
         self.scanning = Some(true);
     }
 
-    /// 並びを替え、音量のスライダーをエンジンの値に合わせる。`send` はスライダーを離したときの送り先。
+    /// 並びを替え、音量のスライダーをエンジンの値に合わせる。`send` はスライダーの音量の送り先。
     pub fn set_rack<V: 'static>(
         &mut self,
         rack: Vec<Slot>,

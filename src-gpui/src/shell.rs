@@ -333,7 +333,8 @@ fn badge(text: SharedString) -> impl IntoElement {
 fn status_chip(phase: Phase, lang: Lang) -> impl IntoElement {
     let dot = match phase {
         Phase::Running => color::success(),
-        Phase::Unconfigured => color::warning(),
+        // 設定済みで止まっているのが、配信者にとって危ない状態。未設定は故障ではないので中立にする（DESIGN 6）。
+        Phase::Stopped => color::meter_danger(),
         _ => color::muted(),
     };
     let text = core(

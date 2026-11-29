@@ -141,12 +141,12 @@ impl SetupPanel {
                     } else {
                         keys::SETUP_MICROPHONE
                     },
-                    Select::new(&self.input).placeholder(core(lang, keys::NO_DEVICES)),
+                    Select::new(&self.input).placeholder(device_placeholder(lang, &self.inputs)),
                 ))
                 .child(field(
                     lang,
                     keys::SETUP_OUTPUT,
-                    Select::new(&self.output).placeholder(core(lang, keys::NO_DEVICES)),
+                    Select::new(&self.output).placeholder(device_placeholder(lang, &self.outputs)),
                 ))
                 .map(|this| {
                     if goal == Goal::Music {
@@ -224,4 +224,16 @@ fn fill(
         state.set_items(names, window, cx);
         state.set_selected_index(row.map(IndexPath::new), window, cx);
     });
+}
+
+/// 選ぶ前の欄の語。候補があれば「選ぶ」、本当に無いときだけ「対応デバイスなし」。
+pub fn device_placeholder<T>(lang: Lang, choices: &[T]) -> &'static str {
+    core(
+        lang,
+        if choices.is_empty() {
+            keys::NO_DEVICES
+        } else {
+            keys::DEVICE_CHOOSE
+        },
+    )
 }

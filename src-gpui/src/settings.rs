@@ -9,8 +9,8 @@ use std::sync::LazyLock;
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
 use auralyn_ui_model::shortcuts::{self, Action};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::{Selectable as _, WindowExt as _};
+use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -18,7 +18,7 @@ use crate::color;
 use crate::desktop::Registered;
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, with_hint, Fold, OnCommand};
+use crate::part::{card, note, segment, segment_of, with_hint, Fold, OnCommand};
 
 const LANGS: [(Lang, &str); 2] = [(Lang::Ja, "日本語"), (Lang::En, "English")];
 
@@ -75,18 +75,12 @@ pub fn language(
     card(
         core(lang, keys::LANGUAGE),
         div(),
-        div().flex().flex_col().gap_2().child(
-            ButtonGroup::new("language")
-                .outline()
-                .children(LANGS.iter().map(|(value, label)| {
-                    Button::new(*label).label(*label).selected(*value == lang)
-                }))
-                .on_click(move |clicked, window, cx| {
-                    if let Some((value, _)) = clicked.first().and_then(|i| LANGS.get(*i)) {
-                        on_lang(*value, window, cx);
-                    }
-                }),
-        ),
+        div().flex().flex_col().gap_2().child(segment_of(
+            "language",
+            LANGS.map(|(value, label)| (value, SharedString::new_static(label))),
+            Some(lang),
+            on_lang,
+        )),
     )
     .icon(IconName::Languages)
     .hint(lang, core(lang, keys::LANGUAGE_PARTIAL))
@@ -138,20 +132,13 @@ pub fn appearance(
                     .font_weight(FontWeight::MEDIUM)
                     .child(core(lang, keys::THEME_TITLE)),
             )
-            .child(
-                ButtonGroup::new("theme")
-                    .outline()
-                    .children(THEMES.iter().map(|(value, label, _)| {
-                        Button::new(*label)
-                            .label(core(lang, label))
-                            .selected(*value == theme)
-                    }))
-                    .on_click(move |clicked, window, cx| {
-                        if let Some((value, _, _)) = clicked.first().and_then(|i| THEMES.get(*i)) {
-                            on_theme(*value, window, cx);
-                        }
-                    }),
-            )
+            .child(segment(
+                "theme",
+                lang,
+                &THEMES.map(|(value, label, _)| (value, label)),
+                Some(theme),
+                on_theme,
+            ))
             .children(body.map(note))
             .child(div().child(doc_link(
                 "help-appearance".into(),
@@ -186,7 +173,7 @@ fn status(lang: Lang, name: &'static str, error: Option<&str>) -> impl IntoEleme
 /// グローバルショートカット：保存した組合せと、使えるか。`error` は保存を読めなかった理由（このときは1つも登録していない）。
 pub fn shortcuts(lang: Lang, saved: &[Registered], error: Option<&str>) -> impl IntoElement {
     card(
-        core(lang, keys::SHORTCUTS_TITLE),
+        core(lang, keys::SETTINGS_SHORTCUTS),
         div(),
         div()
             .flex()
@@ -393,11 +380,12 @@ pub fn plugins(
                 .text_sm(),
             )
             .child(
-                div().child(
+                div().flex().child(
                     Button::new("exclusions-clear")
                         .label(core(lang, keys::RESET_SHORT))
                         .accessibility_label(core(lang, keys::EXCL_BUTTON))
                         .danger()
+                        .outline()
                         .on_click(move |_, window, cx| {
                             let send = send.clone();
                             window.open_alert_dialog(cx, move |alert, _, _| {
@@ -535,7 +523,7 @@ fn trouble_text(lang: Lang, trouble: Trouble) -> (&'static str, String) {
                 lang,
                 keys::HELP_KEEPS_RUNNING_BODY,
                 &[
-                    ("stop", &core(lang, keys::STOP)),
+                    ("stop", &core(lang, keys::STOP_SHORT)),
                     ("quit", &core(lang, keys::TRAY_QUIT)),
                 ],
             ),

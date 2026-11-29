@@ -46,6 +46,20 @@ fn load<K: PartialEq>(
     shortcuts::check(pairs, key).map_err(|issue| issue.detail())
 }
 
+/// 二重起動を見分ける名前。設定のフォルダごとに1つ（`--config-dir` を変えた開発用の起動は別に動ける）。
+/// Windows のパスは大文字と小文字を区別しないので、小文字にそろえてから数にする（FNV-1a）。
+#[cfg(any(windows, test))]
+fn instance_name(config_dir: &Path) -> String {
+    let path = config_dir.to_string_lossy().to_lowercase();
+    let hash = path
+        .trim_end_matches(['\\', '/'])
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("Local\\Auralyn-{hash:016x}")
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -53,11 +67,56 @@ mod imp {
     use global_hotkey::hotkey::HotKey;
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::sync::OnceLock;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{
         Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, ShowWindow, ASFW_ANY, SW_HIDE, SW_SHOW,
+    };
+
+    /// 先に起動した側が持つ「窓を前に出して」の合図（自動で戻るイベント）。あとから起動した側が立てる。
+    static SHOW_SIGNAL: OnceLock<usize> = OnceLock::new();
+
+    /// この設定のフォルダで最初の Auralyn なら `true`。もう動いていれば、その窓を前に出す合図を立てて `false`。
+    /// 確かめられないとき（イベントを作れない）は起動を止めない。
+    pub fn claim(config_dir: &Path) -> bool {
+        let name: Vec<u16> = super::instance_name(config_dir)
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        // SAFETY: `name` は NUL で終わり、呼び出しの間生きている。属性は既定（null）で、自動で戻る・最初は立てない。
+        let handle = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+        if handle.is_null() {
+            log::warn!("二重起動を確かめられません");
+            return true;
+        }
+        // SAFETY: 直前の CreateEventW の結果を読むだけ。
+        if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            let _ = SHOW_SIGNAL.set(handle as usize);
+            return true;
+        }
+        // SAFETY: `handle` はいま開いた生きたイベント。先の側が窓を前に出せるよう許してから合図を立て、閉じる。
+        unsafe {
+            AllowSetForegroundWindow(ASFW_ANY);
+            SetEvent(handle);
+            CloseHandle(handle);
+        }
+        false
+    }
+
+    /// あとから起動した側が合図を立てたか（読むと戻る）。
+    fn show_requested() -> bool {
+        SHOW_SIGNAL.get().is_some_and(|&handle| {
+            // SAFETY: `handle` は `claim` で開き、プロセスの終わりまで閉じないイベント。待たずに状態を読むだけ。
+            unsafe { WaitForSingleObject(handle as HANDLE, 0) == WAIT_OBJECT_0 }
+        })
+    }
 
     /// build.rs で実行ファイルに入れたアイコン（GPUI も窓とタスクバーに同じ番号を使う）。
     const APP_ICON: u16 = 1;
@@ -198,6 +257,9 @@ mod imp {
         /// 描画の周期で呼ぶ。届いている操作を全部返す。
         pub fn poll(&self) -> Vec<Action> {
             let mut actions = Vec::new();
+            if show_requested() {
+                actions.push(Action::Show);
+            }
             while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
                 if event.state != HotKeyState::Pressed {
                     continue;
@@ -286,6 +348,10 @@ mod imp {
 
     pub fn set_shown(_window: &gpui_kit::Window, _shown: bool) {}
 
+    pub fn claim(_config_dir: &Path) -> bool {
+        true
+    }
+
     pub fn reduce_motion() -> bool {
         false
     }
@@ -293,11 +359,24 @@ mod imp {
     pub fn set_dark_title(_window: &gpui_kit::Window, _dark: bool) {}
 }
 
-pub use imp::{reduce_motion, set_dark_title, set_shown, Desktop};
+pub use imp::{claim, reduce_motion, set_dark_title, set_shown, Desktop};
 
 impl Desktop {
     /// 登録できなかったショートカットがあるか。
     pub fn shortcut_failed(&self) -> bool {
         self.shortcuts.iter().any(|s| s.error.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instance_name_ignores_case_and_trailing_separator_but_not_folder() {
+        let name = |path: &str| instance_name(Path::new(path));
+        assert_eq!(name(r"C:\Users\A\AppData"), name(r"c:\users\a\appdata\"));
+        assert_ne!(name(r"C:\Users\A\AppData"), name(r"C:\Users\A\Other"));
+        assert!(name(r"C:\x").starts_with(r"Local\Auralyn-"));
     }
 }

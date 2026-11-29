@@ -549,7 +549,7 @@ impl ConnectPage {
                 .is_some_and(|saved| connect::same_as_saved(&chosen, saved));
             connect::restart_blocker(unchanged, locked)
         });
-        let empty = core(lang, keys::NO_DEVICES);
+        let empty = crate::setup::device_placeholder(lang, &self.devices);
         div()
             .flex()
             .flex_col()
