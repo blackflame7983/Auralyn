@@ -155,6 +155,7 @@ mod tests {
         Device {
             host: host.into(),
             name: id.into(),
+            label: None,
             id: Some(id.into()),
             is_input,
             is_default: false,

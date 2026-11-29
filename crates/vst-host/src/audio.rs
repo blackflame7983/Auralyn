@@ -65,6 +65,9 @@ pub struct AudioDevice {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sample_rate_ranges: Option<Vec<(u32, u32)>>,
     pub name: String,
+    /// 画面に出す名前（WASAPI の正式な名前）。無ければ `name` を出す。引き当てと保存には使わない。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub host: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -80,6 +83,7 @@ impl AudioDevice {
         Self {
             sample_rate_ranges: device.sample_rate_ranges,
             name: device.name,
+            label: device.label,
             host: device.host,
             id: device.id,
             is_input: device.is_input,

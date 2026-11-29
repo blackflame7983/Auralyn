@@ -7,7 +7,10 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
     pub host: String,
+    /// 機器を引き当てる名前（保存にも使う）。
     pub name: String,
+    /// 画面に出す名前（どの機器か分かる正式な名前）。無ければ `name` を出す。
+    pub label: Option<String>,
     pub id: Option<String>,
     pub is_input: bool,
     pub is_default: bool,
@@ -257,16 +260,17 @@ pub fn initial_device(choices: &[&Device], saved: Option<&Saved>, is_input: bool
         .or(if choices.is_empty() { None } else { Some(0) })
 }
 
-/// 選択肢に出す名前。同じ名前の機器が2台以上あれば、2台目から「名前 (2)」のように番号を付けて見分ける。
+/// 選択肢に出す名前（`label` があればそれ）。同じ名前の機器が2台以上あれば、2台目から「名前 (2)」のように番号を付けて見分ける。
 /// 選択肢は名前で選んだ行を覚えるので、名前が重なると選んだ機器と違う機器で始まってしまう。
 pub fn labels(choices: &[&Device]) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
     for device in choices {
-        let mut label = device.name.clone();
+        let name = device.label.as_deref().unwrap_or(&device.name);
+        let mut label = name.to_owned();
         let mut number = 1;
         while labels.contains(&label) {
             number += 1;
-            label = format!("{} ({number})", device.name);
+            label = format!("{name} ({number})");
         }
         labels.push(label);
     }
@@ -474,6 +478,7 @@ mod tests {
         Device {
             host: host.into(),
             name: name.into(),
+            label: None,
             id: Some(format!("{host}:{name}")),
             is_input,
             is_default,
@@ -650,6 +655,27 @@ mod tests {
         let second = by_label(&twins, "WASAPI", true, &labels[1]).unwrap();
         assert_eq!(second.id.as_deref(), Some("second"));
         assert!(by_label(&twins, "WASAPI", false, &labels[1]).is_none());
+    }
+
+    #[test]
+    fn labels_show_the_full_name_and_still_find_the_device() {
+        let named = |name: &str, label: &str, id: &str| Device {
+            label: Some(label.into()),
+            id: Some(id.into()),
+            ..device("WASAPI", name, true, false)
+        };
+        let devices = [
+            named("マイク [48kHz]", "マイク (Realtek(R) Audio)", "a"),
+            named("マイク (2) [48kHz]", "マイク (USB Audio)", "b"),
+            device("WASAPI", "Line", true, false),
+        ];
+        let labels = labels(&of_host(&devices, "WASAPI", true));
+        assert_eq!(
+            labels,
+            ["マイク (Realtek(R) Audio)", "マイク (USB Audio)", "Line"]
+        );
+        let usb = by_label(&devices, "WASAPI", true, "マイク (USB Audio)").unwrap();
+        assert_eq!(usb.id.as_deref(), Some("b"));
     }
 
     #[test]

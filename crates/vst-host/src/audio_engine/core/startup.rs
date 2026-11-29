@@ -187,6 +187,7 @@ impl Engine {
 
         self.device_manager.set_active_input(DeviceInfo {
             name: in_name,
+            label: None,
             host: host_name_str.to_string(),
             id: in_dev
                 .as_ref()
@@ -205,6 +206,7 @@ impl Engine {
 
         self.device_manager.set_active_output(DeviceInfo {
             name: out_name,
+            label: None,
             host: host_name_str.to_string(),
             id: out_dev.id().ok().map(|id| id.to_string()),
             is_input: false,

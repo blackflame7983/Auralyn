@@ -1068,6 +1068,7 @@ impl Control {
             .map(|d| Device {
                 host: connect::canonical_host(&d.host),
                 name: d.name,
+                label: d.label,
                 id: d.id,
                 is_input: d.is_input,
                 is_default: d.is_default,
