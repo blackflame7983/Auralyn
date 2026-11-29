@@ -40,6 +40,7 @@ pub mod keys {
     pub const MICROPHONE: &str = "settings.AudioSettingsModal.038";
     pub const OUTPUT: &str = "settings.AudioSettingsModal.041";
     pub const NO_DEVICES: &str = "settings.AudioSettingsModal.040";
+    pub const DEVICE_CHOOSE: &str = "gpuiShell.deviceChoose";
     pub const ASIO_SHARED: &str = "settings.AudioSettingsModal.044";
     pub const FIRST_START_HINT: &str = "settings.connection.firstStartHint";
     pub const SAMPLE_RATE: &str = "gpuiShell.copySampleRate";
@@ -230,7 +231,6 @@ pub mod keys {
     pub const LANGUAGE_SAVE_FAILED: &str = "language.saveFailed";
     pub const DESKTOP: &str = "gpuiShell.desktop";
     pub const TRAY: &str = "gpuiShell.tray";
-    pub const SHORTCUTS_TITLE: &str = "settings.ShortcutsPanel.378";
     pub const SHORTCUTS_EMPTY: &str = "shortcuts.captureEmpty";
     pub const SHORTCUTS_UNREADABLE: &str = "gpuiShell.shortcutsUnreadable";
     pub const SHORTCUTS_READ_ONLY: &str = "gpuiShell.shortcutsReadOnly";
@@ -886,6 +886,7 @@ pub mod keys {
         MICROPHONE,
         OUTPUT,
         NO_DEVICES,
+        DEVICE_CHOOSE,
         ASIO_SHARED,
         FIRST_START_HINT,
         SAMPLE_RATE,
@@ -1076,7 +1077,6 @@ pub mod keys {
         LANGUAGE_SAVE_FAILED,
         DESKTOP,
         TRAY,
-        SHORTCUTS_TITLE,
         SHORTCUTS_EMPTY,
         SHORTCUTS_UNREADABLE,
         SHORTCUTS_READ_ONLY,

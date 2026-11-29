@@ -150,7 +150,7 @@ impl RenderOnce for Card {
                     .child(
                         div()
                             .flex()
-                            .flex_none()
+                            .min_w_0()
                             .items_center()
                             .gap_2()
                             .when_some(self.icon, |this, icon| {
@@ -166,7 +166,11 @@ impl RenderOnce for Card {
                                     .child(title),
                             )
                             .when_some(self.hint, |this, (lang, text)| {
-                                this.child(hint(format!("{title}-hint"), lang, text))
+                                this.child(div().flex_none().child(hint(
+                                    format!("{title}-hint"),
+                                    lang,
+                                    text,
+                                )))
                             }),
                     )
                     .child(
@@ -241,8 +245,8 @@ pub fn with_hint(
         .flex()
         .items_center()
         .gap_1()
-        .child(label)
-        .child(hint(id, lang, text))
+        .child(div().min_w_0().child(label))
+        .child(div().flex_none().child(hint(id, lang, text)))
 }
 
 /// ⓘ に出す説明をつなげる（段落の間は空行）。
@@ -355,18 +359,36 @@ pub fn segment<T: Copy + PartialEq + 'static>(
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let options = options
+        .iter()
+        .map(|(value, label)| (*value, SharedString::from(core(lang, label))))
+        .collect::<Vec<_>>();
+    segment_of(id, options, current, on_pick)
+}
+
+/// `segment` の、表示する語をそのまま渡す形（言語の名前など、訳さない語）。
+pub fn segment_of<T: Copy + PartialEq + 'static>(
+    id: impl Into<SharedString>,
+    options: impl IntoIterator<Item = (T, SharedString)>,
+    current: Option<T>,
+    on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let id: SharedString = id.into();
     let on_pick = Rc::new(on_pick);
     ButtonGroup::new(id)
         .outline()
-        .children(options.iter().enumerate().map(|(index, (value, label))| {
-            let value = *value;
-            let on_pick = on_pick.clone();
-            Button::new(index)
-                .label(core(lang, label))
-                .selected(current == Some(value))
-                .on_click(move |_, window, cx| on_pick(value, window, cx))
-        }))
+        .children(
+            options
+                .into_iter()
+                .enumerate()
+                .map(|(index, (value, label))| {
+                    let on_pick = on_pick.clone();
+                    Button::new(index)
+                        .label(label)
+                        .selected(current == Some(value))
+                        .on_click(move |_, window, cx| on_pick(value, window, cx))
+                }),
+        )
 }
 
 /// 押すと音を戻す・原因を開く、注意の札（出力のミュート・VST のミュート）。キーでも押せる。

@@ -21,6 +21,7 @@ impl MainView {
             .tab_stop(true)
             .flex()
             .flex_col()
+            .items_center()
             .gap_0p5()
             .w_full()
             .px_3()
@@ -46,7 +47,7 @@ impl MainView {
                         .hover(|style| style.bg(color::destructive_soft()))
                 }
             })
-            .focus_visible(|style| style.border_2().border_color(color::primary()))
+            .focus_visible(|style| style.border_color(color::primary()))
             .on_click(cx.listener(|this, _, _, _| this.toggle_mute()))
             .child(core(lang, keys::EMERGENCY))
             .when(muted, |this| {
