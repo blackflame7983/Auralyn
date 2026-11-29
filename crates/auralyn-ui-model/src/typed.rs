@@ -1,7 +1,7 @@
 //! スライダーの値を数で入れる（#988）。
 
 /// 入れた文字を値にする。数で始まらなければ `None`。
-/// 全角の数字・記号を読み、後ろの単位（%・dB・ms・Hz・s）や空白は読み飛ばす。範囲に収め、刻みに合わせる。
+/// 全角の数字・記号を読み、桁区切りの「,」と後ろの単位（%・dB・ms・Hz・s）は読み飛ばす。範囲に収め、刻みに合わせる。
 pub fn typed(text: &str, min: f32, max: f32, step: f32) -> Option<f32> {
     let ascii: String = text
         .trim()
@@ -10,9 +10,10 @@ pub fn typed(text: &str, min: f32, max: f32, step: f32) -> Option<f32> {
             '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
             '－' | '−' | 'ー' => '-',
             '＋' => '+',
-            '．' | '，' | ',' => '.',
+            '．' => '.',
             _ => c,
         })
+        .filter(|c| !matches!(c, ',' | '，'))
         .collect();
     let number: String = ascii
         .chars()
@@ -44,7 +45,8 @@ mod tests {
         assert_eq!(typed(" −１．５ dB", -12.0, -0.1, 0.1), Some(-1.5));
         assert_eq!(typed("80%", 25.0, 125.0, 5.0), Some(80.0));
         assert_eq!(typed("82", 25.0, 125.0, 5.0), Some(80.0));
-        assert_eq!(typed("1,2", 0.3, 2.5, 0.1), Some(1.2));
+        assert_eq!(typed("1,000", 20.0, 1000.0, 10.0), Some(1000.0));
+        assert_eq!(typed("＋５", 0.0, 100.0, 1.0), Some(5.0));
     }
 
     #[test]
