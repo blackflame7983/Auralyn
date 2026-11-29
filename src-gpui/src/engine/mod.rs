@@ -1123,12 +1123,12 @@ impl Control {
     }
 }
 
-/// 選んだ機器から、開始する設定・アプリの候補・入力と出力の名前を作る。
+/// 選んだ機器から、開始する設定・アプリの候補・画面に出す入力と出力の名前を作る。
 fn prepare(start: StartWith) -> (ActiveAudioConfig, Option<String>, String, String) {
     let (input, input_name, source, candidate_id) = match start.input {
         Input::Device(device) => {
             let purpose = start.purpose;
-            let name = device.name.clone();
+            let name = shown(&device);
             let source = input::Config::Device {
                 purpose: host_purpose(purpose),
             };
@@ -1159,7 +1159,13 @@ fn prepare(start: StartWith) -> (ActiveAudioConfig, Option<String>, String, Stri
         sample_rate: start.sample_rate,
         routing: Some(channel_routing(start.routing)),
     };
-    (config, candidate_id, input_name, start.output.name)
+    let output_name = shown(&start.output);
+    (config, candidate_id, input_name, output_name)
+}
+
+/// 画面に出す機器の名前（正式な名前があればそれ）。
+fn shown(device: &Device) -> String {
+    device.label.clone().unwrap_or_else(|| device.name.clone())
 }
 
 /// アプリの音声で動く設定なら、そのアプリの名前。

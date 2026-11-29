@@ -286,7 +286,7 @@ fn scan_devices() {
     // （「マイク (Realtek(R) Audio)」、cpal は description の extended に入れる）を使う。
     // 引き当てと保存は今までどおり `name` を使う。
     let display_name =
-        |d: &cpal::Device| -> Option<String> { d.description().ok()?.extended().first().cloned() };
+        |description: &cpal::DeviceDescription| description.extended().first().cloned();
 
     let mut devices = Vec::new();
     let hosts = cpal::available_hosts();
@@ -408,8 +408,8 @@ fn scan_devices() {
 
                 let mut raw_items: Vec<RawDeviceScanEntry> = Vec::new();
                 for d in inputs {
-                    #[allow(deprecated)]
-                    if let Ok(n) = d.name() {
+                    if let Ok(description) = d.description() {
+                        let n = description.name().to_owned();
                         let rates = if host_name == "ASIO" {
                             String::new()
                         } else {
@@ -428,7 +428,7 @@ fn scan_devices() {
                             channels,
                             is_def,
                             id,
-                            display_name(&d),
+                            display_name(&description),
                         ));
                     }
                 }
@@ -478,8 +478,8 @@ fn scan_devices() {
 
                 let mut raw_items: Vec<RawDeviceScanEntry> = Vec::new();
                 for d in outputs {
-                    #[allow(deprecated)]
-                    if let Ok(n) = d.name() {
+                    if let Ok(description) = d.description() {
+                        let n = description.name().to_owned();
                         let rates = if host_name == "ASIO" {
                             String::new()
                         } else {
@@ -498,7 +498,7 @@ fn scan_devices() {
                             channels,
                             is_def,
                             id,
-                            display_name(&d),
+                            display_name(&description),
                         ));
                     }
                 }
