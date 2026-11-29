@@ -11,7 +11,7 @@ use auralyn_ui_model::mix;
 use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::select::{SearchableVec, Select, SelectDelegate, SelectState};
 use gpui_kit::component::{Disableable as _, Icon, IndexPath, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -22,6 +22,13 @@ use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{hint, note, reveal, shift, with_hint, Fold};
 
 type Choices = SelectState<Vec<SharedString>>;
+/// 機器の選択欄。機器の多い環境でも探せるよう、名前で絞り込める（#990）。値は名前で引くので、絞り込んでも選んだ機器はずれない。
+pub type Devices = SelectState<SearchableVec<SharedString>>;
+
+/// 名前で絞り込める、空の機器の選択欄。
+pub fn devices<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Entity<Devices> {
+    cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true))
+}
 
 pub struct ConnectPage {
     devices: Vec<Device>,
@@ -30,8 +37,8 @@ pub struct ConnectPage {
     /// 接続方式。選び直したら `fill` で機器を選び直す（`MainView` が購読する）。
     pub host: Entity<Choices>,
     /// マイクと出力先。選び直したら `fill_values` で周波数とバッファの候補を作り直す（`MainView` が購読する）。
-    pub input: Entity<Choices>,
-    pub output: Entity<Choices>,
+    pub input: Entity<Devices>,
+    pub output: Entity<Devices>,
     rate: Entity<Choices>,
     buffer: Entity<Choices>,
     /// 周波数とバッファの選択肢の値。選択肢の先頭は「自動」で、ここには入れない。
@@ -72,6 +79,7 @@ const OUTPUT_MODES: [(&str, &str); 3] = [
 
 impl ConnectPage {
     pub fn new<V: 'static>(lang: Lang, window: &mut Window, cx: &mut Context<V>) -> Self {
+        let (input, output) = (devices(window, cx), devices(window, cx));
         let mut choices =
             |cx: &mut Context<V>| cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         Self {
@@ -79,8 +87,8 @@ impl ConnectPage {
             saved: None,
             lang,
             host: choices(cx),
-            input: choices(cx),
-            output: choices(cx),
+            input,
+            output,
             rate: choices(cx),
             buffer: choices(cx),
             rates: Vec::new(),
@@ -491,7 +499,7 @@ impl ConnectPage {
     /// 選んでいるマイクと出力先。ASIO では、出力はマイクと同じドライバー。
     pub fn chosen(&self, cx: &App) -> Option<(Device, Device)> {
         let host = self.host_name(cx);
-        let pick = |state: &Entity<Choices>, is_input: bool| {
+        let pick = |state: &Entity<Devices>, is_input: bool| {
             let label = state.read(cx).selected_value()?;
             connect::by_label(&self.devices, &host, is_input, label)
         };
@@ -962,15 +970,15 @@ fn render_signal(lang: Lang, signal: InputSignal, on_use_pair: OnPair) -> impl I
         })
 }
 
-fn set(
-    state: &Entity<Choices>,
+fn set<D: SelectDelegate + From<Vec<SharedString>> + 'static>(
+    state: &Entity<SelectState<D>>,
     names: Vec<SharedString>,
     selected: Option<usize>,
     window: &mut Window,
     cx: &mut App,
 ) {
     state.update(cx, |state, cx| {
-        state.set_items(names, window, cx);
+        state.set_items(names.into(), window, cx);
         state.set_selected_index(selected.map(IndexPath::new), window, cx);
     });
 }
@@ -1005,7 +1013,7 @@ fn purpose_label(purpose: Purpose) -> &'static str {
     }
 }
 
-fn field(label: &'static str, select: Select<Vec<SharedString>>) -> Div {
+fn field<D: SelectDelegate + 'static>(label: &'static str, select: Select<D>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -1015,11 +1023,11 @@ fn field(label: &'static str, select: Select<Vec<SharedString>>) -> Div {
 }
 
 /// 項目名の後ろに ⓘ（`hint` が無ければ [`field`] と同じ）。
-fn field_hint(
+fn field_hint<D: SelectDelegate + 'static>(
     lang: Lang,
     label: &'static str,
     hint: Option<&'static str>,
-    select: Select<Vec<SharedString>>,
+    select: Select<D>,
 ) -> Div {
     let Some(hint) = hint else {
         return field(label, select);

@@ -5,15 +5,14 @@ use auralyn_ui_model::connect::{self, Device};
 use auralyn_ui_model::setup::{self, Goal};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::select::{SearchableVec, Select};
 use gpui_kit::component::{Disableable as _, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::connect::{devices, Devices};
 use crate::i18n::{core, keys, Lang};
 use crate::part::{action, card, note};
-
-type Names = SelectState<Vec<SharedString>>;
 
 pub struct SetupPanel {
     goal: Goal,
@@ -22,21 +21,19 @@ pub struct SetupPanel {
     inputs: Vec<Device>,
     outputs: Vec<Device>,
     /// 選び直したら開始のボタンを描き直す（`MainView` が購読する）。
-    pub input: Entity<Names>,
-    pub output: Entity<Names>,
+    pub input: Entity<Devices>,
+    pub output: Entity<Devices>,
 }
 
 impl SetupPanel {
     pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
-        let mut select =
-            |cx: &mut Context<V>| cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         Self {
             goal: Goal::Obs,
             devices: Vec::new(),
             inputs: Vec::new(),
             outputs: Vec::new(),
-            input: select(cx),
-            output: select(cx),
+            input: devices(window, cx),
+            output: devices(window, cx),
         }
     }
 
@@ -81,7 +78,7 @@ impl SetupPanel {
 
     /// 選んでいる入力と出力先。
     pub fn chosen(&self, cx: &App) -> Option<(Device, Device)> {
-        let pick = |state: &Entity<Names>, devices: &[Device]| {
+        let pick = |state: &Entity<Devices>, devices: &[Device]| {
             let label = state.read(cx).selected_value()?.clone();
             let choices: Vec<&Device> = devices.iter().collect();
             let row = connect::labels(&choices)
@@ -201,7 +198,7 @@ fn field(lang: Lang, label: &'static str, control: impl IntoElement) -> impl Int
 
 /// 一覧を入れ直す。選んでいた機器が残っていれば保ち、無ければ `recommended` を選ぶ。
 fn fill(
-    state: &Entity<Names>,
+    state: &Entity<Devices>,
     devices: &[&Device],
     recommended: Option<usize>,
     window: &mut Window,
@@ -210,9 +207,9 @@ fn fill(
     let labels = connect::labels(devices);
     let kept = state.read(cx).selected_value().map(|v| v.to_string());
     let row = setup::keep_or(kept.as_deref(), &labels, recommended);
-    let names = labels.into_iter().map(SharedString::from).collect();
+    let names: Vec<SharedString> = labels.into_iter().map(SharedString::from).collect();
     state.update(cx, |state, cx| {
-        state.set_items(names, window, cx);
+        state.set_items(SearchableVec::new(names), window, cx);
         state.set_selected_index(row.map(IndexPath::new), window, cx);
     });
 }
