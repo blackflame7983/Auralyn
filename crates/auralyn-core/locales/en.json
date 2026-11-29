@@ -806,6 +806,7 @@
   "gpuiShell.hotkeyListModifiers": "Modifier keys",
   "gpuiShell.hotkeyListKey": "Key",
   "gpuiShell.hotkeyAssign": "Assign",
+  "gpuiShell.appKeysNotice": "Close the notice at the top",
   "gpuiShell.appKeysValue": "Confirm or cancel a typed value",
   "gpuiShell.vstOn": "On",
   "gpuiShell.vstDrag": "Drag to reorder",

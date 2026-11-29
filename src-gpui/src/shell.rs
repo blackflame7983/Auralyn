@@ -105,7 +105,7 @@ actions!(
 
 /// 画面の中のキー（#985）。行き先はレールの並びの順に Ctrl+1〜5、F1 はヘルプ。
 /// 範囲を付けない割り当ては、gpui-pre 0.3.14 では部品の範囲つきの割り当てより先に試される（深さが最大の扱い）。
-/// Esc は選ぶ欄・小窓・入力欄が使うので結ばない（結ぶと部品の Esc が効かなくなる）。
+/// Esc は選ぶ欄・小窓・入力欄が使うので結ばない（結ぶと部品の Esc が効かなくなる）。お知らせを閉じる Esc は、部品が受けなかったものをキーの観察で拾う（`MainView::new`）。
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-1", GoHome, None),
@@ -125,6 +125,7 @@ pub fn app_keys(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)
         .chain([
             (core(lang, keys::RAIL_HELP), "F1"),
             (core(lang, keys::APP_KEYS_VALUE), "Enter / Esc"),
+            (core(lang, keys::APP_KEYS_NOTICE), "Esc"),
         ])
 }
 

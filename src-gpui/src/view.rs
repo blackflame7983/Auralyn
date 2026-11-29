@@ -173,6 +173,8 @@ pub struct MainView {
     hotkeys: Hotkeys,
     _hotkeys_blur: Subscription,
     _hotkeys_away: Subscription,
+    /// 上のお知らせを Esc で閉じる。
+    _notice_esc: Subscription,
     _ticker: Task<()>,
 }
 
@@ -418,6 +420,20 @@ impl MainView {
                 cx.notify();
             }
         });
+        // 上のお知らせを Esc で閉じる。部品（選ぶ欄・小窓・値の欄・キーの取得）が受けた Esc は、伝わらないのでここへ来ない。
+        // 根の要素の key_down では、何にもフォーカスが無いとき届かないので、キーの観察で拾う。
+        let notice_esc = cx.observe_keystrokes(|this, event, window, cx| {
+            let key = &event.keystroke;
+            if event.action.is_none()
+                && key.key == "escape"
+                && !key.modifiers.modified()
+                && this.message.is_some()
+                && !window.has_active_dialog(cx)
+            {
+                this.message = None;
+                cx.notify();
+            }
+        });
         Self {
             engine,
             desktop,
@@ -482,6 +498,7 @@ impl MainView {
             hotkeys,
             _hotkeys_blur: hotkeys_blur,
             _hotkeys_away: hotkeys_away,
+            _notice_esc: notice_esc,
             _ticker: ticker,
         }
     }
