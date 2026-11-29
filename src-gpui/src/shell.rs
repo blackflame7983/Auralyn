@@ -305,15 +305,28 @@ pub fn subnav(
 /// 中央の先頭の帯。状態の札、経過時間（音声が動いている間だけ渡す。場所は常に取る）、歌・雑談や操作ロックの札、入出力の機器名（音が流れているときだけ渡す）、開始・停止のボタン。
 /// ボタンは今の状態で決まる（未設定・停止中なら開始、実行中なら停止）。
 /// `on_open_muted` は音を消している VST があるときだけ渡す（押すとその VST を開く）。
+pub struct Band {
+    pub phase: Phase,
+    pub elapsed: Option<SharedString>,
+    pub badges: Vec<SharedString>,
+    pub route: Option<SharedString>,
+    pub lang: Lang,
+}
+
+/// `on_voice_check` は声を扱う使い道のときだけ渡す（押すと音づくりのボイスチェックを開く）。
 pub fn band(
-    phase: Phase,
-    elapsed: Option<SharedString>,
-    badges: Vec<SharedString>,
-    route: Option<SharedString>,
+    band: Band,
     on_open_muted: Option<impl Fn(&mut Window, &mut App) + 'static>,
-    lang: Lang,
+    on_voice_check: Option<impl Fn(&mut Window, &mut App) + 'static>,
     on_press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let Band {
+        phase,
+        elapsed,
+        badges,
+        route,
+        lang,
+    } = band;
     div()
         .id("band")
         .role(Role::Region)
@@ -367,6 +380,17 @@ pub fn band(
                         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 }),
         )
+        .when_some(on_voice_check, |this, on_open| {
+            this.child(
+                Button::new("band-voice-check")
+                    .outline()
+                    .icon(IconName::Headphones)
+                    // 細い窓でも経路を残せるよう、アイコンだけにして名前はツールチップと読み上げで出す。
+                    .accessibility_label(core(lang, keys::VOICE_TITLE))
+                    .tooltip(core(lang, keys::VOICE_TITLE))
+                    .on_click(move |_, window, cx| on_open(window, cx)),
+            )
+        })
         .child(
             // 止まっているときの開始は主な操作なので目立たせる。止めるボタンは短い札にし、説明はツールチップへ。
             Button::new("band-control")
