@@ -810,6 +810,7 @@
   "gpuiShell.hotkeyAssign": "割り当てる",
   "gpuiShell.appKeysNotice": "上のお知らせを閉じる",
   "gpuiShell.bandElapsed": "音声を始めてからの時間",
+  "gpuiShell.bandNextRoute": "開始するとこの経路で流れます：{route}",
   "gpuiShell.appKeysValue": "入力した値の確定・取り消し",
   "gpuiShell.vstOn": "有効",
   "gpuiShell.vstDrag": "ドラッグで並べ替え",

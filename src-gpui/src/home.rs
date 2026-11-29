@@ -73,6 +73,9 @@ pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoEleme
                     .aria_label(core(lang, keys::FLOW_GRAPH))
                     .w_full()
                     .h(px(WAVE_HEIGHT))
+                    // 計器は地の色に沈める（DESIGN 5.1）。
+                    .rounded(px(color::radius("xs")))
+                    .bg(color::background())
                     .child(
                         canvas(
                             |_, _, _| {},
