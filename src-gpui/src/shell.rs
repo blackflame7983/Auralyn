@@ -387,8 +387,9 @@ pub fn band(
             // 止まっているときの開始は主な操作なので目立たせる。止めるボタンは短い札にし、説明はツールチップへ。
             Button::new("band-control")
                 .label(button_label(phase, lang))
-                .when(phase.can_start(), |this| this.primary())
-                .when(!phase.can_start(), |this| this.outline())
+                // 未設定のときの主操作はホームのセットアップなので、帯の開始は主ボタンにしない。
+                .when(phase == Phase::Stopped, |this| this.primary())
+                .when(phase != Phase::Stopped, |this| this.outline())
                 .when(phase == Phase::Running, |this| {
                     this.tooltip(core(lang, keys::STOP))
                 })

@@ -1585,7 +1585,8 @@ impl Render for MainView {
                                             },
                                         )))
                                     })
-                                    .child(crate::part::columns(
+                                    // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
+                                    .when(!self.first_run, |this| this.child(crate::part::columns(
                                         div()
                                             .flex()
                                             .flex_col()
@@ -1698,7 +1699,7 @@ impl Render for MainView {
                                                     ),
                                                 ))
                                             }),
-                                    )),
+                                    ))),
                                 Page::Settings => this.child(settings::render(
                                     match self.settings_section {
                                         Section::Appearance => div()
