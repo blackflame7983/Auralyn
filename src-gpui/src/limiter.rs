@@ -21,6 +21,8 @@ pub struct LimiterPanel {
     pub release: Entity<SliderState>,
     /// `None` は読めていない。
     peak: Option<Peak>,
+    /// つまみを動かしている間（離すまで）。この間の読み直しではつまみを動かさない。
+    dragging: bool,
     /// 最後に読めた ON/OFF。止まっていて読めない間も、スイッチはこれを示す（次の開始で付け直される）。
     enabled: bool,
 }
@@ -32,6 +34,7 @@ impl LimiterPanel {
             ceiling: range(cx, peak::CEILING_DB),
             release: range(cx, peak::RELEASE_MS),
             peak: None,
+            dragging: false,
             enabled: false,
         }
     }
@@ -39,7 +42,9 @@ impl LimiterPanel {
     /// `answered` は変えた命令への返事（`peak::moves_sliders`）。
     pub fn set(&mut self, peak: Option<Peak>, answered: bool, window: &mut Window, cx: &mut App) {
         let before = self.peak;
-        if let Some(peak) = peak.filter(|&peak| peak::moves_sliders(before, peak, answered)) {
+        if let Some(peak) =
+            peak.filter(|&peak| peak::moves_sliders(before, peak, answered, self.dragging))
+        {
             self.ceiling
                 .update(cx, |state, cx| state.set_value(peak.ceiling_db, window, cx));
             self.release
@@ -51,8 +56,9 @@ impl LimiterPanel {
         self.peak = peak;
     }
 
-    /// 送る天井と復帰時間（スライダーの値を刻みにそろえる）。
-    pub fn limits(&self, cx: &App) -> Command {
+    /// 離したときに送る天井と復帰時間（スライダーの値を刻みにそろえる）。
+    pub fn limits(&mut self, cx: &App) -> Command {
+        self.dragging = false;
         let (ceiling_db, release_ms) = self.chosen(cx);
         Command::SetPeakLimits {
             limit: self.limit,
@@ -61,13 +67,10 @@ impl LimiterPanel {
         }
     }
 
-    /// 動かしている間に送る値（送るだけ）。読めている値も先に合わせ、途中の読み直しでつまみを戻さない（`peak::moves_sliders`）。
+    /// 動かしている間に送る値（送るだけ）。
     pub fn preview(&mut self, cx: &App) -> Command {
+        self.dragging = true;
         let (ceiling_db, release_ms) = self.chosen(cx);
-        if let Some(peak) = self.peak.as_mut() {
-            peak.ceiling_db = ceiling_db;
-            peak.release_ms = release_ms;
-        }
         Command::PreviewPeakLimits {
             limit: self.limit,
             ceiling_db,

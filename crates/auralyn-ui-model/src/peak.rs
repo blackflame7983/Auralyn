@@ -69,10 +69,11 @@ pub fn polls(peak: Option<Peak>) -> bool {
 }
 
 /// 読んだ値にスライダーを合わせるか。変えた命令への返事（断られたときを含む）なら合わせる。
-/// 読み直しだけなら、天井か復帰時間が変わったときだけ動かす（動かしている途中のつまみを戻さない）。
-pub fn moves_sliders(before: Option<Peak>, after: Peak, answered: bool) -> bool {
+/// 読み直しだけなら、天井か復帰時間が変わったときだけ動かす。`dragging`（つまみを動かしている間）は動かさない
+/// （動かしている間に送った値より古い読みが後から届くと、つまみが戻って跳ねるため）。
+pub fn moves_sliders(before: Option<Peak>, after: Peak, answered: bool, dragging: bool) -> bool {
     let limits = |peak: Peak| (peak.ceiling_db, peak.release_ms);
-    answered || before.map(limits) != Some(limits(after))
+    answered || (!dragging && before.map(limits) != Some(limits(after)))
 }
 
 /// `None` は状態を読めていない（音声が止まっているときも読めない）。
@@ -138,10 +139,14 @@ mod tests {
             ceiling_db: -2.0,
             ..read
         };
-        assert!(moves_sliders(None, read, false));
-        assert!(!moves_sliders(Some(read), read, false));
-        assert!(moves_sliders(Some(read), moved, false));
-        assert!(moves_sliders(Some(read), read, true));
+        assert!(moves_sliders(None, read, false, false));
+        assert!(!moves_sliders(Some(read), read, false, false));
+        assert!(moves_sliders(Some(read), moved, false, false));
+        assert!(moves_sliders(Some(read), read, true, false));
+        // 動かしている間の読み直しは、値が違ってもつまみを戻さない。離したときの返事は合わせる。
+        assert!(!moves_sliders(Some(read), moved, false, true));
+        assert!(!moves_sliders(None, read, false, true));
+        assert!(moves_sliders(Some(read), moved, true, true));
     }
 
     #[test]

@@ -48,6 +48,7 @@ fn load<K: PartialEq>(
 
 /// 二重起動を見分ける名前。設定のフォルダごとに1つ（`--config-dir` を変えた開発用の起動は別に動ける）。
 /// Windows のパスは大文字と小文字を区別しないので、小文字にそろえてから数にする（FNV-1a）。
+#[cfg(any(windows, test))]
 fn instance_name(config_dir: &Path) -> String {
     let path = config_dir.to_string_lossy().to_lowercase();
     let hash = path
