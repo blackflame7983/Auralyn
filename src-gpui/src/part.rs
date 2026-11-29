@@ -235,7 +235,19 @@ pub fn hint(
         .child(div().max_w(px(HINT_WIDTH)).text_sm().child(text))
 }
 
-/// 項目名などの後ろに ⓘ を置いた行。
+/// ページの題名（文字の4段の一番上、20px）。区画の見出し（`Card`）より1段上の見出しにする。
+pub fn page_title(text: &'static str) -> impl IntoElement {
+    div()
+        .id("page-title")
+        .role(Role::Heading)
+        .aria_level(1)
+        .aria_label(text)
+        .text_xl()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text)
+}
+
+/// 項目名などの後ろに ⓘ を置いた行。項目名は文字の段の「本文」（14px）にそろえる。
 pub fn with_hint(
     id: impl Into<SharedString>,
     lang: Lang,
@@ -246,6 +258,7 @@ pub fn with_hint(
         .flex()
         .items_center()
         .gap_1()
+        .text_sm()
         .child(div().min_w_0().child(label))
         .child(div().flex_none().child(hint(id, lang, text)))
 }
