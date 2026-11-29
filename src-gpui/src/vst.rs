@@ -1,5 +1,5 @@
 //! VST の画面：並び（上から音が通る順）と、追加。
-//! 1つずつ ON/OFF・音量・ミュート・上下の入れ替え・編集（VST の窓）・削除ができる。候補の検索と音量の範囲は `auralyn-ui-model` の `rack`。
+//! 1つずつ ON/OFF・音量・ミュート・並べ替え（つまみのドラッグと上へ・下へ）・右クリックのメニュー・編集（VST の窓）・削除ができる。候補の検索と音量の範囲は `auralyn-ui-model` の `rack`。
 //! 並びと VST の中の設定は、エンジンが変わるたびに保存する（`engine/slots.rs`）。保存した構成は `setups`。テンプレートは、まだこの画面に無い。
 
 use std::collections::HashMap;
@@ -8,10 +8,12 @@ use auralyn_ui_model::rack::{self, Candidate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -48,7 +50,8 @@ pub struct Ops {
     /// 部品の ID の頭（同じ窓に2つの並びがあっても重ならないように）。
     pub prefix: &'static str,
     pub enable: fn(String, bool) -> Command,
-    pub shift: fn(String, bool) -> Command,
+    /// その位置へ動かす（上へ・下へは隣、ドラッグは落とした枠の位置）。
+    pub place: fn(String, usize) -> Command,
     pub edit: fn(String) -> Command,
     pub remove: fn(String) -> Command,
     pub mute: fn(String, bool) -> Command,
@@ -61,7 +64,7 @@ pub struct Ops {
 const VOICE: Ops = Ops {
     prefix: "vst",
     enable: |id, enabled| Command::SetPluginEnabled { id, enabled },
-    shift: |id, up| Command::MovePlugin { id, up },
+    place: |id, to| Command::MovePlugin { id, to },
     edit: Command::OpenEditor,
     remove: Command::RemovePlugin,
     mute: |id, muted| Command::SetPluginMuted { id, muted },
@@ -393,6 +396,7 @@ fn row(
         .flex()
         .items_center()
         .gap_2()
+        .child(grip(slot, look))
         .child(
             div()
                 .flex_none()
@@ -440,16 +444,16 @@ fn row(
                     .on_click(move |checked, _, cx| send((ops.enable)(id.clone(), *checked), cx)),
             )
         });
-    // 2段目：編集・並べ替え・削除。番号の幅だけ字下げして名前にそろえる。
+    // 2段目：編集・並べ替え・削除。つまみと番号の幅だけ字下げして名前にそろえる。
     let tools = div()
         .flex()
         .items_center()
         .gap_1()
-        .pl(px(28.))
+        .pl(px(INDENT))
         .when(loaded, |this| {
             let edit = (ops.edit)(slot.id.clone());
-            let up = (ops.shift)(slot.id.clone(), true);
-            let down = (ops.shift)(slot.id.clone(), false);
+            let up = (ops.place)(slot.id.clone(), index.saturating_sub(1));
+            let down = (ops.place)(slot.id.clone(), index + 1);
             let (edit_send, up_send, down_send) = (send.clone(), send.clone(), send.clone());
             this.child(
                 Button::new(SharedString::from(format!("{prefix}-edit-{}", slot.id)))
@@ -492,6 +496,15 @@ fn row(
                     }
                 }),
         );
+    let menu = Menu {
+        id: slot.id.clone(),
+        title: named(keys::VST_REMOVE_TITLE),
+        enabled,
+        muted: slot.muted,
+        loaded,
+        index,
+        last,
+    };
     div()
         .id(SharedString::from(format!("{prefix}-slot-{}", slot.id)))
         .role(Role::ListItem)
@@ -507,9 +520,144 @@ fn row(
         .bg(color::card())
         .child(top)
         .child(tools)
-        .when_some(gain, |this, (gain, percent)| {
-            this.child(volume(slot, gain, percent, look, send))
+        .when(!locked, |this| {
+            let send = send.clone();
+            let id = slot.id.clone();
+            this.can_drop(move |dragged, _, _| {
+                dragged
+                    .downcast_ref::<Dragged>()
+                    .is_some_and(|dragged| dragged.prefix == prefix && dragged.id != id)
+            })
+            .drag_over::<Dragged>(|style, _, _, _| style.border_color(color::primary()))
+            .on_drop(move |dragged: &Dragged, _, cx| {
+                send((ops.place)(dragged.id.clone(), index), cx)
+            })
         })
+        .when_some(gain, |this, (gain, percent)| {
+            this.child(volume(slot, gain, percent, look, send.clone()))
+        })
+        .context_menu(move |popup, _, _| menu.build(popup, look, send.clone()))
+}
+
+/// つまみ（16px）・間（8px）・番号（20px）・間（8px）。2段目と音量を名前にそろえる字下げ。
+const INDENT: f32 = 52.;
+
+/// ドラッグ中の枠：どの並びの、どの VST か。並びの外へは落とせない。
+#[derive(Clone)]
+struct Dragged {
+    prefix: &'static str,
+    id: String,
+    name: SharedString,
+}
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1()
+            .rounded(px(crate::color::radius("sm")))
+            .border_1()
+            .border_color(color::primary())
+            .bg(color::card())
+            // ドラッグ中の見た目は窓の根として別に描かれ、画面の文字色・書体を受け継がない。
+            .text_color(color::foreground())
+            .font_family(crate::typeface::FAMILY)
+            .text_sm()
+            .opacity(0.9)
+            .child(self.name.clone())
+    }
+}
+
+/// 並べ替えのつまみ。押したまま動かすと、ほかの枠へ落とせる（キーでは上へ・下へのボタン）。
+/// 並べ替えを止めている間と読めていない VST（削除だけ）は、場所は残して色だけ薄くする。
+fn grip(slot: &Slot, look: Look) -> impl IntoElement {
+    let Look { ops, locked, lang } = look;
+    let movable = slot.loaded && !locked;
+    let dragged = Dragged {
+        prefix: ops.prefix,
+        id: slot.id.clone(),
+        name: slot.name.clone().into(),
+    };
+    div()
+        .id(SharedString::from(format!(
+            "{}-grip-{}",
+            ops.prefix, slot.id
+        )))
+        .flex_none()
+        .w(px(16.))
+        .flex()
+        .justify_center()
+        .text_color(color::muted())
+        .when(!movable, |this| this.opacity(0.4))
+        .child(Icon::new(IconName::GripVertical).small())
+        .when(movable, |this| {
+            this.cursor_grab()
+                .tooltip(move |window, cx| {
+                    Tooltip::new(core(lang, keys::VST_DRAG)).build(window, cx)
+                })
+                .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+        })
+}
+
+/// 枠の右クリックのメニューに要る値。
+struct Menu {
+    id: String,
+    title: String,
+    enabled: bool,
+    muted: bool,
+    loaded: bool,
+    index: usize,
+    last: bool,
+}
+
+impl Menu {
+    /// 編集・有効・ミュート・上へ・下へ・削除。読めていない VST は削除だけ。
+    fn build(&self, popup: PopupMenu, look: Look, send: OnCommand) -> PopupMenu {
+        let Look { ops, locked, lang } = look;
+        let item = |label: &'static str, command: Command, disabled: bool| {
+            let send = send.clone();
+            PopupMenuItem::new(core(lang, label))
+                .disabled(disabled)
+                .on_click(move |_, _, cx| send(command.clone(), cx))
+        };
+        let id = || self.id.clone();
+        let remove = {
+            let title = self.title.clone();
+            let command = (ops.remove)(id());
+            let send = send.clone();
+            PopupMenuItem::new(core(lang, keys::REMOVE_SHORT))
+                .disabled(locked)
+                .on_click(move |_, window, cx| {
+                    confirm_remove(&title, command.clone(), lang, send.clone(), window, cx)
+                })
+        };
+        popup
+            .when(self.loaded, |popup| {
+                popup
+                    .item(item(keys::VST_EDIT, (ops.edit)(id()), false))
+                    .item(
+                        item(keys::VST_ON, (ops.enable)(id(), !self.enabled), false)
+                            .checked(self.enabled),
+                    )
+                    .item(
+                        item(keys::VST_MUTE, (ops.mute)(id(), !self.muted), false)
+                            .checked(self.muted),
+                    )
+                    .separator()
+                    .item(item(
+                        keys::VST_UP,
+                        (ops.place)(id(), self.index.saturating_sub(1)),
+                        locked || self.index == 0,
+                    ))
+                    .item(item(
+                        keys::VST_DOWN,
+                        (ops.place)(id(), self.index + 1),
+                        locked || self.last,
+                    ))
+                    .separator()
+            })
+            .item(remove)
+    }
 }
 
 /// 下の行：音量（0〜200%）と、ミュート。番号の幅だけ字下げして名前にそろえる。
@@ -528,7 +676,7 @@ fn volume(
         .flex()
         .items_center()
         .gap_3()
-        .pl(px(28.))
+        .pl(px(INDENT))
         .child(
             div().flex_1().child(
                 Slider::new(gain)

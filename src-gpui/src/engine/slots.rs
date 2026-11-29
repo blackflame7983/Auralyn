@@ -291,7 +291,8 @@ impl Control {
         Some((index, self.rack.get(index)?.id.clone()))
     }
 
-    pub(super) fn shift(&mut self, id: &str, up: bool) {
+    /// 並びの1つを `to` の位置へ動かす（上へ・下へは隣、ドラッグは落とした位置）。
+    pub(super) fn place(&mut self, id: &str, to: usize) {
         let Some((index, _)) = self.live(id) else {
             return;
         };
@@ -300,12 +301,12 @@ impl Control {
             .iter()
             .map(|slot| (slot.id.clone(), slot.loaded))
             .collect();
-        let Some((other, order)) = rack::reordered(&items, index, up) else {
+        let Some(order) = rack::reordered(&items, index, to) else {
             return;
         };
         match self.host.reorder_plugins(order) {
             Ok(()) => {
-                self.rack.swap(index, other);
+                rack::place(&mut self.rack, index, to);
                 self.renamed.clear();
             }
             Err(e) => self.fail("reorder_plugins", e),

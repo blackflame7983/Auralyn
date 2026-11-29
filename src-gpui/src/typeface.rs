@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use gpui_kit::component::Theme;
 use gpui_kit::App;
 
-const FAMILY: &str = "Noto Sans JP";
+pub const FAMILY: &str = "Noto Sans JP";
 static NOTO_SANS_JP: &[u8] = include_bytes!("../assets/fonts/NotoSansJP-Variable.ttf");
 
 /// 書体を読み込み、部品（ポップオーバー・ツールチップも）の書体にする。読めなければ GPUI の既定の書体のまま。
