@@ -456,7 +456,6 @@ pub mod keys {
     pub const BAND_ELAPSED: &str = "gpuiShell.bandElapsed";
     pub const VST_ON: &str = "gpuiShell.vstOn";
     pub const VST_DRAG: &str = "gpuiShell.vstDrag";
-    pub const QUICK_ADJUST: &str = "gpuiShell.quickAdjust";
     pub const SCAN_FAILED: &str = "pluginNotices.scanFailed";
     pub const CHANNEL_HEARD: &str = "gpuiShell.channelHeard";
     pub const CHANNEL_SILENT: &str = "gpuiShell.channelSilent";
@@ -776,7 +775,7 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 763] = [
+    pub const ALL: [&str; 762] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
         VOICE_PATH,
@@ -1339,7 +1338,6 @@ pub mod keys {
         STOP_SHORT,
         RAIL_HELP,
         RESET_NAMED,
-        QUICK_ADJUST,
         SCAN_FAILED,
         CHANNEL_HEARD,
         CHANNEL_SILENT,
