@@ -11,7 +11,7 @@ Press F1, or use “Help” at the bottom of the left rail, to open “How to us
 
 ## Keys in the app {#app-keys}
 
-These work while the Auralyn window is in front and cannot be changed. You can also see them in “Settings” → “Hotkeys”.
+These work while the Auralyn window is in front and cannot be changed. You can also see them in “Settings” → “Hotkeys” → “Keys in the app”.
 
 - Ctrl+1–5: go to Home, Sound, VST, Connection or Settings (the left rail from the top)
 - F1: open Help
