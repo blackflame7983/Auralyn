@@ -213,6 +213,16 @@ impl VstPage {
         self.rack = rack;
     }
 
+    /// 通している VST の数と、並びの数。
+    pub fn counts(&self) -> (usize, usize) {
+        let passing = self
+            .rack
+            .iter()
+            .filter(|slot| slot.loaded && slot.enabled)
+            .count();
+        (passing, self.rack.len())
+    }
+
     /// 音を消している VST がある。
     pub fn silenced(&self) -> bool {
         self.rack.iter().any(Slot::silenced)

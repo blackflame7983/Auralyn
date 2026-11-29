@@ -146,6 +146,12 @@ impl SoundPage {
         )
     }
 
+    /// ノイズ低減・声を整える・大きな音を抑えるの ON/OFF。まだ読めていなければ `None`。
+    pub fn stages_on(&self) -> Option<[bool; 3]> {
+        self.current
+            .map(|sound| [sound.noise_on, sound.effects_on, self.peak.enabled()])
+    }
+
     pub fn limiter(&mut self, limit: Limit) -> &mut LimiterPanel {
         match limit {
             Limit::Sample => &mut self.peak,

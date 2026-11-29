@@ -698,6 +698,8 @@
   "home.outputPeak": "Output peak",
   "home.outputPeakStopped": "Output peak (audio stopped)",
   "home.flowGraph": "Level before and after processing",
+  "home.voicePath": "Voice path",
+  "home.voicePathStage": "{name}: {value}",
   "home.changeDevices": "Change devices",
   "obsSetup.stopFirst": "Stop streaming and recording before applying.",
   "sound.noiseMix": "Low keeps some of the original sound in the mix. High uses only the noise-reduced sound.",

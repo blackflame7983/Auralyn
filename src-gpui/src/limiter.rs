@@ -85,6 +85,11 @@ impl LimiterPanel {
         )
     }
 
+    /// 最後に読めた ON/OFF。
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     /// 見ている間 500ms ごとに読み直すか（`peak::polls`）。
     pub fn polls(&self) -> bool {
         peak::polls(self.peak)

@@ -47,6 +47,7 @@ use crate::sound::{Part, SoundPage};
 use crate::theme_file;
 use crate::voice::VoicePanel;
 use crate::vst::VstPage;
+use auralyn_ui_model::chain::{self, Reductions};
 use auralyn_ui_model::channel_signal::Signal;
 use auralyn_ui_model::connect::{Input, Purpose, SYSTEM_ROUTING};
 use auralyn_ui_model::diagnostics::{self, Stats};
@@ -109,6 +110,10 @@ pub struct MainView {
     /// 加工後（出力音量・ピーク保護・ミュートの前）。音の流れの帯だけが使う。
     processed: Meter,
     flow: Flow,
+    /// 声の通り道の各段が下げた量（ホームの試作 B）。
+    reductions: Reductions,
+    /// ホームを声の通り道の案（#1010 の試作 B）で出す。`AURALYN_VOICE_PATH` を付けて起動したとき。
+    voice_path: bool,
     level_seq: u64,
     /// ピーク保護の反映待ちを最後に読み直した時刻。
     peak_polled: Instant,
@@ -459,6 +464,8 @@ impl MainView {
             output: Meter::stopped(now),
             processed: Meter::stopped(now),
             flow: Flow::default(),
+            reductions: Reductions::default(),
+            voice_path: std::env::var_os("AURALYN_VOICE_PATH").is_some(),
             level_seq: 0,
             peak_polled: now,
             modes_polled: now,
@@ -624,6 +631,8 @@ impl MainView {
                 // テスト音などで子が加工後を送らないあいだは、出力で代える。
                 self.processed
                     .receive(slot.processed.unwrap_or(slot.output), at);
+                let r = slot.reductions;
+                self.reductions.receive([r.noise, r.voice, r.peak], at);
             }
             let now = Instant::now();
             changed |= self.input.tick(now);
@@ -1039,6 +1048,65 @@ impl MainView {
             }
             Page::Home | Page::Vst | Page::Connect => {}
         }
+    }
+
+    /// ホームの声の通り道（#1010 の試作 B）。下げた量は動いている間だけ出す。
+    fn render_voice_path(&self, lang: Lang, entity: Entity<Self>) -> impl IntoElement {
+        let running = self.phase.running();
+        let held = |hold: chain::Hold| hold.amount().filter(|_| running);
+        let [noise_on, effects_on, peak_on] = self.sound.stages_on().unwrap_or_default();
+        let (passing, total) = self.vst.counts();
+        let stage = |id, icon, key, on, held: Option<f32>, part| home::Stage {
+            id,
+            icon,
+            name: core(lang, key),
+            on,
+            value: home::value(chain::shown(on, held), lang),
+            goto: home::Goto::Sound(part),
+        };
+        let stages = vec![
+            stage(
+                "path-noise",
+                IconName::Wind,
+                keys::NOISE,
+                noise_on,
+                held(self.reductions.noise),
+                Part::Noise,
+            ),
+            stage(
+                "path-voice",
+                IconName::WandSparkles,
+                keys::EFFECTS,
+                effects_on,
+                held(self.reductions.voice),
+                Part::Voice,
+            ),
+            home::Stage {
+                id: "path-vst",
+                icon: IconName::Puzzle,
+                name: core(lang, keys::RAIL_VST),
+                on: passing > 0,
+                value: format!("{passing}/{total}").into(),
+                goto: home::Goto::Vst,
+            },
+            stage(
+                "path-peak",
+                IconName::Shield,
+                keys::PEAK_TITLE,
+                peak_on,
+                held(self.reductions.peak),
+                Part::Peak,
+            ),
+        ];
+        home::voice_path(stages, lang, move |goto, _, cx| {
+            entity.update(cx, |this, cx| {
+                match goto {
+                    home::Goto::Sound(part) => this.open_sound_part(part),
+                    home::Goto::Vst => this.open(Page::Vst),
+                }
+                cx.notify();
+            })
+        })
     }
 
     /// 音づくりの区切りを、ほかの行き先からでも開く。音づくりの中で移るときは、離れる区切りの測定・録音を止める。
@@ -1622,7 +1690,12 @@ impl Render for MainView {
                                                         }),
                                                 )
                                             })
-                                            .when(!self.music, |this| {
+                                            .when(!self.music && self.voice_path, |this| {
+                                                this.child(div().max_w(color::width("content")).child(
+                                                    self.render_voice_path(lang, entity.clone()),
+                                                ))
+                                            })
+                                            .when(!self.music && !self.voice_path, |this| {
                                                 let entity = entity.clone();
                                                 this.children(
                                                     self.sound

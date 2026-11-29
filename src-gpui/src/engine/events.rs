@@ -44,8 +44,13 @@ pub(super) fn on_event(
                 .get("processed")
                 .filter(|value| !value.is_null())
                 .map(|_| pair("processed").unwrap_or([f32::NAN; 2]));
+            let reductions = payload
+                .get("reduction_db")
+                .and_then(|value| serde_json::from_value(value.clone()).ok())
+                .unwrap_or_default();
             let mut slot = levels.lock().unwrap_or_else(|e| e.into_inner());
             slot.seq += 1;
+            slot.reductions = reductions;
             slot.input = input;
             slot.output = output;
             slot.processed = processed;
@@ -124,6 +129,8 @@ mod tests {
             &tx,
         );
         assert_eq!(levels.lock().unwrap().processed, Some([0.5, 0.4]));
+        assert_eq!(levels.lock().unwrap().reductions.noise, Some(-12.0));
+        assert_eq!(levels.lock().unwrap().reductions.voice, None);
 
         on_event(
             "audio-level",

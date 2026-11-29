@@ -14,6 +14,8 @@ pub mod keys {
     pub const FLOW_BEFORE: &str = "home.flowBefore";
     pub const FLOW_AFTER: &str = "home.flowAfter";
     pub const FLOW_GRAPH: &str = "home.flowGraph";
+    pub const VOICE_PATH: &str = "home.voicePath";
+    pub const VOICE_PATH_STAGE: &str = "home.voicePathStage";
     pub const RAIL_LABEL: &str = "rail.label";
     pub const RAIL_HOME: &str = "rail.home";
     pub const RAIL_SOUND: &str = "rail.sound";
@@ -774,9 +776,11 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 761] = [
+    pub const ALL: [&str; 763] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
+        VOICE_PATH,
+        VOICE_PATH_STAGE,
         HOTKEY_LIST,
         HOTKEY_LIST_HINT,
         HOTKEY_LIST_ACTION,
