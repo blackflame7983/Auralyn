@@ -302,11 +302,12 @@ pub fn subnav(
         )
 }
 
-/// 中央の先頭の帯。状態の札、歌・雑談や操作ロックの札、入出力の機器名（音が流れているときだけ渡す）、開始・停止のボタン。
+/// 中央の先頭の帯。状態の札、経過時間（音声が動いている間だけ渡す。場所は常に取る）、歌・雑談や操作ロックの札、入出力の機器名（音が流れているときだけ渡す）、開始・停止のボタン。
 /// ボタンは今の状態で決まる（未設定・停止中なら開始、実行中なら停止）。
 /// `on_open_muted` は音を消している VST があるときだけ渡す（押すとその VST を開く）。
 pub fn band(
     phase: Phase,
+    elapsed: Option<SharedString>,
     badges: Vec<SharedString>,
     route: Option<SharedString>,
     on_open_muted: Option<impl Fn(&mut Window, &mut App) + 'static>,
@@ -326,6 +327,20 @@ pub fn band(
         .border_b_1()
         .border_color(color::border())
         .child(status_chip(phase, lang))
+        .child(
+            div()
+                .id("band-elapsed")
+                .flex_none()
+                .w(color::width("clock"))
+                .text_sm()
+                .text_color(color::muted())
+                .when_some(elapsed, |this, elapsed| {
+                    let what = core(lang, keys::BAND_ELAPSED);
+                    this.aria_label(format!("{what} {elapsed}"))
+                        .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
+                        .child(elapsed)
+                }),
+        )
         .children(badges.into_iter().map(badge))
         .when_some(on_open_muted, |this, on_open| {
             let text = core(lang, keys::VST_MUTED_BAND);

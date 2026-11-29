@@ -807,6 +807,7 @@
   "gpuiShell.hotkeyListKey": "Key",
   "gpuiShell.hotkeyAssign": "Assign",
   "gpuiShell.appKeysNotice": "Close the notice at the top",
+  "gpuiShell.bandElapsed": "Time since audio started",
   "gpuiShell.appKeysValue": "Confirm or cancel a typed value",
   "gpuiShell.vstOn": "On",
   "gpuiShell.vstDrag": "Drag to reorder",
