@@ -539,3 +539,104 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
         })
         .vertical_scrollbar(handle)
 }
+
+/// スライダーの溝に描くもの。`range` と `value` は画面の単位、`mark` は基準の目印の値。
+pub struct Guide {
+    pub range: (f32, f32),
+    pub value: f32,
+    pub mark: Option<f32>,
+    pub disabled: bool,
+    pub label: SharedString,
+}
+
+impl Guide {
+    /// 範囲と今の値を `state` から読む。
+    pub fn of(
+        state: &Entity<gpui_kit::component::slider::SliderState>,
+        mark: Option<f32>,
+        disabled: bool,
+        label: SharedString,
+        cx: &App,
+    ) -> Self {
+        let read = state.read(cx);
+        Self {
+            range: (read.min_value(), read.max_value()),
+            value: read.value().end(),
+            mark,
+            disabled,
+            label,
+        }
+    }
+}
+
+/// 横のスライダーに、基準の目印と、起点から今の値までの塗りを足す（#988）。
+/// 部品は左端から塗るので、その溝と塗りを透明にし、溝・塗り・目印を下に描く。起点は `slider::origin`（0 をまたぐ範囲は 0）。
+/// 目盛りは均等（部品の Linear）とする。
+pub fn slider(
+    state: &Entity<gpui_kit::component::slider::SliderState>,
+    guide: Guide,
+) -> impl IntoElement {
+    use auralyn_ui_model::slider::{fill, fraction};
+    let Guide {
+        range: (min, max),
+        value,
+        mark,
+        disabled,
+        label,
+    } = guide;
+    let (from, to) = fill(min, max, value);
+    div()
+        .relative()
+        .w_full()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h_6()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h_1p5()
+                        .rounded_full()
+                        .bg(color::track())
+                        .when(disabled, |this| this.opacity(0.5))
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(relative(from))
+                                .w(relative(to - from))
+                                .rounded_full()
+                                .bg(color::primary()),
+                        )
+                        .when_some(mark, |this, mark| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .top(px(-3.))
+                                    .h(px(12.))
+                                    .w(px(2.))
+                                    .ml(px(-1.))
+                                    .left(relative(fraction(min, max, mark)))
+                                    .rounded_full()
+                                    .bg(color::muted()),
+                            )
+                        }),
+                ),
+        )
+        .child(
+            gpui_kit::component::slider::Slider::new(state)
+                .horizontal()
+                .disabled(disabled)
+                .bg(gpui_kit::transparent_black())
+                // 外周が消えるので、塗りと見分けられる文字の色でつまみを塗る。
+                .text_color(color::foreground())
+                .accessibility_label(label),
+        )
+}

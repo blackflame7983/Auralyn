@@ -449,7 +449,10 @@ fn slider_row(
                         }
                     }
                 })
-                .child(Slider::new(state).horizontal().accessibility_label(label)),
+                .child(crate::part::slider(
+                    state,
+                    crate::part::Guide::of(state, Some(100.), false, label.into(), cx),
+                )),
         )
 }
 

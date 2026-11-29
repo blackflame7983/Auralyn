@@ -7,7 +7,7 @@ use auralyn_ui_model::sound::{self, Change, Knob, NoiseMode, Preset, Sound};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -623,12 +623,16 @@ pub(crate) fn slider_row(lang: Lang, row: Row, cx: &App) -> impl IntoElement {
                         });
                     }
                 })
-                .child(
-                    Slider::new(row.state)
-                        .horizontal()
-                        .disabled(disabled)
-                        .accessibility_label(row.named.clone()),
-                ),
+                .child(crate::part::slider(
+                    row.state,
+                    crate::part::Guide::of(
+                        row.state,
+                        Some(default),
+                        disabled,
+                        row.named.clone(),
+                        cx,
+                    ),
+                )),
         )
         // 値を押すと数を入れる欄になる。欄と値で幅と高さを同じにし、行をずらさない。
         .child(
