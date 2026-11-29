@@ -27,6 +27,7 @@ use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith,
 };
 use crate::home;
+use crate::hotkeys::Hotkeys;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::live::LivePanel;
 use crate::locale_file;
@@ -168,6 +169,10 @@ pub struct MainView {
     obs: ObsPanel,
     scenes: ScenePanel,
     prep: PrepPanel,
+    /// 設定＞ホットキーのキーの取得。
+    hotkeys: Hotkeys,
+    _hotkeys_blur: Subscription,
+    _hotkeys_away: Subscription,
     _ticker: Task<()>,
 }
 
@@ -401,6 +406,18 @@ impl MainView {
             detail: None,
             connect: false,
         });
+        let hotkeys_focus = cx.focus_handle();
+        let hotkeys_blur = cx.on_blur(&hotkeys_focus, window, |this, _, cx| {
+            this.hotkeys.cancel(&mut this.desktop);
+            cx.notify();
+        });
+        // 取得中に窓が隠れた・ほかへ移ったら取り消す（登録を外したままにしない）。
+        let hotkeys_away = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.hotkeys.cancel(&mut this.desktop);
+                cx.notify();
+            }
+        });
         Self {
             engine,
             desktop,
@@ -462,6 +479,9 @@ impl MainView {
             obs,
             scenes,
             prep,
+            hotkeys: Hotkeys::new(hotkeys_focus),
+            _hotkeys_blur: hotkeys_blur,
+            _hotkeys_away: hotkeys_away,
             _ticker: ticker,
         }
     }
@@ -867,7 +887,11 @@ impl MainView {
                         .update(cx, |_, window, cx| window.has_active_dialog(cx))
                         .unwrap_or(false)
                 });
-                if dialog {
+                // キーの取得中は、押したキーをそのまま取得の欄へ渡す。
+                let capturing = view
+                    .upgrade()
+                    .is_some_and(|view| view.read(cx).hotkeys.capturing());
+                if dialog || capturing {
                     cx.propagate();
                     return;
                 }
@@ -1656,11 +1680,15 @@ impl Render for MainView {
                                             .flex()
                                             .flex_col()
                                             .gap_6()
-                                            .child(settings::shortcuts(
-                                                lang,
-                                                &self.desktop.shortcuts,
-                                                self.desktop.shortcuts_error.as_deref(),
-                                            ))
+                                            .child(self.hotkeys.render(lang, &self.desktop, {
+                                                let entity = entity.clone();
+                                                Rc::new(move |edit, window, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
+                                                        cx.notify();
+                                                    })
+                                                })
+                                            }))
                                             .child(settings::app_keys(lang))
                                             .into_any_element(),
                                         Section::System => div()

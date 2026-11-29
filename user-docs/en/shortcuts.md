@@ -2,7 +2,7 @@
 title: "Hotkeys"
 description: "Learn the available keyboard actions and assignment precautions."
 order: 9
-uiLabels: ["Keys in the app", "How to use", "Help", "Keyboard shortcuts", "Emergency mute (toggle)", "Bypass VST (toggle)", "Switch to Sing mode", "Switch to Talk mode", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Settings", "Hotkeys", "Enter keys", "Not set", "Choose from a list", "Remove binding", "Fill recommended keys", "Save key settings"]
+uiLabels: ["Help", "How to use", "Keyboard shortcuts", "Settings", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Switch to Sing mode", "Switch to Talk mode", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set"]
 ---
 
 ## Open help {#help}
@@ -36,13 +36,10 @@ These actions can be assigned. Keys are not automatically assigned to every acti
 ## Assign keys {#assign}
 
 1. Open “Settings” → “Hotkeys”.
-2. On each row, read the action and the current keys, then use “Enter keys”. An assigned key has a frame. “Not set” has no frame. “Choose from a list” and “Remove binding” sit at the end of the row or on the line below.
-3. If using “Fill recommended keys”, review the filled combinations.
-4. Select “Save key settings” to apply them.
+2. On the action's row, select “Change”, then press a key together with Ctrl, Alt or Windows. It is saved and works right away. Press Esc to cancel.
+3. To remove keys, select × at the end of the row. A row without keys shows “Not set”.
 
-There is a total limit of 8 bindings. Singing and talking switches require saved modes. Avoid keys reserved by the OS or used by other apps. On layouts with AltGr, choose combinations that do not block typing.
-
-Recommended keys fill only unassigned actions. Existing assignments, duplicates and entries exceeding the limit are skipped. Changes take effect only after saving.
+You can use letters, digits, F1–F24, arrows, Space, Home, End, PageUp, PageDown and Insert. There is a total limit of 8 bindings. Keys already used by another action, keys Windows uses (Alt+F4, Windows+L, Windows+D) and keys in the app (Ctrl+1–5) are refused, with the reason shown below the list. If another app is using a key, the row gets a mark; hover it to see why. Singing and talking switches require saved modes.
 
 ## Use Stream Deck {#stream-deck}
 

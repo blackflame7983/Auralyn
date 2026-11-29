@@ -2,7 +2,7 @@
 //! GPUI の主スレッドで作る。Windows の主スレッドのメッセージループを GPUI と共有できるかを確かめる。
 //! 窓の × ではトレイへ隠す（音は止めない）。GPUI に窓を隠す手段が無いので、Win32 の ShowWindow を使う。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use auralyn_ui_model::shortcuts::{self, Binding};
 
@@ -20,7 +20,7 @@ pub struct Registered {
     pub error: Option<String>,
 }
 
-/// `shortcuts.json` を読む。無ければ既定。書き換える画面はまだ無い（読むだけ）。
+/// `shortcuts.json` を読む。無ければ既定。
 /// `key` はキーを読む（[`shortcuts::check`]）。余分な項目がある組は読めないものとする。
 fn load<K: PartialEq>(
     config_dir: &Path,
@@ -44,6 +44,20 @@ fn load<K: PartialEq>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     shortcuts::check(pairs, key).map_err(|issue| issue.detail())
+}
+
+/// `shortcuts.json` へ書く（設定の画面で替えたとき）。`unreadable` は読めなかったファイルで、上書きの前に `.bak` へ写す。
+fn save(config_dir: &Path, bindings: &[Binding], unreadable: bool) -> Result<(), String> {
+    let path = config_dir.join("shortcuts.json");
+    if unreadable && path.exists() {
+        std::fs::copy(&path, path.with_extension("json.bak")).map_err(|e| e.to_string())?;
+    }
+    let entries: Vec<_> = bindings
+        .iter()
+        .map(|b| serde_json::json!({ "action": b.action.name(), "shortcut": b.shortcut }))
+        .collect();
+    let text = serde_json::to_vec_pretty(&entries).map_err(|e| e.to_string())?;
+    crate::store::write_atomic(&path, &text).map_err(|e| e.to_string())
 }
 
 /// 二重起動を見分ける名前。設定のフォルダごとに1つ（`--config-dir` を変えた開発用の起動は別に動ける）。
@@ -185,9 +199,14 @@ mod imp {
         show: MenuItem,
         mute: MenuItem,
         quit: MenuItem,
-        _manager: Option<GlobalHotKeyManager>,
-        /// 登録したキーの ID と操作。
-        hotkeys: Vec<(u32, shortcuts::Action)>,
+        /// 登録の仕組み。作れなければ、どの組も同じ理由で登録できない。
+        manager: Result<GlobalHotKeyManager, String>,
+        /// 登録したキーと操作。
+        hotkeys: Vec<(HotKey, shortcuts::Action)>,
+        /// キーの取得中は登録を外す（押したキーが窓に届くように）。
+        paused: bool,
+        lang: Lang,
+        config_dir: PathBuf,
         pub shortcuts: Vec<Registered>,
         /// 保存を読めなかった理由。このときは1つも登録しない。
         pub shortcuts_error: Option<String>,
@@ -216,39 +235,74 @@ mod imp {
                 });
             let (tray, tray_error) = split(tray);
             let loaded = load(config_dir, |s| s.parse::<HotKey>().ok().map(|k| k.id()));
-            // 登録の仕組みを作れなければ、どの組も同じ理由で登録できない。
-            let manager = GlobalHotKeyManager::new().map_err(|e| e.to_string());
-            let mut hotkeys = Vec::new();
-            let mut registered = Vec::new();
-            let shortcuts_error = match loaded {
-                Ok(bindings) => {
-                    for binding in bindings {
-                        let error = manager
-                            .as_ref()
-                            .map_err(Clone::clone)
-                            .and_then(|manager| register(manager, &binding.shortcut))
-                            .map(|id| hotkeys.push((id, binding.action)))
-                            .err();
-                        registered.push(Registered { binding, error });
-                    }
-                    None
-                }
-                Err(e) => Some(e),
-            };
-            Self {
+            let (bindings, shortcuts_error) = split(loaded);
+            let mut desktop = Self {
                 _tray: tray,
                 show,
                 mute,
                 quit,
-                _manager: manager.ok(),
-                hotkeys,
-                shortcuts: registered,
+                manager: GlobalHotKeyManager::new().map_err(|e| e.to_string()),
+                hotkeys: Vec::new(),
+                paused: false,
+                lang,
+                config_dir: config_dir.to_owned(),
+                shortcuts: Vec::new(),
                 shortcuts_error,
                 tray_error,
-            }
+            };
+            desktop.register(bindings.unwrap_or_default());
+            desktop
         }
 
-        pub fn set_lang(&self, lang: Lang) {
+        /// いまの登録を外し、`bindings` を登録し直す（止めている間は覚えるだけ）。
+        fn register(&mut self, bindings: Vec<Binding>) {
+            if let Ok(manager) = &self.manager {
+                for (hotkey, _) in self.hotkeys.drain(..) {
+                    let _ = manager.unregister(hotkey);
+                }
+            }
+            // 止めている間は、前に登録できなかった印をそのまま残す。
+            let previous = std::mem::take(&mut self.shortcuts);
+            self.shortcuts = bindings
+                .into_iter()
+                .map(|binding| {
+                    let error = if self.paused {
+                        previous
+                            .iter()
+                            .find(|r| r.binding == binding)
+                            .and_then(|r| r.error.clone())
+                    } else {
+                        self.manager
+                            .as_ref()
+                            .map_err(Clone::clone)
+                            .and_then(|manager| register(manager, &binding.shortcut, self.lang))
+                            .map(|hotkey| self.hotkeys.push((hotkey, binding.action)))
+                            .err()
+                    };
+                    Registered { binding, error }
+                })
+                .collect();
+        }
+
+        /// キーの取得の間、登録を外す・戻す。
+        pub fn set_paused(&mut self, paused: bool) {
+            if self.paused == paused {
+                return;
+            }
+            self.paused = paused;
+            self.register(self.bindings());
+        }
+
+        /// 替えた組を保存して登録し直す。保存できなければ何も替えない。
+        pub fn apply(&mut self, bindings: Vec<Binding>) -> Result<(), String> {
+            save(&self.config_dir, &bindings, self.shortcuts_error.is_some())?;
+            self.shortcuts_error = None;
+            self.register(bindings);
+            Ok(())
+        }
+
+        pub fn set_lang(&mut self, lang: Lang) {
+            self.lang = lang;
             self.show.set_text(core(lang, keys::TRAY_SHOW));
             self.mute.set_text(core(lang, keys::EMERGENCY));
             self.quit.set_text(core(lang, keys::TRAY_QUIT));
@@ -264,7 +318,11 @@ mod imp {
                 if event.state != HotKeyState::Pressed {
                     continue;
                 }
-                if let Some(&(_, action)) = self.hotkeys.iter().find(|(id, _)| *id == event.id) {
+                if let Some(&(_, action)) = self
+                    .hotkeys
+                    .iter()
+                    .find(|(hotkey, _)| hotkey.id() == event.id)
+                {
                     actions.push(Action::Shortcut(action));
                 }
             }
@@ -291,11 +349,20 @@ mod imp {
         }
     }
 
-    /// 1つ登録し、その ID を返す。
-    fn register(manager: &GlobalHotKeyManager, shortcut: &str) -> Result<u32, String> {
+    /// 1つ登録する。ほかのアプリが使っているときは、そう書いた理由を返す。
+    fn register(
+        manager: &GlobalHotKeyManager,
+        shortcut: &str,
+        lang: Lang,
+    ) -> Result<HotKey, String> {
         let hotkey: HotKey = shortcut.parse().map_err(|e| format!("{e}"))?;
-        manager.register(hotkey).map_err(|e| e.to_string())?;
-        Ok(hotkey.id())
+        manager.register(hotkey).map_err(|e| match e {
+            global_hotkey::Error::AlreadyRegistered(_) => {
+                core(lang, keys::HOTKEY_IN_USE).to_owned()
+            }
+            e => e.to_string(),
+        })?;
+        Ok(hotkey)
     }
 
     fn split<T>(result: Result<T, String>) -> (Option<T>, Option<String>) {
@@ -312,6 +379,7 @@ mod imp {
 
     /// Windows 以外では作らない（対象は Windows だけ）。保存は読んで、登録できない理由を付けて見せる。
     pub struct Desktop {
+        config_dir: PathBuf,
         pub shortcuts: Vec<Registered>,
         pub shortcuts_error: Option<String>,
         pub tray_error: Option<String>,
@@ -319,31 +387,42 @@ mod imp {
 
     impl Desktop {
         pub fn new(_lang: Lang, config_dir: &Path) -> Self {
-            let (shortcuts, shortcuts_error) = match load(config_dir, |s| Some(s.to_owned())) {
-                Ok(bindings) => (
-                    bindings
-                        .into_iter()
-                        .map(|binding| Registered {
-                            binding,
-                            error: Some("Windows only".into()),
-                        })
-                        .collect(),
-                    None,
-                ),
+            let (bindings, shortcuts_error) = match load(config_dir, |s| Some(s.to_owned())) {
+                Ok(bindings) => (bindings, None),
                 Err(e) => (Vec::new(), Some(e)),
             };
             Self {
-                shortcuts,
+                config_dir: config_dir.to_owned(),
+                shortcuts: unregistered(bindings),
                 shortcuts_error,
                 tray_error: Some("Windows only".into()),
             }
         }
 
-        pub fn set_lang(&self, _lang: Lang) {}
+        pub fn set_paused(&mut self, _paused: bool) {}
+
+        pub fn apply(&mut self, bindings: Vec<Binding>) -> Result<(), String> {
+            save(&self.config_dir, &bindings, self.shortcuts_error.is_some())?;
+            self.shortcuts_error = None;
+            self.shortcuts = unregistered(bindings);
+            Ok(())
+        }
+
+        pub fn set_lang(&mut self, _lang: Lang) {}
 
         pub fn poll(&self) -> Vec<Action> {
             Vec::new()
         }
+    }
+
+    fn unregistered(bindings: Vec<Binding>) -> Vec<Registered> {
+        bindings
+            .into_iter()
+            .map(|binding| Registered {
+                binding,
+                error: Some("Windows only".into()),
+            })
+            .collect()
     }
 
     pub fn set_shown(_window: &gpui_kit::Window, _shown: bool) {}
@@ -362,6 +441,11 @@ mod imp {
 pub use imp::{claim, reduce_motion, set_dark_title, set_shown, Desktop};
 
 impl Desktop {
+    /// いまの組（登録できたかによらない）。
+    pub fn bindings(&self) -> Vec<Binding> {
+        self.shortcuts.iter().map(|s| s.binding.clone()).collect()
+    }
+
     /// 登録できなかったショートカットがあるか。
     pub fn shortcut_failed(&self) -> bool {
         self.shortcuts.iter().any(|s| s.error.is_some())

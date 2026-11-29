@@ -234,7 +234,6 @@ pub mod keys {
     pub const TRAY: &str = "gpuiShell.tray";
     pub const SHORTCUTS_EMPTY: &str = "shortcuts.captureEmpty";
     pub const SHORTCUTS_UNREADABLE: &str = "gpuiShell.shortcutsUnreadable";
-    pub const SHORTCUTS_READ_ONLY: &str = "gpuiShell.shortcutsReadOnly";
     pub const SHORTCUT_MUTE_TOGGLE: &str = "settings.ShortcutsPanel.363";
     pub const SHORTCUT_MUTE_ON: &str = "settings.ShortcutsPanel.364";
     pub const SHORTCUT_MUTE_OFF: &str = "settings.ShortcutsPanel.365";
@@ -429,6 +428,21 @@ pub mod keys {
     pub const RESET_NAMED: &str = "gpuiShell.resetNamed";
     pub const TYPE_VALUE: &str = "gpuiShell.typeValue";
     pub const APP_KEYS: &str = "gpuiShell.appKeys";
+    pub const HOTKEY_IN_USE: &str = "gpuiShell.hotkeyInUse";
+    pub const HOTKEY_CHANGE: &str = "gpuiShell.hotkeyChange";
+    pub const HOTKEY_CHANGE_NAMED: &str = "gpuiShell.hotkeyChangeNamed";
+    pub const HOTKEY_WAITING: &str = "gpuiShell.hotkeyWaiting";
+    pub const HOTKEY_HINT: &str = "gpuiShell.hotkeyHint";
+    pub const HOTKEY_CLEAR_NAMED: &str = "gpuiShell.hotkeyClearNamed";
+    pub const HOTKEY_NEEDS_MODIFIER: &str = "gpuiShell.hotkeyNeedsModifier";
+    pub const HOTKEY_UNSUPPORTED: &str = "gpuiShell.hotkeyUnsupported";
+    pub const HOTKEY_RESERVED: &str = "gpuiShell.hotkeyReserved";
+    pub const HOTKEY_APP_KEY: &str = "gpuiShell.hotkeyAppKey";
+    pub const HOTKEY_TAKEN: &str = "gpuiShell.hotkeyTaken";
+    pub const HOTKEY_TOO_MANY: &str = "gpuiShell.hotkeyTooMany";
+    pub const HOTKEY_SET: &str = "gpuiShell.hotkeySet";
+    pub const HOTKEY_REMOVED: &str = "gpuiShell.hotkeyRemoved";
+    pub const HOTKEY_SAVE_FAILED: &str = "gpuiShell.hotkeySaveFailed";
     pub const APP_KEYS_VALUE: &str = "gpuiShell.appKeysValue";
     pub const VST_ON: &str = "gpuiShell.vstOn";
     pub const VST_DRAG: &str = "gpuiShell.vstDrag";
@@ -752,7 +766,22 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 739] = [
+    pub const ALL: [&str; 753] = [
+        HOTKEY_IN_USE,
+        HOTKEY_CHANGE,
+        HOTKEY_CHANGE_NAMED,
+        HOTKEY_WAITING,
+        HOTKEY_HINT,
+        HOTKEY_CLEAR_NAMED,
+        HOTKEY_NEEDS_MODIFIER,
+        HOTKEY_UNSUPPORTED,
+        HOTKEY_RESERVED,
+        HOTKEY_APP_KEY,
+        HOTKEY_TAKEN,
+        HOTKEY_TOO_MANY,
+        HOTKEY_SET,
+        HOTKEY_REMOVED,
+        HOTKEY_SAVE_FAILED,
         VST_ON,
         VST_DRAG,
         TYPE_VALUE,
@@ -1097,7 +1126,6 @@ pub mod keys {
         TRAY,
         SHORTCUTS_EMPTY,
         SHORTCUTS_UNREADABLE,
-        SHORTCUTS_READ_ONLY,
         SHORTCUT_MUTE_TOGGLE,
         SHORTCUT_MUTE_ON,
         SHORTCUT_MUTE_OFF,

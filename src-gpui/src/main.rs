@@ -11,6 +11,7 @@ mod connect;
 mod desktop;
 mod engine;
 mod home;
+mod hotkeys;
 mod i18n;
 mod limiter;
 mod live;
