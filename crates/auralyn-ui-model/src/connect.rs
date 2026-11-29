@@ -342,6 +342,16 @@ pub fn value_at(values: &[u32], row: usize) -> Option<u32> {
     values.get(row.checked_sub(1)?).copied()
 }
 
+/// バッファ1つ分の長さ（ms、小数1桁）。機器の申告から計算した値で、実測の往復の遅延ではない。
+/// 周波数かバッファが「自動」なら `None`。
+pub fn buffer_ms(rate: Option<u32>, buffer: Option<u32>) -> Option<String> {
+    let (rate, buffer) = (rate.filter(|&r| r > 0)?, buffer?);
+    Some(format!(
+        "{:.1}",
+        f64::from(buffer) * 1000.0 / f64::from(rate)
+    ))
+}
+
 /// ASIO で入力に選んだドライバーと同じ名前の出力。
 pub fn shared_output<'a>(outputs: &[&'a Device], input: &Device) -> Option<&'a Device> {
     outputs
@@ -423,6 +433,25 @@ pub fn restart_blocker(unchanged: bool, locked: bool) -> Option<RestartBlocker> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn buffer_ms_needs_both_values() {
+        assert_eq!(
+            super::buffer_ms(Some(48_000), Some(256)).as_deref(),
+            Some("5.3")
+        );
+        assert_eq!(
+            super::buffer_ms(Some(96_000), Some(512)).as_deref(),
+            Some("5.3")
+        );
+        assert_eq!(
+            super::buffer_ms(Some(44_100), Some(1024)).as_deref(),
+            Some("23.2")
+        );
+        assert_eq!(super::buffer_ms(None, Some(256)), None);
+        assert_eq!(super::buffer_ms(Some(48_000), None), None);
+        assert_eq!(super::buffer_ms(Some(0), Some(256)), None);
+    }
+
     use super::*;
 
     #[test]

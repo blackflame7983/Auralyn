@@ -56,7 +56,7 @@ pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoEleme
                     .flex_wrap()
                     .items_center()
                     .gap_x_2()
-                    .child(Icon::new(IconName::AudioWaveform).text_color(color::primary()))
+                    .child(Icon::new(IconName::AudioWaveform).text_color(color::muted()))
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title)),
             )
             .child(

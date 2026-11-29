@@ -708,9 +708,12 @@ impl ConnectPage {
                 .selected_value()
                 .map(|value| format!("{} {value}", core(lang, label)))
         };
+        let (rate, buffer) = self.values(cx);
         let summary = [
             value(keys::SAMPLE_RATE, &self.rate),
             value(keys::BUFFER_SIZE, &self.buffer),
+            connect::buffer_ms(rate, buffer)
+                .map(|ms| core_with(lang, keys::BUFFER_MS, &[("ms", &ms)])),
         ]
         .into_iter()
         .flatten()
