@@ -1041,6 +1041,16 @@ impl MainView {
         }
     }
 
+    /// 音づくりの区切りを、ほかの行き先からでも開く。音づくりの中で移るときは、離れる区切りの測定・録音を止める。
+    fn open_sound_part(&mut self, part: Part) {
+        if self.page != Page::Sound {
+            self.sound_part = part;
+            self.open(Page::Sound);
+        } else if let Some(index) = self.sound_parts().iter().position(|&p| p == part) {
+            self.open_child(index);
+        }
+    }
+
     /// 設定の区切りを移るとき。システムは、開いた時点の統計と VST のリセットの結果を読み直す。
     fn open_section(&mut self, section: Section) {
         if section != self.settings_section {
@@ -1361,14 +1371,27 @@ impl Render for MainView {
                 })
             }
         });
+        let on_voice_check = (!self.music).then(|| {
+            let entity = entity.clone();
+            move |_: &mut Window, cx: &mut App| {
+                entity.update(cx, |this, cx| {
+                    this.open_sound_part(Part::Check);
+                    cx.notify();
+                })
+            }
+        });
         let band = shell::band(
-            self.phase,
-            self.elapsed_shown
-                .map(|seconds| elapsed_label(seconds).into()),
-            self.modes.badges(lang),
-            route,
+            shell::Band {
+                phase: self.phase,
+                elapsed: self
+                    .elapsed_shown
+                    .map(|seconds| elapsed_label(seconds).into()),
+                badges: self.modes.badges(lang),
+                route,
+                lang,
+            },
             on_open_muted,
-            lang,
+            on_voice_check,
             {
                 let entity = entity.clone();
                 move |_, cx| {
@@ -1889,10 +1912,7 @@ fn goto(entity: &Entity<MainView>) -> crate::prep::OnGoto {
         entity.update(cx, |this, cx| {
             match goto {
                 Goto::Connect => this.open(Page::Connect),
-                Goto::Sound(part) => {
-                    this.sound_part = part;
-                    this.open(Page::Sound)
-                }
+                Goto::Sound(part) => this.open_sound_part(part),
                 Goto::Settings(section) => {
                     this.settings_section = section;
                     this.open(Page::Settings)
