@@ -740,7 +740,7 @@ impl MixPanel {
                     .items_center()
                     .gap_2()
                     .child(
-                        div().w(px(120.)).child(
+                        div().w(color::width("field")).child(
                             Input::new(&self.offset).aria_label(core(lang, keys::MIX_OFFSET)),
                         ),
                     )

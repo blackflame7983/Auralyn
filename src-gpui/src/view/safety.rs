@@ -324,7 +324,7 @@ fn meter_bar(id: &'static str, reading: &Meter, lang: Lang) -> impl IntoElement 
         .relative()
         .w_full()
         .h(px(16.))
-        .rounded(px(4.))
+        .rounded(px(color::radius("xs")))
         .overflow_hidden()
         .bg(color::track())
         .child(

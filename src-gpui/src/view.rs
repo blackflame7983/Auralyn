@@ -1470,7 +1470,7 @@ impl Render for MainView {
                                         match self.page {
                                 Page::Home => this
                                     .when_some(self.recovery.as_ref(), |this, exit| {
-                                        this.child(div().max_w(px(560.)).child(recovery::render(
+                                        this.child(div().max_w(color::width("content")).child(recovery::render(
                                             exit,
                                             lang,
                                             self.phase.can_start(),
@@ -1486,7 +1486,7 @@ impl Render for MainView {
                                         )))
                                     })
                                     .when(self.first_run, |this| {
-                                        this.child(div().max_w(px(560.)).child(self.setup.render(
+                                        this.child(div().max_w(color::width("content")).child(self.setup.render(
                                             lang,
                                             self.phase.can_start(),
                                             cx,
@@ -1551,7 +1551,7 @@ impl Render for MainView {
                                                     auralyn_ui_model::music::cable_playback_name,
                                                 );
                                                 this.child(
-                                                    div().max_w(px(560.)).child(note(
+                                                    div().max_w(color::width("content")).child(note(
                                                         match playback {
                                                             Some(name) => core_with(
                                                                 lang,
@@ -1572,7 +1572,7 @@ impl Render for MainView {
                                                     self.setups
                                                         .render_music(lang, cx, send.clone())
                                                         .map(|card| {
-                                                            div().max_w(px(560.)).child(card)
+                                                            div().max_w(color::width("content")).child(card)
                                                         }),
                                                 )
                                             })
@@ -1592,13 +1592,13 @@ impl Render for MainView {
                                                             },
                                                         )
                                                         .map(|card| {
-                                                            div().max_w(px(560.)).child(card)
+                                                            div().max_w(color::width("content")).child(card)
                                                         }),
                                                 )
                                             })
                                             // 接続の確認は声の送り先（OBS・通話）を確かめるので、音楽を聴くときは出さない。
                                             .when(!self.music, |this| {
-                                                this.child(div().max_w(px(560.)).child(self.prep.render(
+                                                this.child(div().max_w(color::width("content")).child(self.prep.render(
                                                     lang,
                                                     {
                                                         let entity = entity.clone();
@@ -1623,7 +1623,7 @@ impl Render for MainView {
                                             // 右の列の先頭に VST の短い一覧（今どの VST を通しているかをホームで見て切り替える）。
                                             .child({
                                                 let entity = entity.clone();
-                                                div().max_w(px(560.)).child(
+                                                div().max_w(color::width("content")).child(
                                                     self.vst.render_quick(lang, send.clone(), move |_, cx| {
                                                         entity.update(cx, |this, cx| {
                                                             this.open(Page::Vst);
@@ -1633,7 +1633,7 @@ impl Render for MainView {
                                                 )
                                             })
                                             .when(!self.music || self.mix.in_use(), |this| {
-                                                this.child(div().max_w(px(560.)).child(
+                                                this.child(div().max_w(color::width("content")).child(
                                                     self.mix.render(
                                                         lang,
                                                         self.live.ready(),
@@ -1642,7 +1642,7 @@ impl Render for MainView {
                                                         goto(&entity),
                                                     ),
                                                 ))
-                                                .child(div().max_w(px(560.)).child(
+                                                .child(div().max_w(color::width("content")).child(
                                                     self.post.render(
                                                         lang,
                                                         self.mix.active(),
@@ -1761,9 +1761,9 @@ impl Render for MainView {
                                 )),
                                 Page::Sound => this.child(match self.shown_part() {
                                     Part::Modes => {
-                                        div().max_w(px(560.)).child(self.modes.render(lang, send))
+                                        div().max_w(color::width("content")).child(self.modes.render(lang, send))
                                     }
-                                    Part::Check => div().max_w(px(560.)).child(self.voice.render(
+                                    Part::Check => div().max_w(color::width("content")).child(self.voice.render(
                                         lang,
                                         self.phase == Phase::Running,
                                         cx,

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use auralyn_core::design::{tokens, Theme};
 use gpui_kit::component::ThemeColor;
-use gpui_kit::{linear_color_stop, linear_gradient, px, rgb, App, Background, Hsla};
+use gpui_kit::{linear_color_stop, linear_gradient, px, rgb, App, Background, Hsla, Pixels};
 
 /// 選んでいるテーマ（`Theme::ALL` の位置）。描くたびに読むので、変えたら窓を描き直す。
 static THEME: AtomicUsize = AtomicUsize::new(1);
@@ -203,6 +203,13 @@ pub fn radius(name: &str) -> f32 {
         .unwrap_or_else(|| panic!("design/tokens.json に角丸 {name} がありません"))
 }
 
+/// 幅（px）。値は `tokens.json` の `width` から取る。
+pub fn width(name: &str) -> Pixels {
+    px(tokens()
+        .width(name)
+        .unwrap_or_else(|| panic!("tokens.json に幅 {name} がありません")))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -238,5 +245,8 @@ mod tests {
         assert!(super::radius("card") > 0.0);
         super::paint_parts(&mut gpui_kit::component::ThemeColor::default());
         assert!(super::radius("control") > 0.0 && super::radius("lg") > 0.0);
+        for name in ["content", "column", "flex-min", "field"] {
+            assert!(super::width(name) > gpui_kit::px(0.));
+        }
     }
 }

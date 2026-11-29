@@ -57,7 +57,7 @@ pub fn render(body: impl IntoElement, lang: Lang) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap_6()
-        .max_w(px(560.))
+        .max_w(color::width("content"))
         .child(body)
         .child(note(format!(
             "{} {}",

@@ -298,7 +298,7 @@ impl SoundPage {
             .flex()
             .flex_col()
             .gap_6()
-            .max_w(px(560.))
+            .max_w(color::width("content"))
             // ON/OFF のある区画（ノイズ低減・声を整える）だけの補足。
             .when(matches!(part, Part::Noise | Part::Voice), |this| {
                 this.child(

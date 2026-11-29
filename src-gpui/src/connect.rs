@@ -579,11 +579,13 @@ impl ConnectPage {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(div().flex_1().min_w(px(200.)).child(note(core_with(
-                            lang,
-                            keys::USAGE_SWITCH_DEVICES,
-                            &[("input", &input), ("output", &output), ("name", &name)],
-                        ))))
+                        .child(div().flex_1().min_w(color::width("flex-min")).child(note(
+                            core_with(
+                                lang,
+                                keys::USAGE_SWITCH_DEVICES,
+                                &[("input", &input), ("output", &output), ("name", &name)],
+                            ),
+                        )))
                         .child(
                             Button::new("connect-switch-purpose")
                                 .label(core(lang, keys::USAGE_LOAD))

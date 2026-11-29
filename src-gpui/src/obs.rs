@@ -18,6 +18,7 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::color;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::obs_changes::Changes;
 use crate::obs_link::{ObsLink, Order, Reply, Setup, SetupDone};
@@ -316,12 +317,12 @@ impl ObsPanel {
                         .flex()
                         .flex_wrap()
                         .gap_3()
-                        .child(div().flex_1().min_w(px(200.)).child(field(
+                        .child(div().flex_1().min_w(color::width("flex-min")).child(field(
                             keys::OBS_HOST,
                             &self.host,
                             !editable,
                         )))
-                        .child(div().w(px(120.)).child(field(
+                        .child(div().w(color::width("field")).child(field(
                             keys::OBS_PORT,
                             &self.port,
                             !editable,

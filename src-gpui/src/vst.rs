@@ -428,7 +428,7 @@ fn row(
                         div()
                             .flex_none()
                             .px_1()
-                            .rounded(px(4.))
+                            .rounded(px(color::radius("xs")))
                             .border_1()
                             .border_color(color::border())
                             .text_xs()

@@ -102,7 +102,7 @@ impl SetupsPanel {
                             .items_center()
                             .gap_2()
                             .child(
-                                div().flex_1().min_w(px(200.)).child(
+                                div().flex_1().min_w(color::width("flex-min")).child(
                                     Select::new(&self.chosen)
                                         .placeholder(core(lang, keys::MUSIC_PRESET_CHOOSE))
                                         .accessibility_label(core(lang, keys::MUSIC_PRESET_LABEL)),
@@ -165,7 +165,7 @@ impl SetupsPanel {
                         .items_center()
                         .gap_2()
                         .child(
-                            div().flex_1().min_w(px(200.)).child(
+                            div().flex_1().min_w(color::width("flex-min")).child(
                                 Select::new(&self.chosen)
                                     .placeholder(core(lang, keys::SETUPS_CHOOSE))
                                     .empty(move |_, _| {

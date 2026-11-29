@@ -81,6 +81,8 @@ pub struct Tokens {
     pub colors: BTreeMap<String, ThemedColor>,
     /// 角丸（px）。
     pub radius: BTreeMap<String, f32>,
+    /// 幅（px）：`content` は1列の中身の最大幅、`column` は2列の最小幅、`flex-min` は伸びる欄の最小幅、`field` は短い欄の幅。
+    pub width: BTreeMap<String, f32>,
 }
 
 impl Tokens {
@@ -94,6 +96,10 @@ impl Tokens {
 
     pub fn radius(&self, name: &str) -> Option<f32> {
         self.radius.get(name).copied()
+    }
+
+    pub fn width(&self, name: &str) -> Option<f32> {
+        self.width.get(name).copied()
     }
 }
 
@@ -122,6 +128,7 @@ mod tests {
             }
         }
         assert_eq!(tokens.radius("card"), Some(12.0));
+        assert_eq!(tokens.width("content"), Some(560.0));
     }
 
     /// WCAG の相対輝度。

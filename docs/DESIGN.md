@@ -391,7 +391,7 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 - 音を消している VST があるときは、そのミュートのボタンを危険の色にする。
 - 停止も危険の操作として扱い、安全な操作と見分ける〔未実装 #1019：帯の「停止」は `outline` で確認を挟まない〕。
 - 押せないボタンは gpui-component の無効の見た目で見分け、何をすれば押せるかを出す（6章）。
-- 角丸は、操作 10px（`radius.control`）、カード 12px（`radius.card`）、丸の3つにする〔一部 #983：`sm` 8px と直書きの 4px が残る〕。
+- 角丸は、操作 10px（`radius.control`）、カード 12px（`radius.card`）、丸の3つにする〔一部 #983：`sm` 8px と、小さい印の `xs` 4px が残る〕。
 - 状態の点、つまみ、緊急ミュート、Switch、ラジオは丸のままにする。
 
 **選ぶ UI**
@@ -444,7 +444,7 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 | :--- | :--- | :--- |
 | 窓 | 既定 1024×768、最小 900×600 | `src-gpui/src/main.rs` |
 | 外枠 | レールの幅 76px（1項目 56px）、子の列 168px（1項目 34px）、上の帯の高さ 48px、右の列 212px（内側と間 12px） | `src-gpui/src/shell.rs` の `RAIL_WIDTH`・`SUBNAV_WIDTH`・`BAND_HEIGHT`、`src-gpui/src/view.rs` の `SAFETY_COLUMN_WIDTH` |
-| 中身 | ページの内側 16px、2列は各 320〜560px、1列の画面と設定は最大 560px、カードの内側 16px、カードの間 12px（設定は 24px）、ⓘ の窓は最大 320px | `part::columns`・`part::Card`・`part::hint`、`view.rs` |
+| 中身 | ページの内側 16px、2列は各 320〜560px、1列の画面と設定は最大 560px、カードの内側 16px、カードの間 12px（設定は 24px）、ⓘ の窓は最大 320px | `crates/auralyn-core/tokens.json` の `width`（`content`・`column`・`flex-min`・`field`）を `color::width` で取る。`part::columns`・`part::Card`・`part::hint`、`view.rs` |
 | 部品 | `Button` の Medium 高さ 32px、Small 24px、XSmall 20px（アイコンだけは同じ辺の正方形）。`Input`・`Select` の Medium 32px | gpui-component 0.11.0 の既定 |
 
 - 余った高さを、カードや帯を伸ばして埋めない。
@@ -502,7 +502,7 @@ Auralyn は作業の道具なので、動きは状態の変化を伝えるため
 
 ### 5.8 部品の一覧
 
-役割ごとに下の部品を使う〔未決 #1014：ミュートが3種類、畳む操作が3種類ある〕。見た目・キー操作・読み上げは部品が持ち、使う側は余白と配置だけを決める〔一部 #983：角丸・幅・不透明度の直書きが残る〕。
+役割ごとに下の部品を使う〔未決 #1014：ミュートが3種類、畳む操作が3種類ある〕。見た目・キー操作・読み上げは部品が持ち、使う側は余白と配置だけを決める〔一部 #983：不透明度の直書きが残る〕。
 
 | 役割 | 部品 | 決まり |
 | :--- | :--- | :--- |
@@ -651,7 +651,7 @@ UI・文言を変える PR で確かめる。実機の合否は、確かめた�
 - この章は、GPUI 版（`src-gpui/`）の画面の骨格の正本である。
 - 決定の経緯と理由は `docs/gpui/decisions.md` にある。この章と食い違ったら、日付の新しい decisions.md を正とし、この章を直す。
 - 印の無い規則は、HEAD の GPUI 版で守られている。印の意味は文書の冒頭の表のとおり。
-- 振る舞いの規則（メーターの読み・判定）は `crates/auralyn-ui-model` に置き、画面は描くだけにする。色と角丸は `crates/auralyn-core/tokens.json`、文言は `crates/auralyn-core/locales/` から取る。
+- 振る舞いの規則（メーターの読み・判定）は `crates/auralyn-ui-model` に置き、画面は描くだけにする。色・角丸・幅は `crates/auralyn-core/tokens.json`、文言は `crates/auralyn-core/locales/` から取る。
 
 ### 10.2 利用者
 

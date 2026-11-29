@@ -359,7 +359,7 @@ impl VoicePanel {
                     .items_center()
                     .gap_2()
                     .child(
-                        div().flex_1().min_w(px(200.)).child(
+                        div().flex_1().min_w(color::width("flex-min")).child(
                             Select::new(&self.devices)
                                 .placeholder(core(lang, keys::LISTEN_CHOOSE))
                                 .accessibility_label(core(lang, keys::LISTEN_DEVICE)),

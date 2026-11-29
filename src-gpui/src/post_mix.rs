@@ -228,7 +228,7 @@ impl PostMixPanel {
                         .items_center()
                         .gap_2()
                         .child(
-                            div().flex_1().min_w(px(200.)).child(
+                            div().flex_1().min_w(color::width("flex-min")).child(
                                 Select::new(&self.catalog)
                                     .placeholder(core(lang, keys::POST_CHOOSE))
                                     .search_placeholder(core(lang, keys::POST_CHOOSE))

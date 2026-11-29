@@ -17,6 +17,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use vst_host_lib::obs_setup::{TimingMetadata, TimingTargets};
 
+use crate::color;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::obs::OnOrder;
 use crate::obs_link::{Order, Setup, Timing};
@@ -331,12 +332,12 @@ impl TimingPanel {
                     )
                     .child(
                         div()
-                            .w(px(120.))
+                            .w(color::width("field"))
                             .child(field(keys::OBS_TIMING_FPS, &self.fps)),
                     )
                     .child(
                         div()
-                            .w(px(120.))
+                            .w(color::width("field"))
                             .child(field(keys::OBS_TIMING_TRACK, &self.track)),
                     ),
             )

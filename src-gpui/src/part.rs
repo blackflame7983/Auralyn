@@ -266,8 +266,8 @@ pub fn columns(left: impl IntoElement, right: impl IntoElement) -> impl IntoElem
     let column = |content: AnyElement| {
         div()
             .flex_1()
-            .min_w(px(320.))
-            .max_w(px(560.))
+            .min_w(color::width("column"))
+            .max_w(color::width("content"))
             .child(content)
     };
     div()
