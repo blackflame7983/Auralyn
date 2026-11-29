@@ -89,8 +89,8 @@ impl Page {
         )
     }
 
-    /// 読み上げとツールチップの名前。接続だけ、短い名前では中身が伝わらないので補う。
-    fn name(self, lang: Lang) -> &'static str {
+    /// 読み上げとツールチップとページの題名の名前。接続だけ、短い名前では中身が伝わらないので補う。
+    pub fn name(self, lang: Lang) -> &'static str {
         match self {
             Page::Connect => core(lang, keys::RAIL_CONNECT_NAME),
             page => page.label(lang),
@@ -252,15 +252,7 @@ pub fn subnav(
                 .gap_0p5()
                 .px_2()
                 .py_3()
-                .child(
-                    div()
-                        .px_2()
-                        .pb_2()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color::muted())
-                        .child(title),
-                )
+                // 行き先の名前は中央のページの題名に出すので、ここでは読み上げの名前だけにする。
                 .children(
                     children
                         .labels

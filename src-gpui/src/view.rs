@@ -1509,7 +1509,9 @@ impl Render for MainView {
                                 .p_4()
                                 .child(crate::part::reveal(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
-                                    div().flex().flex_col().gap_3().map(|this| {
+                                    div().flex().flex_col().gap_3().when(self.page != Page::Home, |this| {
+                                        this.child(crate::part::page_title(self.page.name(lang)))
+                                    }).map(|this| {
                                         match self.page {
                                 Page::Home => this
                                     .when_some(self.recovery.as_ref(), |this, exit| {

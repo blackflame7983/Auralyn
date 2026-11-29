@@ -176,7 +176,7 @@ impl MainView {
                     .text_xs()
                     .text_color(color::muted())
                     .child(core(lang, keys::PEAK))
-                    .child(div().font_family("Consolas").child(if stopped {
+                    .child(div().child(if stopped {
                         "—".to_string()
                     } else {
                         format!("{} dBFS", meter::format_peak(self.output.peak()))
