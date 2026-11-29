@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputEvent;
-use gpui_kit::component::select::SelectEvent;
+use gpui_kit::component::select::{SearchableVec, SelectEvent};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
@@ -200,12 +200,18 @@ impl MainView {
         .detach();
         let connect = ConnectPage::new(lang, window, cx);
         let setup = SetupPanel::new(window, cx);
-        for state in [&setup.input, &setup.output, &connect.output_mode] {
-            cx.subscribe(state, |_, _, _: &SelectEvent<Vec<SharedString>>, cx| {
-                cx.notify()
-            })
+        for state in [&setup.input, &setup.output] {
+            cx.subscribe(
+                state,
+                |_, _, _: &SelectEvent<SearchableVec<SharedString>>, cx| cx.notify(),
+            )
             .detach();
         }
+        cx.subscribe(
+            &connect.output_mode,
+            |_, _, _: &SelectEvent<Vec<SharedString>>, cx| cx.notify(),
+        )
+        .detach();
         let vst = VstPage::new(window, cx);
         let scan_folders = crate::vst_folders::ScanFolders::new(&config_dir, window, cx);
         cx.subscribe_in(
@@ -297,7 +303,7 @@ impl MainView {
             cx.subscribe_in(
                 state,
                 window,
-                |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                |this, _, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
                     this.connect.devices_changed(window, cx);
                     cx.notify();
                 },
