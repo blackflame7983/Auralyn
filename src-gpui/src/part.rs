@@ -11,7 +11,7 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Icon, Selectable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -374,6 +374,23 @@ pub fn segment_of<T: Copy + PartialEq + 'static>(
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    segment_when(
+        id,
+        options
+            .into_iter()
+            .map(|(value, label)| (value, label, true)),
+        current,
+        on_pick,
+    )
+}
+
+/// `segment_of` の、選べない選択肢を含む形。3つ目が `false` の選択肢は押せない（理由は横に `why` で出す）。
+pub fn segment_when<T: Copy + PartialEq + 'static>(
+    id: impl Into<SharedString>,
+    options: impl IntoIterator<Item = (T, SharedString, bool)>,
+    current: Option<T>,
+    on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let id: SharedString = id.into();
     let on_pick = Rc::new(on_pick);
     ButtonGroup::new(id)
@@ -382,11 +399,12 @@ pub fn segment_of<T: Copy + PartialEq + 'static>(
             options
                 .into_iter()
                 .enumerate()
-                .map(|(index, (value, label))| {
+                .map(|(index, (value, label, enabled))| {
                     let on_pick = on_pick.clone();
                     Button::new(index)
                         .label(label)
                         .selected(current == Some(value))
+                        .disabled(!enabled)
                         .on_click(move |_, window, cx| on_pick(value, window, cx))
                 }),
         )

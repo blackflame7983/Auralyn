@@ -1,14 +1,12 @@
 //! ホームの「はじめての設定」：まだ一度も開始していないときだけ出す。使い道を選ぶと、入力（マイク、音楽なら再生の音）と出力先を勧めて、そのまま開始できる。
 //! 勧め方は `auralyn-ui-model` の `setup`。ここでは WASAPI だけを扱い、ASIO などは接続の画面へ案内する。
 
-use std::rc::Rc;
-
 use auralyn_ui_model::connect::{self, Device};
 use auralyn_ui_model::setup::{self, Goal};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::select::{Select, SelectState};
-use gpui_kit::component::{Disableable as _, IndexPath, Selectable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -108,7 +106,6 @@ impl SetupPanel {
         on_connect: impl Fn(&mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let goal = self.goal;
-        let on_goal = Rc::new(on_goal);
         let ready = stopped && self.chosen(cx).is_some();
         card(
             core(lang, keys::SETUP_TITLE),
@@ -120,19 +117,13 @@ impl SetupPanel {
                 .child(field(
                     lang,
                     keys::SETUP_GOAL,
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(Goal::ALL.map(|choice| {
-                            let on_goal = on_goal.clone();
-                            Button::new(SharedString::from(format!("setup-goal-{choice:?}")))
-                                .label(core(lang, goal_label(choice)))
-                                .outline()
-                                .small()
-                                .selected(goal == choice)
-                                .on_click(move |_, window, cx| on_goal(choice, window, cx))
-                        })),
+                    crate::part::choices(
+                        "setup-goal",
+                        lang,
+                        &Goal::ALL.map(|choice| (choice, goal_label(choice))),
+                        Some(goal),
+                        on_goal,
+                    ),
                 ))
                 .child(field(
                     lang,
