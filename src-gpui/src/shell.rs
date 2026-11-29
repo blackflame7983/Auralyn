@@ -100,11 +100,12 @@ impl Page {
 
 actions!(
     auralyn,
-    [GoHome, GoSound, GoVst, GoConnect, GoSettings, OpenHelp, Dismiss]
+    [GoHome, GoSound, GoVst, GoConnect, GoSettings, OpenHelp]
 );
 
-/// 画面の中のキー（#985）。行き先はレールの並びの順に Ctrl+1〜5、F1 はヘルプ、Esc は上のお知らせを閉じる。
-/// 範囲を付けないので、入力欄や開いた小窓が同じキーを使うときは、そちらが先に受ける（範囲のある割り当てが優先）。
+/// 画面の中のキー（#985）。行き先はレールの並びの順に Ctrl+1〜5、F1 はヘルプ。
+/// 範囲を付けない割り当ては、gpui-pre 0.3.14 では部品の範囲つきの割り当てより先に試される（深さが最大の扱い）。
+/// Esc は選ぶ欄・小窓・入力欄が使うので結ばない（結ぶと部品の Esc が効かなくなる）。
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-1", GoHome, None),
@@ -113,7 +114,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-4", GoConnect, None),
         KeyBinding::new("ctrl-5", GoSettings, None),
         KeyBinding::new("f1", OpenHelp, None),
-        KeyBinding::new("escape", Dismiss, None),
     ]);
 }
 

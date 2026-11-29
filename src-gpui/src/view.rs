@@ -13,6 +13,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -832,10 +833,21 @@ impl MainView {
     }
 
     /// 画面の中のキー（`shell::bind_keys`）を受ける。アプリ全体で受けるので、フォーカスがどこにあっても（消えた部品にあっても）届く。
+    /// 範囲を付けない割り当ては部品の割り当てより先に試されるので、部品が使う Esc などは結ばない。
     pub fn handle_keys(view: &Entity<Self>, cx: &mut App) {
         let on = |view: &Entity<Self>, act: fn(&mut Self)| {
             let view = view.downgrade();
             move |cx: &mut App| {
+                // 確認の小窓が開いている間は、裏の画面を替えない。
+                let dialog = cx.active_window().is_some_and(|window| {
+                    window
+                        .update(cx, |_, window, cx| window.has_active_dialog(cx))
+                        .unwrap_or(false)
+                });
+                if dialog {
+                    cx.propagate();
+                    return;
+                }
                 view.update(cx, |this, cx| {
                     act(this);
                     cx.notify();
@@ -858,8 +870,6 @@ impl MainView {
             this.open_section(Section::Help);
         });
         cx.on_action(move |_: &shell::OpenHelp, cx| help(cx));
-        let close = on(view, |this| this.message = None);
-        cx.on_action(move |_: &shell::Dismiss, cx| close(cx));
     }
 
     /// レールで行き先を選ぶ（押す・Ctrl+数字）。設定はヘルプでなく、ふつうの区切りから開く。
