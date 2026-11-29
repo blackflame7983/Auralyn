@@ -791,6 +791,7 @@
   "gpuiShell.restartNote": "音を止めて、選んだ機器で始め直します。音が一瞬途切れます。",
   "gpuiShell.usageLoad": "切り替える",
   "gpuiShell.deviceChoose": "機器を選ぶ",
+  "gpuiShell.bufferMs": "約{ms} ms",
   "gpuiShell.setupsApplied": "「{name}」を適用しました",
   "gpuiShell.setupsRestored": "直前の状態に戻しました",
   "gpuiShell.unmute": "ミュートを解除",

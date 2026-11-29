@@ -41,6 +41,7 @@ pub mod keys {
     pub const OUTPUT: &str = "settings.AudioSettingsModal.041";
     pub const NO_DEVICES: &str = "settings.AudioSettingsModal.040";
     pub const DEVICE_CHOOSE: &str = "gpuiShell.deviceChoose";
+    pub const BUFFER_MS: &str = "gpuiShell.bufferMs";
     pub const ASIO_SHARED: &str = "settings.AudioSettingsModal.044";
     pub const FIRST_START_HINT: &str = "settings.connection.firstStartHint";
     pub const SAMPLE_RATE: &str = "gpuiShell.copySampleRate";
@@ -743,7 +744,7 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 730] = [
+    pub const ALL: [&str; 731] = [
         REASON_CONFIRM,
         REASON_MIX_DEVICE,
         REASON_MIX_CHANNELS,
@@ -887,6 +888,7 @@ pub mod keys {
         OUTPUT,
         NO_DEVICES,
         DEVICE_CHOOSE,
+        BUFFER_MS,
         ASIO_SHARED,
         FIRST_START_HINT,
         SAMPLE_RATE,

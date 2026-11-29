@@ -791,6 +791,7 @@
   "gpuiShell.restartNote": "Stops the audio and starts again with the chosen devices. Sound drops out briefly.",
   "gpuiShell.usageLoad": "Switch",
   "gpuiShell.deviceChoose": "Choose a device",
+  "gpuiShell.bufferMs": "about {ms} ms",
   "gpuiShell.setupsApplied": "Applied “{name}”",
   "gpuiShell.setupsRestored": "Restored the previous state",
   "gpuiShell.unmute": "Unmute",
