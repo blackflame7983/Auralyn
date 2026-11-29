@@ -29,7 +29,7 @@ pub struct Draft {
     pub split: bool,
 }
 
-/// 1つの変更。どれを変えても、保存の前の確認はやり直す。
+/// 1つの変更。保存には確認の印が要る。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
     Device(Option<String>),
@@ -37,6 +37,14 @@ pub enum Change {
     BroadcastTrim(f32),
     MonitorMuted(bool),
     Split(bool),
+}
+
+impl Change {
+    /// 音の行き先を変えるか（配信用の出力・分けるか）。変えるときだけ、付けた確認の印を外す。
+    /// 音量と自分用のミュートは経路を変えないので、二重取り込みの確認をやり直させない（#1011）。
+    pub fn reroutes(&self) -> bool {
+        matches!(self, Change::Device(_) | Change::Split(_))
+    }
 }
 
 impl Draft {
@@ -199,6 +207,15 @@ mod tests {
             .with(Change::Split(true));
         assert!(split.split);
         assert!(!split.with(Change::Device(None)).split);
+    }
+
+    #[test]
+    fn only_route_changes_clear_the_mark() {
+        assert!(Change::Device(None).reroutes());
+        assert!(Change::Split(true).reroutes());
+        assert!(!Change::MonitorTrim(0.5).reroutes());
+        assert!(!Change::BroadcastTrim(0.5).reroutes());
+        assert!(!Change::MonitorMuted(true).reroutes());
     }
 
     #[test]

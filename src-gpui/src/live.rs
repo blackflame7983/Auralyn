@@ -61,8 +61,10 @@ impl LivePanel {
             move |change: Change| {
                 let mut draft = draft.borrow_mut();
                 if let Some(current) = draft.take() {
+                    if change.reroutes() {
+                        confirmed.set(false);
+                    }
                     *draft = Some(current.with(change));
-                    confirmed.set(false);
                 }
             }
         };
@@ -209,7 +211,7 @@ impl LivePanel {
         });
     }
 
-    /// 印のボックスで下書きを変える。変えたら確認の印は外れる。
+    /// 印のボックスで下書きを変える。経路を変えたら確認の印は外れる。
     fn on_change(
         &self,
         change: fn(bool) -> Change,
@@ -219,8 +221,11 @@ impl LivePanel {
         move |checked, window, _| {
             let mut draft = draft.borrow_mut();
             if let Some(current) = draft.take() {
-                *draft = Some(current.with(change(*checked)));
-                confirmed.set(false);
+                let change = change(*checked);
+                if change.reroutes() {
+                    confirmed.set(false);
+                }
+                *draft = Some(current.with(change));
             }
             window.refresh();
         }
