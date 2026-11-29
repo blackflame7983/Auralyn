@@ -241,10 +241,12 @@ impl MainView {
         ] {
             for slider in [&panel.ceiling, &panel.release] {
                 cx.subscribe(slider, move |this, _, event: &SliderEvent, cx| {
-                    if let SliderEvent::Release(_) = event {
-                        let command = this.sound.limiter(limit).limits(cx);
-                        this.send(command);
-                    }
+                    let panel = this.sound.limiter(limit);
+                    let command = match event {
+                        SliderEvent::Change(_) => panel.preview(cx),
+                        SliderEvent::Release(_) => panel.limits(cx),
+                    };
+                    this.send(command);
                 })
                 .detach();
             }

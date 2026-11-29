@@ -100,6 +100,11 @@ pub enum Command {
         id: String,
         gain: f32,
     },
+    /// スライダーを動かしている間の VST の音量。エンジンへ送るだけで、並びの書き換えも保存もしない（離したときの `SetPluginGain` で行う）。
+    PreviewPluginGain {
+        id: String,
+        gain: f32,
+    },
     OpenEditor(String),
     /// 音づくりの今の設定を読む。
     ReadSound,
@@ -164,6 +169,12 @@ pub enum Command {
         ceiling_db: f32,
         release_ms: f32,
     },
+    /// スライダーを動かしている間の天井と復帰時間。エンジンへ送るだけで、画面へは知らせない（離したときの `SetPeakLimits` で読み直す）。
+    PreviewPeakLimits {
+        limit: Limit,
+        ceiling_db: f32,
+        release_ms: f32,
+    },
     /// 並びと各 VST の中の設定を保存する。VST の窓を閉じたときはエンジンが自分で送る。
     /// 終了の前は、保存し終えたことを返事で受ける。
     SaveRack(Option<flume::Sender<()>>),
@@ -191,7 +202,19 @@ impl Command {
             (Command::SetPluginGain { id, .. }, Command::SetPluginGain { id: other, .. }) if id == other
         ) || matches!(
             (self, earlier),
+            (
+                Command::SetPluginGain { id, .. } | Command::PreviewPluginGain { id, .. },
+                Command::PreviewPluginGain { id: other, .. }
+            ) if id == other
+        ) || matches!(
+            (self, earlier),
             (Command::SetPeakLimits { limit, .. }, Command::SetPeakLimits { limit: other, .. }) if limit == other
+        ) || matches!(
+            (self, earlier),
+            (
+                Command::SetPeakLimits { limit, .. } | Command::PreviewPeakLimits { limit, .. },
+                Command::PreviewPeakLimits { limit: other, .. }
+            ) if limit == other
         ) || matches!(
             (self, earlier),
             (Command::PreviewSound(change), Command::PreviewSound(other))
@@ -878,6 +901,15 @@ impl Control {
                     |slot| slot.gain = gain,
                 )
             }
+            Command::PreviewPluginGain { ref id, gain } => {
+                // 動かしている間に何度も知らせないよう、断られたら記録だけ残す。離したときの `SetPluginGain` が知らせる。
+                if let Some((_, id)) = self.live(id) {
+                    if let Err(e) = self.host.set_gain(&id, gain) {
+                        log::warn!("set_gain: {e}");
+                    }
+                }
+                return;
+            }
             Command::OpenEditor(ref id) => match self.live(id) {
                 Some((_, id)) => ("open_editor", self.host.open_editor(&id)),
                 None => return,
@@ -953,6 +985,11 @@ impl Control {
                     ..config
                 })
             }
+            Command::PreviewPeakLimits {
+                limit,
+                ceiling_db,
+                release_ms,
+            } => return self.preview_peak(limit, ceiling_db, release_ms),
             Command::SetSound(change) => return self.set_sound(change),
             Command::PreviewSound(change) => return self.preview_sound(change),
             Command::ToggleNoise => return self.toggle_noise(),
@@ -1238,6 +1275,22 @@ mod tests {
             release_ms: 100.0,
         };
         assert!(!true_peak.supersedes(&limits(-2.0)));
+        let preview = |id: &str| Command::PreviewPluginGain {
+            id: id.into(),
+            gain: 1.0,
+        };
+        assert!(preview("a").supersedes(&preview("a")));
+        assert!(gain("a").supersedes(&preview("a")));
+        assert!(!preview("a").supersedes(&gain("a")));
+        assert!(!preview("a").supersedes(&preview("b")));
+        let preview_limits = |limit| Command::PreviewPeakLimits {
+            limit,
+            ceiling_db: -1.0,
+            release_ms: 100.0,
+        };
+        assert!(limits(-1.0).supersedes(&preview_limits(Limit::Sample)));
+        assert!(!preview_limits(Limit::Sample).supersedes(&limits(-2.0)));
+        assert!(!preview_limits(Limit::TruePeak).supersedes(&preview_limits(Limit::Sample)));
         let scene = Command::SceneProfile("B".into());
         assert!(scene.supersedes(&Command::SceneProfile("A".into())));
         assert!(!scene.supersedes(&Command::ApplyProfile {

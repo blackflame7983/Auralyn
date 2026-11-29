@@ -16,7 +16,7 @@ use crate::sound::{range, slider_row, unknown};
 
 pub struct LimiterPanel {
     limit: Limit,
-    /// 天井（dBFS）と復帰時間（ms）。離したときに送る（`MainView` が購読する）。
+    /// 天井（dBFS）と復帰時間（ms）。動かしている間も送り、離したら読み直す（`MainView` が購読する）。
     pub ceiling: Entity<SliderState>,
     pub release: Entity<SliderState>,
     /// `None` は読めていない。
@@ -53,11 +53,33 @@ impl LimiterPanel {
 
     /// 送る天井と復帰時間（スライダーの値を刻みにそろえる）。
     pub fn limits(&self, cx: &App) -> Command {
+        let (ceiling_db, release_ms) = self.chosen(cx);
         Command::SetPeakLimits {
             limit: self.limit,
-            ceiling_db: peak::snap(peak::CEILING_DB, self.ceiling.read(cx).value().end()),
-            release_ms: peak::snap(peak::RELEASE_MS, self.release.read(cx).value().end()),
+            ceiling_db,
+            release_ms,
         }
+    }
+
+    /// 動かしている間に送る値（送るだけ）。読めている値も先に合わせ、途中の読み直しでつまみを戻さない（`peak::moves_sliders`）。
+    pub fn preview(&mut self, cx: &App) -> Command {
+        let (ceiling_db, release_ms) = self.chosen(cx);
+        if let Some(peak) = self.peak.as_mut() {
+            peak.ceiling_db = ceiling_db;
+            peak.release_ms = release_ms;
+        }
+        Command::PreviewPeakLimits {
+            limit: self.limit,
+            ceiling_db,
+            release_ms,
+        }
+    }
+
+    fn chosen(&self, cx: &App) -> (f32, f32) {
+        (
+            peak::snap(peak::CEILING_DB, self.ceiling.read(cx).value().end()),
+            peak::snap(peak::RELEASE_MS, self.release.read(cx).value().end()),
+        )
     }
 
     /// 見ている間 500ms ごとに読み直すか（`peak::polls`）。
