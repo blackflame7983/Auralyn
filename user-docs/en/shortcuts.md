@@ -15,6 +15,7 @@ These work while the Auralyn window is in front and cannot be changed. You can a
 
 - Ctrl+1–5: go to Home, Sound, VST, Connection or Settings (the left rail from the top)
 - F1: open Help
+- Esc: close the notice at the top (if a list or confirmation is open, that closes instead)
 - Select a slider's value to type a number. Press Enter to confirm or Esc to cancel.
 
 ## Actions {#actions}

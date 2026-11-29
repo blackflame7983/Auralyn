@@ -1365,6 +1365,19 @@ impl Render for MainView {
             .flex()
             .bg(color::background())
             .text_color(color::foreground())
+            // 上のお知らせを Esc で閉じる。部品（選ぶ欄・小窓・値の欄）が受けた Esc はここまで来ない。
+            .when(self.message.is_some(), |this| {
+                let entity = entity.clone();
+                this.on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key == "escape" && !key.modifiers.modified() && !window.has_active_dialog(cx) {
+                        entity.update(cx, |this, cx| {
+                            this.message = None;
+                            cx.notify();
+                        });
+                    }
+                })
+            })
             .child(rail)
             .child(
                 div()

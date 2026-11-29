@@ -806,6 +806,7 @@
   "gpuiShell.hotkeyListModifiers": "修飾キー",
   "gpuiShell.hotkeyListKey": "キー",
   "gpuiShell.hotkeyAssign": "割り当てる",
+  "gpuiShell.appKeysNotice": "上のお知らせを閉じる",
   "gpuiShell.appKeysValue": "入力した値の確定・取り消し",
   "gpuiShell.vstOn": "有効",
   "gpuiShell.vstDrag": "ドラッグで並べ替え",

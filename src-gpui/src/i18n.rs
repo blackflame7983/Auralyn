@@ -450,6 +450,7 @@ pub mod keys {
     pub const HOTKEY_REMOVED: &str = "gpuiShell.hotkeyRemoved";
     pub const HOTKEY_SAVE_FAILED: &str = "gpuiShell.hotkeySaveFailed";
     pub const APP_KEYS_VALUE: &str = "gpuiShell.appKeysValue";
+    pub const APP_KEYS_NOTICE: &str = "gpuiShell.appKeysNotice";
     pub const VST_ON: &str = "gpuiShell.vstOn";
     pub const VST_DRAG: &str = "gpuiShell.vstDrag";
     pub const QUICK_ADJUST: &str = "gpuiShell.quickAdjust";
@@ -772,7 +773,8 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 759] = [
+    pub const ALL: [&str; 760] = [
+        APP_KEYS_NOTICE,
         HOTKEY_LIST,
         HOTKEY_LIST_HINT,
         HOTKEY_LIST_ACTION,
