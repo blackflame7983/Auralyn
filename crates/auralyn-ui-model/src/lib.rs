@@ -27,4 +27,5 @@ pub mod session;
 pub mod setup;
 pub mod shortcuts;
 pub mod sound;
+pub mod typed;
 pub mod voice_check;

@@ -427,6 +427,7 @@ pub mod keys {
     pub const RESET_TO_100: &str = "gpuiShell.resetTo100";
     pub const UNMUTE: &str = "gpuiShell.unmute";
     pub const RESET_NAMED: &str = "gpuiShell.resetNamed";
+    pub const TYPE_VALUE: &str = "gpuiShell.typeValue";
     pub const QUICK_ADJUST: &str = "gpuiShell.quickAdjust";
     pub const SCAN_FAILED: &str = "pluginNotices.scanFailed";
     pub const CHANNEL_HEARD: &str = "gpuiShell.channelHeard";
@@ -747,7 +748,8 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 734] = [
+    pub const ALL: [&str; 735] = [
+        TYPE_VALUE,
         REASON_SCENE_STRATEGY,
         REASON_RECOVERY_WAIT,
         REASON_MODE_SAVE,

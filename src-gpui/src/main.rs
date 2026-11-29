@@ -42,6 +42,7 @@ mod store;
 mod theme_file;
 mod typeface;
 mod usage_file;
+mod value_edit;
 mod view;
 mod voice;
 mod vst;
