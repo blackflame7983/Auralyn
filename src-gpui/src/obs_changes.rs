@@ -164,8 +164,8 @@ impl Changes {
             .gap_2()
             .p_3()
             .rounded(px(crate::color::radius("sm")))
-            .border_1()
-            .border_color(crate::color::border())
+            // カードの中なので枠を重ねず、地の色の面で区切る（DESIGN 5.1）。
+            .bg(crate::color::background())
             .when_some(message, |this, message| {
                 this.child(div().text_sm().child(message))
             })
@@ -259,8 +259,8 @@ impl Changes {
                     .gap_1()
                     .p_3()
                     .rounded(px(crate::color::radius("sm")))
-                    .border_1()
-                    .border_color(crate::color::border())
+                    // カードの中なので枠を重ねず、地の色の面で区切る（DESIGN 5.1）。
+                    .bg(crate::color::background())
                     .child(div().text_sm().child(format!(
                         "{} #{id} {}",
                         core(
