@@ -19,6 +19,38 @@ pub enum Action {
 }
 
 impl Action {
+    /// 設定の画面に並べる順。
+    pub const ALL: [Self; 11] = [
+        Self::MuteToggle,
+        Self::BypassToggle,
+        Self::SingingOn,
+        Self::TalkOn,
+        Self::NoiseToggle,
+        Self::GainUp,
+        Self::GainDown,
+        Self::MuteOn,
+        Self::MuteOff,
+        Self::BypassOn,
+        Self::BypassOff,
+    ];
+
+    /// 保存の名前（camelCase）。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MuteToggle => "muteToggle",
+            Self::MuteOn => "muteOn",
+            Self::MuteOff => "muteOff",
+            Self::BypassToggle => "bypassToggle",
+            Self::BypassOn => "bypassOn",
+            Self::BypassOff => "bypassOff",
+            Self::GainUp => "gainUp",
+            Self::GainDown => "gainDown",
+            Self::SingingOn => "singingOn",
+            Self::TalkOn => "talkOn",
+            Self::NoiseToggle => "noiseToggle",
+        }
+    }
+
     /// 保存の名前（camelCase）から読む。知らない名前は `None`。
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
@@ -139,6 +171,149 @@ pub fn label(shortcut: &str) -> String {
         .join(" + ")
 }
 
+/// 画面で押したキー。`key` は GPUI のキーの名前（`a`・`1`・`f5`・`up`・`pageup` など）。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pressed<'a> {
+    pub control: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub windows: bool,
+    pub key: &'a str,
+}
+
+/// キーを割り当てられない理由。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// 修飾キーだけを押している（続きのキーを待つ）。
+    Incomplete,
+    /// Ctrl・Alt・Windows のどれかと一緒に押していない（Shift だけでは字の入力とぶつかる）。
+    NeedsModifier,
+    /// 記号・Enter・Tab など、登録できないキー。
+    Unsupported,
+    /// Windows が使う組合せ（Alt+F4・Windows+L・Windows+D）。
+    Reserved,
+    /// 画面の中のキー（Ctrl+1〜5）と同じ。
+    AppKey,
+    /// ほかの操作がもう使っている。
+    Taken(Action),
+    /// 登録できる数（[`MAX`]）を超える。
+    TooMany,
+}
+
+/// 押したキーを保存の書き方（`Control+Alt+KeyM`）にする。
+pub fn shortcut(pressed: Pressed) -> Result<String, Refusal> {
+    let key = pressed.key;
+    if matches!(key, "control" | "alt" | "shift" | "platform" | "function") {
+        return Err(Refusal::Incomplete);
+    }
+    let code = match key {
+        "up" => "ArrowUp".to_owned(),
+        "down" => "ArrowDown".to_owned(),
+        "left" => "ArrowLeft".to_owned(),
+        "right" => "ArrowRight".to_owned(),
+        "space" => "Space".to_owned(),
+        "home" => "Home".to_owned(),
+        "end" => "End".to_owned(),
+        "pageup" => "PageUp".to_owned(),
+        "pagedown" => "PageDown".to_owned(),
+        "insert" => "Insert".to_owned(),
+        _ => match key.as_bytes() {
+            [c @ b'a'..=b'z'] => format!("Key{}", c.to_ascii_uppercase() as char),
+            [c @ b'0'..=b'9'] => format!("Digit{}", *c as char),
+            [b'f', rest @ ..] => match std::str::from_utf8(rest)
+                .ok()
+                .and_then(|n| n.parse::<u8>().ok())
+            {
+                Some(n @ 1..=24) if !rest.starts_with(b"0") => format!("F{n}"),
+                _ => return Err(Refusal::Unsupported),
+            },
+            _ => return Err(Refusal::Unsupported),
+        },
+    };
+    if !(pressed.control || pressed.alt || pressed.windows) {
+        return Err(Refusal::NeedsModifier);
+    }
+    let parts = [
+        (pressed.control, "Control"),
+        (pressed.alt, "Alt"),
+        (pressed.shift, "Shift"),
+        (pressed.windows, "Super"),
+    ];
+    let text = parts
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, name)| *name)
+        .chain([code.as_str()])
+        .collect::<Vec<_>>()
+        .join("+");
+    let normal = normalized(&text);
+    if ["alt+f4", "super+keyl", "super+keyd"].contains(&normal.as_str()) {
+        return Err(Refusal::Reserved);
+    }
+    if (1..=5).any(|n| normal == format!("control+digit{n}")) {
+        return Err(Refusal::AppKey);
+    }
+    Ok(text)
+}
+
+/// 書き方の違う同じ組合せ（`Ctrl+Alt+M` と `Alt+Control+KeyM`）を同じ文字列にする。
+fn normalized(shortcut: &str) -> String {
+    let lower = shortcut.to_lowercase();
+    let mut parts: Vec<&str> = lower.split('+').map(str::trim).collect();
+    let key = parts.pop().unwrap_or_default();
+    let key = match key {
+        "up" | "down" | "left" | "right" => format!("arrow{key}"),
+        _ if key.len() == 1 && key.as_bytes()[0].is_ascii_lowercase() => format!("key{key}"),
+        _ if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => format!("digit{key}"),
+        _ => key.to_owned(),
+    };
+    let mut modifiers: Vec<&str> = parts
+        .into_iter()
+        .map(|part| match part {
+            "ctrl" => "control",
+            "meta" | "cmd" | "command" => "super",
+            "option" => "alt",
+            other => other,
+        })
+        .collect();
+    modifiers.sort_unstable();
+    modifiers.dedup();
+    modifiers
+        .into_iter()
+        .chain([key.as_str()])
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+/// `action` のキーを替える（`None` で外す）。ほかの操作と重なる・数を超えるなら断る。並びは保つ。
+pub fn assign(
+    bindings: &[Binding],
+    action: Action,
+    shortcut: Option<String>,
+) -> Result<Vec<Binding>, Refusal> {
+    let mut next: Vec<Binding> = bindings.to_vec();
+    let at = next.iter().position(|b| b.action == action);
+    let Some(shortcut) = shortcut else {
+        if let Some(at) = at {
+            next.remove(at);
+        }
+        return Ok(next);
+    };
+    let normal = normalized(&shortcut);
+    if let Some(other) = next
+        .iter()
+        .find(|b| b.action != action && normalized(&b.shortcut) == normal)
+    {
+        return Err(Refusal::Taken(other.action));
+    }
+    match at {
+        Some(at) => next[at].shortcut = shortcut,
+        None if next.len() >= MAX => return Err(Refusal::TooMany),
+        None => next.push(Binding { action, shortcut }),
+    }
+    Ok(next)
+}
+
 /// 出力音量を 1% 上げ下げした値（0〜2 に収める）。
 pub fn gain_step(current: f32, up: bool) -> f32 {
     (current + if up { 0.01 } else { -0.01 }).clamp(0.0, 2.0)
@@ -226,6 +401,105 @@ mod tests {
         assert_eq!(label("Super+Shift+Digit1"), "Windows + Shift + 1");
         assert_eq!(label("Alt+ArrowUp"), "Alt + ↑");
         assert_eq!(label("Alt+F12"), "Alt + F12");
+    }
+
+    fn press(key: &str) -> Pressed<'_> {
+        Pressed {
+            key,
+            ..Pressed::default()
+        }
+    }
+
+    #[test]
+    fn pressed_keys_become_the_saved_form() {
+        let ctrl_alt = |key| Pressed {
+            control: true,
+            alt: true,
+            ..press(key)
+        };
+        assert_eq!(shortcut(ctrl_alt("m")), Ok("Control+Alt+KeyM".into()));
+        assert_eq!(shortcut(ctrl_alt("7")), Ok("Control+Alt+Digit7".into()));
+        assert_eq!(shortcut(ctrl_alt("f12")), Ok("Control+Alt+F12".into()));
+        assert_eq!(shortcut(ctrl_alt("up")), Ok("Control+Alt+ArrowUp".into()));
+        assert_eq!(
+            shortcut(Pressed {
+                shift: true,
+                windows: true,
+                ..press("a")
+            }),
+            Ok("Shift+Super+KeyA".into())
+        );
+        assert_eq!(shortcut(ctrl_alt("f0")), Err(Refusal::Unsupported));
+        assert_eq!(shortcut(ctrl_alt("f25")), Err(Refusal::Unsupported));
+        assert_eq!(shortcut(ctrl_alt("!")), Err(Refusal::Unsupported));
+        assert_eq!(shortcut(ctrl_alt("enter")), Err(Refusal::Unsupported));
+        assert_eq!(shortcut(press("m")), Err(Refusal::NeedsModifier));
+        assert_eq!(shortcut(ctrl_alt("shift")), Err(Refusal::Incomplete));
+        assert_eq!(
+            shortcut(Pressed {
+                shift: true,
+                ..press("m")
+            }),
+            Err(Refusal::NeedsModifier)
+        );
+        assert_eq!(
+            shortcut(Pressed {
+                alt: true,
+                ..press("f4")
+            }),
+            Err(Refusal::Reserved)
+        );
+        assert_eq!(
+            shortcut(Pressed {
+                control: true,
+                ..press("3")
+            }),
+            Err(Refusal::AppKey)
+        );
+        assert!(shortcut(Pressed {
+            control: true,
+            shift: true,
+            ..press("3")
+        })
+        .is_ok());
+    }
+
+    #[test]
+    fn assigning_keeps_order_and_refuses_overlaps() {
+        let saved = defaults();
+        let next = assign(&saved, Action::MuteToggle, Some("Control+Alt+KeyM".into())).unwrap();
+        assert_eq!(next[0].shortcut, "Control+Alt+KeyM");
+        assert_eq!(next[1], saved[1]);
+        assert_eq!(
+            assign(&saved, Action::TalkOn, Some("Alt+P".into())),
+            Err(Refusal::Taken(Action::BypassToggle))
+        );
+        assert_eq!(
+            assign(&saved, Action::MuteToggle, Some("Alt+KeyM".into())),
+            Ok(saved.clone())
+        );
+        assert_eq!(assign(&saved, Action::BypassToggle, None).unwrap().len(), 1);
+        assert_eq!(assign(&saved, Action::TalkOn, None), Ok(saved.clone()));
+        let full: Vec<Binding> = Action::ALL[..MAX]
+            .iter()
+            .enumerate()
+            .map(|(i, &action)| Binding {
+                action,
+                shortcut: format!("Alt+Digit{i}"),
+            })
+            .collect();
+        assert_eq!(
+            assign(&full, Action::ALL[MAX], Some("Alt+KeyZ".into())),
+            Err(Refusal::TooMany)
+        );
+        assert!(assign(&full, Action::ALL[0], Some("Alt+KeyZ".into())).is_ok());
+    }
+
+    #[test]
+    fn every_action_round_trips_its_saved_name() {
+        for action in Action::ALL {
+            assert_eq!(Action::parse(action.name()), Some(action));
+        }
     }
 
     #[test]

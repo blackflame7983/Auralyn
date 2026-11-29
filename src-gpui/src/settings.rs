@@ -7,7 +7,6 @@ use auralyn_ui_model::diagnostics::{self, Stats};
 use std::sync::LazyLock;
 
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
-use auralyn_ui_model::shortcuts::{self, Action};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::WindowExt as _;
@@ -15,7 +14,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
-use crate::desktop::Registered;
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note, segment, segment_of, with_hint, Fold, OnCommand};
@@ -170,56 +168,6 @@ fn status(lang: Lang, name: &'static str, error: Option<&str>) -> impl IntoEleme
         )
 }
 
-/// グローバルショートカット：保存した組合せと、使えるか。`error` は保存を読めなかった理由（このときは1つも登録していない）。
-pub fn shortcuts(lang: Lang, saved: &[Registered], error: Option<&str>) -> impl IntoElement {
-    card(
-        core(lang, keys::SETTINGS_SHORTCUTS),
-        div(),
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .when_some(error, |this, error| {
-                this.child(div().text_sm().text_color(color::warning()).child(format!(
-                    "{}: {error}",
-                    core(lang, keys::SHORTCUTS_UNREADABLE)
-                )))
-            })
-            .when(error.is_none() && saved.is_empty(), |this| {
-                this.child(note(core(lang, keys::SHORTCUTS_EMPTY)))
-            })
-            .children(saved.iter().map(|saved| {
-                let state = saved
-                    .error
-                    .as_ref()
-                    .map(|e| format!("{}: {e}", core(lang, keys::UNAVAILABLE)));
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap_3()
-                    .text_sm()
-                    .child(
-                        div()
-                            .flex_none()
-                            .child(core(lang, action_label(saved.binding.action))),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .child(shortcuts::label(&saved.binding.shortcut))
-                            .when_some(state, |this, state| {
-                                this.child(div().text_color(color::warning()).child(state))
-                            }),
-                    )
-            }))
-            .child(note(core(lang, keys::SHORTCUTS_READ_ONLY))),
-    )
-    .icon(IconName::Keyboard)
-}
-
 /// 画面の中のキー（#985）。変えられないので一覧だけ。
 pub fn app_keys(lang: Lang) -> impl IntoElement {
     card(
@@ -240,22 +188,6 @@ pub fn app_keys(lang: Lang) -> impl IntoElement {
             })),
     )
     .icon(IconName::Keyboard)
-}
-
-fn action_label(action: Action) -> &'static str {
-    match action {
-        Action::MuteToggle => keys::SHORTCUT_MUTE_TOGGLE,
-        Action::MuteOn => keys::SHORTCUT_MUTE_ON,
-        Action::MuteOff => keys::SHORTCUT_MUTE_OFF,
-        Action::BypassToggle => keys::SHORTCUT_BYPASS_TOGGLE,
-        Action::BypassOn => keys::SHORTCUT_BYPASS_ON,
-        Action::BypassOff => keys::SHORTCUT_BYPASS_OFF,
-        Action::GainUp => keys::SHORTCUT_GAIN_UP,
-        Action::GainDown => keys::SHORTCUT_GAIN_DOWN,
-        Action::SingingOn => keys::SHORTCUT_SINGING,
-        Action::TalkOn => keys::SHORTCUT_TALK,
-        Action::NoiseToggle => keys::SHORTCUT_NOISE,
-    }
 }
 
 /// 診断：稼働統計。`stats` が `None` なら読めなかった（音声が止まっているときは、すべて 0 として読める）。

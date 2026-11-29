@@ -42,9 +42,7 @@ Display changes take effect immediately without changing audio connections or mu
 
 ## Hotkeys {#shortcuts}
 
-Assign keys in “Settings” → “Hotkeys”. Review the [actions and precautions](./shortcuts.md#actions), then save.
-
-Edited assignments become active after saving. Discarding key edits only restores unsaved key settings.
+Assign keys in “Settings” → “Hotkeys”. Keys are saved and work as soon as you press them. Also review the [actions and precautions](./shortcuts.md#actions).
 
 ## System {#system}
 
