@@ -428,6 +428,12 @@ pub mod keys {
     pub const RESET_NAMED: &str = "gpuiShell.resetNamed";
     pub const TYPE_VALUE: &str = "gpuiShell.typeValue";
     pub const APP_KEYS: &str = "gpuiShell.appKeys";
+    pub const HOTKEY_LIST: &str = "gpuiShell.hotkeyList";
+    pub const HOTKEY_LIST_HINT: &str = "gpuiShell.hotkeyListHint";
+    pub const HOTKEY_LIST_ACTION: &str = "gpuiShell.hotkeyListAction";
+    pub const HOTKEY_LIST_MODIFIERS: &str = "gpuiShell.hotkeyListModifiers";
+    pub const HOTKEY_LIST_KEY: &str = "gpuiShell.hotkeyListKey";
+    pub const HOTKEY_ASSIGN: &str = "gpuiShell.hotkeyAssign";
     pub const HOTKEY_IN_USE: &str = "gpuiShell.hotkeyInUse";
     pub const HOTKEY_CHANGE: &str = "gpuiShell.hotkeyChange";
     pub const HOTKEY_CHANGE_NAMED: &str = "gpuiShell.hotkeyChangeNamed";
@@ -766,7 +772,13 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 753] = [
+    pub const ALL: [&str; 759] = [
+        HOTKEY_LIST,
+        HOTKEY_LIST_HINT,
+        HOTKEY_LIST_ACTION,
+        HOTKEY_LIST_MODIFIERS,
+        HOTKEY_LIST_KEY,
+        HOTKEY_ASSIGN,
         HOTKEY_IN_USE,
         HOTKEY_CHANGE,
         HOTKEY_CHANGE_NAMED,
