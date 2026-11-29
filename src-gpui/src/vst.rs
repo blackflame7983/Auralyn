@@ -12,6 +12,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -558,6 +559,9 @@ impl Render for Dragged {
             .border_1()
             .border_color(color::primary())
             .bg(color::card())
+            // ドラッグ中の見た目は窓の根として別に描かれ、画面の文字色・書体を受け継がない。
+            .text_color(color::foreground())
+            .font_family(crate::typeface::FAMILY)
             .text_sm()
             .opacity(0.9)
             .child(self.name.clone())
@@ -565,9 +569,10 @@ impl Render for Dragged {
 }
 
 /// 並べ替えのつまみ。押したまま動かすと、ほかの枠へ落とせる（キーでは上へ・下へのボタン）。
-/// 並べ替えを止めている間も場所は残し、色だけ薄くする。
+/// 並べ替えを止めている間と読めていない VST（削除だけ）は、場所は残して色だけ薄くする。
 fn grip(slot: &Slot, look: Look) -> impl IntoElement {
     let Look { ops, locked, lang } = look;
+    let movable = slot.loaded && !locked;
     let dragged = Dragged {
         prefix: ops.prefix,
         id: slot.id.clone(),
@@ -583,13 +588,12 @@ fn grip(slot: &Slot, look: Look) -> impl IntoElement {
         .flex()
         .justify_center()
         .text_color(color::muted())
-        .when(locked, |this| this.opacity(0.4))
+        .when(!movable, |this| this.opacity(0.4))
         .child(Icon::new(IconName::GripVertical).small())
-        .when(!locked, |this| {
+        .when(movable, |this| {
             this.cursor_grab()
                 .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(core(lang, keys::VST_DRAG))
-                        .build(window, cx)
+                    Tooltip::new(core(lang, keys::VST_DRAG)).build(window, cx)
                 })
                 .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
         })
