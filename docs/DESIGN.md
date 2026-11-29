@@ -365,7 +365,7 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 - オーロラ（内部 ID `dark`）とライトの面（`background`・`card`・`popover`・`secondary`・`muted`・`accent`・`border`・`input`）は彩度 15% 以下にし、色相を持たせない。
 - 主色（`primary`・`ring`）は、主ボタンの塗り、Switch の ON、スライダー、フォーカスの輪、文字リンク、選んだ印、レールの今の行き先のアイコンに使う。
 - 選んだ印（`ghost` の選択・一覧の選択）は、`primary` を 16% 重ねた地にする。
-- 区画の見出しのアイコンと、声の流れの話し声の大きさの帯も主色で塗っている〔未決 #1009：BRANDING.md の主色の範囲に無い〕。
+- 区画の見出しのアイコンは、主色でなく `muted-foreground` で塗る（主色は主ボタン・Switch の ON・文字リンクに絞る）。声の流れの話し声の大きさの帯はまだ主色で塗っている〔一部 #1009：音の表示の色は実機で見比べて決める〕。
 - `brand`・`brand-secondary`・`waveform-raw`・`waveform-processed`・`aurora-rose` は画面で使っていない〔未決 #1009〕。
 - オーロラの色は 10.7、ゲーミングの色と形は 10.10。
 

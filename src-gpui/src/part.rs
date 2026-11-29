@@ -154,7 +154,7 @@ impl RenderOnce for Card {
                             .items_center()
                             .gap_2()
                             .when_some(self.icon, |this, icon| {
-                                this.child(Icon::new(icon).text_color(color::primary()))
+                                this.child(Icon::new(icon).text_color(color::muted()))
                             })
                             .child(
                                 div()
