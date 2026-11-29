@@ -102,7 +102,7 @@
   "mixing.stopped": "Stop audio before changing the input.",
   "home.startAudio": "Start audio",
   "home.starting": "Starting audio…",
-  "home.startFailed": "Audio could not start. Check your device connections and input/output settings.",
+  "home.startFailed": "Could not start audio.",
   "liveTransaction.failed": "Switching failed. Check the status and details.",
   "liveTransaction.recover": "Recover previous state",
   "settings.mode.reverbConfirm": "Reverb will be turned off in the talk mode registration. Your current sound will not change.",

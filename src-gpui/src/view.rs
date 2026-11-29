@@ -72,6 +72,14 @@ const LIVE_POLL: Duration = Duration::from_secs(1);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
 const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
+/// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか。
+#[derive(Clone)]
+struct Message {
+    text: String,
+    detail: Option<String>,
+    connect: bool,
+}
+
 pub struct MainView {
     engine: Engine,
     desktop: Desktop,
@@ -90,7 +98,7 @@ pub struct MainView {
     bypassed: bool,
     input_name: Option<String>,
     output_name: Option<String>,
-    message: Option<String>,
+    message: Option<Message>,
     input: Meter,
     output: Meter,
     /// 加工後（出力音量・ピーク保護・ミュートの前）。音の流れの帯だけが使う。
@@ -371,7 +379,12 @@ impl MainView {
             None => desktop
                 .shortcut_failed()
                 .then(|| core(lang, keys::HOTKEY_FAILED).to_owned()),
-        };
+        }
+        .map(|text| Message {
+            text,
+            detail: None,
+            connect: false,
+        });
         Self {
             engine,
             desktop,
@@ -604,7 +617,7 @@ impl MainView {
             }
             Notice::StreamError(message) => {
                 self.audio_stopped();
-                self.message = Some(message);
+                self.say(message);
             }
             Notice::EngineExited(exit) => {
                 self.audio_stopped();
@@ -613,7 +626,7 @@ impl MainView {
             }
             Notice::AppNotResumed(name) => {
                 self.advance(SessionEvent::StartFailed);
-                self.message = Some(core_with(
+                self.say(core_with(
                     self.lang,
                     keys::APP_RESELECT_HELP,
                     &[("name", &name)],
@@ -674,7 +687,7 @@ impl MainView {
                 self.vst.scan_failed();
                 self.scan_folders.set_skipped(Vec::new());
                 log::warn!("scan_plugins: {message}");
-                self.message = Some(format!("{} {message}", core(self.lang, keys::SCAN_FAILED)));
+                self.say(format!("{} {message}", core(self.lang, keys::SCAN_FAILED)));
             }
             Notice::Devices {
                 devices,
@@ -717,7 +730,7 @@ impl MainView {
                 // 内部の命令の名前は画面に出さず、記録に残す。
                 log::warn!("{command}: {message}");
                 self.setups.forget_done();
-                self.message = Some(if self.modes.armed() {
+                self.say(if self.modes.armed() {
                     core(self.lang, keys::MODES_LOCKED).to_owned()
                 } else {
                     format!("{} {message}", core(self.lang, keys::ACTION_FAILED))
@@ -751,9 +764,23 @@ impl MainView {
         }
     }
 
+    /// 開始・停止の失敗。本文は次の操作が分かる1文にし、技術的な原文は ⓘ の奥に置く（DESIGN 6）。
     fn fail(&mut self, event: SessionEvent, key: &'static str, detail: String) {
         self.advance(event);
-        self.message = Some(format!("{} {detail}", core(self.lang, key)));
+        self.message = Some(Message {
+            text: core(self.lang, key).to_owned(),
+            detail: Some(detail),
+            connect: event == SessionEvent::StartFailed,
+        });
+    }
+
+    /// 帯の下にお知らせを出す（前のものは置き換える）。
+    fn say(&mut self, text: impl Into<String>) {
+        self.message = Some(Message {
+            text: text.into(),
+            detail: None,
+            connect: false,
+        });
     }
 
     /// ピーク保護・測定・歌と雑談のモードは開始・停止で変わるので、音づくりの画面を見ていれば読み直す。
@@ -968,7 +995,7 @@ impl MainView {
     fn refuse_locked(&mut self) -> bool {
         let locked = self.modes.armed();
         if locked {
-            self.message = Some(core(self.lang, keys::MODES_LOCKED).to_owned());
+            self.say(core(self.lang, keys::MODES_LOCKED).to_owned());
         }
         locked
     }
@@ -1054,10 +1081,10 @@ impl MainView {
     fn report_save(&mut self, failed: &'static str, result: std::io::Result<()>) {
         match result {
             Ok(()) => {
-                let earlier = |m: &String| {
+                let earlier = |m: &Message| {
                     [Lang::Ja, Lang::En]
                         .into_iter()
-                        .any(|l| m.starts_with(core(l, failed)))
+                        .any(|l| m.text.starts_with(core(l, failed)))
                 };
                 if self.message.as_ref().is_some_and(earlier) {
                     self.message = None;
@@ -1065,7 +1092,7 @@ impl MainView {
             }
             Err(e) => {
                 log::warn!("{failed}: {e}");
-                self.message = Some(format!("{} {e}", core(self.lang, failed)));
+                self.say(format!("{} {e}", core(self.lang, failed)));
             }
         }
     }
@@ -1243,7 +1270,36 @@ impl Render for MainView {
                                     Icon::new(IconName::TriangleAlert)
                                         .text_color(color::warning()),
                                 )
-                                .child(div().flex_1().min_w_0().text_sm().child(message))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(div().text_sm().child(message.text))
+                                        .when_some(message.detail, |this, detail| {
+                                            this.child(crate::part::hint("message-detail", lang, detail))
+                                        })
+                                        .when(message.connect, |this| {
+                                            let entity = entity.clone();
+                                            this.child(
+                                                Button::new("message-connect")
+                                                    .label(core(lang, keys::OPEN_CONNECT))
+                                                    .icon(IconName::ChevronRight)
+                                                    .outline()
+                                                    .xsmall()
+                                                    .on_click(move |_, _, cx| {
+                                                        entity.update(cx, |this, cx| {
+                                                            this.message = None;
+                                                            this.open(Page::Connect);
+                                                            cx.notify();
+                                                        })
+                                                    }),
+                                            )
+                                        }),
+                                )
                                 .child(
                                     Button::new("message-close")
                                         .icon(IconName::Close)

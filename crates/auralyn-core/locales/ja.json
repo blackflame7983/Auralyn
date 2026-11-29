@@ -102,7 +102,7 @@
   "mixing.stopped": "入力元の変更は音声停止中に行ってください。",
   "home.startAudio": "音声を開始",
   "home.starting": "音声を開始中…",
-  "home.startFailed": "音声を開始できませんでした。機器の接続と入出力の設定を確認してください。",
+  "home.startFailed": "音声を開始できませんでした。",
   "liveTransaction.failed": "切替を完了できませんでした。状態と詳細を確認してください。",
   "liveTransaction.recover": "以前の状態を復旧する",
   "settings.mode.reverbConfirm": "雑談の登録では残響をOFFにします。いまの音は変わりません。",
