@@ -13,14 +13,32 @@ pub struct Candidate {
     pub class_id: Option<String>,
 }
 
+/// 種類の表示から外す、VST3 の大きな区分と声の数。
+const BROAD: [&str; 4] = ["Fx", "Instrument", "Mono", "Stereo"];
+
 impl Candidate {
-    /// 一覧に出す名前。同じ名前の VST を見分けられるよう、メーカーを添える。
+    /// 一覧に出す名前。同じ名前の VST を見分けられるよう、メーカーと種類を添える。
     pub fn title(&self) -> String {
-        if self.vendor.is_empty() {
-            self.name.clone()
-        } else {
-            format!("{} — {}", self.name, self.vendor)
+        let mut title = self.name.clone();
+        if !self.vendor.is_empty() {
+            title = format!("{title} — {}", self.vendor);
         }
+        match self.kind() {
+            Some(kind) => format!("{title} · {kind}"),
+            None => title,
+        }
+    }
+
+    /// 種類（VST3 の分類「Fx|Dynamics」の「Dynamics」）。大きな区分と声の数（[`BROAD`]）は外し、それしか無ければ `None`。
+    pub fn kind(&self) -> Option<String> {
+        let parts: Vec<&str> = self
+            .category
+            .as_deref()?
+            .split('|')
+            .map(str::trim)
+            .filter(|part| !part.is_empty() && !BROAD.contains(part))
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" / "))
     }
 
     /// 検索：名前・メーカー・カテゴリのどれかに、大文字小文字を区別せずに含まれる。空の検索はすべてに合う。
@@ -59,6 +77,26 @@ pub fn reordered<T: Clone>(items: &[(T, bool)], from: usize, to: usize) -> Optio
             .map(|(id, _)| id)
             .collect()
     })
+}
+
+/// 最近足した VST を覚えておく数。
+pub const RECENT: usize = 8;
+
+/// 足した VST の場所を、最近の並び（新しい順）の先頭へ置く。
+pub fn remember(recent: &mut Vec<String>, path: &str) {
+    recent.retain(|other| other != path);
+    recent.insert(0, path.to_owned());
+    recent.truncate(RECENT);
+}
+
+/// 最近足したものを新しい順に先頭へ。ほかは元の順のまま。
+pub fn recent_first(candidates: &mut [Candidate], recent: &[String]) {
+    candidates.sort_by_key(|c| {
+        recent
+            .iter()
+            .position(|path| *path == c.path)
+            .unwrap_or(RECENT)
+    });
 }
 
 /// VST ごとの音量の上限（200%）。
@@ -102,9 +140,56 @@ mod tests {
     }
 
     #[test]
-    fn title_adds_vendor_only_when_known() {
+    fn title_adds_vendor_and_kind_only_when_known() {
         assert_eq!(candidate("Comp", "Acme", None).title(), "Comp — Acme");
         assert_eq!(candidate("Comp", "", None).title(), "Comp");
+        assert_eq!(
+            candidate("Comp", "Acme", Some("Fx|Dynamics")).title(),
+            "Comp — Acme · Dynamics"
+        );
+        assert_eq!(candidate("Comp", "", Some("Fx")).title(), "Comp");
+        assert_eq!(
+            candidate("Verb", "", Some("Fx|Reverb|Spatial"))
+                .kind()
+                .as_deref(),
+            Some("Reverb / Spatial")
+        );
+        assert_eq!(
+            candidate("D", "", Some("Delay|Fx")).kind().as_deref(),
+            Some("Delay")
+        );
+        assert_eq!(
+            candidate("S", "", Some("Instrument|Synth|Stereo"))
+                .kind()
+                .as_deref(),
+            Some("Synth")
+        );
+    }
+
+    #[test]
+    fn recent_adds_go_first_newest_first() {
+        let mut recent = Vec::new();
+        for path in ["a", "b", "a"] {
+            remember(&mut recent, path);
+        }
+        assert_eq!(recent, ["a", "b"]);
+        for i in 0..RECENT + 2 {
+            remember(&mut recent, &format!("p{i}"));
+        }
+        assert_eq!(recent.len(), RECENT);
+        let with_path = |path: &str| Candidate {
+            path: path.into(),
+            ..candidate(path, "", None)
+        };
+        let mut candidates = vec![
+            with_path("x"),
+            with_path("b"),
+            with_path("y"),
+            with_path("a"),
+        ];
+        recent_first(&mut candidates, &["a".into(), "b".into()]);
+        let order: Vec<&str> = candidates.iter().map(|c| c.path.as_str()).collect();
+        assert_eq!(order, ["a", "b", "x", "y"]);
     }
 
     #[test]

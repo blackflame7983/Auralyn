@@ -55,6 +55,7 @@ use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
 use auralyn_ui_model::peak::Limit;
 use auralyn_ui_model::preparation::Usage;
+use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Exit};
 use auralyn_ui_model::scene_routing::Action as SceneAction;
 use auralyn_ui_model::session::{compare_blocker, Event as SessionEvent, Phase};
@@ -129,6 +130,12 @@ pub struct MainView {
     output_gain: Entity<SliderState>,
     /// 表示言語を保存するフォルダ。
     config_dir: PathBuf,
+    /// スキャンで見つかった VST（届いた順）。追加の候補は、最近足したものを先頭にして入れる。
+    candidates: Vec<Candidate>,
+    /// 最近足した VST の場所（新しい順、`recent_file`）。
+    recent: Vec<String>,
+    /// 足したので、次に並びが届いたら候補を並べ直す（送るときは窓に触れないため）。
+    resort: bool,
     connect: ConnectPage,
     vst: VstPage,
     scan_folders: crate::vst_folders::ScanFolders,
@@ -427,6 +434,9 @@ impl MainView {
             hidden,
             input_gain,
             output_gain,
+            candidates: Vec::new(),
+            recent: crate::recent_file::load(&config_dir),
+            resort: false,
             config_dir,
             connect,
             vst,
@@ -658,7 +668,10 @@ impl MainView {
             }
             Notice::Muted(muted) => self.muted = muted,
             Notice::Bypassed(bypassed) => self.bypassed = bypassed,
-            Notice::Rack(rack) => self.vst.set_rack(rack, window, cx, Self::send),
+            Notice::Rack(rack) => {
+                self.vst.set_rack(rack, window, cx, Self::send);
+                self.resort_catalog(window, cx);
+            }
             Notice::Sound(sound) => self.sound.set(sound, window, cx),
             Notice::Peak {
                 limit,
@@ -667,9 +680,10 @@ impl MainView {
             } => self.sound.limiter(limit).set(peak, answered, window, cx),
             Notice::Measurement(reading) => self.sound.measure.set(reading),
             Notice::Catalog(Ok((candidates, skipped))) => {
-                self.vst.set_catalog(&candidates, window, cx);
+                self.candidates = candidates;
+                self.vst.scan_done();
+                self.fill_catalogs(window, cx);
                 self.scan_folders.set_skipped(skipped);
-                self.post.set_catalog(&candidates, window, cx);
             }
             Notice::Profiles(entries) => self.setups.set(entries, window, cx),
             Notice::ProfileFile(done) => self.setups.set_done(done, window, cx),
@@ -726,7 +740,10 @@ impl MainView {
             }
             Notice::ModesDone(result) => self.modes.done(result),
             Notice::ModesKeepsReverb => self.modes.keeps_reverb(),
-            Notice::PostMix(result) => self.post.set(result, window, cx, Self::send),
+            Notice::PostMix(result) => {
+                self.post.set(result, window, cx, Self::send);
+                self.resort_catalog(window, cx);
+            }
             Notice::PostMixDone(result) => self.post.done(result),
             Notice::MixApps(result) => {
                 // 配信ミックスのオケと接続の画面のアプリ入力は、同じ一覧（候補の id は読み直すまで有効）を使う。
@@ -1003,6 +1020,16 @@ impl MainView {
         if matches!(command, Command::ScanPlugins) {
             self.vst.scan_started();
         }
+        // 足した結果は待たずに覚える（読み込めなかった VST も、もう一度足そうとする候補として先頭に出す）。
+        if let Command::AddPlugin(candidate) | Command::PostMix(PostAction::Add(candidate), _) =
+            &command
+        {
+            rack::remember(&mut self.recent, &candidate.path);
+            if let Err(e) = crate::recent_file::save(&self.config_dir, &self.recent) {
+                log::warn!("最近足した VST を保存できません: {e}");
+            }
+            self.resort = true;
+        }
         // ピーク保護・true-peak 制限は「接続の確認」の鍵に出ないので、変えたら確認をやり直す。
         if matches!(
             command,
@@ -1016,6 +1043,21 @@ impl MainView {
             other => other,
         };
         self.engine.send(command);
+    }
+
+    /// 声用とミックス後の VST の追加の候補を、最近足したものを先頭にして入れる。
+    fn fill_catalogs(&mut self, window: &mut Window, cx: &mut App) {
+        let mut candidates = self.candidates.clone();
+        rack::recent_first(&mut candidates, &self.recent);
+        self.vst.refill(&candidates, window, cx);
+        self.post.set_catalog(&candidates, window, cx);
+    }
+
+    /// 足したあとの並びが届いたら、候補を並べ直す。
+    fn resort_catalog(&mut self, window: &mut Window, cx: &mut App) {
+        if std::mem::take(&mut self.resort) {
+            self.fill_catalogs(window, cx);
+        }
     }
 
     /// 接続の画面で選んだ入力・出力先で開始する。
