@@ -815,7 +815,6 @@
   "gpuiShell.vstDrag": "Drag to reorder",
   "gpuiShell.stopShort": "Stop",
   "rail.help": "Help",
-  "gpuiShell.quickAdjust": "Adjust {name} in detail",
   "gpuiShell.applyRestart": "Apply changes",
   "gpuiShell.restartNote": "Stops the audio and starts again with the chosen devices. Sound drops out briefly.",
   "gpuiShell.usageLoad": "Switch",

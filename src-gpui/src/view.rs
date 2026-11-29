@@ -110,10 +110,8 @@ pub struct MainView {
     /// 加工後（出力音量・ピーク保護・ミュートの前）。音の流れの帯だけが使う。
     processed: Meter,
     flow: Flow,
-    /// 声の通り道の各段が下げた量（ホームの試作 B）。
+    /// 声の通り道の各段が下げた量。
     reductions: Reductions,
-    /// ホームを声の通り道の案（#1010 の試作 B）で出す。`AURALYN_VOICE_PATH` を付けて起動したとき。
-    voice_path: bool,
     level_seq: u64,
     /// ピーク保護の反映待ちを最後に読み直した時刻。
     peak_polled: Instant,
@@ -465,7 +463,6 @@ impl MainView {
             processed: Meter::stopped(now),
             flow: Flow::default(),
             reductions: Reductions::default(),
-            voice_path: std::env::var_os("AURALYN_VOICE_PATH").is_some(),
             level_seq: 0,
             peak_polled: now,
             modes_polled: now,
@@ -1050,18 +1047,24 @@ impl MainView {
         }
     }
 
-    /// ホームの声の通り道（#1010 の試作 B）。下げた量は動いている間だけ出す。
+    /// ホームの声の通り道（DESIGN.md 10.5）。下げた量は動いている間だけ出す。
     fn render_voice_path(&self, lang: Lang, entity: Entity<Self>) -> impl IntoElement {
         let running = self.phase.running();
         let held = |hold: chain::Hold| hold.amount().filter(|_| running);
-        let [noise_on, effects_on, peak_on] = self.sound.stages_on().unwrap_or_default();
+        // まだ読めていない段は、OFF と見せずに「—」にする。
+        let [noise_on, effects_on, peak_on] = match self.sound.stages_on() {
+            Some(on) => on.map(Some),
+            None => [None; 3],
+        };
         let (passing, total) = self.vst.counts();
-        let stage = |id, icon, key, on, held: Option<f32>, part| home::Stage {
+        let stage = |id, icon, key, on: Option<bool>, held: Option<f32>, part| home::Stage {
             id,
             icon,
             name: core(lang, key),
-            on,
-            value: home::value(chain::shown(on, held), lang),
+            on: on.unwrap_or(false),
+            value: on.map_or("\u{2014}".into(), |on| {
+                home::value(chain::shown(on, held), lang)
+            }),
             goto: home::Goto::Sound(part),
         };
         let stages = vec![
@@ -1690,30 +1693,10 @@ impl Render for MainView {
                                                         }),
                                                 )
                                             })
-                                            .when(!self.music && self.voice_path, |this| {
+                                            .when(!self.music, |this| {
                                                 this.child(div().max_w(color::width("content")).child(
                                                     self.render_voice_path(lang, entity.clone()),
                                                 ))
-                                            })
-                                            .when(!self.music && !self.voice_path, |this| {
-                                                let entity = entity.clone();
-                                                this.children(
-                                                    self.sound
-                                                        .render_quick(
-                                                            lang,
-                                                            send.clone(),
-                                                            move |part, _, cx| {
-                                                                entity.update(cx, |this, cx| {
-                                                                    this.sound_part = part;
-                                                                    this.open(Page::Sound);
-                                                                    cx.notify();
-                                                                })
-                                                            },
-                                                        )
-                                                        .map(|card| {
-                                                            div().max_w(color::width("content")).child(card)
-                                                        }),
-                                                )
                                             })
                                             // 接続の確認は声の送り先（OBS・通話）を確かめるので、音楽を聴くときは出さない。
                                             .when(!self.music, |this| {

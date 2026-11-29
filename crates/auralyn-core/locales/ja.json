@@ -815,7 +815,6 @@
   "gpuiShell.vstDrag": "ドラッグで並べ替え",
   "gpuiShell.stopShort": "停止",
   "rail.help": "ヘルプ",
-  "gpuiShell.quickAdjust": "{name}を詳しく調整",
   "gpuiShell.applyRestart": "変更を適用",
   "gpuiShell.restartNote": "音を止めて、選んだ機器で始め直します。音が一瞬途切れます。",
   "gpuiShell.usageLoad": "切り替える",

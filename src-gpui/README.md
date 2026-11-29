@@ -46,8 +46,6 @@ cargo run -p auralyn-gpui
 
 引数：`--lang ja|en`（指定しなければ保存した表示言語）、`--config-dir <フォルダ>`（既定は `%APPDATA%\com.kuro7983.auralynhost`）。
 
-ホームの試作の見比べ（#1010）：環境変数 `AURALYN_VOICE_PATH` を付けて起動すると、ホームの音調整のカードの代わりに「声の通り道」の帯（各段の ON/OFF と下げた量）を出す。PowerShell では `$env:AURALYN_VOICE_PATH=1; cargo run -p auralyn-gpui`。どちらかに決めたら、この切り替えは消す。
-
 ## 確かめ方
 
 `npm run verify -- --static --rust`（Windows）が、ワークスペース全体の fmt・Clippy と試験を回す。CI は Linux で `auralyn-core`・`auralyn-ui-model` の Clippy・試験と全体の書式だけを見る（`vst-host` と `src-gpui` は Windows 専用のため）。実機での合否は、確かめた日・手順・結果を PR に書く。
