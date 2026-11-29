@@ -271,7 +271,7 @@ fn scan_devices() {
     use vst_host_lib::audio_engine::devices::DeviceManager;
     use vst_host_lib::ipc::DeviceInfo;
 
-    // 名前、レート表示、バッファ範囲、チャンネル数、既定フラグ、実デバイスID。
+    // 名前、レート表示、バッファ範囲、チャンネル数、既定フラグ、実デバイスID、画面に出す名前。
     type RawDeviceScanEntry = (
         String,
         String,
@@ -279,7 +279,14 @@ fn scan_devices() {
         u16,
         bool,
         Option<String>,
+        Option<String>,
     );
+
+    // 画面に出す名前。WASAPI の名前は短い説明（「マイク」）なので、どの機器か分かる正式な名前
+    // （「マイク (Realtek(R) Audio)」、cpal は description の extended に入れる）を使う。
+    // 引き当てと保存は今までどおり `name` を使う。
+    let display_name =
+        |description: &cpal::DeviceDescription| description.extended().first().cloned();
 
     let mut devices = Vec::new();
     let hosts = cpal::available_hosts();
@@ -401,8 +408,8 @@ fn scan_devices() {
 
                 let mut raw_items: Vec<RawDeviceScanEntry> = Vec::new();
                 for d in inputs {
-                    #[allow(deprecated)]
-                    if let Ok(n) = d.name() {
+                    if let Ok(description) = d.description() {
+                        let n = description.name().to_owned();
                         let rates = if host_name == "ASIO" {
                             String::new()
                         } else {
@@ -414,17 +421,25 @@ fn scan_devices() {
                         let is_def = default_in_id
                             .as_ref()
                             .is_some_and(|default| id.as_ref() == Some(default));
-                        raw_items.push((n, rates, buf_range, channels, is_def, id));
+                        raw_items.push((
+                            n,
+                            rates,
+                            buf_range,
+                            channels,
+                            is_def,
+                            id,
+                            display_name(&description),
+                        ));
                     }
                 }
 
                 let mut name_counts = std::collections::HashMap::new();
-                for (n, _, _, _, _, _) in &raw_items {
+                for (n, ..) in &raw_items {
                     *name_counts.entry(n.clone()).or_insert(0) += 1;
                 }
 
                 let mut current_counts = std::collections::HashMap::new();
-                for (n, rates, buf_range, channels, is_def, id) in raw_items {
+                for (n, rates, buf_range, channels, is_def, id, label) in raw_items {
                     let total = *name_counts.get(&n).unwrap_or(&0);
                     let final_name = if total > 1 {
                         let idx = current_counts.entry(n.clone()).or_insert(0);
@@ -441,6 +456,7 @@ fn scan_devices() {
                     devices.push(DeviceInfo {
                         sample_rate_ranges: None,
                         name: final_name,
+                        label,
                         host: host_name.clone(),
                         id,
                         is_input: true,
@@ -462,8 +478,8 @@ fn scan_devices() {
 
                 let mut raw_items: Vec<RawDeviceScanEntry> = Vec::new();
                 for d in outputs {
-                    #[allow(deprecated)]
-                    if let Ok(n) = d.name() {
+                    if let Ok(description) = d.description() {
+                        let n = description.name().to_owned();
                         let rates = if host_name == "ASIO" {
                             String::new()
                         } else {
@@ -475,17 +491,25 @@ fn scan_devices() {
                         let is_def = default_out_id
                             .as_ref()
                             .is_some_and(|default| id.as_ref() == Some(default));
-                        raw_items.push((n, rates, buf_range, channels, is_def, id));
+                        raw_items.push((
+                            n,
+                            rates,
+                            buf_range,
+                            channels,
+                            is_def,
+                            id,
+                            display_name(&description),
+                        ));
                     }
                 }
 
                 let mut name_counts = std::collections::HashMap::new();
-                for (n, _, _, _, _, _) in &raw_items {
+                for (n, ..) in &raw_items {
                     *name_counts.entry(n.clone()).or_insert(0) += 1;
                 }
 
                 let mut current_counts = std::collections::HashMap::new();
-                for (n, rates, buf_range, channels, is_def, id) in raw_items {
+                for (n, rates, buf_range, channels, is_def, id, label) in raw_items {
                     let total = *name_counts.get(&n).unwrap_or(&0);
                     let final_name = if total > 1 {
                         let idx = current_counts.entry(n.clone()).or_insert(0);
@@ -502,6 +526,7 @@ fn scan_devices() {
                     devices.push(DeviceInfo {
                         sample_rate_ranges: None,
                         name: final_name,
+                        label,
                         host: host_name.clone(),
                         id,
                         is_input: false,

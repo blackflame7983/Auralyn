@@ -46,6 +46,7 @@ impl DeviceManager {
                 devices.push(DeviceInfo {
                     sample_rate_ranges: None,
                     name: name.clone(),
+                    label: None,
                     host: "ASIO".into(),
                     id: id.clone(),
                     is_input,
@@ -215,10 +216,12 @@ impl DeviceManager {
                                     _ => device.name == active.name,
                                 }
                         }) {
-                            // 登録名だけのASIO項目を、稼働中の実測能力で補完する。
+                            // 登録名だけのASIO項目を、稼働中の実測能力で補完する。画面に出す名前は検出したものを残す。
                             let is_default = device.is_default;
+                            let label = device.label.take();
                             *device = active.clone();
                             device.is_default = is_default;
+                            device.label = label;
                         } else {
                             devices.push(active.clone());
                         }
@@ -599,6 +602,7 @@ mod scan_tests {
         DeviceInfo {
             sample_rate_ranges: None,
             name: name.into(),
+            label: None,
             host: "ASIO".into(),
             id: None,
             is_input: true,

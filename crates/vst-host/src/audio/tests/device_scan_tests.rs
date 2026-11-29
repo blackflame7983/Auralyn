@@ -74,6 +74,7 @@ fn parallel_callers_keep_completion_after_next_scan_and_reject_previous_engine()
     let device = crate::ipc::DeviceInfo {
         sample_rate_ranges: None,
         name: "Current Mic".into(),
+        label: None,
         host: "Wasapi".into(),
         id: None,
         is_input: true,

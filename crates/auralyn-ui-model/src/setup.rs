@@ -146,6 +146,7 @@ mod tests {
         Device {
             host: "WASAPI".into(),
             name: name.into(),
+            label: None,
             id: Some(name.into()),
             is_input,
             is_default,
