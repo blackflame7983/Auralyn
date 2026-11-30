@@ -67,6 +67,18 @@ pub struct ProfileBuiltinFx {
 }
 
 impl ProfileBuiltinFx {
+    /// エンジンの内蔵の処理の設定を、プリセットの形にする（`config` の逆）。
+    pub fn from_config(config: &crate::audio_engine::builtin::Config) -> Self {
+        Self {
+            preset: config.preset.as_str().to_owned(),
+            enabled: config.active,
+            amount: config.amount,
+            singing: config.singing,
+            reverb: config.reverb,
+            deesser: config.deesser,
+        }
+    }
+
     /// エンジンの内蔵の処理の設定。種類はエンジンと同じく読めない名前を標準にし、残響が無ければ切る。
     pub fn config(&self) -> crate::audio_engine::builtin::Config {
         use crate::audio_engine::builtin::Preset;

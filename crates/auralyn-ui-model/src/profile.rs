@@ -1,10 +1,17 @@
-//! 保存した構成（`presets/` のファイル）：一覧に出すもの、保存する名前。
+//! プリセット（`presets/` のファイル）：一覧に出すもの、並び、保存する名前。
+//! 以前の「構成」と「歌・雑談」は、ここにまとめた（歌・雑談は役目を持つプリセットとして残る）。
 //!
 //! GPUI 版が読み書きするのは、VST の並び・ノイズ低減・声を整える設定だけ（接続は変えない）。
 //! そのどれも持たない構成（接続だけの構成）は、適用しても何も変わらないので一覧に出さない。
 
+use crate::live_modes::Mode;
+
 /// 適用の前に自動で取る退避の名前。
 pub const BACKUP_NAME: &str = "__backup_previous";
+/// 保存できるプリセットの数。移行や読み込みで超えたものは消さず、減るまで新しく保存させない。
+pub const MAX_PRESETS: usize = 10;
+/// 名前の長さ（文字数）。帯の札に収まる長さ。
+pub const MAX_NAME_CHARS: usize = 16;
 
 /// 構成の一覧の1行。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +30,68 @@ impl Entry {
     }
 }
 
-/// 選べる構成の名前。退避と、接続だけの構成は出さない。
+/// プリセットの並びと、歌・雑談の役目（ショートカットと OBS のシーン連動が切り替える先）。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Order {
+    pub names: Vec<String>,
+    pub singing: Option<String>,
+    pub talk: Option<String>,
+}
+
+impl Order {
+    /// その役目のプリセットの名前。
+    pub fn role(&self, mode: Mode) -> Option<&str> {
+        match mode {
+            Mode::Singing => self.singing.as_deref(),
+            Mode::Talk => self.talk.as_deref(),
+        }
+    }
+
+    /// そのプリセットが持つ役目。
+    pub fn mode_of(&self, name: &str) -> Option<Mode> {
+        Mode::ALL
+            .into_iter()
+            .find(|&mode| self.role(mode) == Some(name))
+    }
+
+    pub fn set_role(&mut self, mode: Mode, name: String) {
+        self.add(name.clone());
+        match mode {
+            Mode::Singing => self.singing = Some(name),
+            Mode::Talk => self.talk = Some(name),
+        }
+    }
+
+    /// 並びの末尾に足す（もうあれば動かさない）。
+    pub fn add(&mut self, name: String) {
+        if !self.names.contains(&name) {
+            self.names.push(name);
+        }
+    }
+
+    /// 消したプリセットを並びと役目から外す。
+    pub fn remove(&mut self, name: &str) {
+        self.names.retain(|known| known != name);
+        for role in [&mut self.singing, &mut self.talk] {
+            if role.as_deref() == Some(name) {
+                *role = None;
+            }
+        }
+    }
+
+    /// 一覧を並びの順にする。並びに無いものは、元の順のまま末尾に置く。
+    pub fn sort(&self, mut entries: Vec<Entry>) -> Vec<Entry> {
+        entries.sort_by_key(|entry| {
+            self.names
+                .iter()
+                .position(|name| *name == entry.name)
+                .unwrap_or(usize::MAX)
+        });
+        entries
+    }
+}
+
+/// 選べるプリセットの名前。退避と、接続だけの構成は出さない。
 pub fn choices(entries: &[Entry]) -> Vec<String> {
     entries
         .iter()
@@ -43,6 +111,10 @@ pub fn backup_name(entries: &[Entry]) -> Option<&str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameIssue {
     Empty,
+    /// `MAX_NAME_CHARS` より長い。
+    TooLong,
+    /// もう `MAX_PRESETS` 個ある。
+    Full,
     /// 同じ名前がある（上書きはさせない。退避の名前は、まだ退避が無くても使わせない）。Windows のファイル名と同じく、大文字・小文字は区別しない。
     Exists,
 }
@@ -52,15 +124,38 @@ pub fn save_name(input: &str, entries: &[Entry]) -> Result<String, NameIssue> {
     let name = input.trim();
     if name.is_empty() {
         Err(NameIssue::Empty)
-    } else if name.to_lowercase() == BACKUP_NAME
-        || entries
-            .iter()
-            .any(|entry| entry.name.to_lowercase() == name.to_lowercase())
-    {
+    } else if taken(name, entries) {
         Err(NameIssue::Exists)
+    } else if name.chars().count() > MAX_NAME_CHARS {
+        Err(NameIssue::TooLong)
+    } else if choices(entries).len() >= MAX_PRESETS {
+        Err(NameIssue::Full)
     } else {
         Ok(name.to_owned())
     }
+}
+
+fn taken(name: &str, entries: &[Entry]) -> bool {
+    name.to_lowercase() == BACKUP_NAME
+        || entries
+            .iter()
+            .any(|entry| entry.name.to_lowercase() == name.to_lowercase())
+}
+
+/// 歌・雑談を移すときの名前。候補の先頭から空いている名前を使い、どれも埋まっていれば最後の候補に番号を付ける。
+/// 数の上限は見ない（移行では何も捨てない）。
+pub fn free_name(candidates: &[&str], entries: &[Entry]) -> String {
+    candidates
+        .iter()
+        .find(|name| !taken(name, entries))
+        .map(|name| (*name).to_owned())
+        .unwrap_or_else(|| {
+            let last = candidates.last().copied().unwrap_or("Preset");
+            (2..)
+                .map(|n| format!("{last}{n}"))
+                .find(|name| !taken(name, entries))
+                .unwrap_or_default()
+        })
 }
 
 /// ファイルから読み込まなかった理由。
@@ -72,6 +167,10 @@ pub enum ImportIssue {
     Exists(String),
     /// 接続だけの構成。GPUI 版では一覧に出ず、適用しても何も変わらない。
     NothingToApply,
+    /// 名前が `MAX_NAME_CHARS` より長い。
+    TooLong,
+    /// もう `MAX_PRESETS` 個ある。
+    Full,
 }
 
 /// ファイルの中の構成を取り込む名前。名前の規則は保存と同じ。
@@ -82,6 +181,8 @@ pub fn import_name(file: &Entry, entries: &[Entry]) -> Result<String, ImportIssu
     save_name(&file.name, entries).map_err(|issue| match issue {
         NameIssue::Empty => ImportIssue::Invalid,
         NameIssue::Exists => ImportIssue::Exists(file.name.trim().to_owned()),
+        NameIssue::TooLong => ImportIssue::TooLong,
+        NameIssue::Full => ImportIssue::Full,
     })
 }
 
@@ -126,6 +227,55 @@ mod tests {
             Err(NameIssue::Exists)
         );
         assert_eq!(save_name("__Backup_Previous", &[]), Err(NameIssue::Exists));
+    }
+
+    #[test]
+    fn names_are_limited_in_length_and_count() {
+        assert_eq!(save_name(&"あ".repeat(16), &[]), Ok("あ".repeat(16)));
+        assert_eq!(save_name(&"あ".repeat(17), &[]), Err(NameIssue::TooLong));
+        let full: Vec<Entry> = (0..MAX_PRESETS)
+            .map(|n| entry(&format!("P{n}"), true, false))
+            .collect();
+        assert_eq!(save_name("New", &full), Err(NameIssue::Full));
+        assert_eq!(save_name("New", &full[1..]), Ok("New".into()));
+        assert_eq!(
+            import_name(&entry("New", true, false), &full),
+            Err(ImportIssue::Full)
+        );
+        // 退避と接続だけの構成は数えない。
+        let mut with_backup = full[1..].to_vec();
+        with_backup.push(entry("__backup_previous", true, true));
+        with_backup.push(entry("Devices only", false, false));
+        assert_eq!(save_name("New", &with_backup), Ok("New".into()));
+    }
+
+    #[test]
+    fn migrated_names_avoid_existing_presets() {
+        let entries = [entry("歌", true, false), entry("歌モード", true, false)];
+        assert_eq!(free_name(&["雑談", "雑談モード"], &entries), "雑談");
+        assert_eq!(free_name(&["歌", "歌モード"], &entries[..1]), "歌モード");
+        assert_eq!(free_name(&["歌", "歌モード"], &entries), "歌モード2");
+    }
+
+    #[test]
+    fn the_order_puts_listed_presets_first_and_drops_removed_roles() {
+        let mut order = Order::default();
+        order.add("B".into());
+        order.set_role(Mode::Talk, "C".into());
+        order.add("B".into());
+        assert_eq!(order.names, ["B", "C"]);
+        assert_eq!(order.role(Mode::Talk), Some("C"));
+        assert_eq!(order.mode_of("C"), Some(Mode::Talk));
+        let sorted = order.sort(vec![
+            entry("A", true, false),
+            entry("C", true, false),
+            entry("B", true, false),
+        ]);
+        let names: Vec<&str> = sorted.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["B", "C", "A"]);
+        order.remove("C");
+        assert_eq!(order.names, ["B"]);
+        assert_eq!(order.role(Mode::Talk), None);
     }
 
     #[test]

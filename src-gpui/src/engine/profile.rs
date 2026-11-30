@@ -1,13 +1,91 @@
-//! 保存した構成（`presets/`）の一覧・保存・適用・削除・書き出し・読み込み。接続は扱わない。
+//! プリセット（`presets/`）の一覧・保存・適用・削除・書き出し・読み込みと、歌・雑談からの移行。接続は扱わない。
 
 use super::*;
+use auralyn_ui_model::live_modes::Mode;
+use auralyn_ui_model::profile::{free_name, Order};
 use vst_host_lib::audio_engine::live_modes::Request as ModesRequest;
 use vst_host_lib::ipc::{SessionRackReply, SessionRackRequest};
 
 impl Control {
-    fn profile_entries(&self) -> anyhow::Result<Vec<ProfileEntry>> {
+    /// プリセットの一覧（並びの順）。
+    pub(super) fn profile_entries(&self) -> anyhow::Result<Vec<ProfileEntry>> {
         let list = presets::list_profile_meta(&self.config_dir).map_err(anyhow::Error::msg)?;
-        Ok(list.into_iter().map(entry).collect())
+        Ok(self.order.sort(list.into_iter().map(entry).collect()))
+    }
+
+    /// 並びと役目を書き換えて保存する。書けなくても今回の画面には効かせる。
+    pub(super) fn change_order(&mut self, change: impl FnOnce(&mut Order)) {
+        change(&mut self.order);
+        if let Err(e) = crate::preset_file::save(&self.config_dir, &self.order) {
+            self.fail("save_preset_order", e.into());
+        }
+    }
+
+    /// 並びを読む。まだ無ければ（初めて）、保存してある歌・雑談をプリセットへ移す。
+    /// 歌・雑談の元のファイルは消さない（`live_modes.v1.json` に写しも残す）。
+    pub(super) fn load_order(&mut self) {
+        if let Some(order) = crate::preset_file::load(&self.config_dir) {
+            self.order = order;
+            return;
+        }
+        let mut order = Order {
+            names: presets::list_presets(&self.config_dir).unwrap_or_default(),
+            ..Order::default()
+        };
+        if let Err(e) = self.migrate_modes(&mut order) {
+            // 移せなかったら並びも書かない（次の起動でやり直す）。
+            self.order = order;
+            return self.fail("migrate_modes", e);
+        }
+        self.change_order(|current| *current = order);
+    }
+
+    fn migrate_modes(&mut self, order: &mut Order) -> anyhow::Result<()> {
+        let snapshot = self.host.live_modes(ModesRequest::Snapshot)?;
+        if let Some(error) = snapshot.error {
+            anyhow::bail!(error);
+        }
+        let definitions = snapshot.definitions;
+        let modes = [
+            (
+                Mode::Singing,
+                definitions.singing,
+                definitions.profiles.singing,
+                ["歌", "歌モード"],
+            ),
+            (
+                Mode::Talk,
+                definitions.talk,
+                definitions.profiles.talk,
+                ["雑談", "雑談モード"],
+            ),
+        ];
+        for (mode, config, linked, names) in modes {
+            let Some(config) = config else { continue };
+            let name = free_name(&names, &self.profile_entries()?);
+            // 以前の版で VST の構成を結び付けたモードは、その VST も持つ。
+            let plugins = linked
+                .and_then(|binding| presets::load_preset(&self.config_dir, &binding.name).ok())
+                .filter(|linked| linked.includes_plugin_category())
+                .map(|linked| linked.plugins);
+            let preset = presets::Preset {
+                schema_version: 2,
+                name: name.clone(),
+                plugins_included: Some(plugins.is_some()),
+                plugins: plugins.unwrap_or_default(),
+                audio_config: None,
+                noise_control: None,
+                builtin_fx: Some(presets::ProfileBuiltinFx::from_config(&config)),
+            };
+            presets::save_preset(&self.config_dir, &name, &preset).map_err(anyhow::Error::msg)?;
+            order.set_role(mode, name);
+        }
+        let modes_file = self.config_dir.join("live_modes.json");
+        let kept = self.config_dir.join("live_modes.v1.json");
+        if modes_file.exists() && !kept.exists() {
+            std::fs::copy(modes_file, kept)?;
+        }
+        Ok(())
     }
 
     pub(super) fn list_profiles(&mut self) {
@@ -20,8 +98,9 @@ impl Control {
     }
 
     pub(super) fn delete_profile(&mut self, name: &str) {
-        if let Err(e) = presets::delete_preset(&self.config_dir, name) {
-            self.fail("delete_profile", anyhow::anyhow!(e));
+        match presets::delete_preset(&self.config_dir, name) {
+            Ok(()) => self.change_order(|order| order.remove(name)),
+            Err(e) => self.fail("delete_profile", anyhow::anyhow!(e)),
         }
         self.list_profiles();
     }
@@ -61,6 +140,7 @@ impl Control {
         };
         preset.name = name.clone();
         presets::save_preset(&self.config_dir, &name, &preset).map_err(anyhow::Error::msg)?;
+        self.change_order(|order| order.add(name.clone()));
         Ok(ProfileFile::Imported(name))
     }
 
@@ -104,8 +184,9 @@ impl Control {
         let result = self.capture_profile(name).and_then(|preset| {
             presets::save_preset(&self.config_dir, name, &preset).map_err(anyhow::Error::msg)
         });
-        if let Err(e) = result {
-            self.fail("save_profile", e);
+        match result {
+            Ok(()) => self.change_order(|order| order.add(name.to_owned())),
+            Err(e) => self.fail("save_profile", e),
         }
         self.list_profiles();
     }
@@ -136,32 +217,41 @@ impl Control {
     /// 並びは今の VST を外して構成の VST を読み直し、音づくりは構成の値を送る。
     /// 構成に無い分類は変えない。読めなかった VST は「読めていない」枠として残す（起動時の復元と同じ）。
     pub(super) fn apply_profile(&mut self, name: &str, restore: bool) {
+        if let Err(e) = self.start_profile(name, restore) {
+            self.fail("apply_profile", e);
+        }
+    }
+
+    /// 構成をかけ始める。VST の入れ替えをホストが進めるときは、終わりを `settle_profile` が知らせる。
+    pub(super) fn start_profile(&mut self, name: &str, restore: bool) -> anyhow::Result<()> {
         // 子が落ちていたら先に読み直す（あとで読み直すと、落ちる前の音づくりで構成の値を上書きしてしまう）。
         self.recover();
         let result = self.apply_profile_parts(name, restore);
         if matches!(result, Ok(Applying::Later)) {
             self.applying = Some((name.to_owned(), restore));
-            return;
+            return Ok(());
         }
-        self.applied(name, restore, result.map(|_| ()));
+        self.applied(name, restore, result.map(|_| ()))
     }
 
     /// 構成をかけ終えた（失敗も）。音づくりを読み直して保存し、結果を知らせる。
-    fn applied(&mut self, name: &str, restore: bool, result: anyhow::Result<()>) {
-        let applied = result.is_ok();
-        if let Err(e) = result {
-            self.fail("apply_profile", e);
-        }
+    fn applied(
+        &mut self,
+        name: &str,
+        restore: bool,
+        result: anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
         // 次の起動もこの構成の音づくりで始まる。
         self.reread_and_save_sound();
         // 一覧を送ると前の結果は消えるので、適用できたことはそのあとに知らせる。
         self.list_profiles();
-        if applied {
+        if result.is_ok() {
             self.tell(ProfileFile::Applied {
                 name: name.to_owned(),
                 restore,
             });
         }
+        result
     }
 
     /// 構成に無い分類は変えない。外せない VST があればそこで止める（画面から消えたまま鳴り続けないように）。
@@ -171,9 +261,12 @@ impl Control {
         name: &str,
         restore: bool,
     ) -> anyhow::Result<Applying> {
-        // 操作ロック中は VST を外せないので、音づくりだけ変わって止まらないよう、先に丸ごと断る。
-        self.host.preflight_live_changes()?;
         let profile = presets::load_preset(&self.config_dir, name).map_err(anyhow::Error::msg)?;
+        // 操作ロック中は VST を外せないので、音づくりだけ変わって止まらないよう、先に丸ごと断る。
+        // VST を含まないプリセット（歌・雑談など）は、ロック中も切り替えられる。
+        if profile.includes_plugin_category() {
+            self.host.preflight_live_changes()?;
+        }
         if !restore {
             let backup = self.capture_profile(presets::BACKUP_PROFILE_NAME)?;
             presets::save_preset(&self.config_dir, presets::BACKUP_PROFILE_NAME, &backup)
@@ -249,7 +342,9 @@ impl Control {
             Some(error) => Err(anyhow::anyhow!(error)),
             None => Ok(()),
         };
-        self.applied(&name, restore, result);
+        if let Err(e) = self.applied(&name, restore, result) {
+            self.fail("apply_profile", e);
+        }
     }
 
     /// エンジンの並びをそのまま画面の並びにする。中の設定は取り直して保存する。

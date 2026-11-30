@@ -74,6 +74,10 @@ pub mod keys {
     pub const SETUPS_RESTORED: &str = "gpuiShell.setupsRestored";
     pub const SETUPS_IMPORT_EXISTS: &str = "gpuiShell.setupImportExists";
     pub const SETUPS_IMPORT_NOTHING: &str = "gpuiShell.setupImportNothing";
+    pub const SETUPS_TOO_LONG: &str = "gpuiShell.setupTooLong";
+    pub const SETUPS_FULL: &str = "gpuiShell.setupFull";
+    pub const SETUPS_IMPORT_TOO_LONG: &str = "gpuiShell.setupImportTooLong";
+    pub const SETUPS_IMPORT_FULL: &str = "gpuiShell.setupImportFull";
     pub const SETUPS_IMPORT_INVALID: &str = "gpuiShell.setupImportInvalid";
     pub const VOICE_TITLE: &str = "voice.copy.001";
     pub const VOICE_LEAD: &str = "voice.copy.002";
@@ -399,7 +403,6 @@ pub mod keys {
     pub const MODES_PROTECT_HINT: &str = "liveBar.protectHint";
     pub const MODES_PROTECT_NEEDS_AUDIO: &str = "liveBar.protectNeedsAudio";
     pub const MODES_REFRESH: &str = "gpuiShell.copyModesRefresh";
-    pub const MODES_LINKED: &str = "gpuiShell.modesLinked";
     pub const MODES_CANCEL: &str = "settings.mode.cancelRegistration";
     pub const MODES_LOCKED: &str = "gpuiShell.modesLocked";
     pub const HELP_SILENT: &str = "help.trouble.silent";
@@ -776,7 +779,7 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 763] = [
+    pub const ALL: [&str; 766] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
         BAND_NEXT_ROUTE,
@@ -985,6 +988,10 @@ pub mod keys {
         SETUPS_RESTORED,
         SETUPS_IMPORT_EXISTS,
         SETUPS_IMPORT_NOTHING,
+        SETUPS_TOO_LONG,
+        SETUPS_FULL,
+        SETUPS_IMPORT_TOO_LONG,
+        SETUPS_IMPORT_FULL,
         SETUPS_IMPORT_INVALID,
         VOICE_TITLE,
         VOICE_LEAD,
@@ -1309,7 +1316,6 @@ pub mod keys {
         MODES_PROTECT_HINT,
         MODES_PROTECT_NEEDS_AUDIO,
         MODES_REFRESH,
-        MODES_LINKED,
         MODES_CANCEL,
         MODES_LOCKED,
         HELP_SILENT,

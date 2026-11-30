@@ -1,5 +1,6 @@
 //! 音づくりの画面の「歌・雑談モード」：今の音づくりを歌・雑談として登録し、本番中に切り替える。操作ロックもここ。
-//! 判断の規則は `auralyn-ui-model` の `live_modes`。VST を一緒に切り替える組み合わせは、まだ扱わない。
+//! 歌・雑談は役目を持つプリセットで、登録はそのプリセットの声の処理とノイズ低減を今の値で書き換える。
+//! 判断の規則は `auralyn-ui-model` の `live_modes`。
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -156,9 +157,6 @@ impl ModesPanel {
                 })),
         )
         .when_some(status, |this, status| this.child(note(status)))
-        .when(modes.singing_linked || modes.talk_linked, |this| {
-            this.child(note(core(lang, keys::MODES_LINKED)))
-        })
         .when_some(modes.transaction.as_ref(), |this, transaction| {
             this.child(warning(core(
                 lang,
@@ -249,6 +247,7 @@ impl ModesPanel {
                                     Command::Modes(ModeAction::Save {
                                         mode,
                                         drop_reverb: false,
+                                        name: core(lang, mode_name(mode)).to_owned(),
                                     }),
                                     cx,
                                 )
@@ -279,6 +278,7 @@ impl ModesPanel {
                                             Command::Modes(ModeAction::Save {
                                                 mode: Mode::Talk,
                                                 drop_reverb: true,
+                                                name: core(lang, mode_name(Mode::Talk)).to_owned(),
                                             }),
                                             cx,
                                         )

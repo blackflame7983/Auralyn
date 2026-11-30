@@ -143,7 +143,14 @@ impl SetupsPanel {
         let backup = profile::backup_name(&self.entries).map(str::to_owned);
         let typed = self.name.read(cx).value();
         // 何も書いていないうちは何も出さない（保存のボタンが押せないだけ）。
-        let exists = profile::save_name(&typed, &self.entries) == Err(NameIssue::Exists);
+        let issue = match profile::save_name(&typed, &self.entries) {
+            Err(NameIssue::Exists) => Some(core(lang, keys::SETUPS_EXISTS).to_owned()),
+            Err(NameIssue::TooLong) => {
+                Some(limit(lang, keys::SETUPS_TOO_LONG, profile::MAX_NAME_CHARS))
+            }
+            Err(NameIssue::Full) => Some(limit(lang, keys::SETUPS_FULL, profile::MAX_PRESETS)),
+            Err(NameIssue::Empty) | Ok(_) => None,
+        };
         let save = self.save(cx);
         let apply = {
             let send = send.clone();
@@ -287,9 +294,12 @@ impl SetupsPanel {
                                         }),
                                 ),
                         )
-                        .when(exists, |this| {
-                            this.child(note(core(lang, keys::SETUPS_EXISTS)))
-                        }),
+                        // 理由の行は出ていなくても高さを取っておく（出し入れで下が動かないように）。
+                        .child(
+                            div()
+                                .min_h(px(20.))
+                                .when_some(issue, |this, issue| this.child(note(issue))),
+                        ),
                 ),
         )
         .icon(IconName::Layers)
@@ -324,7 +334,17 @@ fn done_text(done: &ProfileFile, lang: Lang) -> String {
         ProfileFile::NotImported(ImportIssue::Invalid) => {
             core(lang, keys::SETUPS_IMPORT_INVALID).to_owned()
         }
+        ProfileFile::NotImported(ImportIssue::TooLong) => {
+            limit(lang, keys::SETUPS_IMPORT_TOO_LONG, profile::MAX_NAME_CHARS)
+        }
+        ProfileFile::NotImported(ImportIssue::Full) => {
+            limit(lang, keys::SETUPS_IMPORT_FULL, profile::MAX_PRESETS)
+        }
     }
+}
+
+fn limit(lang: Lang, key: &'static str, max: usize) -> String {
+    core_with(lang, key, &[("max", &max.to_string())])
 }
 
 /// 削除の前に確かめる。構成のファイルは戻せないので、押し間違いで消さない。
