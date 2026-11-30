@@ -29,6 +29,7 @@ mod post_mix;
 mod prep;
 mod prep_file;
 mod preset_file;
+mod presets;
 mod recent_file;
 mod recovery;
 mod scan_file;
@@ -36,7 +37,6 @@ mod scene_file;
 mod scenes;
 mod settings;
 mod setup;
-mod setups;
 mod shell;
 mod sound;
 #[cfg(test)]

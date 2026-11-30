@@ -51,22 +51,12 @@ pub mod keys {
     pub const BUFFER_SIZE: &str = "settings.AudioSettingsModal.065";
     pub const SAMPLES: &str = "settings.AudioSettingsModal.067";
     pub const AUTO: &str = "gpuiShell.auto";
-    pub const SETUPS: &str = "presets.savedProfiles";
-    pub const SETUPS_LEAD: &str = "presets.copy.060";
-    pub const SETUPS_SCOPE: &str = "gpuiShell.setupScope";
-    pub const SETUPS_CHOOSE: &str = "music.presetChoose";
     pub const SETUPS_EMPTY: &str = "presets.copy.070";
     pub const SETUPS_APPLY: &str = "presets.copy.074";
     pub const SETUPS_RESTORE: &str = "presets.copy.052";
-    pub const SETUPS_BACKED_UP: &str = "presets.copy.030";
     pub const SETUPS_NAME: &str = "presets.copy.061";
     pub const SETUPS_SAVE: &str = "presets.copy.063";
     pub const SETUPS_EXISTS: &str = "presets.copy.022";
-    pub const SETUPS_DELETE: &str = "presets.copy.080";
-    pub const SETUPS_DELETE_TITLE: &str = "presets.copy.036";
-    pub const SETUPS_DELETE_WARNING: &str = "presets.copy.037";
-    pub const SETUPS_CONFIRM_DELETE: &str = "presets.copy.038";
-    pub const SETUPS_EXPORT: &str = "presets.copy.078";
     pub const SETUPS_EXPORTED: &str = "presets.copy.041";
     pub const SETUPS_IMPORT: &str = "gpuiShell.copySetupsImport";
     pub const SETUPS_IMPORTED: &str = "presets.copy.043";
@@ -78,6 +68,21 @@ pub mod keys {
     pub const SETUPS_FULL: &str = "gpuiShell.setupFull";
     pub const SETUPS_IMPORT_TOO_LONG: &str = "gpuiShell.setupImportTooLong";
     pub const SETUPS_IMPORT_FULL: &str = "gpuiShell.setupImportFull";
+    pub const PRESET_APPLY_NAMED: &str = "gpuiShell.presetApplyNamed";
+    pub const PRESET_CURRENT_NAMED: &str = "gpuiShell.presetCurrentNamed";
+    pub const PRESET_HAS_VST: &str = "gpuiShell.presetHasVst";
+    pub const PRESET_OVERWRITE_NAMED: &str = "gpuiShell.presetOverwriteNamed";
+    pub const PRESET_RENAME_NAMED: &str = "gpuiShell.presetRenameNamed";
+    pub const PRESET_UP_NAMED: &str = "gpuiShell.presetUpNamed";
+    pub const PRESET_DOWN_NAMED: &str = "gpuiShell.presetDownNamed";
+    pub const PRESET_EXPORT_NAMED: &str = "gpuiShell.presetExportNamed";
+    pub const PRESET_DELETE_NAMED: &str = "gpuiShell.presetDeleteNamed";
+    pub const PRESET_ASK_OVERWRITE: &str = "gpuiShell.presetAskOverwrite";
+    pub const PRESET_ASK_DELETE: &str = "gpuiShell.presetAskDelete";
+    pub const PRESET_YES: &str = "gpuiShell.presetYes";
+    pub const PRESET_RENAME_OK: &str = "gpuiShell.presetRenameOk";
+    pub const PRESET_WITH_VST: &str = "gpuiShell.presetWithVst";
+    pub const PRESET_OVERWRITTEN: &str = "gpuiShell.presetOverwritten";
     pub const SETUPS_IMPORT_INVALID: &str = "gpuiShell.setupImportInvalid";
     pub const VOICE_TITLE: &str = "voice.copy.001";
     pub const VOICE_LEAD: &str = "voice.copy.002";
@@ -376,12 +381,9 @@ pub mod keys {
     pub const GUIDE_OBS: &str = "gpuiShell.guideObs";
     pub const GUIDE_CALL: &str = "gpuiShell.guideCall";
     pub const MODES_TITLE: &str = "liveBar.label";
-    pub const MODES_UNREAD: &str = "settings.LiveModeControls.216";
     pub const MODES_STATE_FAILED: &str = "liveNotices.stateFailed";
     pub const MODES_SWITCHING: &str = "liveBar.switching";
     pub const MODES_PARTIAL: &str = "liveOutput.partial";
-    pub const MODES_STOPPED: &str = "liveBar.stopped";
-    pub const MODES_CUSTOM: &str = "liveBar.customHint";
     pub const MODES_HINT: &str = "gpuiShell.modesHint";
     pub const MODES_SINGING: &str = "liveBar.singing";
     pub const MODES_TALK: &str = "liveBar.talk";
@@ -389,21 +391,12 @@ pub mod keys {
     pub const MODES_TRANSACTION_FAILED: &str = "liveTransaction.failed";
     pub const MODES_RECOVER: &str = "liveTransaction.recover";
     pub const MODES_FAILED: &str = "liveNotices.operationFailed";
-    pub const MODES_SAVED: &str = "settings.LiveModeControls.232";
-    pub const MODES_UNSAVED: &str = "settings.LiveModeControls.233";
-    pub const MODES_REGISTER: &str = "settings.LiveModeControls.230";
-    pub const MODES_REGISTER_NOTE: &str = "gpuiShell.modesRegisterNote";
-    pub const MODES_SAVE_SINGING: &str = "gpuiShell.modesSaveSinging";
-    pub const MODES_SAVE_TALK: &str = "gpuiShell.modesSaveTalk";
-    pub const MODES_REVERB_CONFIRM: &str = "settings.mode.reverbConfirm";
-    pub const MODES_WITHOUT_REVERB: &str = "settings.mode.registerWithoutReverb";
     pub const MODES_PROTECTING: &str = "liveBar.protecting";
     pub const MODES_PROTECT: &str = "liveBar.protect";
     pub const MODES_UNLOCK_HINT: &str = "liveBar.unlockHint";
     pub const MODES_PROTECT_HINT: &str = "liveBar.protectHint";
     pub const MODES_PROTECT_NEEDS_AUDIO: &str = "liveBar.protectNeedsAudio";
     pub const MODES_REFRESH: &str = "gpuiShell.copyModesRefresh";
-    pub const MODES_CANCEL: &str = "settings.mode.cancelRegistration";
     pub const MODES_LOCKED: &str = "gpuiShell.modesLocked";
     pub const HELP_SILENT: &str = "help.trouble.silent";
     pub const HELP_SILENT_BODY: &str = "gpuiShell.helpSilentBody";
@@ -763,7 +756,6 @@ pub mod keys {
     pub const REASON_LOCKED: &str = "gpuiShell.reasonLocked";
     pub const REASON_SCENE_STRATEGY: &str = "gpuiShell.reasonSceneStrategy";
     pub const REASON_RECOVERY_WAIT: &str = "gpuiShell.reasonRecoveryWait";
-    pub const REASON_MODE_SAVE: &str = "gpuiShell.reasonModeSave";
     pub const VST_MUTED_BAND: &str = "gpuiShell.vstMutedBand";
     pub const VST_MUTED_OPEN: &str = "gpuiShell.vstMutedOpen";
     pub const FLOW_MUSIC: &str = "gpuiShell.flowMusic";
@@ -773,13 +765,12 @@ pub mod keys {
     pub const SETUP_PLAYBACK: &str = "gpuiShell.setupPlayback";
     pub const SETUP_MUSIC_HINT: &str = "gpuiShell.setupMusicHint";
     pub const VST_OPEN_PAGE: &str = "gpuiShell.vstOpenPage";
-    pub const MODES_FIRST: &str = "gpuiShell.modesFirst";
     pub const OPEN_CONNECT: &str = "gpuiShell.openConnect";
     pub const CONNECT_ADVANCED: &str = "gpuiShell.connectAdvanced";
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 766] = [
+    pub const ALL: [&str; 757] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
         BAND_NEXT_ROUTE,
@@ -813,7 +804,6 @@ pub mod keys {
         APP_KEYS_VALUE,
         REASON_SCENE_STRATEGY,
         REASON_RECOVERY_WAIT,
-        REASON_MODE_SAVE,
         REASON_CONFIRM,
         REASON_MIX_DEVICE,
         REASON_MIX_CHANNELS,
@@ -840,7 +830,6 @@ pub mod keys {
         SETUP_PLAYBACK,
         SETUP_MUSIC_HINT,
         VST_OPEN_PAGE,
-        MODES_FIRST,
         OPEN_CONNECT,
         CONNECT_ADVANCED,
         OBS_CHANGES_CARD,
@@ -965,22 +954,12 @@ pub mod keys {
         BUFFER_SIZE,
         SAMPLES,
         AUTO,
-        SETUPS,
-        SETUPS_LEAD,
-        SETUPS_SCOPE,
-        SETUPS_CHOOSE,
         SETUPS_EMPTY,
         SETUPS_APPLY,
         SETUPS_RESTORE,
-        SETUPS_BACKED_UP,
         SETUPS_NAME,
         SETUPS_SAVE,
         SETUPS_EXISTS,
-        SETUPS_DELETE,
-        SETUPS_DELETE_TITLE,
-        SETUPS_DELETE_WARNING,
-        SETUPS_CONFIRM_DELETE,
-        SETUPS_EXPORT,
         SETUPS_EXPORTED,
         SETUPS_IMPORT,
         SETUPS_IMPORTED,
@@ -992,6 +971,21 @@ pub mod keys {
         SETUPS_FULL,
         SETUPS_IMPORT_TOO_LONG,
         SETUPS_IMPORT_FULL,
+        PRESET_APPLY_NAMED,
+        PRESET_CURRENT_NAMED,
+        PRESET_HAS_VST,
+        PRESET_OVERWRITE_NAMED,
+        PRESET_RENAME_NAMED,
+        PRESET_UP_NAMED,
+        PRESET_DOWN_NAMED,
+        PRESET_EXPORT_NAMED,
+        PRESET_DELETE_NAMED,
+        PRESET_ASK_OVERWRITE,
+        PRESET_ASK_DELETE,
+        PRESET_YES,
+        PRESET_RENAME_OK,
+        PRESET_WITH_VST,
+        PRESET_OVERWRITTEN,
         SETUPS_IMPORT_INVALID,
         VOICE_TITLE,
         VOICE_LEAD,
@@ -1289,12 +1283,9 @@ pub mod keys {
         GUIDE_OBS,
         GUIDE_CALL,
         MODES_TITLE,
-        MODES_UNREAD,
         MODES_STATE_FAILED,
         MODES_SWITCHING,
         MODES_PARTIAL,
-        MODES_STOPPED,
-        MODES_CUSTOM,
         MODES_HINT,
         MODES_SINGING,
         MODES_TALK,
@@ -1302,21 +1293,12 @@ pub mod keys {
         MODES_TRANSACTION_FAILED,
         MODES_RECOVER,
         MODES_FAILED,
-        MODES_SAVED,
-        MODES_UNSAVED,
-        MODES_REGISTER,
-        MODES_REGISTER_NOTE,
-        MODES_SAVE_SINGING,
-        MODES_SAVE_TALK,
-        MODES_REVERB_CONFIRM,
-        MODES_WITHOUT_REVERB,
         MODES_PROTECTING,
         MODES_PROTECT,
         MODES_UNLOCK_HINT,
         MODES_PROTECT_HINT,
         MODES_PROTECT_NEEDS_AUDIO,
         MODES_REFRESH,
-        MODES_CANCEL,
         MODES_LOCKED,
         HELP_SILENT,
         HELP_SILENT_BODY,

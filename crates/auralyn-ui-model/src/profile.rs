@@ -22,11 +22,18 @@ pub struct Entry {
     pub has_effects: bool,
     /// 適用の前に自動で取った退避（「直前の状態に戻す」）。
     pub is_backup: bool,
+    /// 歌・雑談の役目（ショートカットと OBS のシーン連動が切り替える先）。
+    pub role: Option<Mode>,
 }
 
 impl Entry {
     fn applicable(&self) -> bool {
         self.has_plugins || self.has_noise || self.has_effects
+    }
+
+    /// 一覧に出す。退避と、接続だけの構成は出さない。
+    pub fn listed(&self) -> bool {
+        !self.is_backup && self.applicable()
     }
 }
 
@@ -79,6 +86,33 @@ impl Order {
         }
     }
 
+    /// 名前を変えたプリセットを、並びと役目でも置き換える。
+    pub fn rename(&mut self, from: &str, to: &str) {
+        for name in self
+            .names
+            .iter_mut()
+            .chain(self.singing.as_mut())
+            .chain(self.talk.as_mut())
+        {
+            if name == from {
+                *name = to.to_owned();
+            }
+        }
+    }
+
+    /// 見えている並び（`shown`）で、そのプリセットを1つ上か下へ動かす。並びはこのとき見えている順で書き直す。
+    pub fn shift(&mut self, shown: &[String], name: &str, up: bool) {
+        let mut names = shown.to_vec();
+        let Some(at) = names.iter().position(|known| known == name) else {
+            return;
+        };
+        let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+        if let Some(to) = to.filter(|&to| to < names.len()) {
+            names.swap(at, to);
+        }
+        self.names = names;
+    }
+
     /// 一覧を並びの順にする。並びに無いものは、元の順のまま末尾に置く。
     pub fn sort(&self, mut entries: Vec<Entry>) -> Vec<Entry> {
         entries.sort_by_key(|entry| {
@@ -95,7 +129,7 @@ impl Order {
 pub fn choices(entries: &[Entry]) -> Vec<String> {
     entries
         .iter()
-        .filter(|entry| !entry.is_backup && entry.applicable())
+        .filter(|entry| entry.listed())
         .map(|entry| entry.name.clone())
         .collect()
 }
@@ -140,6 +174,19 @@ fn taken(name: &str, entries: &[Entry]) -> bool {
         || entries
             .iter()
             .any(|entry| entry.name.to_lowercase() == name.to_lowercase())
+}
+
+/// 名前を変えるときの名前。自分の今の名前とは比べない。数の上限は見ない（増えないので）。
+pub fn rename_name(input: &str, from: &str, entries: &[Entry]) -> Result<String, NameIssue> {
+    let others: Vec<Entry> = entries
+        .iter()
+        .filter(|entry| entry.name != from)
+        .cloned()
+        .collect();
+    match save_name(input, &others) {
+        Err(NameIssue::Full) => Ok(input.trim().to_owned()),
+        result => result,
+    }
 }
 
 /// 歌・雑談を移すときの名前。候補の先頭から空いている名前を使い、どれも埋まっていれば最後の候補に番号を付ける。
@@ -197,6 +244,7 @@ mod tests {
             has_noise: false,
             has_effects: false,
             is_backup,
+            role: None,
         }
     }
 
@@ -247,6 +295,34 @@ mod tests {
         with_backup.push(entry("__backup_previous", true, true));
         with_backup.push(entry("Devices only", false, false));
         assert_eq!(save_name("New", &with_backup), Ok("New".into()));
+    }
+
+    #[test]
+    fn renaming_ignores_the_own_name_and_the_count() {
+        let full: Vec<Entry> = (0..MAX_PRESETS)
+            .map(|n| entry(&format!("P{n}"), true, false))
+            .collect();
+        assert_eq!(rename_name(" p0 ", "P0", &full), Ok("p0".into()));
+        assert_eq!(rename_name("New", "P0", &full), Ok("New".into()));
+        assert_eq!(rename_name("P1", "P0", &full), Err(NameIssue::Exists));
+        assert_eq!(rename_name("", "P0", &full), Err(NameIssue::Empty));
+    }
+
+    #[test]
+    fn renames_and_moves_rewrite_the_order() {
+        let mut order = Order {
+            names: vec!["A".into()],
+            singing: Some("A".into()),
+            talk: None,
+        };
+        order.rename("A", "Z");
+        assert_eq!(order.names, ["Z"]);
+        assert_eq!(order.singing.as_deref(), Some("Z"));
+        let shown: Vec<String> = ["Z", "B", "C"].map(String::from).to_vec();
+        order.shift(&shown, "B", true);
+        assert_eq!(order.names, ["B", "Z", "C"]);
+        order.shift(&shown, "C", false);
+        assert_eq!(order.names, ["Z", "B", "C"]);
     }
 
     #[test]

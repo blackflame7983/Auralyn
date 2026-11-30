@@ -1,11 +1,7 @@
-//! 音づくりの画面の「歌・雑談モード」：今の音づくりを歌・雑談として登録し、本番中に切り替える。操作ロックもここ。
-//! 歌・雑談は役目を持つプリセットで、登録はそのプリセットの声の処理とノイズ低減を今の値で書き換える。
-//! 判断の規則は `auralyn-ui-model` の `live_modes`。
+//! プリセットの切り替えの様子（切り替え中・失敗・復旧）と、操作ロック、上の帯の札。
+//! 歌・雑談は役目を持つプリセット。プリセットの一覧と操作は `presets.rs`。判断の規則は `auralyn-ui-model` の `live_modes`。
 
-use std::cell::Cell;
-use std::rc::Rc;
-
-use auralyn_ui_model::live_modes::{self, LiveModes, Mode};
+use auralyn_ui_model::live_modes::{self, LiveModes};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
@@ -15,7 +11,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::{Command, ModeAction};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, with_hint, OnCommand};
+use crate::part::{note, OnCommand};
 
 #[derive(Default)]
 pub struct ModesPanel {
@@ -25,8 +21,6 @@ pub struct ModesPanel {
     read_error: Option<String>,
     /// 直前の操作が断られた理由。
     failed: Option<String>,
-    /// 雑談の登録が、残響が ON のため止まった。切ってから登録するかを聞く（取り消しはボタンから直接外す）。
-    keeps_reverb: Rc<Cell<bool>>,
 }
 
 impl ModesPanel {
@@ -45,37 +39,38 @@ impl ModesPanel {
         reload
     }
 
-    fn current(&self) -> Option<&LiveModes> {
-        self.state.as_ref()
-    }
-
     /// 定期的に読み直すか。まだ読めていなければ読めるまで。
     pub fn polls(&self) -> bool {
-        self.current().is_none_or(LiveModes::polls)
+        self.state.as_ref().is_none_or(LiveModes::polls)
     }
 
     /// 操作ロック中（最後に読んだ状態で）。
     pub fn armed(&self) -> bool {
-        self.current().is_some_and(|m| m.armed)
+        self.state.as_ref().is_some_and(|m| m.armed)
     }
 
-    /// 上の帯に出す札：かかっている（切り替え中なら切り替え先の）モードと、操作ロック中か。停止中もロックは出す。
+    /// かかっているプリセット（かけ終わったときだけ）。
+    pub fn current(&self) -> Option<&str> {
+        self.state.as_ref().and_then(LiveModes::current_preset)
+    }
+
+    /// 上の帯に出す札：かかっている（切り替え中なら切り替え先の）プリセットと、操作ロック中か。停止中もロックは出す。
     pub fn badges(&self, lang: Lang) -> Vec<SharedString> {
-        let Some(modes) = self.current() else {
+        let Some(modes) = self.state.as_ref() else {
             return Vec::new();
         };
-        let mode = modes.shown_mode().map(|(mode, switching)| {
-            let name = core(lang, mode_name(mode));
-            if switching {
-                core_with(lang, keys::MODES_SWITCHING, &[("mode", &name)])
+        let preset = modes.preset.clone().and_then(|name| {
+            if modes.switching() {
+                Some(core_with(lang, keys::MODES_SWITCHING, &[("mode", &name)]))
             } else {
-                name.to_string()
+                modes.current_preset().map(str::to_owned)
             }
         });
         let lock = modes
             .armed
             .then(|| core(lang, keys::MODES_PROTECTING).to_string());
-        mode.into_iter()
+        preset
+            .into_iter()
             .chain(lock)
             .map(SharedString::from)
             .collect()
@@ -84,16 +79,11 @@ impl ModesPanel {
     /// 変える操作の結果。
     pub fn done(&mut self, result: Result<(), String>) {
         self.failed = result.err();
-        self.keeps_reverb.set(false);
     }
 
-    pub fn keeps_reverb(&mut self) {
-        self.failed = None;
-        self.keeps_reverb.set(true);
-    }
-
-    pub fn render(&self, lang: Lang, send: OnCommand) -> impl IntoElement {
-        let body = div().flex().flex_col().gap_3();
+    /// プリセットの区画の上に出す、切り替えの様子・失敗・復旧。何も無ければ高さを取らない。
+    pub fn render_status(&self, lang: Lang, send: OnCommand) -> Div {
+        let body = div().flex().flex_col().gap_2();
         let body = match &self.read_error {
             Some(error) => body
                 .child(warning(format!(
@@ -103,196 +93,61 @@ impl ModesPanel {
                 .child(refresh(lang, send.clone())),
             None => body,
         };
-        let body = match &self.state {
-            None if self.read_error.is_none() => body.child(note(core(lang, keys::MODES_UNREAD))),
-            None => body,
-            Some(modes) => self.render_modes(modes, body, lang, send.clone()),
+        let Some(modes) = &self.state else {
+            return body;
         };
-        card(core(lang, keys::MODES_TITLE), div(), body)
-            .icon(IconName::MicVocal)
-            .hint(lang, core(lang, keys::MODES_HINT))
-    }
-
-    fn render_modes(&self, modes: &LiveModes, body: Div, lang: Lang, send: OnCommand) -> Div {
-        let name = |mode| core(lang, mode_name(mode));
         let status = if modes.switching() {
-            Some(core_with(
-                lang,
-                keys::MODES_SWITCHING,
-                &[("mode", &modes.target.map(name).unwrap_or_default())],
-            ))
+            modes
+                .preset
+                .as_ref()
+                .map(|name| core_with(lang, keys::MODES_SWITCHING, &[("mode", name)]))
         } else if modes.phase == "partial" {
             Some(core(lang, keys::MODES_PARTIAL).to_owned())
-        } else if !modes.singing_saved && !modes.talk_saved {
-            Some(core(lang, keys::MODES_FIRST).to_owned())
-        } else if !modes.running && (modes.singing_saved || modes.talk_saved) {
-            Some(core(lang, keys::MODES_STOPPED).to_owned())
-        } else if modes.phase == "custom" && (modes.singing_saved || modes.talk_saved) {
-            Some(core(lang, keys::MODES_CUSTOM).to_owned())
         } else {
             None
         };
-        let selected = modes.selected();
-        body.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(crate::part::segment_when(
-                    "mode",
-                    Mode::ALL
-                        .map(|mode| (mode, SharedString::from(name(mode)), modes.can_select(mode))),
-                    selected,
-                    {
-                        let send = send.clone();
-                        move |mode, _, cx| send(Command::Modes(ModeAction::Select(mode)), cx)
+        body.when_some(status, |this, status| this.child(note(status)))
+            .when_some(modes.transaction.as_ref(), |this, transaction| {
+                this.child(warning(core(
+                    lang,
+                    if transaction.busy() {
+                        keys::MODES_TRANSACTION_RUNNING
+                    } else {
+                        keys::MODES_TRANSACTION_FAILED
                     },
-                ))
-                .children(modes.unregistered().map(|mode| {
-                    crate::part::why(
-                        "mode-select-why",
-                        core_with(lang, keys::REASON_MODE_SAVE, &[("mode", &name(mode))]),
-                    )
-                    .self_center()
-                })),
-        )
-        .when_some(status, |this, status| this.child(note(status)))
-        .when_some(modes.transaction.as_ref(), |this, transaction| {
-            this.child(warning(core(
-                lang,
-                if transaction.busy() {
-                    keys::MODES_TRANSACTION_RUNNING
-                } else {
-                    keys::MODES_TRANSACTION_FAILED
-                },
-            )))
-            .when_some(transaction.error.clone(), |this, error| {
-                this.child(note(error))
+                )))
+                .when_some(transaction.error.clone(), |this, error| {
+                    this.child(note(error))
+                })
             })
-        })
-        .when(modes.recoverable(), |this| {
-            let send = send.clone();
-            this.child(
-                div().child(
-                    Button::new("mode-recover")
-                        .label(core(lang, keys::MODES_RECOVER))
-                        .outline()
-                        .on_click(move |_, _, cx| send(Command::Modes(ModeAction::Recover), cx)),
-                ),
-            )
-        })
-        .when_some(modes.error.clone(), |this, error| {
-            this.child(warning(error))
-        })
-        .when_some(self.failed.clone(), |this, error| {
-            this.child(warning(format!(
-                "{} {error}",
-                core(lang, keys::MODES_FAILED)
-            )))
-            .child(refresh(lang, send.clone()))
-        })
-        .child(self.render_save(modes, lang, send))
+            .when(modes.recoverable(), |this| {
+                let send = send.clone();
+                this.child(
+                    div().child(
+                        Button::new("mode-recover")
+                            .label(core(lang, keys::MODES_RECOVER))
+                            .outline()
+                            .on_click(move |_, _, cx| {
+                                send(Command::Modes(ModeAction::Recover), cx)
+                            }),
+                    ),
+                )
+            })
+            .when_some(modes.error.clone(), |this, error| {
+                this.child(warning(error))
+            })
+            .when_some(self.failed.clone(), |this, error| {
+                this.child(warning(format!(
+                    "{} {error}",
+                    core(lang, keys::MODES_FAILED)
+                )))
+                .child(refresh(lang, send.clone()))
+            })
     }
 
     /// 右の列に置く操作ロック。どの画面からでも1手でロック・解除できる。状態をまだ読めていなければ出さない。
     pub fn render_lock(&self, lang: Lang, send: OnCommand) -> Option<impl IntoElement> {
-        self.current().map(|modes| protect(modes, lang, send))
-    }
-
-    /// 今の音づくりを歌・雑談として登録する。雑談で残響が ON なら、切ってから登録するかを聞く。
-    fn render_save(&self, modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
-        let saved = |mode| {
-            core(
-                lang,
-                if modes.saved(mode) {
-                    keys::MODES_SAVED
-                } else {
-                    keys::MODES_UNSAVED
-                },
-            )
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                with_hint(
-                    "modes-register-hint",
-                    lang,
-                    core(lang, keys::MODES_REGISTER_NOTE),
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(core(lang, keys::MODES_REGISTER)),
-                )
-                .text_sm(),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(Mode::ALL.map(|mode| {
-                        let send = send.clone();
-                        Button::new(SharedString::from(format!("mode-save-{mode:?}")))
-                            .label(format!(
-                                "{}（{}）",
-                                core(lang, save_label(mode)),
-                                saved(mode)
-                            ))
-                            .outline()
-                            .small()
-                            .disabled(!modes.can_save())
-                            .on_click(move |_, _, cx| {
-                                send(
-                                    Command::Modes(ModeAction::Save {
-                                        mode,
-                                        drop_reverb: false,
-                                        name: core(lang, mode_name(mode)).to_owned(),
-                                    }),
-                                    cx,
-                                )
-                            })
-                    }))
-                    .when(modes.save_needs_audio(), |this| {
-                        this.child(
-                            crate::part::why("mode-save-why", core(lang, keys::REASON_START_AUDIO))
-                                .self_center(),
-                        )
-                    }),
-            )
-            .when(self.keeps_reverb.get(), |this| {
-                let asking = self.keeps_reverb.clone();
-                this.child(note(core(lang, keys::MODES_REVERB_CONFIRM)))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                Button::new("mode-save-without-reverb")
-                                    .label(core(lang, keys::MODES_WITHOUT_REVERB))
-                                    .outline()
-                                    .small()
-                                    .disabled(!modes.can_save())
-                                    .on_click(move |_, _, cx| {
-                                        send(
-                                            Command::Modes(ModeAction::Save {
-                                                mode: Mode::Talk,
-                                                drop_reverb: true,
-                                                name: core(lang, mode_name(Mode::Talk)).to_owned(),
-                                            }),
-                                            cx,
-                                        )
-                                    }),
-                            )
-                            .child(
-                                Button::new("mode-save-cancel")
-                                    .label(core(lang, keys::MODES_CANCEL))
-                                    .outline()
-                                    .small()
-                                    .on_click(move |_, _, _| asking.set(false)),
-                            ),
-                    )
-            })
+        self.state.as_ref().map(|modes| protect(modes, lang, send))
     }
 }
 
@@ -356,18 +211,4 @@ fn warning(text: impl Into<SharedString>) -> impl IntoElement {
         .text_sm()
         .text_color(color::warning())
         .child(text.into())
-}
-
-fn mode_name(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Singing => keys::MODES_SINGING,
-        Mode::Talk => keys::MODES_TALK,
-    }
-}
-
-fn save_label(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Singing => keys::MODES_SAVE_SINGING,
-        Mode::Talk => keys::MODES_SAVE_TALK,
-    }
 }

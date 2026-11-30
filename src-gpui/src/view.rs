@@ -37,11 +37,11 @@ use crate::obs::ObsPanel;
 use crate::part::{note, OnCommand};
 use crate::post_mix::PostMixPanel;
 use crate::prep::{Goto, PrepPanel};
+use crate::presets::PresetsPanel;
 use crate::recovery;
 use crate::scenes::ScenePanel;
 use crate::settings::{self, Section};
 use crate::setup::SetupPanel;
-use crate::setups::SetupsPanel;
 use crate::shell::{self, Page};
 use crate::sound::{Part, SoundPage};
 use crate::theme_file;
@@ -154,7 +154,7 @@ pub struct MainView {
     source_hint: auralyn_ui_model::music::SourceHint,
     /// 音楽の再生元から音が届かない状態が続いている。
     show_source_hint: bool,
-    setups: SetupsPanel,
+    presets: PresetsPanel,
     voice: VoicePanel,
     live: LivePanel,
     mix: MixPanel,
@@ -248,10 +248,19 @@ impl MainView {
             },
         )
         .detach();
-        let setups = SetupsPanel::new(window, cx);
-        cx.subscribe(&setups.name, |this, _, event: &InputEvent, cx| {
+        let presets = PresetsPanel::new(window, cx);
+        cx.subscribe(&presets.name, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
-                if let Some(command) = this.setups.save(cx) {
+                if let Some(command) = this.presets.save(cx) {
+                    this.send(command);
+                }
+            }
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&presets.rename, |this, _, event: &InputEvent, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                if let Some(command) = this.presets.rename(cx) {
                     this.send(command);
                 }
             }
@@ -488,7 +497,7 @@ impl MainView {
             from_app: false,
             source_hint: Default::default(),
             show_source_hint: false,
-            setups,
+            presets,
             voice: VoicePanel::new(window, cx),
             live: LivePanel::new(window, cx),
             mix,
@@ -739,8 +748,8 @@ impl MainView {
                 self.fill_catalogs(window, cx);
                 self.scan_folders.set_skipped(skipped);
             }
-            Notice::Profiles(entries) => self.setups.set(entries, window, cx),
-            Notice::ProfileFile(done) => self.setups.set_done(done, window, cx),
+            Notice::Profiles(entries) => self.presets.set(entries, window, cx),
+            Notice::ProfileFile(done) => self.presets.set_done(done),
             Notice::Recording(recording) => self.voice.set(recording),
             Notice::Listening(result) => {
                 self.voice.set_listening(result, window, cx);
@@ -793,7 +802,6 @@ impl MainView {
                 }
             }
             Notice::ModesDone(result) => self.modes.done(result),
-            Notice::ModesKeepsReverb => self.modes.keeps_reverb(),
             Notice::PostMix(result) => {
                 self.post.set(result, window, cx, Self::send);
                 self.resort_catalog(window, cx);
@@ -811,7 +819,7 @@ impl MainView {
                 // （出力は反映を確かめきれなかっただけで、子には新しい値が入っていることが多い）。
                 // 内部の命令の名前は画面に出さず、記録に残す。
                 log::warn!("{command}: {message}");
-                self.setups.forget_done();
+                self.presets.forget_done();
                 self.say(if self.modes.armed() {
                     core(self.lang, keys::MODES_LOCKED).to_owned()
                 } else {
@@ -1696,7 +1704,7 @@ impl Render for MainView {
                                             })
                                             .when(self.music, |this| {
                                                 this.children(
-                                                    self.setups
+                                                    self.presets
                                                         .render_music(lang, cx, send.clone())
                                                         .map(|card| {
                                                             div().max_w(color::width("content")).child(card)
@@ -1864,7 +1872,6 @@ impl Render for MainView {
                                         .flex()
                                         .flex_col()
                                         .gap_3()
-                                        .child(self.setups.render(lang, cx, send.clone()))
                                         .child(self.scan_folders.render(
                                             lang,
                                             self.vst.scanning(),
@@ -1873,7 +1880,13 @@ impl Render for MainView {
                                 )),
                                 Page::Sound => this.child(match self.shown_part() {
                                     Part::Modes => {
-                                        div().max_w(color::width("content")).child(self.modes.render(lang, send))
+                                        div().max_w(color::width("content")).child(self.presets.render(
+                                            lang,
+                                            self.modes.current(),
+                                            self.modes.render_status(lang, send.clone()),
+                                            cx,
+                                            send,
+                                        ))
                                     }
                                     Part::Check => div().max_w(color::width("content")).child(self.voice.render(
                                         lang,

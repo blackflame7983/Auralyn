@@ -2,7 +2,7 @@
 
 use super::*;
 use auralyn_ui_model::live_modes::Mode;
-use auralyn_ui_model::profile::{free_name, Order};
+use auralyn_ui_model::profile::{choices, free_name, Order};
 use vst_host_lib::audio_engine::live_modes::Request as ModesRequest;
 use vst_host_lib::ipc::{SessionRackReply, SessionRackRequest};
 
@@ -10,7 +10,14 @@ impl Control {
     /// プリセットの一覧（並びの順）。
     pub(super) fn profile_entries(&self) -> anyhow::Result<Vec<ProfileEntry>> {
         let list = presets::list_profile_meta(&self.config_dir).map_err(anyhow::Error::msg)?;
-        Ok(self.order.sort(list.into_iter().map(entry).collect()))
+        let entries = list
+            .into_iter()
+            .map(|meta| ProfileEntry {
+                role: self.order.mode_of(&meta.name),
+                ..entry(meta)
+            })
+            .collect();
+        Ok(self.order.sort(entries))
     }
 
     /// 並びと役目を書き換えて保存する。書けなくても今回の画面には効かせる。
@@ -180,13 +187,61 @@ impl Control {
         Ok(preset)
     }
 
-    pub(super) fn save_profile(&mut self, name: &str) {
-        let result = self.capture_profile(name).and_then(|preset| {
+    pub(super) fn save_profile(&mut self, name: &str, with_vst: bool) {
+        let result = self.capture_profile(name).and_then(|mut preset| {
+            if !with_vst {
+                without_vst(&mut preset);
+            }
             presets::save_preset(&self.config_dir, name, &preset).map_err(anyhow::Error::msg)
         });
         match result {
             Ok(()) => self.change_order(|order| order.add(name.to_owned())),
             Err(e) => self.fail("save_profile", e),
+        }
+        self.list_profiles();
+    }
+
+    /// 今の設定で上書きする。VST を含めないプリセットは、含めないまま。
+    pub(super) fn overwrite_profile(&mut self, name: &str) {
+        let result = presets::load_preset(&self.config_dir, name)
+            .map_err(anyhow::Error::msg)
+            .and_then(|old| {
+                let mut preset = self.capture_profile(name)?;
+                if !old.includes_plugin_category() {
+                    without_vst(&mut preset);
+                }
+                presets::save_preset(&self.config_dir, name, &preset).map_err(anyhow::Error::msg)
+            });
+        self.list_profiles();
+        match result {
+            Ok(()) => self.tell(ProfileFile::Overwritten(name.to_owned())),
+            Err(e) => self.fail("overwrite_profile", e),
+        }
+    }
+
+    /// 名前を変える。新しい名前で書いてから古いファイルを消す（途中で止まっても中身は残る）。
+    pub(super) fn rename_profile(&mut self, from: &str, to: &str) {
+        let result = presets::load_preset(&self.config_dir, from)
+            .map_err(anyhow::Error::msg)
+            .and_then(|mut preset| {
+                preset.name = to.to_owned();
+                presets::save_preset(&self.config_dir, to, &preset).map_err(anyhow::Error::msg)?;
+                presets::delete_preset(&self.config_dir, from).map_err(anyhow::Error::msg)
+            });
+        match result {
+            Ok(()) => self.change_order(|order| order.rename(from, to)),
+            Err(e) => self.fail("rename_profile", e),
+        }
+        self.list_profiles();
+    }
+
+    pub(super) fn move_profile(&mut self, name: &str, up: bool) {
+        match self.profile_entries() {
+            Ok(entries) => {
+                let shown = choices(&entries);
+                self.change_order(|order| order.shift(&shown, name, up));
+            }
+            Err(e) => self.fail("move_profile", e),
         }
         self.list_profiles();
     }
@@ -413,6 +468,12 @@ pub(super) enum Applying {
     Later,
 }
 
+/// VST を含めないプリセットにする（切り替えても VST はそのまま）。
+fn without_vst(preset: &mut presets::Preset) {
+    preset.plugins.clear();
+    preset.plugins_included = Some(false);
+}
+
 fn entry(meta: presets::ProfileMeta) -> ProfileEntry {
     ProfileEntry {
         name: meta.name,
@@ -420,6 +481,7 @@ fn entry(meta: presets::ProfileMeta) -> ProfileEntry {
         has_noise: meta.has_noise_control,
         has_effects: meta.has_builtin_fx,
         is_backup: meta.is_backup,
+        role: None,
     }
 }
 

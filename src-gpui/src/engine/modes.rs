@@ -4,7 +4,7 @@
 
 use super::*;
 use auralyn_ui_model::live_modes::{LiveModes, Mode, Transaction};
-use auralyn_ui_model::profile::{free_name, save_name, Order};
+use auralyn_ui_model::profile::Order;
 use vst_host_lib::audio_engine::live_modes::{
     Intent, Request as ModesRequest, Snapshot as ModesSnapshot,
 };
@@ -13,20 +13,12 @@ use vst_host_lib::audio_engine::live_modes::{
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModeAction {
     Read,
-    Select(Mode),
     /// ショートカットからの切り替え。断られたら上の帯にも出す（隠れていても音づくりの画面を見ていなくても分かるように）。
     Shortcut(Mode),
     /// OBS のシーン連動からの切り替え。断られたらショートカットと同じく上の帯に出す。
     Scene(Mode),
     /// 本番保護を付ける・外す。
     Protect(bool),
-    /// 今の音づくりを、そのモードのプリセットへ保存する。`drop_reverb` は雑談で残響を切って保存する（確認のあと）。
-    /// `name` はプリセットがまだ無いときに作る名前（画面の言葉）。
-    Save {
-        mode: Mode,
-        drop_reverb: bool,
-        name: String,
-    },
     Recover,
 }
 
@@ -38,7 +30,6 @@ impl Control {
                 let result = self.host.live_modes(ModesRequest::Snapshot);
                 return self.send_modes(result);
             }
-            ModeAction::Select(mode) => self.select_mode(mode),
             ModeAction::Shortcut(mode) | ModeAction::Scene(mode) => {
                 let result = self.select_mode(mode);
                 if let Err(e) = &result {
@@ -58,22 +49,14 @@ impl Control {
                     ModesRequest::Disarm { intent }
                 }
             }),
-            ModeAction::Save {
-                mode,
-                drop_reverb,
-                ref name,
-            } => self.save_mode(mode, drop_reverb, name),
             ModeAction::Recover => self.modes_last().and_then(|last| {
                 self.host.live_modes(ModesRequest::Recover {
                     expected_epoch: last.epoch,
                 })
             }),
         };
-        let notice = match &result {
-            Err(e) if e.is::<KeepsReverb>() => Notice::ModesKeepsReverb,
-            _ => Notice::ModesDone(result.as_ref().map(|_| ()).map_err(|e| e.to_string())),
-        };
-        let _ = self.notices.send(notice);
+        let done = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
+        let _ = self.notices.send(Notice::ModesDone(done));
         let result = result.or_else(|_| self.host.live_modes(ModesRequest::Snapshot));
         self.send_modes(result);
     }
@@ -129,70 +112,7 @@ impl Control {
             expected_epoch: last.epoch,
         }))
     }
-
-    /// 今の声の処理とノイズ低減を、そのモードのプリセットへ保存する。プリセットの VST はそのまま保つ。
-    /// まだ無ければ、VST を含めないプリセットを `name`（使われていれば別の名前）で作る。
-    fn save_mode(
-        &mut self,
-        mode: Mode,
-        drop_reverb: bool,
-        name: &str,
-    ) -> anyhow::Result<ModesSnapshot> {
-        let applied = self.host.builtin_effects(BuiltinRequest::Snapshot)?;
-        anyhow::ensure!(
-            !applied.pending,
-            "the sound settings are still being applied"
-        );
-        let mut current = self.capture_profile(name)?;
-        if mode == Mode::Talk {
-            if let Some(reverb) = current
-                .builtin_fx
-                .as_mut()
-                .and_then(|fx| fx.reverb.as_mut())
-                .filter(|r| r.enabled)
-            {
-                anyhow::ensure!(drop_reverb, KeepsReverb);
-                reverb.enabled = false;
-            }
-        }
-        let preset = match self.role(mode) {
-            Some(role) => presets::Preset {
-                noise_control: current.noise_control,
-                builtin_fx: current.builtin_fx,
-                ..presets::load_preset(&self.config_dir, &role).map_err(anyhow::Error::msg)?
-            },
-            None => {
-                let entries = self.profile_entries()?;
-                let name = save_name(&free_name(&[name], &entries), &entries)
-                    .map_err(|issue| anyhow::anyhow!("cannot add a preset: {issue:?}"))?;
-                presets::Preset {
-                    name,
-                    plugins: Vec::new(),
-                    plugins_included: Some(false),
-                    ..current
-                }
-            }
-        };
-        presets::save_preset(&self.config_dir, &preset.name, &preset)
-            .map_err(anyhow::Error::msg)?;
-        let name = preset.name;
-        self.change_order(|order| order.set_role(mode, name));
-        self.list_profiles();
-        self.modes_last()
-    }
 }
-
-/// 雑談として登録しようとした音づくりで、残響が ON だった。
-#[derive(Debug)]
-struct KeepsReverb;
-
-impl std::fmt::Display for KeepsReverb {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("talk mode would keep the reverb")
-    }
-}
-
-impl std::error::Error for KeepsReverb {}
 
 /// かかっているモードは、エンジンがかけたプリセットの役目から決める（残響の有無からは決めない）。
 fn view(snapshot: &ModesSnapshot, order: &Order, saved: impl Fn(Mode) -> bool) -> LiveModes {
@@ -204,6 +124,7 @@ fn view(snapshot: &ModesSnapshot, order: &Order, saved: impl Fn(Mode) -> bool) -
         running: snapshot.running,
         applied: mode,
         target: mode,
+        preset: snapshot.preset.clone(),
         phase: snapshot.phase.clone(),
         singing_saved: saved(Mode::Singing),
         talk_saved: saved(Mode::Talk),

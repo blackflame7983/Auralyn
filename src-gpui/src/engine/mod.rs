@@ -119,10 +119,26 @@ pub enum Command {
     ReadPeak(Limit),
     /// 周囲の音の測定を読む・始める・止める・採用する。結果は `Notice::Measurement`。
     Measure(measurement::Action),
-    /// 保存した構成（`presets/`）の一覧を読む。結果は `Notice::Profiles`。
+    /// プリセット（`presets/`）の一覧を読む。結果は `Notice::Profiles`。
     ListProfiles,
-    /// 今の VST の並び・ノイズ低減・声を整える設定を、構成として保存する（接続は含めない）。
-    SaveProfile(String),
+    /// 今の VST の並び・ノイズ低減・声を整える設定を、新しいプリセットとして保存する（接続は含めない）。
+    /// `with_vst` が偽なら VST を含めない（切り替えても VST はそのまま）。
+    SaveProfile {
+        name: String,
+        with_vst: bool,
+    },
+    /// プリセットを今の設定で上書きする。VST を含めるかは、そのプリセットのまま。結果は `Notice::ProfileFile`。
+    OverwriteProfile(String),
+    /// プリセットの名前を変える（並びと歌・雑談の役目も）。
+    RenameProfile {
+        from: String,
+        to: String,
+    },
+    /// プリセットを並びの1つ上か下へ動かす。
+    MoveProfile {
+        name: String,
+        up: bool,
+    },
     /// 構成の VST の並び・ノイズ低減・声を整える設定を読む（接続は変えない）。
     /// 読む前の状態は退避へ保存する。`restore` は退避から戻すとき（戻すときは退避し直さない）。
     ApplyProfile {
@@ -301,6 +317,8 @@ pub enum ProfileFile {
         name: String,
         restore: bool,
     },
+    /// 今の設定で上書きした。
+    Overwritten(String),
     Exported(String),
     Imported(String),
     NotImported(ImportIssue),
@@ -365,8 +383,6 @@ pub enum Notice {
     Modes(Result<auralyn_ui_model::live_modes::LiveModes, String>),
     /// 歌・雑談モードを変える操作の結果（`Err` は断られた理由）。このあと状態が `Modes` で届く。
     ModesDone(Result<(), String>),
-    /// 雑談の登録を、残響が ON のため止めた。切ってから登録するかを画面で聞く。
-    ModesKeepsReverb,
     /// ミックス後の VST の状態と並び。`Err` は読めなかった理由。
     PostMix(Result<(auralyn_ui_model::post_mix::PostMix, Vec<Slot>), String>),
     /// ミックス後の VST を変える操作の結果（`Err` は断られた理由）。このあと状態が `PostMix` で届く。
@@ -929,7 +945,12 @@ impl Control {
             Command::ReadPeak(limit) => return self.peak(limit, None),
             Command::Measure(ref action) => return self.measure(action),
             Command::ListProfiles => return self.list_profiles(),
-            Command::SaveProfile(ref name) => return self.save_profile(name),
+            Command::SaveProfile { ref name, with_vst } => {
+                return self.save_profile(name, with_vst)
+            }
+            Command::OverwriteProfile(ref name) => return self.overwrite_profile(name),
+            Command::RenameProfile { ref from, ref to } => return self.rename_profile(from, to),
+            Command::MoveProfile { ref name, up } => return self.move_profile(name, up),
             Command::SceneProfile(ref name) => return self.scene_profile(name),
             Command::ApplyProfile { ref name, restore } => {
                 return self.apply_profile(name, restore)
