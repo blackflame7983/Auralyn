@@ -10,13 +10,7 @@ impl Control {
     /// プリセットの一覧（並びの順）。
     pub(super) fn profile_entries(&self) -> anyhow::Result<Vec<ProfileEntry>> {
         let list = presets::list_profile_meta(&self.config_dir).map_err(anyhow::Error::msg)?;
-        let entries = list
-            .into_iter()
-            .map(|meta| ProfileEntry {
-                role: self.order.mode_of(&meta.name),
-                ..entry(meta)
-            })
-            .collect();
+        let entries = list.into_iter().map(entry).collect();
         Ok(self.order.sort(entries))
     }
 
@@ -106,7 +100,10 @@ impl Control {
 
     pub(super) fn delete_profile(&mut self, name: &str) {
         match presets::delete_preset(&self.config_dir, name) {
-            Ok(()) => self.change_order(|order| order.remove(name)),
+            Ok(()) => {
+                self.change_order(|order| order.remove(name));
+                let _ = self.notices.send(Notice::PresetDeleted(name.to_owned()));
+            }
             Err(e) => self.fail("delete_profile", anyhow::anyhow!(e)),
         }
         self.list_profiles();
@@ -229,7 +226,13 @@ impl Control {
                 presets::delete_preset(&self.config_dir, from).map_err(anyhow::Error::msg)
             });
         match result {
-            Ok(()) => self.change_order(|order| order.rename(from, to)),
+            Ok(()) => {
+                self.change_order(|order| order.rename(from, to));
+                let _ = self.notices.send(Notice::PresetRenamed {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                });
+            }
             Err(e) => self.fail("rename_profile", e),
         }
         self.list_profiles();
@@ -244,29 +247,6 @@ impl Control {
             Err(e) => self.fail("move_profile", e),
         }
         self.list_profiles();
-    }
-
-    /// OBS のシーンと同じ名前の構成の VST の並びだけを読む（
-    /// 退避は作らず音づくりも変えない）。無い名前・退避の名前は読まない。
-    pub(super) fn scene_profile(&mut self, name: &str) {
-        let known = name != presets::BACKUP_PROFILE_NAME
-            && presets::list_presets(&self.config_dir)
-                .is_ok_and(|names| names.iter().any(|known| known == name));
-        if !known {
-            return;
-        }
-        self.recover();
-        let result = self.host.preflight_live_changes().and_then(|()| {
-            let profile =
-                presets::load_preset(&self.config_dir, name).map_err(anyhow::Error::msg)?;
-            if profile.includes_plugin_category() {
-                self.replace_rack(profile.plugins)?;
-            }
-            Ok(())
-        });
-        if let Err(e) = result {
-            self.fail("scene_profile", e);
-        }
     }
 
     /// 並びは今の VST を外して構成の VST を読み直し、音づくりは構成の値を送る。
@@ -481,7 +461,6 @@ fn entry(meta: presets::ProfileMeta) -> ProfileEntry {
         has_noise: meta.has_noise_control,
         has_effects: meta.has_builtin_fx,
         is_backup: meta.is_backup,
-        role: None,
     }
 }
 

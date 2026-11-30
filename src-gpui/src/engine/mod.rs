@@ -195,8 +195,6 @@ pub enum Command {
     /// 並びと各 VST の中の設定を保存する。VST の窓を閉じたときはエンジンが自分で送る。
     /// 終了の前は、保存し終えたことを返事で受ける。
     SaveRack(Option<flume::Sender<()>>),
-    /// OBS のシーン連動：同じ名前の構成があれば読む（無ければ何もしない）。
-    SceneProfile(String),
     /// OBS への到達確認のテスト音（`obs_link`）。結果は `Notice` でなく、渡された口へ返す。
     ReachTone(ToneStep, flume::Sender<Result<ReachReceipt, String>>),
 }
@@ -258,8 +256,8 @@ impl Command {
                 )
                 // OBS のシーンが続けて替わったら、最後のシーンの分だけ（途中のシーンの VST を読み込まない）。
                 | (
-                    Command::SceneProfile(_) | Command::Modes(ModeAction::Scene(_)),
-                    Command::SceneProfile(_) | Command::Modes(ModeAction::Scene(_))
+                    Command::Modes(ModeAction::Scene(_)),
+                    Command::Modes(ModeAction::Scene(_))
                 )
                 | (
                     Command::PostMix(PostAction::Read, _),
@@ -393,6 +391,13 @@ pub enum Notice {
     ProfileFile(ProfileFile),
     /// 追加の候補と、探さなかった追加のフォルダー。失敗したときは理由。
     Catalog(Result<(Vec<Candidate>, Vec<scanner::SkippedScanRoot>), String>),
+    /// プリセットの名前を変えた（ショートカットと OBS の割り当ても付け替える）。
+    PresetRenamed {
+        from: String,
+        to: String,
+    },
+    /// プリセットを消した（ショートカットと OBS の割り当ても外す）。
+    PresetDeleted(String),
     /// 命令が失敗した。画面は直前の状態に戻す。
     Failed {
         command: &'static str,
@@ -951,7 +956,6 @@ impl Control {
             Command::OverwriteProfile(ref name) => return self.overwrite_profile(name),
             Command::RenameProfile { ref from, ref to } => return self.rename_profile(from, to),
             Command::MoveProfile { ref name, up } => return self.move_profile(name, up),
-            Command::SceneProfile(ref name) => return self.scene_profile(name),
             Command::ApplyProfile { ref name, restore } => {
                 return self.apply_profile(name, restore)
             }
@@ -1330,8 +1334,8 @@ mod tests {
         assert!(limits(-1.0).supersedes(&preview_limits(Limit::Sample)));
         assert!(!preview_limits(Limit::Sample).supersedes(&limits(-2.0)));
         assert!(!preview_limits(Limit::TruePeak).supersedes(&preview_limits(Limit::Sample)));
-        let scene = Command::SceneProfile("B".into());
-        assert!(scene.supersedes(&Command::SceneProfile("A".into())));
+        let scene = Command::Modes(ModeAction::Scene("B".into()));
+        assert!(scene.supersedes(&Command::Modes(ModeAction::Scene("A".into()))));
         assert!(!scene.supersedes(&Command::ApplyProfile {
             name: "A".into(),
             restore: false

@@ -258,8 +258,7 @@ pub mod keys {
     pub const SHORTCUT_BYPASS_OFF: &str = "settings.ShortcutsPanel.368";
     pub const SHORTCUT_GAIN_UP: &str = "settings.ShortcutsPanel.369";
     pub const SHORTCUT_GAIN_DOWN: &str = "settings.ShortcutsPanel.370";
-    pub const SHORTCUT_SINGING: &str = "settings.ShortcutsPanel.371";
-    pub const SHORTCUT_TALK: &str = "settings.ShortcutsPanel.372";
+    pub const SHORTCUT_PRESET: &str = "gpuiShell.shortcutPreset";
     pub const SHORTCUT_NOISE: &str = "settings.ShortcutsPanel.393";
     pub const READY: &str = "gpuiShell.ready";
     pub const UNAVAILABLE: &str = "gpuiShell.unavailable";
@@ -390,8 +389,6 @@ pub mod keys {
     pub const MODES_SWITCHING: &str = "liveBar.switching";
     pub const MODES_PARTIAL: &str = "liveOutput.partial";
     pub const MODES_HINT: &str = "gpuiShell.modesHint";
-    pub const MODES_SINGING: &str = "liveBar.singing";
-    pub const MODES_TALK: &str = "liveBar.talk";
     pub const MODES_TRANSACTION_RUNNING: &str = "gpuiShell.modesSwitching";
     pub const MODES_TRANSACTION_FAILED: &str = "liveTransaction.failed";
     pub const MODES_RECOVER: &str = "liveTransaction.recover";
@@ -561,8 +558,8 @@ pub mod keys {
     pub const SCENE_ENABLE: &str = "settings.ObsModeRoutingSettings.320";
     pub const SCENE_MODE_LEAD: &str = "settings.ObsModeRoutingSettings.321";
     pub const SCENE_NAME_N: &str = "settings.ObsModeRoutingSettings.323";
-    pub const SCENE_SINGING: &str = "settings.ObsModeRoutingSettings.326";
-    pub const SCENE_TALK: &str = "settings.ObsModeRoutingSettings.327";
+    pub const SCENE_PRESET_CHOOSE: &str = "gpuiShell.scenePresetChoose";
+    pub const SCENE_PRESET_MISSING: &str = "gpuiShell.scenePresetMissing";
     pub const SCENE_REMOVE: &str = "settings.ObsModeRoutingSettings.328";
     pub const REMOVE_SHORT: &str = "gpuiShell.removeShort";
     pub const SCENE_ADD: &str = "gpuiShell.copySceneAdd";
@@ -775,7 +772,7 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 762] = [
+    pub const ALL: [&str; 759] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
         BAND_NEXT_ROUTE,
@@ -878,8 +875,8 @@ pub mod keys {
         SCENE_ENABLE,
         SCENE_MODE_LEAD,
         SCENE_NAME_N,
-        SCENE_SINGING,
-        SCENE_TALK,
+        SCENE_PRESET_CHOOSE,
+        SCENE_PRESET_MISSING,
         SCENE_REMOVE,
         REMOVE_SHORT,
         SCENE_ADD,
@@ -1166,8 +1163,7 @@ pub mod keys {
         SHORTCUT_BYPASS_OFF,
         SHORTCUT_GAIN_UP,
         SHORTCUT_GAIN_DOWN,
-        SHORTCUT_SINGING,
-        SHORTCUT_TALK,
+        SHORTCUT_PRESET,
         SHORTCUT_NOISE,
         READY,
         UNAVAILABLE,
@@ -1297,8 +1293,6 @@ pub mod keys {
         MODES_SWITCHING,
         MODES_PARTIAL,
         MODES_HINT,
-        MODES_SINGING,
-        MODES_TALK,
         MODES_TRANSACTION_RUNNING,
         MODES_TRANSACTION_FAILED,
         MODES_RECOVER,

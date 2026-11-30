@@ -27,7 +27,7 @@ pub enum Edit {
     Pick,
 }
 
-/// 一覧の1行。値は並びの中の位置（操作は `Action::ALL`、修飾キーは `LIST_MODIFIERS`、キーは `LIST_KEYS`）。
+/// 一覧の1行。値は並びの中の位置（操作は `Hotkeys::actions`、修飾キーは `LIST_MODIFIERS`、キーは `LIST_KEYS`）。
 #[derive(Clone)]
 pub struct Pick {
     title: SharedString,
@@ -57,12 +57,8 @@ fn picks(titles: impl IntoIterator<Item = String>) -> Vec<Pick> {
         .collect()
 }
 
-fn action_picks(lang: Lang) -> Vec<Pick> {
-    picks(
-        Action::ALL
-            .iter()
-            .map(|&action| core(lang, action_label(action)).to_owned()),
-    )
+fn action_picks(lang: Lang, actions: &[Action]) -> Vec<Pick> {
+    picks(actions.iter().map(|action| action_label(action, lang)))
 }
 
 pub type OnEdit = Rc<dyn Fn(Edit, &mut Window, &mut App)>;
@@ -76,6 +72,8 @@ struct Message {
 }
 
 pub struct Hotkeys {
+    /// 並べる操作（プリセットごとの切り替えを含む。`shortcuts::rows`）。
+    actions: Vec<Action>,
     /// キーを待っている操作。
     capturing: Option<Action>,
     /// キーを受ける場所（カード全体）。待つ間はここへフォーカスを移す。
@@ -103,12 +101,15 @@ impl Hotkeys {
         );
         // 初めは「緊急ミュート（切替）・Ctrl + Alt・M」を選んでおき、割り当てるボタンを常に押せるようにする。
         let key_m = shortcuts::LIST_KEYS.iter().position(|&k| k == "m");
+        let actions = shortcuts::rows(&[]);
         Self {
+            pick_action: cx
+                .new(|cx| SelectState::new(action_picks(lang, &actions), at(0), window, cx)),
+            actions,
             capturing: None,
             focus: cx.focus_handle(),
             message: None,
             list: Fold::default(),
-            pick_action: cx.new(|cx| SelectState::new(action_picks(lang), at(0), window, cx)),
             pick_modifiers: cx.new(|cx| SelectState::new(modifiers, at(2), window, cx)),
             pick_key: cx.new(|cx| {
                 SelectState::new(
@@ -124,9 +125,25 @@ impl Hotkeys {
 
     /// 言語を替えたら、操作の名前を入れ直す（選んでいるものは位置で保つ）。
     pub fn set_lang(&self, lang: Lang, window: &mut Window, cx: &mut App) {
-        self.pick_action.update(cx, |state, cx| {
-            state.set_items(action_picks(lang), window, cx)
-        });
+        let picks = action_picks(lang, &self.actions);
+        self.pick_action
+            .update(cx, |state, cx| state.set_items(picks, window, cx));
+    }
+
+    /// プリセットの一覧が変わったら、プリセットごとの行を入れ直す。
+    pub fn set_presets(
+        &mut self,
+        presets: &[String],
+        lang: Lang,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let actions = shortcuts::rows(presets);
+        if actions == self.actions {
+            return;
+        }
+        self.actions = actions;
+        self.set_lang(lang, window, cx);
     }
 
     pub fn capturing(&self) -> bool {
@@ -157,7 +174,7 @@ impl Hotkeys {
             }
             Edit::Cancel => self.cancel(desktop),
             Edit::Pressed(keystroke) => {
-                let Some(action) = self.capturing else {
+                let Some(action) = self.capturing.clone() else {
                     return;
                 };
                 let m = keystroke.modifiers;
@@ -173,7 +190,7 @@ impl Hotkeys {
                     key: &keystroke.key,
                 };
                 match shortcuts::shortcut(pressed).and_then(|shortcut| {
-                    shortcuts::assign(&desktop.bindings(), action, Some(shortcut))
+                    shortcuts::assign(&desktop.bindings(), &action, Some(shortcut))
                 }) {
                     Ok(bindings) => {
                         // 先に止めを解く。止めたままだと登録の結果が分からない。
@@ -194,7 +211,7 @@ impl Hotkeys {
             }
             Edit::Clear(action) => {
                 self.cancel(desktop);
-                if let Ok(bindings) = shortcuts::assign(&desktop.bindings(), action, None) {
+                if let Ok(bindings) = shortcuts::assign(&desktop.bindings(), &action, None) {
                     self.apply(desktop, bindings, action, lang, false);
                 }
             }
@@ -210,13 +227,15 @@ impl Hotkeys {
                 ) else {
                     return;
                 };
-                let action = Action::ALL[a];
+                let Some(action) = self.actions.get(a).cloned() else {
+                    return;
+                };
                 let pressed = Pressed {
                     key: shortcuts::LIST_KEYS[k],
                     ..shortcuts::LIST_MODIFIERS[m]
                 };
                 match shortcuts::shortcut(pressed).and_then(|shortcut| {
-                    shortcuts::assign(&desktop.bindings(), action, Some(shortcut))
+                    shortcuts::assign(&desktop.bindings(), &action, Some(shortcut))
                 }) {
                     Ok(bindings) => self.apply(desktop, bindings, action, lang, true),
                     Err(refusal) => {
@@ -240,7 +259,7 @@ impl Hotkeys {
         lang: Lang,
         list: bool,
     ) {
-        let name = core(lang, action_label(action));
+        let name = action_label(&action, lang);
         self.message = Some(match desktop.apply(bindings) {
             Err(error) => Message {
                 text: format!("{}: {error}", core(lang, keys::HOTKEY_SAVE_FAILED)),
@@ -287,7 +306,7 @@ impl Hotkeys {
     /// `error` は保存を読めなかった理由（このときは1つも登録していない）。
     pub fn render(&self, lang: Lang, desktop: &Desktop, on: OnEdit) -> impl IntoElement {
         let error = desktop.shortcuts_error.as_deref();
-        let status = match (self.message.as_ref().filter(|m| !m.list), self.capturing) {
+        let status = match (self.message.as_ref().filter(|m| !m.list), &self.capturing) {
             (Some(message), _) => Some((message.text.clone(), message.warning)),
             (None, Some(_)) => Some((core(lang, keys::HOTKEY_HINT).to_owned(), false)),
             (None, None) => None,
@@ -311,12 +330,12 @@ impl Hotkeys {
                     core(lang, keys::SHORTCUTS_UNREADABLE)
                 )))
             })
-            .children(Action::ALL.into_iter().map(|action| {
+            .children(self.actions.iter().map(|action| {
                 let saved = desktop
                     .shortcuts
                     .iter()
-                    .find(|s| s.binding.action == action);
-                self.row(lang, action, saved, on.clone())
+                    .find(|s| s.binding.action == *action);
+                self.row(lang, action.clone(), saved, on.clone())
             }))
             .child(div().h(px(20.)).truncate().text_sm().when_some(
                 status,
@@ -401,8 +420,8 @@ impl Hotkeys {
         saved: Option<&crate::desktop::Registered>,
         on: OnEdit,
     ) -> impl IntoElement {
-        let name = core(lang, action_label(action));
-        let waiting = self.capturing == Some(action);
+        let name = action_label(&action, lang);
+        let waiting = self.capturing.as_ref() == Some(&action);
         let failed = saved.and_then(|s| s.error.clone());
         div()
             .flex()
@@ -410,7 +429,7 @@ impl Hotkeys {
             .gap_2()
             .min_h(px(32.))
             .text_sm()
-            .child(div().flex_1().min_w_0().child(name))
+            .child(div().flex_1().min_w_0().child(name.clone()))
             // 登録できなかった印。出ないときも場所は取る。
             .child(
                 div()
@@ -464,12 +483,13 @@ impl Hotkeys {
                     })
                     .on_click({
                         let on = on.clone();
+                        let action = action.clone();
                         move |_, window, cx| {
                             on(
                                 if waiting {
                                     Edit::Cancel
                                 } else {
-                                    Edit::Capture(action)
+                                    Edit::Capture(action.clone())
                                 },
                                 window,
                                 cx,
@@ -490,7 +510,7 @@ impl Hotkeys {
                 .disabled(saved.is_none())
                 .tooltip(label.clone())
                 .accessibility_label(label)
-                .on_click(move |_, window, cx| on(Edit::Clear(action), window, cx))
+                .on_click(move |_, window, cx| on(Edit::Clear(action.clone()), window, cx))
             })
     }
 }
@@ -507,13 +527,14 @@ fn refusal_text(lang: Lang, refusal: Refusal) -> String {
         Refusal::Taken(other) => core_with(
             lang,
             keys::HOTKEY_TAKEN,
-            &[("action", &core(lang, action_label(other)))],
+            &[("action", &action_label(&other, lang))],
         ),
     }
 }
 
-pub fn action_label(action: Action) -> &'static str {
-    match action {
+/// 操作の名前。プリセットへの切り替えは、その名前を入れる。
+pub fn action_label(action: &Action, lang: Lang) -> String {
+    let key = match action {
         Action::MuteToggle => keys::SHORTCUT_MUTE_TOGGLE,
         Action::MuteOn => keys::SHORTCUT_MUTE_ON,
         Action::MuteOff => keys::SHORTCUT_MUTE_OFF,
@@ -522,8 +543,10 @@ pub fn action_label(action: Action) -> &'static str {
         Action::BypassOff => keys::SHORTCUT_BYPASS_OFF,
         Action::GainUp => keys::SHORTCUT_GAIN_UP,
         Action::GainDown => keys::SHORTCUT_GAIN_DOWN,
-        Action::SingingOn => keys::SHORTCUT_SINGING,
-        Action::TalkOn => keys::SHORTCUT_TALK,
         Action::NoiseToggle => keys::SHORTCUT_NOISE,
-    }
+        Action::Preset(name) => {
+            return core_with(lang, keys::SHORTCUT_PRESET, &[("name", name)]);
+        }
+    };
+    core(lang, key).to_owned()
 }

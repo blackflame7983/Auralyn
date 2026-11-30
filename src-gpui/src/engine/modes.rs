@@ -1,10 +1,9 @@
-//! 歌・雑談モード。歌・雑談は役目を持つプリセット（`Order::role`）で、切り替えはプリセットの適用と同じ。
-//! 本番保護・復旧は `AudioHost::live_modes` を使い、操作には直前に読んだ `epoch` と、この窓の id・通し番号を付ける
+//! プリセットの切り替えの様子・ショートカットと OBS のシーンからの切り替え・本番保護・復旧。
+//! 切り替えはプリセットの適用（`profile.rs`）と同じ。本番保護・復旧は `AudioHost::live_modes` を使い、操作には直前に読んだ `epoch` と、この窓の id・通し番号を付ける
 //! （ホストが重なった操作を断る）。切り替えの反映は後から進むので、音づくりの読み直しは画面が終わりを見てから頼む。
 
 use super::*;
-use auralyn_ui_model::live_modes::{LiveModes, Mode, Transaction};
-use auralyn_ui_model::profile::Order;
+use auralyn_ui_model::live_modes::{LiveModes, Transaction};
 use vst_host_lib::audio_engine::live_modes::{
     Intent, Request as ModesRequest, Snapshot as ModesSnapshot,
 };
@@ -13,10 +12,11 @@ use vst_host_lib::audio_engine::live_modes::{
 #[derive(Debug, Clone, PartialEq)]
 pub enum ModeAction {
     Read,
-    /// ショートカットからの切り替え。断られたら上の帯にも出す（隠れていても音づくりの画面を見ていなくても分かるように）。
-    Shortcut(Mode),
-    /// OBS のシーン連動からの切り替え。断られたらショートカットと同じく上の帯に出す。
-    Scene(Mode),
+    /// ショートカットからプリセットへ切り替える。断られたら上の帯にも出す（隠れていても音づくりの画面を見ていなくても分かるように）。
+    Shortcut(String),
+    /// OBS のシーン連動からプリセットへ切り替える。その名前のプリセットが無ければ何もしない
+    /// （同じ名前の方式では、プリセットの無いシーンがふつうにある）。断られたらショートカットと同じく上の帯に出す。
+    Scene(String),
     /// 本番保護を付ける・外す。
     Protect(bool),
     Recover,
@@ -30,8 +30,9 @@ impl Control {
                 let result = self.host.live_modes(ModesRequest::Snapshot);
                 return self.send_modes(result);
             }
-            ModeAction::Shortcut(mode) | ModeAction::Scene(mode) => {
-                let result = self.select_mode(mode);
+            ModeAction::Scene(ref name) if !self.known_preset(name) => return,
+            ModeAction::Shortcut(ref name) | ModeAction::Scene(ref name) => {
+                let result = self.select_preset(name);
                 if let Err(e) = &result {
                     let source = if matches!(action, ModeAction::Scene(_)) {
                         "obs_scene"
@@ -63,36 +64,24 @@ impl Control {
 
     fn send_modes(&mut self, result: anyhow::Result<ModesSnapshot>) {
         let notice = result
-            .map(|snapshot| self.view(&snapshot))
+            .map(|snapshot| view(&snapshot))
             .map_err(|e| e.to_string());
         let _ = self.notices.send(Notice::Modes(notice));
     }
 
-    /// 役目のプリセットのうち、ファイルがあるもの。状態を読むたびに呼ぶので、中身は読まずに名前だけを見る。
-    fn role(&self, mode: Mode) -> Option<String> {
-        let name = self.order.role(mode)?;
-        presets::list_presets(&self.config_dir)
-            .ok()?
-            .into_iter()
-            .find(|known| known == name)
-    }
-
-    fn view(&self, snapshot: &ModesSnapshot) -> LiveModes {
-        view(snapshot, &self.order, |mode| self.role(mode).is_some())
-    }
-
-    /// 読み直した状態で選べるときだけ、そのモードのプリセットをかける。
-    fn select_mode(&mut self, mode: Mode) -> anyhow::Result<ModesSnapshot> {
+    /// 読み直した状態で切り替えられるときだけ、そのプリセットをかける。
+    fn select_preset(&mut self, name: &str) -> anyhow::Result<ModesSnapshot> {
         let last = self.modes_last()?;
-        anyhow::ensure!(
-            self.view(&last).can_select(mode),
-            "this mode is not registered or is still switching"
-        );
-        let name = self
-            .role(mode)
-            .ok_or_else(|| anyhow::anyhow!("this mode is not registered"))?;
-        self.start_profile(&name, false)?;
+        anyhow::ensure!(view(&last).can_switch(), "a preset is still switching");
+        anyhow::ensure!(self.known_preset(name), "there is no preset named {name}");
+        self.start_profile(name, false)?;
         self.modes_last()
+    }
+
+    fn known_preset(&self, name: &str) -> bool {
+        name != presets::BACKUP_PROFILE_NAME
+            && presets::list_presets(&self.config_dir)
+                .is_ok_and(|names| names.iter().any(|known| known == name))
     }
 
     /// 今の状態（操作に付ける世代・保存の版を取るため、毎回読む）。
@@ -114,20 +103,11 @@ impl Control {
     }
 }
 
-/// かかっているモードは、エンジンがかけたプリセットの役目から決める（残響の有無からは決めない）。
-fn view(snapshot: &ModesSnapshot, order: &Order, saved: impl Fn(Mode) -> bool) -> LiveModes {
-    let mode = snapshot
-        .preset
-        .as_deref()
-        .and_then(|name| order.mode_of(name));
+fn view(snapshot: &ModesSnapshot) -> LiveModes {
     LiveModes {
         running: snapshot.running,
-        applied: mode,
-        target: mode,
         preset: snapshot.preset.clone(),
         phase: snapshot.phase.clone(),
-        singing_saved: saved(Mode::Singing),
-        talk_saved: saved(Mode::Talk),
         armed: snapshot.armed,
         transaction: snapshot.transaction.as_ref().map(|t| Transaction {
             phase: t.phase.clone(),

@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use auralyn_ui_model::live_modes::Mode;
 use auralyn_ui_model::profile::{self, Entry, ImportIssue, NameIssue};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -403,16 +402,6 @@ impl PresetsPanel {
             )
             .child(
                 div()
-                    .w_10()
-                    .text_xs()
-                    .text_color(color::muted())
-                    .truncate()
-                    .when_some(entry.role, |this, role| {
-                        this.child(core(lang, role_name(role)))
-                    }),
-            )
-            .child(
-                div()
                     .flex_none()
                     .w(px(ACTIONS_WIDTH))
                     .flex()
@@ -695,13 +684,6 @@ fn cancel(rows: &Rc<RefCell<RowState>>, index: usize, lang: Lang) -> Button {
             rows.renaming = None;
             window.refresh();
         })
-}
-
-fn role_name(role: Mode) -> &'static str {
-    match role {
-        Mode::Singing => keys::MODES_SINGING,
-        Mode::Talk => keys::MODES_TALK,
-    }
 }
 
 /// 何も書いていないうちは理由を出さない（保存のボタンが押せないだけ）。

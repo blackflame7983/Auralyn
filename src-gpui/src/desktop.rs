@@ -43,7 +43,19 @@ fn load<K: PartialEq>(
                 .ok_or_else(|| serde_json::Value::Object(entry.clone()).to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    shortcuts::check(pairs, key).map_err(|issue| issue.detail())
+    // 以前の版の歌・雑談へのキーは、その役目のプリセットへのキーにして保存し直す。
+    // 歌・雑談をまだプリセットへ移していなければ（初めての起動でエンジンが移す前）、移すときの名前で読み、保存はしない。
+    let order = crate::preset_file::load(config_dir);
+    let (singing, talk) = match &order {
+        Some(order) => (order.singing.as_deref(), order.talk.as_deref()),
+        None => (Some("歌"), Some("雑談")),
+    };
+    let (pairs, changed) = shortcuts::upgrade(pairs, singing, talk);
+    let bindings = shortcuts::check(pairs, key).map_err(|issue| issue.detail())?;
+    if changed && order.is_some() {
+        save(config_dir, &bindings, false)?;
+    }
+    Ok(bindings)
 }
 
 /// `shortcuts.json` へ書く（設定の画面で替えたとき）。`unreadable` は読めなかったファイルで、上書きの前に `.bak` へ写す。
@@ -276,7 +288,7 @@ mod imp {
                             .as_ref()
                             .map_err(Clone::clone)
                             .and_then(|manager| register(manager, &binding.shortcut, self.lang))
-                            .map(|hotkey| self.hotkeys.push((hotkey, binding.action)))
+                            .map(|hotkey| self.hotkeys.push((hotkey, binding.action.clone())))
                             .err()
                     };
                     Registered { binding, error }
@@ -318,12 +330,12 @@ mod imp {
                 if event.state != HotKeyState::Pressed {
                     continue;
                 }
-                if let Some(&(_, action)) = self
+                if let Some((_, action)) = self
                     .hotkeys
                     .iter()
                     .find(|(hotkey, _)| hotkey.id() == event.id)
                 {
-                    actions.push(Action::Shortcut(action));
+                    actions.push(Action::Shortcut(action.clone()));
                 }
             }
             while let Ok(event) = MenuEvent::receiver().try_recv() {
