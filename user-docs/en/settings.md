@@ -2,7 +2,7 @@
 title: "Settings reference"
 description: "Find the right page and understand when to change it."
 order: 8
-uiLabels: ["Settings", "Connection", "Connection and dropout settings", "Sound", "Basics", "Save modes", "Singing tuning", "Loudness protection", "Reduce loud peaks", "Scope of protection, and how long the setting lasts", "Limit the broadcast peak level", "Detailed settings", "Show detailed numbers", "Lock controls", "OBS", "Connect to OBS", "Open OBS guide", "Not connected", "Connected", "Appearance", "Gaming", "Hotkeys", "System", "Use", "Switch", "Align", "Open Connection", "Audio will briefly cut out", "No connection changes", "Save and restore settings"]
+uiLabels: ["Settings", "Connection", "Connection and dropout settings", "Sound", "Basics", "Singing tuning", "Loudness protection", "Reduce loud peaks", "Scope of protection, and how long the setting lasts", "Limit the broadcast peak level", "Detailed settings", "Show detailed numbers", "Lock controls", "OBS", "Connect to OBS", "Open OBS guide", "Not connected", "Connected", "Appearance", "Gaming", "Hotkeys", "System", "Use", "Switch", "Align", "Open Connection", "Audio will briefly cut out", "No connection changes", "Noise reduction", "Shape voice", "Presets", "Voice Check", "Scene routing", "No routing", "Preset with the same name", "Choose per scene", "Choose preset"]
 ---
 
 ## Connection {#audio}
@@ -16,12 +16,12 @@ In “Connection” on the left rail, choose microphone, output, connection meth
 3. When something has changed, review the changes before saving. “Audio will briefly cut out” appears only while audio is running and the connection has changed. When nothing has changed, only “No connection changes” is shown.
 
 The button at the bottom saves connection settings. Saving a change while audio is running restarts audio. While audio is stopped, it starts audio.
-Input/output presets save the connection settings you are editing. Loading a preset does not apply it to audio; review it and apply it using the button at the bottom. To save your voice and VST settings together, use “Save and restore settings” on the VST page.
+Input/output presets save the connection settings you are editing. Loading a preset does not apply it to audio; review it and apply it using the button at the bottom. To save your voice and VST settings together, use “Presets” in “Sound”.
 Split-output routing is saved and applied independently in its own section. Discarding edits there only restores that section's unapplied values.
 
 ## Sound {#sound}
 
-“Sound” is split into “Basics”, “Save modes”, “Singing tuning”, and “Loudness protection”. Make small changes following [Adjusting sound](./sound.md#noise-reduction).
+“Sound” is split into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets”, and “Voice Check”. Make small changes following [Adjusting sound](./sound.md#noise-reduction).
 
 Noise reduction and voice adjustments in “Basics” apply as soon as you change the items that are on. These are the same values as the cards on Home. You can choose the strength, type, and amount while it stays off. The sound does not change until you turn it on. This note appears once, at the top of “Basics”. “Singing tuning” stays a draft until you preview it and apply it with the button at the bottom of the page.
 In “Loudness protection”, turn “Reduce loud peaks” and “Limit the broadcast peak level” on or off with the switch beside each heading. They ease sudden loud sound. Upper limit and release are under “Detailed settings” and do not take effect until you apply them there. “Detailed settings” is open when “Show detailed numbers” is on. Leaving for another page or section while those values are unapplied asks you to confirm. Adjustments already applied stay in place when you leave. While listening to music, “Limit the broadcast peak level” stays hidden while off. It appears only while on, and you can turn it off with the switch. While “Lock controls” is on, the switches, numbers, and apply control cannot be changed. Unlock to change them. The status line does not repeat on or off. It appears only when the status cannot be read, a change is still being applied, or the audio is stopped. The upper limit, the release time, and the amount reduced just now appear only when “Show detailed numbers” is on. While listening to music, “Reduce loud peaks” explains that it limits the sound that reaches your ears. The section you can open is “Scope of protection, and how long the setting lasts”.
@@ -30,7 +30,9 @@ In “Loudness protection”, turn “Reduce loud peaks” and “Limit the broa
 
 Use “Settings” → “OBS”. The first heading, “Connect to OBS”, is where you set the endpoint and credentials. Next to the heading, the current connection state (such as “Not connected” or “Connected”) is shown. If this is your first time, “Open OBS guide” beside it walks you through preparing OBS. A connection does not confirm audio reception. [Check in OBS](./obs.md#verify).
 
-Save scene linking settings in their own section. Once enabled and saved, linking responds to the next actual scene change. Connecting or reconnecting alone does not switch settings.
+“Scene routing” decides which [preset](./sound.md#modes) to switch to when the OBS scene changes. Pick one of “No routing”, “Preset with the same name” and “Choose per scene”. “Preset with the same name” switches only when a preset has the same name as the scene. “Choose per scene” lets you type an OBS scene name on each row and pick the preset with “Choose preset”. Scenes without an assignment do not switch.
+
+Save scene routing in its own section. Once enabled and saved, routing responds to the next actual scene change. Connecting or reconnecting alone does not switch settings.
 
 ## Appearance {#appearance}
 

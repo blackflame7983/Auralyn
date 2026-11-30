@@ -2,7 +2,7 @@
 title: "Adjusting sound"
 description: "Make small changes and check them by recording and listening."
 order: 6
-uiLabels: ["Settings", "Sound", "Basics", "Noise reduction", "Shape voice", "Bypass VST", "Save modes", "Sing", "Talk", "Custom sound", "Voice Check", "Open VST", "Add", "Add VST", "Folders to search", "Find VSTs", "Rescan all", "Standard", "Warm", "Bright"]
+uiLabels: ["Settings", "Sound", "Basics", "Noise reduction", "Shape voice", "Bypass VST", "Voice Check", "Open VST", "Add", "Add VST", "Folders to search", "Find VSTs", "Rescan all", "Standard", "Warm", "Bright", "Presets", "Switch VSTs too", "Save", "Switch", "Restore the previous state", "Import from file", "Create a preset", "Lock controls"]
 ---
 
 ## Noise reduction {#noise-reduction}
@@ -32,13 +32,19 @@ While the saved chain is protected, current VST changes are not saved automatica
 2. Many plugins install into the standard folders. “Add VST” searches those folders and any place you add in “Folders to search”.
 3. After installing, open “Add VST”. Press “Find VSTs” when nothing is registered yet, or “Rescan all” when plugins are already listed.
 
-## Save modes {#modes}
+## Presets {#modes}
 
-1. Save singing and talking adjustments in “Sound”, under “Save modes”.
-2. Switch with “Sing” and “Talk” on Home.
-3. If the mode also switches VSTs, sound may pause briefly. Check before going live.
+A preset saves the VST chain, noise reduction and voice shaping together under a name, so you can switch them per song or scene. You can keep up to 10 presets, with names of up to 16 characters.
 
-“Custom sound” means no saved mode is in use. It does not mean current changes are saved. When neither Sing nor Talk is saved, this label is not shown.
+1. In “Sound”, open “Presets”, type a name and press “Save”. The current sound is saved as it is. To save without VSTs, clear “Switch VSTs too”.
+2. Switch with “Switch” on a row, or pick from the chip on the top band. When there are no presets yet, the chip says “Create a preset”. [Hotkeys](./shortcuts.md#actions) and [OBS scene routing](./settings.md#obs) can switch presets too.
+3. Switching to a preset with VSTs while audio runs is silent while the VSTs swap. Check before going live. The microphone, volume and mute do not change.
+
+The buttons at the end of each row overwrite the preset with the current settings, rename it, move it, export it to a file, or delete it. Renaming or deleting a preset also moves or removes its hotkey and scene assignments. Bring an exported file back with “Import from file”. “Restore the previous state” goes back to the state before the last switch.
+
+While “Lock controls” is on, presets with VSTs cannot be switched. Presets without VSTs still switch.
+
+Sing and Talk saved in an earlier version become presets named 歌 and 雑談 the first time the app starts. Their hotkeys and OBS scene assignments move to those presets.
 
 ## Voice Check {#voice-check}
 

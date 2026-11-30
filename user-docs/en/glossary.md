@@ -47,27 +47,21 @@ Search includes the two standard folders and any folders you add. Only VST3 plug
 
 ### Current adjustments {#term-current}
 
-The state when no saved singing or talking mode is in use.
+The settings you have changed in Sound right now. Some values return when the app closes unless you save them in a preset.
 
-A short note beside the heading says this is separate from a saved mode. When neither Sing nor Talk is saved, this heading is not shown. Current changes are not necessarily saved.
+### Presets {#term-modes}
 
-### Singing and Talking modes {#term-modes}
+A named set of the VST chain, noise reduction and voice shaping. You can keep up to 10.
 
-Modes that switch saved voice adjustments.
+Switching to a preset with VSTs while audio runs is silent while the VSTs swap. See [Presets](./sound.md#modes).
 
-Switching a linked VST setup can briefly interrupt sound.
+### Singing mode (earlier versions) {#term-singing}
 
-### Singing mode {#term-singing}
+Adjustments saved for singing in an earlier version. They now live in a preset named 歌.
 
-A mode that uses adjustments saved for singing.
+### Talking mode (earlier versions) {#term-talking}
 
-Save the adjustments before switching.
-
-### Talking mode {#term-talking}
-
-A mode that uses adjustments saved for talking.
-
-Listen to the difference from singing before going live.
+Adjustments saved for talking in an earlier version. They now live in a preset named 雑談.
 
 ### Performance lock {#term-lock}
 
