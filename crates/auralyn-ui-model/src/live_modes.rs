@@ -40,6 +40,8 @@ pub struct LiveModes {
     pub applied: Option<Mode>,
     /// 切り替え先（切り替え中の表示に使う）。
     pub target: Option<Mode>,
+    /// エンジンがかけた（かけている）プリセットの名前。手で変えたら消える。
+    pub preset: Option<String>,
     /// ホストの `phase`：`custom`（手で変えた）・`stopped`・`queued`・`transitioning`・`settled`・`partial`。
     pub phase: String,
     /// 歌・雑談のプリセットがあるか。
@@ -106,6 +108,11 @@ impl LiveModes {
             .is_some_and(|t| t.recovery_available && !t.busy())
     }
 
+    /// かかって見えるプリセット。かけ終わったときだけ。
+    pub fn current_preset(&self) -> Option<&str> {
+        self.preset.as_deref().filter(|_| self.phase == "settled")
+    }
+
     /// 選ばれて見えるモード。かけ終わったときだけで、手で変えた後や途中はどちらも選ばない。
     pub fn selected(&self) -> Option<Mode> {
         self.applied.filter(|_| self.phase == "settled")
@@ -149,6 +156,7 @@ mod tests {
             running: true,
             applied: Some(Mode::Singing),
             target: Some(Mode::Singing),
+            preset: None,
             phase: "custom".to_owned(),
             singing_saved: true,
             talk_saved: false,
@@ -293,6 +301,19 @@ mod tests {
             ..modes()
         };
         assert_eq!(settled.selected(), Some(Mode::Singing));
+        let named = LiveModes {
+            preset: Some("歌".to_owned()),
+            ..settled
+        };
+        assert_eq!(named.current_preset(), Some("歌"));
+        assert_eq!(
+            LiveModes {
+                preset: Some("歌".to_owned()),
+                ..modes()
+            }
+            .current_preset(),
+            None
+        );
         let queued = LiveModes {
             phase: "queued".to_owned(),
             ..modes()

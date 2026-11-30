@@ -41,6 +41,10 @@ icon_assets!(
         LockOpen,
         GripVertical,
         Clock,
+        Save,
+        Pencil,
+        Download,
+        Upload,
     ]
 );
 
