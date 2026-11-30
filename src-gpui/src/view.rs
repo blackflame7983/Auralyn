@@ -1002,7 +1002,7 @@ impl MainView {
             self.engine.send(Command::ReadSound);
             self.reread_peak();
         }
-        if matches!(page, Page::Vst | Page::Home) {
+        if matches!(page, Page::Sound | Page::Home) {
             self.engine.send(Command::ListProfiles);
         }
         if page == Page::Settings {
@@ -1121,6 +1121,44 @@ impl MainView {
     }
 
     /// 音づくりの区切りを、ほかの行き先からでも開く。音づくりの中で移るときは、離れる区切りの測定・録音を止める。
+    /// 上の帯のプリセットの札。操作ロック中は、VST を含むプリセットを選ばせない（VST を外せないので）。
+    fn preset_chip(&self, entity: &Entity<Self>) -> shell::PresetChip {
+        let listed = self.presets.listed();
+        let armed = self.modes.armed();
+        shell::PresetChip {
+            chip: auralyn_ui_model::live_modes::chip(self.modes.state(), listed.len()),
+            items: listed
+                .into_iter()
+                .map(|(name, vst)| shell::PresetItem {
+                    name,
+                    vst,
+                    enabled: !(armed && vst),
+                })
+                .collect(),
+            on_pick: {
+                let entity = entity.clone();
+                Rc::new(move |name, _, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.send(Command::ApplyProfile {
+                            name,
+                            restore: false,
+                        });
+                        cx.notify();
+                    })
+                })
+            },
+            on_manage: {
+                let entity = entity.clone();
+                Rc::new(move |_, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.open_sound_part(Part::Modes);
+                        cx.notify();
+                    })
+                })
+            },
+        }
+    }
+
     fn open_sound_part(&mut self, part: Part) {
         if self.page != Page::Sound {
             self.sound_part = part;
@@ -1475,6 +1513,7 @@ impl Render for MainView {
                 elapsed: self
                     .elapsed_shown
                     .map(|seconds| elapsed_label(seconds).into()),
+                preset: self.preset_chip(&entity),
                 badges: self.modes.badges(lang),
                 route,
                 lang,

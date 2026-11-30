@@ -3,11 +3,13 @@
 
 use std::rc::Rc;
 
+use auralyn_ui_model::live_modes::Chip;
 use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Icon, Selectable as _};
+use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -309,6 +311,7 @@ pub enum Route {
 pub struct Band {
     pub phase: Phase,
     pub elapsed: Option<SharedString>,
+    pub preset: PresetChip,
     pub badges: Vec<SharedString>,
     pub route: Option<Route>,
     pub lang: Lang,
@@ -324,6 +327,7 @@ pub fn band(
     let Band {
         phase,
         elapsed,
+        preset,
         badges,
         route,
         lang,
@@ -355,6 +359,7 @@ pub fn band(
                         .child(elapsed)
                 }),
         )
+        .child(preset_chip(preset, lang))
         .children(badges.into_iter().map(badge))
         .when_some(on_open_muted, |this, on_open| {
             let text = core(lang, keys::VST_MUTED_BAND);
@@ -416,6 +421,112 @@ pub fn band(
                 .on_click(move |_, window, cx| on_press(window, cx)),
         )
 }
+
+pub type OnPick = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub type OnManage = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// 帯のプリセットの札。`items` は一覧（名前・VST を含むか・選べるか）。
+pub struct PresetChip {
+    pub chip: Chip,
+    pub items: Vec<PresetItem>,
+    pub on_pick: OnPick,
+    /// 音づくりのプリセットを開く。
+    pub on_manage: OnManage,
+}
+
+pub struct PresetItem {
+    pub name: String,
+    pub vst: bool,
+    pub enabled: bool,
+}
+
+/// 札の幅は固定する（名前が変わっても帯のほかの部品が動かない）。長い名前は省き、全文はツールチップに出す。
+fn preset_chip(preset: PresetChip, lang: Lang) -> impl IntoElement {
+    let PresetChip {
+        chip,
+        items,
+        on_pick,
+        on_manage,
+    } = preset;
+    let button = |label: SharedString| {
+        Button::new("band-preset")
+            .label(label.clone())
+            .icon(IconName::Layers)
+            .outline()
+            .xsmall()
+            .w_full()
+            .tooltip(label.clone())
+            .accessibility_label(core_with(
+                lang,
+                keys::PRESET_BAND_NAMED,
+                &[("name", &label)],
+            ))
+    };
+    let slot = div().flex_none().w(px(PRESET_CHIP_WIDTH));
+    match chip {
+        Chip::Add | Chip::Failed => {
+            let failed = chip == Chip::Failed;
+            let label = core(
+                lang,
+                if failed {
+                    keys::PRESET_BAND_FAILED
+                } else {
+                    keys::PRESET_BAND_ADD
+                },
+            );
+            slot.child(
+                div()
+                    .when(failed, |this| this.text_color(color::warning()))
+                    .child(
+                        button(label.into()).on_click(move |_, window, cx| on_manage(window, cx)),
+                    ),
+            )
+        }
+        Chip::Current { .. } | Chip::Choose | Chip::Switching(_) => {
+            let (label, current, dim) = match &chip {
+                Chip::Current { name, stopped } => (name.clone(), Some(name.clone()), *stopped),
+                Chip::Switching(name) => (
+                    core_with(
+                        lang,
+                        keys::MODES_SWITCHING,
+                        &[("mode", &name.as_deref().unwrap_or_default())],
+                    ),
+                    None,
+                    false,
+                ),
+                _ => (core(lang, keys::PRESET_BAND_CHOOSE).to_owned(), None, false),
+            };
+            let switching = matches!(chip, Chip::Switching(_));
+            let items = Rc::new(items);
+            slot.when(dim, |this| this.opacity(color::opacity("half")))
+                .child(button(label.into()).dropdown_caret(true).dropdown_menu(
+                    move |popup, _, _| {
+                        let popup = items.iter().fold(popup, |popup, item| {
+                            let on_pick = on_pick.clone();
+                            let name = item.name.clone();
+                            popup.item(
+                                PopupMenuItem::new(item.name.clone())
+                                    .when(item.vst, |this| this.icon(IconName::Puzzle))
+                                    .checked(current.as_deref() == Some(item.name.as_str()))
+                                    .disabled(switching || !item.enabled)
+                                    .on_click(move |_, window, cx| {
+                                        on_pick(name.clone(), window, cx)
+                                    }),
+                            )
+                        });
+                        let on_manage = on_manage.clone();
+                        popup.separator().item(
+                            PopupMenuItem::new(core(lang, keys::PRESET_BAND_MANAGE))
+                                .on_click(move |_, window, cx| on_manage(window, cx)),
+                        )
+                    },
+                ))
+        }
+    }
+}
+
+/// 帯のプリセットの札の幅（px）。
+const PRESET_CHIP_WIDTH: f32 = 148.;
 
 fn badge(text: SharedString) -> impl IntoElement {
     div()

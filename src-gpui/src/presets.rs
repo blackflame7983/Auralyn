@@ -103,6 +103,15 @@ impl PresetsPanel {
         self.done = None;
     }
 
+    /// 一覧に出すプリセット（名前・VST を含むか）。上の帯の札の一覧に使う。
+    pub fn listed(&self) -> Vec<(String, bool)> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.listed())
+            .map(|entry| (entry.name.clone(), entry.has_plugins))
+            .collect()
+    }
+
     /// 新しく保存する命令。名前が使えなければ作らない。
     pub fn save(&self, cx: &App) -> Option<Command> {
         let typed = self.name.read(cx).value();
