@@ -3,7 +3,7 @@
 /// 登録できる数の上限。
 pub const MAX: usize = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     MuteToggle,
     MuteOn,
@@ -13,18 +13,19 @@ pub enum Action {
     BypassOff,
     GainUp,
     GainDown,
-    SingingOn,
-    TalkOn,
     NoiseToggle,
+    /// そのプリセットへ切り替える（保存は `preset:<名前>`）。
+    Preset(String),
 }
 
+/// 保存の名前の、プリセットへの切り替えの前置き。
+const PRESET_PREFIX: &str = "preset:";
+
 impl Action {
-    /// 設定の画面に並べる順。
-    pub const ALL: [Self; 11] = [
+    /// プリセットのほかの操作（設定の画面に並べる順。プリセットの行は `rows` が間に入れる）。
+    pub const FIXED: [Self; 9] = [
         Self::MuteToggle,
         Self::BypassToggle,
-        Self::SingingOn,
-        Self::TalkOn,
         Self::NoiseToggle,
         Self::GainUp,
         Self::GainDown,
@@ -34,40 +35,86 @@ impl Action {
         Self::BypassOff,
     ];
 
-    /// 保存の名前（camelCase）。
-    pub fn name(self) -> &'static str {
+    /// 保存の名前（camelCase、プリセットは `preset:<名前>`）。
+    pub fn name(&self) -> String {
         match self {
-            Self::MuteToggle => "muteToggle",
-            Self::MuteOn => "muteOn",
-            Self::MuteOff => "muteOff",
-            Self::BypassToggle => "bypassToggle",
-            Self::BypassOn => "bypassOn",
-            Self::BypassOff => "bypassOff",
-            Self::GainUp => "gainUp",
-            Self::GainDown => "gainDown",
-            Self::SingingOn => "singingOn",
-            Self::TalkOn => "talkOn",
-            Self::NoiseToggle => "noiseToggle",
+            Self::MuteToggle => "muteToggle".into(),
+            Self::MuteOn => "muteOn".into(),
+            Self::MuteOff => "muteOff".into(),
+            Self::BypassToggle => "bypassToggle".into(),
+            Self::BypassOn => "bypassOn".into(),
+            Self::BypassOff => "bypassOff".into(),
+            Self::GainUp => "gainUp".into(),
+            Self::GainDown => "gainDown".into(),
+            Self::NoiseToggle => "noiseToggle".into(),
+            Self::Preset(name) => format!("{PRESET_PREFIX}{name}"),
         }
     }
 
-    /// 保存の名前（camelCase）から読む。知らない名前は `None`。
+    /// 保存の名前から読む。知らない名前は `None`。
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "muteToggle" => Self::MuteToggle,
-            "muteOn" => Self::MuteOn,
-            "muteOff" => Self::MuteOff,
-            "bypassToggle" => Self::BypassToggle,
-            "bypassOn" => Self::BypassOn,
-            "bypassOff" => Self::BypassOff,
-            "gainUp" => Self::GainUp,
-            "gainDown" => Self::GainDown,
-            "singingOn" => Self::SingingOn,
-            "talkOn" => Self::TalkOn,
-            "noiseToggle" => Self::NoiseToggle,
-            _ => return None,
-        })
+        if let Some(preset) = name.strip_prefix(PRESET_PREFIX) {
+            return (!preset.trim().is_empty()).then(|| Self::Preset(preset.to_owned()));
+        }
+        Self::FIXED.into_iter().find(|action| action.name() == name)
     }
+}
+
+/// 設定の画面の行：緊急ミュートと比較のあとに、プリセットごとの切り替え（一覧の順）、そのあとにほかの操作。
+pub fn rows(presets: &[String]) -> Vec<Action> {
+    let (first, rest) = Action::FIXED.split_at(2);
+    first
+        .iter()
+        .cloned()
+        .chain(presets.iter().cloned().map(Action::Preset))
+        .chain(rest.iter().cloned())
+        .collect()
+}
+
+/// 以前の版の歌・雑談への切り替え（`singingOn`・`talkOn`）を、その役目のプリセットへの切り替えに読み替える。
+/// 役目のプリセットが無ければ外す。読み替えたら `true`（保存し直す）。
+pub fn upgrade(
+    pairs: Vec<(String, String)>,
+    singing: Option<&str>,
+    talk: Option<&str>,
+) -> (Vec<(String, String)>, bool) {
+    let mut changed = false;
+    let pairs = pairs
+        .into_iter()
+        .filter_map(|(name, shortcut)| {
+            let role = match name.as_str() {
+                "singingOn" => singing,
+                "talkOn" => talk,
+                _ => return Some((name, shortcut)),
+            };
+            changed = true;
+            role.map(|preset| (Action::Preset(preset.to_owned()).name(), shortcut))
+        })
+        .collect();
+    (pairs, changed)
+}
+
+/// プリセットの名前を変えたら、そのキーも新しい名前へ付け替える。
+pub fn rename_preset(bindings: &[Binding], from: &str, to: &str) -> Vec<Binding> {
+    bindings
+        .iter()
+        .cloned()
+        .map(|mut binding| {
+            if binding.action == Action::Preset(from.to_owned()) {
+                binding.action = Action::Preset(to.to_owned());
+            }
+            binding
+        })
+        .collect()
+}
+
+/// 消したプリセットのキーを外す。
+pub fn drop_preset(bindings: &[Binding], name: &str) -> Vec<Binding> {
+    bindings
+        .iter()
+        .filter(|binding| binding.action != Action::Preset(name.to_owned()))
+        .cloned()
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,7 +229,7 @@ pub struct Pressed<'a> {
 }
 
 /// キーを割り当てられない理由。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// 修飾キーだけを押している（続きのキーを待つ）。
     Incomplete,
@@ -344,11 +391,11 @@ fn normalized(shortcut: &str) -> String {
 /// `action` のキーを替える（`None` で外す）。ほかの操作と重なる・数を超えるなら断る。並びは保つ。
 pub fn assign(
     bindings: &[Binding],
-    action: Action,
+    action: &Action,
     shortcut: Option<String>,
 ) -> Result<Vec<Binding>, Refusal> {
     let mut next: Vec<Binding> = bindings.to_vec();
-    let at = next.iter().position(|b| b.action == action);
+    let at = next.iter().position(|b| b.action == *action);
     let Some(shortcut) = shortcut else {
         if let Some(at) = at {
             next.remove(at);
@@ -358,14 +405,17 @@ pub fn assign(
     let normal = normalized(&shortcut);
     if let Some(other) = next
         .iter()
-        .find(|b| b.action != action && normalized(&b.shortcut) == normal)
+        .find(|b| b.action != *action && normalized(&b.shortcut) == normal)
     {
-        return Err(Refusal::Taken(other.action));
+        return Err(Refusal::Taken(other.action.clone()));
     }
     match at {
         Some(at) => next[at].shortcut = shortcut,
         None if next.len() >= MAX => return Err(Refusal::TooMany),
-        None => next.push(Binding { action, shortcut }),
+        None => next.push(Binding {
+            action: action.clone(),
+            shortcut,
+        }),
     }
     Ok(next)
 }
@@ -435,7 +485,7 @@ mod tests {
         // GPUI 版で使わない操作でも、読めないキーがあれば全部断る。
         assert_eq!(
             check(
-                vec![pair("muteOn", "Alt+KeyM"), pair("talkOn", "Alt+?")],
+                vec![pair("muteOn", "Alt+KeyM"), pair("gainUp", "Alt+?")],
                 key
             ),
             Err(Issue::InvalidShortcut("Alt+?".into()))
@@ -523,32 +573,38 @@ mod tests {
     #[test]
     fn assigning_keeps_order_and_refuses_overlaps() {
         let saved = defaults();
-        let next = assign(&saved, Action::MuteToggle, Some("Control+Alt+KeyM".into())).unwrap();
+        let next = assign(&saved, &Action::MuteToggle, Some("Control+Alt+KeyM".into())).unwrap();
         assert_eq!(next[0].shortcut, "Control+Alt+KeyM");
         assert_eq!(next[1], saved[1]);
         assert_eq!(
-            assign(&saved, Action::TalkOn, Some("Alt+P".into())),
+            assign(&saved, &Action::Preset("雑談".into()), Some("Alt+P".into())),
             Err(Refusal::Taken(Action::BypassToggle))
         );
         assert_eq!(
-            assign(&saved, Action::MuteToggle, Some("Alt+KeyM".into())),
+            assign(&saved, &Action::MuteToggle, Some("Alt+KeyM".into())),
             Ok(saved.clone())
         );
-        assert_eq!(assign(&saved, Action::BypassToggle, None).unwrap().len(), 1);
-        assert_eq!(assign(&saved, Action::TalkOn, None), Ok(saved.clone()));
-        let full: Vec<Binding> = Action::ALL[..MAX]
+        assert_eq!(
+            assign(&saved, &Action::BypassToggle, None).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            assign(&saved, &Action::Preset("雑談".into()), None),
+            Ok(saved.clone())
+        );
+        let full: Vec<Binding> = Action::FIXED[..MAX]
             .iter()
             .enumerate()
-            .map(|(i, &action)| Binding {
-                action,
+            .map(|(i, action)| Binding {
+                action: action.clone(),
                 shortcut: format!("Alt+Digit{i}"),
             })
             .collect();
         assert_eq!(
-            assign(&full, Action::ALL[MAX], Some("Alt+KeyZ".into())),
+            assign(&full, &Action::FIXED[MAX], Some("Alt+KeyZ".into())),
             Err(Refusal::TooMany)
         );
-        assert!(assign(&full, Action::ALL[0], Some("Alt+KeyZ".into())).is_ok());
+        assert!(assign(&full, &Action::FIXED[0], Some("Alt+KeyZ".into())).is_ok());
     }
 
     #[test]
@@ -571,9 +627,48 @@ mod tests {
 
     #[test]
     fn every_action_round_trips_its_saved_name() {
-        for action in Action::ALL {
-            assert_eq!(Action::parse(action.name()), Some(action));
+        for action in Action::FIXED
+            .into_iter()
+            .chain([Action::Preset("バラード: ロック".into())])
+        {
+            assert_eq!(Action::parse(&action.name()), Some(action));
         }
+    }
+
+    #[test]
+    fn presets_get_their_rows_and_follow_renames() {
+        let presets = ["歌".to_owned(), "雑談".to_owned()];
+        let rows = rows(&presets);
+        assert_eq!(rows.len(), Action::FIXED.len() + 2);
+        assert_eq!(rows[2], Action::Preset("歌".into()));
+        assert_eq!(rows[4], Action::NoiseToggle);
+        assert_eq!(Action::parse("preset: "), None);
+        assert_eq!(Action::parse("singingOn"), None);
+        let (pairs, changed) = upgrade(
+            vec![
+                pair("singingOn", "Alt+KeyS"),
+                pair("talkOn", "Alt+KeyT"),
+                pair("muteOn", "Alt+KeyM"),
+            ],
+            Some("歌"),
+            None,
+        );
+        assert!(changed);
+        assert_eq!(
+            pairs,
+            vec![pair("preset:歌", "Alt+KeyS"), pair("muteOn", "Alt+KeyM")]
+        );
+        assert!(!upgrade(vec![pair("muteOn", "Alt+KeyM")], None, None).1);
+        let saved = vec![Binding {
+            action: Action::Preset("歌".into()),
+            shortcut: "Alt+KeyS".into(),
+        }];
+        assert_eq!(
+            rename_preset(&saved, "歌", "バラード")[0].action,
+            Action::Preset("バラード".into())
+        );
+        assert!(drop_preset(&saved, "歌").is_empty());
+        assert_eq!(drop_preset(&saved, "雑談"), saved);
     }
 
     #[test]

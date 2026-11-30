@@ -52,14 +52,12 @@ use auralyn_ui_model::channel_signal::Signal;
 use auralyn_ui_model::connect::{Input, Purpose, SYSTEM_ROUTING};
 use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
-use auralyn_ui_model::live_modes::Mode as LiveMode;
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
 use auralyn_ui_model::peak::Limit;
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Exit};
-use auralyn_ui_model::scene_routing::Action as SceneAction;
 use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
@@ -535,12 +533,8 @@ impl MainView {
             changed = true;
         }
         if let Some(scene) = self.obs.take_scene() {
-            match self.scenes.action(&scene) {
-                Some(SceneAction::Profile(name)) => self.engine.send(Command::SceneProfile(name)),
-                Some(SceneAction::Mode(mode)) => {
-                    self.engine.send(Command::Modes(ModeAction::Scene(mode)))
-                }
-                None => {}
+            if let Some(name) = self.scenes.action(&scene) {
+                self.engine.send(Command::Modes(ModeAction::Scene(name)));
             }
         }
         if self.page == Page::Settings && !self.hidden.get() {
@@ -748,7 +742,29 @@ impl MainView {
                 self.fill_catalogs(window, cx);
                 self.scan_folders.set_skipped(skipped);
             }
-            Notice::Profiles(entries) => self.presets.set(entries, window, cx),
+            Notice::Profiles(entries) => {
+                self.presets.set(entries, window, cx);
+                let names: Vec<String> = self
+                    .presets
+                    .listed()
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect();
+                self.hotkeys.set_presets(&names, self.lang, window, cx);
+                self.scenes.set_presets(names);
+            }
+            Notice::PresetRenamed { from, to } => {
+                self.scenes.rename_preset(&from, &to);
+                self.follow_presets(shortcuts::rename_preset(
+                    &self.desktop.bindings(),
+                    &from,
+                    &to,
+                ));
+            }
+            Notice::PresetDeleted(name) => {
+                self.scenes.drop_preset(&name);
+                self.follow_presets(shortcuts::drop_preset(&self.desktop.bindings(), &name));
+            }
             Notice::ProfileFile(done) => self.presets.set_done(done),
             Notice::Recording(recording) => self.voice.set(recording),
             Notice::Listening(result) => {
@@ -880,6 +896,19 @@ impl MainView {
         });
     }
 
+    /// プリセットの名前を変えた・消したら、そのショートカットも付け替える・外す（変わらなければ保存しない）。
+    fn follow_presets(&mut self, bindings: Vec<shortcuts::Binding>) {
+        if bindings == self.desktop.bindings() {
+            return;
+        }
+        if let Err(e) = self.desktop.apply(bindings) {
+            self.say(format!(
+                "{}: {e}",
+                core(self.lang, keys::HOTKEY_SAVE_FAILED)
+            ));
+        }
+    }
+
     /// ピーク保護・測定・歌と雑談のモードは開始・停止で変わるので、音づくりの画面を見ていれば読み直す。
     fn reread_peak(&self) {
         if self.page == Page::Sound {
@@ -1002,7 +1031,7 @@ impl MainView {
             self.engine.send(Command::ReadSound);
             self.reread_peak();
         }
-        if matches!(page, Page::Sound | Page::Home) {
+        if matches!(page, Page::Sound | Page::Home | Page::Settings) {
             self.engine.send(Command::ListProfiles);
         }
         if page == Page::Settings {
@@ -1343,13 +1372,8 @@ impl MainView {
                 self.engine.send(Command::SetOutputGain(next));
             }
             A::NoiseToggle => self.engine.send(Command::ToggleNoise),
-            // 選べるかはエンジンが読み直した状態で決め、断られたら上の帯に出す。
-            A::SingingOn => self
-                .engine
-                .send(Command::Modes(ModeAction::Shortcut(LiveMode::Singing))),
-            A::TalkOn => self
-                .engine
-                .send(Command::Modes(ModeAction::Shortcut(LiveMode::Talk))),
+            // 切り替えられるかはエンジンが読み直した状態で決め、断られたら上の帯に出す。
+            A::Preset(name) => self.engine.send(Command::Modes(ModeAction::Shortcut(name))),
         }
     }
 

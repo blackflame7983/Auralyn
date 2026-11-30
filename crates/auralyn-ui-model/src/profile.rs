@@ -22,8 +22,6 @@ pub struct Entry {
     pub has_effects: bool,
     /// 適用の前に自動で取った退避（「直前の状態に戻す」）。
     pub is_backup: bool,
-    /// 歌・雑談の役目（ショートカットと OBS のシーン連動が切り替える先）。
-    pub role: Option<Mode>,
 }
 
 impl Entry {
@@ -52,13 +50,6 @@ impl Order {
             Mode::Singing => self.singing.as_deref(),
             Mode::Talk => self.talk.as_deref(),
         }
-    }
-
-    /// そのプリセットが持つ役目。
-    pub fn mode_of(&self, name: &str) -> Option<Mode> {
-        Mode::ALL
-            .into_iter()
-            .find(|&mode| self.role(mode) == Some(name))
     }
 
     pub fn set_role(&mut self, mode: Mode, name: String) {
@@ -244,7 +235,6 @@ mod tests {
             has_noise: false,
             has_effects: false,
             is_backup,
-            role: None,
         }
     }
 
@@ -341,7 +331,6 @@ mod tests {
         order.add("B".into());
         assert_eq!(order.names, ["B", "C"]);
         assert_eq!(order.role(Mode::Talk), Some("C"));
-        assert_eq!(order.mode_of("C"), Some(Mode::Talk));
         let sorted = order.sort(vec![
             entry("A", true, false),
             entry("C", true, false),
