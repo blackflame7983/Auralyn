@@ -1,6 +1,8 @@
 //! 保存した構成（`presets/`）の一覧・保存・適用・削除・書き出し・読み込み。接続は扱わない。
 
 use super::*;
+use vst_host_lib::audio_engine::live_modes::Request as ModesRequest;
+use vst_host_lib::ipc::{SessionRackReply, SessionRackRequest};
 
 impl Control {
     fn profile_entries(&self) -> anyhow::Result<Vec<ProfileEntry>> {
@@ -137,6 +139,15 @@ impl Control {
         // 子が落ちていたら先に読み直す（あとで読み直すと、落ちる前の音づくりで構成の値を上書きしてしまう）。
         self.recover();
         let result = self.apply_profile_parts(name, restore);
+        if matches!(result, Ok(Applying::Later)) {
+            self.applying = Some((name.to_owned(), restore));
+            return;
+        }
+        self.applied(name, restore, result.map(|_| ()));
+    }
+
+    /// 構成をかけ終えた（失敗も）。音づくりを読み直して保存し、結果を知らせる。
+    fn applied(&mut self, name: &str, restore: bool, result: anyhow::Result<()>) {
         let applied = result.is_ok();
         if let Err(e) = result {
             self.fail("apply_profile", e);
@@ -154,7 +165,12 @@ impl Control {
     }
 
     /// 構成に無い分類は変えない。外せない VST があればそこで止める（画面から消えたまま鳴り続けないように）。
-    pub(super) fn apply_profile_parts(&mut self, name: &str, restore: bool) -> anyhow::Result<()> {
+    /// 音声が動いているときはエンジンの切り替えを使い、VST を入れ替えるなら後で終わる（`Applying::Later`）。
+    pub(super) fn apply_profile_parts(
+        &mut self,
+        name: &str,
+        restore: bool,
+    ) -> anyhow::Result<Applying> {
         // 操作ロック中は VST を外せないので、音づくりだけ変わって止まらないよう、先に丸ごと断る。
         self.host.preflight_live_changes()?;
         let profile = presets::load_preset(&self.config_dir, name).map_err(anyhow::Error::msg)?;
@@ -171,6 +187,9 @@ impl Control {
                 nc.voice_guard,
             )?;
         }
+        if self.running_config().is_some() {
+            return self.switch_live(name, profile);
+        }
         if let Some(fx) = &profile.builtin_fx {
             self.host.set_built_in_effects_from_profile(
                 fx.enabled,
@@ -184,7 +203,80 @@ impl Control {
         if profile.includes_plugin_category() {
             self.replace_rack(profile.plugins)?;
         }
-        Ok(())
+        Ok(Applying::Done)
+    }
+
+    /// 動いている間に構成をかける。VST を含むなら無音にして内蔵の処理と一体で入れ替え（ホストが後から進める）、
+    /// 含まなければ内蔵の処理だけを途切れずに替える（歌・雑談の切り替えと同じ）。
+    fn switch_live(&mut self, name: &str, profile: presets::Preset) -> anyhow::Result<Applying> {
+        let config = match &profile.builtin_fx {
+            Some(fx) => fx.config(),
+            None => self.host.builtin_effects(BuiltinRequest::Snapshot)?.config,
+        };
+        let later = profile.includes_plugin_category();
+        let plugins = later.then_some(profile.plugins);
+        self.modes_intent(|intent| ModesRequest::Select {
+            intent,
+            name: name.to_owned(),
+            config,
+            plugins,
+        })?;
+        Ok(if later {
+            Applying::Later
+        } else {
+            Applying::Done
+        })
+    }
+
+    /// VST ごとの切り替えが終わったら、並びをエンジンから読み直して（中の設定も取り直して）保存し、結果を知らせる。
+    /// 失敗したときもホストが元の並びへ戻すので、同じく読み直す。
+    pub(super) fn settle_profile(&mut self) {
+        if self.host.mode_vst_pending() {
+            return;
+        }
+        let Some((name, restore)) = self.applying.take() else {
+            return;
+        };
+        let failed = self
+            .host
+            .live_modes(ModesRequest::Snapshot)
+            .ok()
+            .and_then(|snapshot| snapshot.transaction)
+            .filter(|t| t.phase != "completed")
+            .map(|t| t.error.unwrap_or(t.phase));
+        self.reread_rack();
+        let result = match failed {
+            Some(error) => Err(anyhow::anyhow!(error)),
+            None => Ok(()),
+        };
+        self.applied(&name, restore, result);
+    }
+
+    /// エンジンの並びをそのまま画面の並びにする。中の設定は取り直して保存する。
+    fn reread_rack(&mut self) {
+        match self.host.session_rack(SessionRackRequest::Snapshot) {
+            Ok(SessionRackReply::Snapshot { plugins, .. }) => {
+                self.renamed.clear();
+                self.rack = plugins
+                    .into_iter()
+                    .map(|plugin| Slot {
+                        id: plugin.id,
+                        name: plugin.name,
+                        enabled: plugin.enabled,
+                        muted: plugin.muted,
+                        gain: plugin.gain,
+                        loaded: true,
+                        path: plugin.path,
+                        class_id: plugin.class_id,
+                        state: None,
+                    })
+                    .collect();
+                self.send_rack();
+                self.save(true);
+            }
+            Ok(_) => self.send_rack(),
+            Err(e) => self.fail("read_rack", e),
+        }
     }
 
     /// 並びを構成の VST に入れ替える。外せない VST があればそこで止める（画面から消えたまま鳴り続けないように）。
@@ -218,6 +310,12 @@ impl Control {
         self.changed();
         Ok(())
     }
+}
+
+/// 構成をかけた結果。`Later` は VST の入れ替えをホストが進めていて、終わったら `settle_profile` が知らせる。
+pub(super) enum Applying {
+    Done,
+    Later,
 }
 
 fn entry(meta: presets::ProfileMeta) -> ProfileEntry {

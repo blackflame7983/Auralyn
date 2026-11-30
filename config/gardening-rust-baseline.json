@@ -25,7 +25,7 @@
     {
       "file": "crates/vst-host/src/audio_engine/core.rs",
       "rule": "rust/suppression",
-      "hash": "74c2502079f78dd4942f9c564d8e5df119ba19e341772ffe2dba8e6b1ab26892",
+      "hash": "e73a3d87b853406c75f37258aacfe55b6c001a2f8d55659ed50ed30f6b5269b8",
       "count": 6,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },

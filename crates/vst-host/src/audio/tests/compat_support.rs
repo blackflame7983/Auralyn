@@ -455,6 +455,7 @@ pub(crate) fn scripted_parts(
         completed_revision: "0".into(),
         target: None,
         applied: None,
+        preset: None,
         phase: "idle".into(),
         armed: false,
         natural_tail: false,

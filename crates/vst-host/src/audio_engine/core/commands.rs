@@ -479,6 +479,10 @@ impl Engine {
                     request,
                     crate::audio_engine::live_modes::Request::BindProfile { .. }
                         | crate::audio_engine::live_modes::Request::Recover { .. }
+                        | crate::audio_engine::live_modes::Request::Select {
+                            plugins: Some(_),
+                            ..
+                        }
                 ) {
                     self.send_error("VST構成の登録と復旧はHostから操作してください".into());
                     return;
@@ -515,6 +519,9 @@ impl Engine {
                     }
                     crate::audio_engine::live_modes::Request::TalkOn { .. } => {
                         self.select_live_mode(crate::audio_engine::live_modes::Mode::Talk)
+                    }
+                    crate::audio_engine::live_modes::Request::Select { name, config, .. } => {
+                        self.select_live_preset(name, config)
                     }
                     crate::audio_engine::live_modes::Request::Save { .. }
                     | crate::audio_engine::live_modes::Request::BindProfile { .. }
