@@ -83,6 +83,11 @@ pub mod keys {
     pub const PRESET_RENAME_OK: &str = "gpuiShell.presetRenameOk";
     pub const PRESET_WITH_VST: &str = "gpuiShell.presetWithVst";
     pub const PRESET_OVERWRITTEN: &str = "gpuiShell.presetOverwritten";
+    pub const PRESET_BAND_NAMED: &str = "gpuiShell.presetBandNamed";
+    pub const PRESET_BAND_ADD: &str = "gpuiShell.presetBandAdd";
+    pub const PRESET_BAND_CHOOSE: &str = "gpuiShell.presetBandChoose";
+    pub const PRESET_BAND_FAILED: &str = "gpuiShell.presetBandFailed";
+    pub const PRESET_BAND_MANAGE: &str = "gpuiShell.presetBandManage";
     pub const SETUPS_IMPORT_INVALID: &str = "gpuiShell.setupImportInvalid";
     pub const VOICE_TITLE: &str = "voice.copy.001";
     pub const VOICE_LEAD: &str = "voice.copy.002";
@@ -770,7 +775,7 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 757] = [
+    pub const ALL: [&str; 762] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
         BAND_NEXT_ROUTE,
@@ -986,6 +991,11 @@ pub mod keys {
         PRESET_RENAME_OK,
         PRESET_WITH_VST,
         PRESET_OVERWRITTEN,
+        PRESET_BAND_NAMED,
+        PRESET_BAND_ADD,
+        PRESET_BAND_CHOOSE,
+        PRESET_BAND_FAILED,
+        PRESET_BAND_MANAGE,
         SETUPS_IMPORT_INVALID,
         VOICE_TITLE,
         VOICE_LEAD,

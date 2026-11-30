@@ -54,25 +54,18 @@ impl ModesPanel {
         self.state.as_ref().and_then(LiveModes::current_preset)
     }
 
-    /// 上の帯に出す札：かかっている（切り替え中なら切り替え先の）プリセットと、操作ロック中か。停止中もロックは出す。
+    /// 最後に読めた状態（上の帯のプリセットの札に使う）。
+    pub fn state(&self) -> Option<&LiveModes> {
+        self.state.as_ref()
+    }
+
+    /// 上の帯に出す札：操作ロック中か。停止中もロックは出す（プリセットの札は `shell::PresetChip`）。
     pub fn badges(&self, lang: Lang) -> Vec<SharedString> {
-        let Some(modes) = self.state.as_ref() else {
-            return Vec::new();
-        };
-        let preset = modes.preset.clone().and_then(|name| {
-            if modes.switching() {
-                Some(core_with(lang, keys::MODES_SWITCHING, &[("mode", &name)]))
-            } else {
-                modes.current_preset().map(str::to_owned)
-            }
-        });
-        let lock = modes
-            .armed
-            .then(|| core(lang, keys::MODES_PROTECTING).to_string());
-        preset
+        self.state
+            .as_ref()
+            .filter(|modes| modes.armed)
+            .map(|_| SharedString::from(core(lang, keys::MODES_PROTECTING)))
             .into_iter()
-            .chain(lock)
-            .map(SharedString::from)
             .collect()
     }
 

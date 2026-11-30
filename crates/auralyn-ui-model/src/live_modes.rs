@@ -139,6 +139,57 @@ impl LiveModes {
     }
 }
 
+/// 上の帯のプリセットの札。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chip {
+    /// プリセットが1つも無い。押すと音づくりのプリセットを開く。
+    Add,
+    /// かかっているプリセットが無い（手で変えたあと・まだ選んでいない）。押すと一覧。
+    Choose,
+    /// かかっているプリセット。止まっている間は薄く出す（開始するとかかる）。
+    Current { name: String, stopped: bool },
+    /// 切り替え中。
+    Switching(Option<String>),
+    /// 切り替えに失敗して復旧が要る。押すと音づくりのプリセットを開く。
+    Failed,
+}
+
+/// 帯の札を決める。`presets` は一覧に出るプリセットの数。状態をまだ読めていなければ、数だけで決める。
+pub fn chip(modes: Option<&LiveModes>, presets: usize) -> Chip {
+    let Some(modes) = modes else {
+        return if presets == 0 {
+            Chip::Add
+        } else {
+            Chip::Choose
+        };
+    };
+    if modes.recoverable()
+        || modes
+            .transaction
+            .as_ref()
+            .is_some_and(|t| t.phase == "recovery_required")
+    {
+        return Chip::Failed;
+    }
+    if modes.switching() {
+        return Chip::Switching(modes.preset.clone());
+    }
+    if presets == 0 {
+        return Chip::Add;
+    }
+    match (&modes.preset, modes.phase.as_str()) {
+        (Some(name), "settled") => Chip::Current {
+            name: name.clone(),
+            stopped: false,
+        },
+        (Some(name), "stopped") => Chip::Current {
+            name: name.clone(),
+            stopped: true,
+        },
+        _ => Chip::Choose,
+    }
+}
+
 /// 読み直したら音づくりも読み直すか：切り替えが終わって別のモードがかかったとき。
 /// 手で変えて「いまの調整」になったとき（かかったモードが無い）は、画面の値がもう新しいので読み直さない。
 pub fn reload_after(before: Option<&LiveModes>, after: &LiveModes) -> bool {
@@ -319,6 +370,53 @@ mod tests {
             ..modes()
         };
         assert!(queued.switching());
+    }
+
+    #[test]
+    fn the_band_chip_follows_the_preset_and_the_switch() {
+        assert_eq!(chip(None, 0), Chip::Add);
+        assert_eq!(chip(None, 2), Chip::Choose);
+        let named = |phase: &str| LiveModes {
+            phase: phase.to_owned(),
+            preset: Some("バラード".to_owned()),
+            ..modes()
+        };
+        assert_eq!(
+            chip(Some(&named("settled")), 2),
+            Chip::Current {
+                name: "バラード".into(),
+                stopped: false
+            }
+        );
+        assert_eq!(
+            chip(Some(&named("stopped")), 2),
+            Chip::Current {
+                name: "バラード".into(),
+                stopped: true
+            }
+        );
+        assert_eq!(chip(Some(&named("custom")), 2), Chip::Choose);
+        assert_eq!(chip(Some(&named("settled")), 0), Chip::Add);
+        assert_eq!(
+            chip(Some(&named("transitioning")), 2),
+            Chip::Switching(Some("バラード".into()))
+        );
+        let failed = LiveModes {
+            transaction: transaction("failed", true),
+            ..named("settled")
+        };
+        assert_eq!(chip(Some(&failed), 2), Chip::Failed);
+        let settled_failure = LiveModes {
+            transaction: transaction("failed", false),
+            ..named("settled")
+        };
+        assert_eq!(
+            chip(Some(&settled_failure), 2),
+            Chip::Current {
+                name: "バラード".into(),
+                stopped: false
+            }
+        );
     }
 
     #[test]
