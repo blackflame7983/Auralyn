@@ -493,6 +493,7 @@ impl Engine {
                     mixed: None,
                     modes_sequence: 0,
                     applying: None,
+                    order: Default::default(),
                     posted: None,
                     scan: None,
                     devices_wanted: false,
@@ -591,6 +592,8 @@ struct Control {
     modes_sequence: u64,
     /// 動いている間に VST ごと入れ替えている構成の名前と、退避から戻すときか（終われば `settle_profile` が知らせる）。
     applying: Option<(String, bool)>,
+    /// プリセットの並びと、歌・雑談の役目（`gpui_presets.json`）。
+    order: auralyn_ui_model::profile::Order,
     /// 最後に読んだミックス後の VST の状態（世代）。
     posted: Option<vst_host_lib::post_mix::Snapshot>,
     /// 走査中の機器の一覧。待つ間も命令は受け付ける。
@@ -631,6 +634,7 @@ impl Control {
         // 並びを先に読む。開始の前に VST を入れておけば、加工されない声が流れない。
         self.restore_saved();
         self.restore_sound();
+        self.load_order();
         self.start_saved();
         loop {
             // モードの VST の切替は、ホストが 10ms ごとの呼び出しで進める。
