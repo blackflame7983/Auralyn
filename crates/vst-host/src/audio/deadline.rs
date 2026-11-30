@@ -52,7 +52,9 @@ pub(super) fn reply_deadline(command: &Command) -> Duration {
             | live_modes::Request::Recover { .. }
             | live_modes::Request::Arm { .. }
             | live_modes::Request::Disarm { .. } => A,
-            live_modes::Request::SingingOn { .. } | live_modes::Request::TalkOn { .. } => B,
+            live_modes::Request::SingingOn { .. }
+            | live_modes::Request::TalkOn { .. }
+            | live_modes::Request::Select { .. } => B,
         },
         Command::Mixing { request } => match request {
             mixing::Request::Snapshot => A,

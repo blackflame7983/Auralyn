@@ -1,5 +1,6 @@
 //! Hostごとの保存・保護状態。app再起動で保護はOFF、engine交代でも解除する。
 use super::*;
+use crate::audio_engine::builtin;
 use crate::audio_engine::live_modes::{
     self as model, Definitions, Mode, Request, Snapshot, StartSpec,
 };
@@ -23,8 +24,16 @@ pub(super) struct HostModes {
     pub(super) armed: bool,
     bound: Option<StartSpec>,
     pub(super) target: Option<Mode>,
+    /// `target` をプリセットで選んだときの名前と中身。エンジンが入れ替わったら同じものを選び直す。
+    pub(super) preset: Option<(String, builtin::Config)>,
 }
 impl HostModes {
+    /// 切り替え先のプリセットの名前。手で変えたあと（`target` が無い）は出さない。
+    pub(super) fn preset_name(&self) -> Option<String> {
+        self.target
+            .and(self.preset.as_ref())
+            .map(|(name, _)| name.clone())
+    }
     pub(super) fn new(root: &std::path::Path) -> Self {
         let path = root.join("live_modes.json");
         let read = if path.exists() {
@@ -64,6 +73,7 @@ impl HostModes {
             armed: false,
             bound: None,
             target: None,
+            preset: None,
         }
     }
 }
@@ -109,9 +119,15 @@ impl AudioHost {
                 sequence: self.engine_generation,
                 expected_epoch: self.live_modes.engine_epoch.clone(),
             };
-            let request = match mode {
-                Mode::Singing => Request::SingingOn { intent },
-                Mode::Talk => Request::TalkOn { intent },
+            let request = match (&self.live_modes.preset, mode) {
+                (Some((name, config)), _) if Mode::of(config) == mode => Request::Select {
+                    intent,
+                    name: name.clone(),
+                    config: config.clone(),
+                    plugins: None,
+                },
+                (_, Mode::Singing) => Request::SingingOn { intent },
+                (_, Mode::Talk) => Request::TalkOn { intent },
             };
             match self.execute_running_command(IpcCommand::LiveMode { request })? {
                 IpcResponse::LiveModes(_) => {}
@@ -229,6 +245,7 @@ impl AudioHost {
         match request {
             Request::SingingOn { intent }
             | Request::TalkOn { intent }
+            | Request::Select { intent, .. }
             | Request::Arm { intent }
             | Request::Disarm { intent } => {
                 intent.expected_epoch = self.live_modes.engine_epoch.clone()
@@ -317,6 +334,11 @@ impl AudioHost {
                 Some(Mode::Singing)
             }
             Request::TalkOn { .. } if self.mode_profile(Mode::Talk).is_some() => Some(Mode::Talk),
+            Request::Select {
+                config,
+                plugins: Some(_),
+                ..
+            } => Some(Mode::of(config)),
             _ => None,
         };
         if linked.is_some() {
@@ -324,6 +346,15 @@ impl AudioHost {
         }
         let expected = self.preflight_live_intent(&request)?;
         if let Some(mode) = linked {
+            if let Request::Select {
+                name,
+                config,
+                plugins: Some(plugins),
+                ..
+            } = request
+            {
+                return self.begin_preset_vst(name, plugins, config);
+            }
             if let Some(error) = &self.live_modes.load_error {
                 return Err(anyhow!(error.clone()));
             }
@@ -345,6 +376,7 @@ impl AudioHost {
                 completed_revision: "0".into(),
                 target: self.live_modes.target,
                 applied: None,
+                preset: self.live_modes.preset_name(),
                 phase: if self.live_modes.target.is_some() {
                     "stopped"
                 } else {
@@ -414,11 +446,20 @@ impl AudioHost {
                 return Ok(snapshot);
             }
         }
+        let chosen = match &request {
+            Request::Select { name, config, .. } => Some((name.clone(), config.clone())),
+            _ => None,
+        };
         let response = self.execute_command(IpcCommand::LiveMode { request })?;
         match response {
             IpcResponse::LiveModes(mut snapshot) => {
                 self.live_modes.armed = snapshot.armed;
                 self.live_modes.target = snapshot.target;
+                if snapshot.preset.is_none() {
+                    self.live_modes.preset = None;
+                } else if chosen.as_ref().map(|(name, _)| name) == snapshot.preset.as_ref() {
+                    self.live_modes.preset = chosen;
+                }
                 snapshot.epoch = self.live_modes.epoch.clone();
                 snapshot.transaction = self.mode_vst.status.clone();
                 self.cache_mode_snapshot(&snapshot);

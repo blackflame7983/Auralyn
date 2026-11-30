@@ -97,7 +97,7 @@ impl Control {
         self.host.live_modes(ModesRequest::Snapshot)
     }
 
-    fn modes_intent(
+    pub(super) fn modes_intent(
         &mut self,
         request: impl FnOnce(Intent) -> ModesRequest,
     ) -> anyhow::Result<ModesSnapshot> {

@@ -205,6 +205,8 @@ struct Transaction {
     id: String,
     generation: u64,
     mode: Option<model::Mode>,
+    /// プリセットで選んだときの名前。内蔵の処理もその名前で選ぶ。
+    preset: Option<String>,
     source: Journal,
     destination: Vec<PresetPlugin>,
     desired: builtin::Config,
@@ -263,6 +265,7 @@ impl AudioHost {
                 completed_revision: "0".into(),
                 target: self.live_modes.target,
                 applied: None,
+                preset: self.live_modes.preset_name(),
                 phase: if self.live_modes.target.is_some() {
                     "stopped"
                 } else {
@@ -341,10 +344,6 @@ impl AudioHost {
     pub(super) fn begin_mode_vst(&mut self, mode: model::Mode) -> Result<model::Snapshot> {
         self.guard_mode_vst()?;
         self.preflight_live_changes()?;
-        anyhow::ensure!(
-            self.session_restore.is_none() && self.bundle_change_generation.is_none(),
-            BUSY
-        );
         let binding = self
             .mode_profile(mode)
             .ok_or_else(|| anyhow!("プロファイル参照がありません"))?;
@@ -354,6 +353,32 @@ impl AudioHost {
             .definitions
             .config(mode)
             .map_err(|e| anyhow!(e))?;
+        self.begin_vst_switch(mode, None, destination, desired)
+    }
+    /// プリセットの VST と内蔵の処理を、無音にしてから一体で入れ替える。進みは `poll_mode_vst`。
+    pub(super) fn begin_preset_vst(
+        &mut self,
+        name: String,
+        plugins: Vec<PresetPlugin>,
+        config: builtin::Config,
+    ) -> Result<model::Snapshot> {
+        self.guard_mode_vst()?;
+        self.preflight_live_changes()?;
+        validate_plugins(&plugins, false)?;
+        let desired = config.normalize().map_err(|e| anyhow!(e))?;
+        self.begin_vst_switch(model::Mode::of(&desired), Some(name), plugins, desired)
+    }
+    fn begin_vst_switch(
+        &mut self,
+        mode: model::Mode,
+        preset: Option<String>,
+        destination: Vec<PresetPlugin>,
+        desired: builtin::Config,
+    ) -> Result<model::Snapshot> {
+        anyhow::ensure!(
+            self.session_restore.is_none() && self.bundle_change_generation.is_none(),
+            BUSY
+        );
         anyhow::ensure!(
             !self.connection_lost() && self.child.is_some(),
             "音声を開始してからVST付きモードを切り替えてください"
@@ -377,6 +402,7 @@ impl AudioHost {
             id,
             generation: self.engine_generation,
             mode: Some(mode),
+            preset,
             source,
             destination,
             desired,
@@ -427,6 +453,7 @@ impl AudioHost {
             id: source.id.clone(),
             generation: self.engine_generation,
             mode: source.origin_mode,
+            preset: None,
             destination: source.plugins.clone(),
             desired: source.builtin.clone(),
             source,
@@ -879,12 +906,14 @@ impl AudioHost {
         }
         self.mode_vst.blocked = false;
         self.mode_vst.journal = None;
-        self.live_modes.target = if tx.rollback || tx.recovery {
-            // 元の値は完全復元するが、VST内部編集を含めモード同一性は証明しない。
-            None
-        } else {
-            tx.mode
-        };
+        let switched = !(tx.rollback || tx.recovery);
+        // 元の値は完全復元するが、VST内部編集を含めモード同一性は証明しない。
+        self.live_modes.target = tx.mode.filter(|_| switched);
+        self.live_modes.preset = tx
+            .preset
+            .clone()
+            .filter(|_| switched)
+            .map(|name| (name, tx.desired.clone()));
         self.live_modes.needs_sync = tx.recovery;
         if tx.recovery {
             self.is_global_muted = true;
@@ -893,6 +922,7 @@ impl AudioHost {
         if let Some(cached) = self.mode_vst.cached.as_mut() {
             cached.target = self.live_modes.target;
             cached.applied = self.live_modes.target;
+            cached.preset = self.live_modes.preset_name();
             cached.phase = if tx.recovery {
                 "stopped"
             } else if tx.rollback {
@@ -978,9 +1008,15 @@ impl AudioHost {
                     expected_epoch: self.live_modes.engine_epoch.clone(),
                 };
                 IpcCommand::LiveMode {
-                    request: match tx.mode {
-                        Some(model::Mode::Singing) => model::Request::SingingOn { intent },
-                        _ => model::Request::TalkOn { intent },
+                    request: match (&tx.preset, tx.mode) {
+                        (Some(name), _) => model::Request::Select {
+                            intent,
+                            name: name.clone(),
+                            config: tx.desired.clone(),
+                            plugins: None,
+                        },
+                        (None, Some(model::Mode::Singing)) => model::Request::SingingOn { intent },
+                        (None, _) => model::Request::TalkOn { intent },
                     },
                 }
             }
@@ -1224,7 +1260,9 @@ impl AudioHost {
             }
             (Step::BuiltinSelect, IpcResponse::LiveModes(snapshot)) => {
                 anyhow::ensure!(
-                    snapshot.error.is_none() && snapshot.target == tx.mode,
+                    snapshot.error.is_none()
+                        && snapshot.target == tx.mode
+                        && snapshot.preset == tx.preset,
                     "内蔵モードの選択に失敗しました"
                 );
                 self.cache_mode_snapshot(&snapshot);
@@ -1296,6 +1334,7 @@ impl AudioHost {
                     snapshot.epoch == self.live_modes.engine_epoch
                         && snapshot.error.is_none()
                         && snapshot.target == tx.mode
+                        && snapshot.preset == tx.preset
                         && snapshot.running
                         && snapshot.phase != "partial",
                     "本番モードの全送出先への反映を確認できません"
@@ -1391,6 +1430,40 @@ pub(super) mod tests {
         }
     }
     #[test]
+    fn a_preset_switch_selects_its_builtin_by_name_and_checks_the_name_back() {
+        let mut host = host();
+        let mut transaction = tx(Step::BuiltinSelect);
+        transaction.preset = Some("ロック".into());
+        match host.mode_step_command(&mut transaction).unwrap() {
+            IpcCommand::LiveMode {
+                request:
+                    model::Request::Select {
+                        name,
+                        config,
+                        plugins,
+                        ..
+                    },
+            } => {
+                assert_eq!(name, "ロック");
+                assert_eq!(config, transaction.desired);
+                assert!(plugins.is_none());
+            }
+            _ => panic!("プリセットの名前で選ぶ"),
+        }
+        let mut snapshot = host.mode_vst_snapshot();
+        snapshot.target = transaction.mode;
+        snapshot.preset = None;
+        let other = host.mode_step_response(
+            &mut transaction,
+            IpcResponse::LiveModes(Box::new(snapshot.clone())),
+        );
+        assert!(other.is_err());
+        snapshot.preset = Some("ロック".into());
+        host.mode_step_response(&mut transaction, IpcResponse::LiveModes(Box::new(snapshot)))
+            .unwrap();
+        assert!(matches!(transaction.step, Step::BuiltinWait));
+    }
+    #[test]
     fn journal_optional_class_id_roundtrips_and_legacy_plugins_still_validate() {
         let mut current = journal();
         let mut named = plugin();
@@ -1435,6 +1508,7 @@ pub(super) mod tests {
             id: "tx-test".into(),
             generation: 0,
             mode: Some(model::Mode::Singing),
+            preset: None,
             source: journal(),
             destination: vec![],
             desired: Default::default(),

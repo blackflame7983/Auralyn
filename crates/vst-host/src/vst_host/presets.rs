@@ -66,6 +66,27 @@ pub struct ProfileBuiltinFx {
     pub deesser: Option<crate::audio_engine::deesser::DeEsserParams>,
 }
 
+impl ProfileBuiltinFx {
+    /// エンジンの内蔵の処理の設定。種類はエンジンと同じく読めない名前を標準にし、残響が無ければ切る。
+    pub fn config(&self) -> crate::audio_engine::builtin::Config {
+        use crate::audio_engine::builtin::Preset;
+        let preset = match self.preset.trim().to_ascii_lowercase().as_str() {
+            "warm" => Preset::Warm,
+            "bright" => Preset::Bright,
+            "singing" => Preset::Singing,
+            _ => Preset::Broadcast,
+        };
+        crate::audio_engine::builtin::Config {
+            active: self.enabled,
+            preset,
+            amount: self.amount,
+            singing: self.singing,
+            reverb: Some(self.reverb.unwrap_or_default()),
+            deesser: self.deesser,
+        }
+    }
+}
+
 fn default_schema_version() -> u32 {
     1
 }

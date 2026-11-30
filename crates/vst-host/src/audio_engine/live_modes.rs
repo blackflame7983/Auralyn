@@ -15,6 +15,18 @@ pub enum Mode {
     Singing,
     Talk,
 }
+impl Mode {
+    /// プリセットの種類。残響を使わないものは雑談と同じく、残響の余韻を自然に消し、自分用は雑談の加工を使う。
+    pub fn of(config: &Config) -> Self {
+        if config.reverb.is_some_and(|r| r.enabled) {
+            Self::Singing
+        } else {
+            Self::Talk
+        }
+    }
+}
+/// プリセットの名前の長さの上限（バイト）。画面の規則（16文字）より緩く、壊れた値だけを断る。
+const MAX_PRESET_NAME: usize = 256;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Definitions {
@@ -149,6 +161,7 @@ impl Request {
         match self {
             Self::SingingOn { intent }
             | Self::TalkOn { intent }
+            | Self::Select { intent, .. }
             | Self::Arm { intent }
             | Self::Disarm { intent } => Some(intent),
             _ => None,
@@ -182,6 +195,14 @@ pub enum Request {
     TalkOn {
         intent: Intent,
     },
+    /// 名前を付けたプリセットの内蔵の処理へ切り替える。`plugins` があれば Host が VST ごと入れ替える（エンジンへは送らない）。
+    Select {
+        intent: Intent,
+        name: String,
+        config: Config,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plugins: Option<Vec<crate::vst_host::presets::PresetPlugin>>,
+    },
     Arm {
         intent: Intent,
     },
@@ -199,6 +220,9 @@ pub struct Snapshot {
     pub completed_revision: String,
     pub target: Option<Mode>,
     pub applied: Option<Mode>,
+    /// 切り替え先のプリセットの名前。歌・雑談モードで選んだときと、手で変えたあとは無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
     pub phase: String,
     pub armed: bool,
     pub natural_tail: bool,
@@ -263,6 +287,7 @@ pub(crate) struct Controller {
     pub shared: Arc<Shared>,
     revision: u64,
     target: Option<Mode>,
+    preset: Option<String>,
     applied: Option<Mode>,
     desired: Option<Config>,
     in_flight: Option<Job>,
@@ -278,6 +303,7 @@ impl Controller {
             shared: Arc::new(Shared::default()),
             revision: 1,
             target: None,
+            preset: None,
             applied: None,
             desired: None,
             in_flight: None,
@@ -311,7 +337,32 @@ impl Controller {
     }
     pub(crate) fn select(&mut self, mode: Mode) -> Result<Option<Config>, String> {
         let config = self.definitions.config(mode)?;
-        if self.target == Some(mode) && self.desired.as_ref() == Some(&config) {
+        self.choose(mode, None, config)
+    }
+    pub(crate) fn select_preset(
+        &mut self,
+        name: String,
+        config: Config,
+    ) -> Result<Option<Config>, String> {
+        if name.trim().is_empty()
+            || name.len() > MAX_PRESET_NAME
+            || name.chars().any(char::is_control)
+        {
+            return Err("プリセットの名前が不正です".into());
+        }
+        let config = config.normalize()?;
+        self.choose(Mode::of(&config), Some(name), config)
+    }
+    fn choose(
+        &mut self,
+        mode: Mode,
+        preset: Option<String>,
+        config: Config,
+    ) -> Result<Option<Config>, String> {
+        if self.target == Some(mode)
+            && self.preset == preset
+            && self.desired.as_ref() == Some(&config)
+        {
             return Ok(None);
         }
         self.revision = self
@@ -319,12 +370,14 @@ impl Controller {
             .checked_add(1)
             .ok_or("本番モードの操作上限です")?;
         self.target = Some(mode);
+        self.preset = preset;
         self.desired = Some(config.clone());
         Ok(Some(config))
     }
     pub(crate) fn custom(&mut self) {
         self.revision = self.revision.saturating_add(1);
         self.target = None;
+        self.preset = None;
         self.applied = None;
         self.desired = None;
         self.in_flight = None;
@@ -377,6 +430,7 @@ impl Controller {
             completed_revision: self.completed.to_string(),
             target: self.target,
             applied: self.applied,
+            preset: self.preset.clone(),
             phase: if self.target.is_none() {
                 "custom"
             } else if !running {
@@ -812,6 +866,48 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn presets_switch_by_name_take_their_kind_from_reverb_and_clear_on_custom() {
+        let mut controller = Controller::new();
+        let dry = Config::default();
+        let wet = Config {
+            reverb: Some(reverb::ReverbParams {
+                enabled: true,
+                ..Default::default()
+            }),
+            ..Config::default()
+        };
+        assert!(controller.select_preset(" ".into(), dry.clone()).is_err());
+        assert!(controller
+            .select_preset("a\nb".into(), dry.clone())
+            .is_err());
+        assert!(controller
+            .select_preset("ロック".into(), wet.clone())
+            .unwrap()
+            .is_some());
+        let snapshot = controller.snapshot("epoch".into(), true);
+        assert_eq!(snapshot.target, Some(Mode::Singing));
+        assert_eq!(snapshot.preset.as_deref(), Some("ロック"));
+        assert!(!snapshot.natural_tail);
+        let revision = controller.revision;
+        assert!(controller
+            .select_preset("ロック".into(), wet.clone())
+            .unwrap()
+            .is_none());
+        assert_eq!(controller.revision, revision);
+        // 同じ中身でも名前が替われば切り替える。
+        assert!(controller
+            .select_preset("バラード".into(), wet)
+            .unwrap()
+            .is_some());
+        controller.select_preset("雑談".into(), dry).unwrap();
+        let snapshot = controller.snapshot("epoch".into(), true);
+        assert_eq!(snapshot.target, Some(Mode::Talk));
+        assert!(snapshot.natural_tail);
+        assert_eq!(controller.next(true).unwrap().mode, Mode::Talk);
+        controller.custom();
+        assert_eq!(controller.snapshot("epoch".into(), true).preset, None);
+    }
     #[test]
     fn live_modes_idempotence_latest_one_old_ack_custom_stop_and_start_are_separate() {
         let mut controller = Controller::new();

@@ -492,6 +492,7 @@ impl Engine {
                     listen: voice::Session::default(),
                     mixed: None,
                     modes_sequence: 0,
+                    applying: None,
                     posted: None,
                     scan: None,
                     devices_wanted: false,
@@ -588,6 +589,8 @@ struct Control {
     mixed: Option<vst_host_lib::mixing::Snapshot>,
     /// 歌・雑談モードの操作の通し番号（ホストが同じ窓の古い操作を断るのに使う）。
     modes_sequence: u64,
+    /// 動いている間に VST ごと入れ替えている構成の名前と、退避から戻すときか（終われば `settle_profile` が知らせる）。
+    applying: Option<(String, bool)>,
     /// 最後に読んだミックス後の VST の状態（世代）。
     posted: Option<vst_host_lib::post_mix::Snapshot>,
     /// 走査中の機器の一覧。待つ間も命令は受け付ける。
@@ -656,6 +659,7 @@ impl Control {
                 }
             }
             self.host.poll_mode_vst();
+            self.settle_profile();
             self.poll_scan();
         }
     }

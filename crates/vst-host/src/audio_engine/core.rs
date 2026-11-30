@@ -1773,7 +1773,22 @@ impl Engine {
         &mut self,
         mode: super::live_modes::Mode,
     ) -> std::result::Result<(), String> {
-        if let Some(config) = self.live_modes.select(mode)? {
+        let selected = self.live_modes.select(mode)?;
+        self.adopt_live_selection(selected)
+    }
+    fn select_live_preset(
+        &mut self,
+        name: String,
+        config: super::builtin::Config,
+    ) -> std::result::Result<(), String> {
+        let selected = self.live_modes.select_preset(name, config)?;
+        self.adopt_live_selection(selected)
+    }
+    fn adopt_live_selection(
+        &mut self,
+        selected: Option<super::builtin::Config>,
+    ) -> std::result::Result<(), String> {
+        if let Some(config) = selected {
             self.restored_monitor = None;
             self.invalidate_auto_gain();
             self.builtin.legacy(config)?;
