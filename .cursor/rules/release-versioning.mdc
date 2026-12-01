@@ -3,11 +3,4 @@ description: Auralyn のバージョン判定・タグ・リリース提案時�
 alwaysApply: false
 ---
 
-# リリースとバージョン
-
-作業入口はルート `AGENTS.md`。バージョン判定の正本は `docs/VERSIONING.md`。
-リリース・タグ・次期バージョンの提案時には、必ず正本を読んで適用する。
-前回公開版からの全差分と互換性を評価し、番号・理由・未検証事項を提案する。
-`feat` / `fix` や依存ライブラリのバージョンだけでアプリの番号を決めない。
-番号の反映は直下 `Cargo.toml` の `[workspace.package] version` を書き換える（`docs/VERSIONING.md`）。
-提案だけで番号変更・タグ作成・公開まで進めない。
+版・タグ・リリースの提案は `.agents/skills/version-management/SKILL.md` に従う。判定の正本は `docs/VERSIONING.md`。

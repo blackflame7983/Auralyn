@@ -1,51 +1,35 @@
 # Auralyn の作業入口
 
-## 最初に確認すること
+## 索引
 
-- 現在のGit状態と実装を確認し、目的別の`codex/`ブランチで作業する。未コミット・未追跡・ignoredファイルと別作業の成果物を保護する。
-- 機能から探すときは[feature-map](docs/feature-map.md)、設計は[CODING_GUIDELINES](docs/CODING_GUIDELINES.md)、検査の詳細は[GARDENING](docs/GARDENING.md)を読む。
-- バージョン判定・タグ・リリース提案の正本は [docs/VERSIONING.md](docs/VERSIONING.md)。バージョンに関する旧スキルやモデル別説明より優先する。
-- 配布条件は `docs/RELEASE_PLAN.md`、`SOURCE-DISTRIBUTION.md`、`config/asio-sdk.json` を参照する。GPUI 版の配布手順はまだ無い（Tauri 版の配布は 2026-11-28 に取り除いた）。
-- ビルドと検証は `docs/BUILD_GUIDE.md` と `docs/TESTING.md`。依存更新の判断は `docs/DEPENDENCY_MAINTENANCE.md`。
-- 利用者向けドキュメント（`user-docs/`、アプリのヘルプ、公式サイトへの同期）の正本は [docs/USER_DOCS.md](docs/USER_DOCS.md)。
-- `docs/plans/` の計画や過去のチェック済み記録を、現在の実装・検証済みの証拠として扱わない。
+- 機能から探す：[feature-map](docs/feature-map.md)。設計：[CODING_GUIDELINES](docs/CODING_GUIDELINES.md)。検査とその例外：[GARDENING](docs/GARDENING.md)。ビルド・容量・PowerShell の注意：[BUILD_GUIDE](docs/BUILD_GUIDE.md)。検証の手順：[TESTING](docs/TESTING.md)。依存の更新：[DEPENDENCY_MAINTENANCE](docs/DEPENDENCY_MAINTENANCE.md)。
+- GPUI の書き方と落とし穴は [docs/gpui/knowledge.md](docs/gpui/knowledge.md)、理由つきの決定は [docs/gpui/decisions.md](docs/gpui/decisions.md)。作って分かったことはここへ足す。見た目の決定は `docs/DESIGN.md` が外部スキルより優先する。
+- 版・タグ・リリースの提案は [version-management](.agents/skills/version-management/SKILL.md)、利用者向けドキュメントは [user-docs](.agents/skills/user-docs/SKILL.md) を読む。
+- `docs/plans/` の計画や過去のチェック済み記録は、現在の実装・検証済みの証拠ではない。
 
-## GPUI で画面を作るとき
+## リポジトリ固有の前提
 
-- 基準：GPUI Kit 0.11.0（`gpui-pre` 0.3.14、`gpui-component` 0.11.0）、Windows 10/11。ほかの版や Zed 本体の `gpui` の API を書かない。API は記憶や例ではなく、この版の依存クレートのソースで確かめる。
-- 分からないことは推測で実装しない。未決の問いとして挙げる。
-- 画面は `src-gpui/`。リポジトリ直下が1つの Cargo ワークスペース（`crates/auralyn-core`・`crates/auralyn-ui-model`・`crates/vst-host`・`src-gpui`）。書き方と落とし穴は [docs/gpui/knowledge.md](docs/gpui/knowledge.md)、理由つきの決定は [docs/gpui/decisions.md](docs/gpui/decisions.md)。作って分かったことはここへ足す。
+- GPUI は GPUI Kit（版は `Cargo.lock` の `gpui-kit`・`gpui-pre`）。Zed 本体の `gpui` とは API が違う。API は記憶や例ではなく、この版の依存クレートのソースで確かめる。分からないことは未決の問いとして挙げる。
 - 振る舞いの規則（メーターの読み・判定など）は GPUI に依存しない `crates/auralyn-ui-model` に置き、`cargo test` で確かめる。部品は描くだけにする。
-- GPUI 版の確認は Windows の実機で行い、確かめ方は [src-gpui/README.md](src-gpui/README.md)。実機の合否は、確かめた日・手順・結果を PR に書く。クラウドでの型検査の成功を実機の合格にしない。Tauri 版は取り除いた（2026-11-28）。
+- JSON-RPC、サイドカー分離、音声コールバックの無割当・非ブロッキングを保つ。新しい RT 経路にも、RT 境界の Clippy 検査（GARDENING）を付ける。
+- 実アプリは起動直後に保存設定で音声を自動で始めることがある。確かめる前に止め、終わったら閉じる。
+- 依存のメジャー更新や音声処理の置換を、規約整理など別の目的の変更に混ぜない。
 
-## 作業の進め方
+## 完了条件
 
-- 開始時に Git 状態を確認し、目的別の `codex/` ブランチで作業する。既存の未コミット・未追跡・ignored ファイルを保護する。
-- 日本語で説明し、調査と実装、ローカル確認と実機・公開確認を区別する。
-- 調査・説明・レビューの依頼では、変更も求められていない限り編集しない。実装依頼は許可済みの変更と関連検証まで完了する。
-- モデル名・世代を規約へ固定しない。利用するモデルにかかわらず、現行コード・公式文書・実行結果で判断する。
-- 小さく検証可能な変更に分ける。依存のメジャー更新や音声処理の置換を、規約整理に混ぜない。
-- ビルド開始前と作業完了時は [ビルド領域・容量管理](docs/BUILD_GUIDE.md#ビルド領域容量管理) に従う。既存領域の再利用を先に検討し、専用領域を増やす場合は保持理由と終了後の整理を決める。
-- PowerShell での作業の注意は [BUILD_GUIDE](docs/BUILD_GUIDE.md#エージェントが-powershell-で作業するときの注意) の該当の節に従う。
-- JSON-RPC、サイドカー分離、音声コールバックの無割当・非ブロッキング方針を維持する。
-- リリース相談時は前回公開版からの全差分を確認し、`VERSIONING.md` の形式で番号・理由・互換性・未検証事項を提案する。コミット接頭辞だけで自動判定しない。
-- `git push` と PR 作成の前に差分と検証結果を示し、明示承認を待つ。タグ作成・公開・デプロイも対象が明示された許可の範囲で行う。
-- PR前の独立レビューを維持する。実装依頼だけからpush・PR・マージ・公開を推測しない。
-- 破壊的操作・課金・外部サービスへの書き込みは、対象が許可された範囲だけで行う。資格情報や個人情報を出力・ログ・コミットへ含めない。
+- `npm run verify` が通る（未コミット変更の静的検査）。Rust を変えたら `npm run verify -- --static --rust`、全体は `--full`。
+- GPUI の画面を変えたら、Windows の実機で実行時例外・フォーカス・狭い窓・日英の表示を確かめ、確かめた日・手順・結果を PR に書く（[src-gpui/README.md](src-gpui/README.md)）。クラウドでの型検査や CI の成功は実機の合格ではない。
+- RT を変えたら、既存の無割当・解放・状態遷移の試験も通す。検査の成功は実音声・聴感・長時間運転の合格ではない。
+- 試験の期待値は変えない。変えたくなったら理由を報告する。
+- 複雑な UI・非同期フローを変えたら、イベント・失敗・取消・再試行を含むユーザー視点の Mermaid 状態遷移図を差分説明に示す（図は動作の証拠ではない）。
+- 報告では、調査と実装、ローカル確認と実機・公開確認を分け、実行した確認・失敗・未実施・残るリスクを区別する。説明は日本語。
 
-## ガードを迂回しない
+## 安全境界
 
-- タスクを通すためにLint・型・テスト・CIの設定や検査対象を緩めない。検査器自体の変更は目的と影響を提示し、人間の明示許可を得る。
-- 人間の許可なく`# noqa`、`# type: ignore`、Rustの`allow/expect`、テストのskipを新規追加しない。
-- 既存違反の指紋を更新して追認しない。編集した宣言の違反を修正し、不要な例外を取り除く。例外の扱いは[GARDENING](docs/GARDENING.md)に従う。
-- コードで表現できることをコメントで説明しない。ハックを正当化せず、状態設計・完了通知・責務の分離で原因を直す。仕様・数学的根拠、公開API、`SAFETY:`、ライセンスの説明は保つ。
-- 人間から修正指示を受けたら、修正とともに、Lint・型・テストで再発を防ぐ方法を必ず1つ提案する。
-
-## 実装後の確認
-
-- 検査は`npm run verify`（未コミット変更の静的検査）。全体は`--full`、Rust は`--rust`を足す。
-- 画面（GPUI 版）の変更は`--rust`と実機で確かめる。実行時例外・フォーカス・狭い窓・日英を確認する。
-- Rust変更はビルド領域を確認して`npm run verify -- --static --rust`。RT変更は既存の無割当・解放・状態遷移試験も確認する。検査の成功を実音声・聴感・長時間運転の合格にしない。
-- 複雑なUI・非同期フローを変えたら、ユーザー視点のMermaid状態遷移図を差分説明に示す。イベント・失敗・取消・再試行を明示し、図だけを動作の証拠にしない。
-- 関連する必須検査の成功後は、新しい差分・失敗・未解決の懸念がなければ同じ検査を繰り返さない。
-- 実行した確認、失敗、未実施事項、残るリスクを区別して報告する。
+- 開始時に Git 状態を確かめる。未コミット・未追跡・ignored のファイルと別作業の成果物を消さない・上書きしない。
+- 作業は `main` 以外の、目的が分かる名前のブランチで行う（接頭辞は問わない）。`main` はルールセットで PR と必須チェックを強制している。
+- worktree は使ってよい。worktree ごとに `CARGO_TARGET_DIR` を分ける（BUILD_GUIDE）。
+- `git push`・PR 作成・マージ・タグ・公開・デプロイの前に、差分と検証結果を示して明示の承認を得る。PR 前に独立レビューを受ける。実装依頼だけからこれらを推測しない。
+- 破壊的操作・課金・外部サービスへの書き込みは、許可された対象だけ。資格情報や個人情報を出力・ログ・コミットへ含めない。
+- タスクを通すために Lint・型・テスト・CI の設定や検査対象を緩めない。検査器・台帳・CI の変更は目的と影響を示し、人間の明示許可を得る（設定の指紋で検出される）。
+- 人間から修正指示を受けたら、修正とともに、Lint・型・テストで再発を防ぐ方法を1つ提案する。

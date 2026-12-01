@@ -67,7 +67,7 @@
     {
       "file": "crates/vst-host/src/audio_engine/true_peak_limiter.rs",
       "rule": "rust/suppression",
-      "hash": "47f3f4c660072056b53ae8ed6867e783ad4fd4215585c4dd4af740644ed8e254",
+      "hash": "fe39fc713a4930f4a1c607bc7bf78cc26412f0c3a8fdfa304c5731559644b849",
       "count": 7,
       "reason": "mainに既存の条件付きallow/expectを初回隔離。新規追加や編集時の追認に使わない。"
     },
