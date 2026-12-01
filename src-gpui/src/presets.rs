@@ -599,7 +599,7 @@ impl PresetsPanel {
             .child(cancel(&self.rows, index, lang))
     }
 
-    /// 新しく保存する欄：名前・VST も切り替える・保存。押せないときの理由は下の1行（いつも取っておく）。
+    /// 新しく保存する欄：名前・VSTも切り替える・保存。押せないときの理由は下の1行（いつも取っておく）。
     fn render_save(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
         let typed = self.name.read(cx).value();
         let rename_issue = self.rows.borrow().renaming.as_ref().and_then(|from| {
