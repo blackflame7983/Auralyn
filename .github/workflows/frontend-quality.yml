@@ -57,19 +57,41 @@ jobs:
       - name: Tests (auralyn-core, auralyn-ui-model)
         run: cargo test --locked -p auralyn-core -p auralyn-ui-model
 
-  # 既存の必須チェック名を保ち、片方の失敗・取消・skipを成功扱いにしない。
+  # 画面（src-gpui）の試験は Windows でしか組めない。vst-host が cpal の ASIO を使うので、固定した ASIO SDK と LLVM を用意する。
+  gpui:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: ASIO SDK
+        run: |
+          node scripts/prepare-asio-sdk.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CPAL_ASIO_DIR=$((Resolve-Path 'release_artifacts/.source-cache/ASIOSDK-2.3.4/ASIOSDK').Path)" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Tests (auralyn-gpui)
+        run: cargo test --locked -p auralyn-gpui
+
+  # 既存の必須チェック名を保ち、どれかの失敗・取消・skipを成功扱いにしない。
   frontend:
     if: always()
-    needs: [checks, rust]
+    needs: [checks, rust, gpui]
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
-      - name: Require both quality jobs
+      - name: Require all quality jobs
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           RUST_RESULT: ${{ needs.rust.result }}
+          GPUI_RESULT: ${{ needs.gpui.result }}
         run: |
-          if ($env:CHECKS_RESULT -ne 'success' -or $env:RUST_RESULT -ne 'success') {
-            Write-Error "Frontend quality did not pass: checks=$env:CHECKS_RESULT, rust=$env:RUST_RESULT"
+          if ($env:CHECKS_RESULT -ne 'success' -or $env:RUST_RESULT -ne 'success' -or $env:GPUI_RESULT -ne 'success') {
+            Write-Error "Frontend quality did not pass: checks=$env:CHECKS_RESULT, rust=$env:RUST_RESULT, gpui=$env:GPUI_RESULT"
             exit 1
           }
