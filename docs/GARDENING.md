@@ -5,7 +5,8 @@
 
 ## 一つの入口から検証する
 
-初回は`npm ci`と、Python 3.12以降で次を実行する。
+`package.json` に依存は無い。ローカルでは `npm ci`・`npm install` を実行しない（`node_modules` を消し、下の Ruff の導入先や worktree のジャンクションも失う）。`npm ci` は CI だけが実行する。
+初回は Python 3.12以降で次を実行する。
 
 ```powershell
 python -m pip install --target node_modules/.cache/auralyn-python -r requirements-dev.txt
@@ -34,6 +35,7 @@ Rustは既存のCargo targetを再利用する。大容量領域の準備・終�
 - 違反を持つ宣言を編集すると免除は失効する。残る違反も修正し、不要な台帳項目を削除する。
 - 同じファイルの別宣言の編集では、未変更の既存負債まで書き直さない。
 - 違反を減らしたときは台帳の件数・不要項目を減らす。指紋を書き換えて追認しない。
+- 例外の件数を変えずに、例外のある宣言の別の箇所を直したときだけ、指紋だけを更新してよい。そのときは `config/gardening-policy.json` の `approved` の末尾に、日付・ブランチ・理由を英文で足す。
 - 台帳を自動生成・更新するコマンドは提供しない。新しい例外は、人間が対象・理由・撤去条件を承認した場合だけ追加する。
 
 PythonはRuffの重大エラー・未定義名・裸のexcept・抑制を検査し、ASTで同じ隔離方式を使う。導入時のPython例外は0件である。
@@ -45,7 +47,20 @@ Rustは`await_holding_lock`をdenyし、`gain_ramp`・`comparison`の製品処�
 `Cargo.toml`では禁止API・型のlintを既定でallowとし、上記RT境界のdeny属性で有効にする。禁止リストを設定しただけで制御処理・テストのI/Oまで警告にしないための適用範囲指定である。
 制御スレッドの有限待機や起動時の確保まで禁止しない。新しいRT経路には同じ検査を付け、既存の割当・解放計測も実行する。
 禁止リストは全呼出し先を解析するRT安全証明ではない。間接的な確保・プラグイン内部・実機driverは別途検証する。
-コメントの禁句検査は候補の検出にすぎない。数学・仕様・公開API・`SAFETY:`・ライセンスは残し、コードの言い換えや古い説明はレビューで取り除く。
+試験の `#[ignore]` は `#[ignore = "理由"]` の形だけを許す。`auralyn-ui-model` は、`Cargo.lock` の依存をたどって GPUI（`gpui` で始まるクレート）に届かないことを確かめる。
+指示文書（`AGENTS.md`、`.gemini/GEMINI.md`、`.cursor/rules/`、`.agents/skills/`、`phase-delegation`）には、モデル名・撤去済みの道具（Tauri、ESLint など）・旧い置き場所（`.agent/`、`codex/`）を書かない。モデルの分担は利用者メモリに置く。
+コメントの内容は検査していない。数学・仕様・公開API・`SAFETY:`・ライセンスは残し、コードの言い換えや古い説明はレビューで取り除く。
+
+## エージェントの実行前後の検査
+
+`.claude/settings.json` のフックが `scripts/gardening/agent-hook.mjs` を呼ぶ（Claude Code だけ）。
+
+- 実行前に止める：ローカルの `npm ci`・`npm install`、`rustup default`、`cargo clean`、`git worktree remove`、PowerShell の Verb-Noun でない関数名。
+- 実行前に利用者の確認を挟む：`git push`・`git tag`・`gh pr create`・`gh pr merge`・`gh release`。
+- 書いた後に調べる：Write・Edit で書いたファイルの制御文字。見つかったら、エージェントに直させる。
+
+フックは文字列の照合で、完全ではない。`npm --prefix x ci`・`git -C dir push` のような書き方は見逃す。区切りの直後なら引用符の中でも止まるので、コミット文は `-F` でファイルから渡す。
+シェルでファイルを書き換えたときは、フックが働かない。`npm run verify -- --changed` で確かめる。
 
 ## 設定変更をレビューする
 
