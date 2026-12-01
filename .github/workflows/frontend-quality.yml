@@ -68,6 +68,11 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+      # 取得元（Steinberg）の不調や差し替えで毎回の取得が落ちないよう、固定した zip を保持する。SHA-256 の照合は毎回行う。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release_artifacts/.source-cache/ASIOSDK-2.3.4.zip
+          key: asio-sdk-${{ hashFiles('config/asio-sdk.json') }}
       - name: ASIO SDK
         run: |
           node scripts/prepare-asio-sdk.cjs
