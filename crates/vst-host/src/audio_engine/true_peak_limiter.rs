@@ -1372,7 +1372,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore]
+    #[ignore = "debug での CPU 比の計測。通常の合否には含めない"]
     fn bench_one_second_against_sample_peak() {
         let (candidate_ms, sample_ms, ratio) = debug_cpu_median(5);
         eprintln!(
