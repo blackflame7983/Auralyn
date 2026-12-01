@@ -20,7 +20,8 @@
 `.github/workflows/frontend-quality.yml` はPR、main更新、手動実行で検査を回す（名前は既存の必須チェックに合わせて残している）。
 `checks`（Windows）は Node.js 24・Python 3.12 で `npm run verify -- --full`（設定指紋・Ruff・Rust 例外台帳・検査器の試験・UI用語・制御文字・スクリプト試験）を実行する。
 `rust`（Linux）は直下の `cargo fmt --all -- --check` と、`auralyn-core`・`auralyn-ui-model` の Clippy と試験を実行する。
-最後の `frontend` は `checks` と `rust` の両方の成功を要求し、失敗・取消・skipを成功扱いにしない。
+`gpui`（Windows）は `config/asio-sdk.json` で固定した ASIO SDK を `scripts/prepare-asio-sdk.cjs` で用意し（zip はキャッシュし、SHA-256 は毎回照合する）、`cargo test --locked -p auralyn-gpui` を実行する。
+最後の `frontend` は `checks`・`rust`・`gpui` のすべての成功を要求し、失敗・取消・skipを成功扱いにしない。
 CIで失敗した検証CLIの詳細は`test-results/gardening`から7日間のartifactへ保存する。
 既存証拠を含む `test-results` の初期化を避け、公開・デバイス開始・通常設定の変更は行わない。
 

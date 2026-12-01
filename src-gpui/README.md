@@ -48,6 +48,6 @@ cargo run -p auralyn-gpui
 
 ## 確かめ方
 
-`npm run verify -- --static --rust`（Windows）が、ワークスペース全体の fmt・Clippy と試験を回す。CI は Linux で `auralyn-core`・`auralyn-ui-model` の Clippy・試験と全体の書式だけを見る（`vst-host` と `src-gpui` は Windows 専用のため）。実機での合否は、確かめた日・手順・結果を PR に書く。
+`npm run verify -- --static --rust`（Windows）が、ワークスペース全体の fmt・Clippy と試験を回す。CI は Linux で `auralyn-core`・`auralyn-ui-model` の Clippy・試験と全体の書式を、Windows で `auralyn-gpui` の試験（`cargo test --locked -p auralyn-gpui`）を見る。`vst-host` の試験と、`vst-host`・`src-gpui` の Clippy は CI に無い。実機での合否は、確かめた日・手順・結果を PR に書く。
 
 ビルド領域はリポジトリ直下の `target`（ワークスペースで1つ、`Cargo.lock` も1つ）。
