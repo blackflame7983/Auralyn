@@ -48,9 +48,11 @@ pub(super) fn on_event(
                 .get("reduction_db")
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
                 .unwrap_or_default();
+            let speech = payload.get("speech").and_then(|value| value.as_bool());
             let mut slot = levels.lock().unwrap_or_else(|e| e.into_inner());
             slot.seq += 1;
             slot.reductions = reductions;
+            slot.speech = speech;
             slot.input = input;
             slot.output = output;
             slot.processed = processed;
@@ -131,6 +133,7 @@ mod tests {
         assert_eq!(levels.lock().unwrap().processed, Some([0.5, 0.4]));
         assert_eq!(levels.lock().unwrap().reductions.noise, Some(-12.0));
         assert_eq!(levels.lock().unwrap().reductions.voice, None);
+        assert_eq!(levels.lock().unwrap().speech, Some(true));
 
         on_event(
             "audio-level",
@@ -139,6 +142,11 @@ mod tests {
             &tx,
         );
         assert!(levels.lock().unwrap().processed.unwrap()[0].is_nan());
+        assert_eq!(
+            levels.lock().unwrap().speech,
+            None,
+            "声向けの処理を通していない"
+        );
     }
 
     #[test]

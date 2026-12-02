@@ -472,6 +472,8 @@ pub struct LevelSlot {
     pub processed: Option<[f32; 2]>,
     /// 各段が掛けたゲイン（dB）。働いていない段は無い。
     pub reductions: vst_host_lib::ipc::StageReductions,
+    /// ノイズ低減の前の音の発声の判定。声向けの処理を通していないあいだは無い。
+    pub speech: Option<bool>,
     pub received_at: Option<Instant>,
 }
 

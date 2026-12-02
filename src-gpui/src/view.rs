@@ -621,7 +621,7 @@ impl MainView {
                     .receive(slot.processed.unwrap_or(slot.output), at);
                 let r = slot.reductions;
                 self.reductions
-                    .receive([r.noise, r.voice, r.peak], None, at);
+                    .receive([r.noise, r.voice, r.peak], slot.speech, at);
             }
             let now = Instant::now();
             changed |= self.input.tick(now);
