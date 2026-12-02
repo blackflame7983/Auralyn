@@ -51,8 +51,7 @@ pub(super) fn on_event(
             let speech = payload.get("speech").and_then(|value| value.as_bool());
             let mut slot = levels.lock().unwrap_or_else(|e| e.into_inner());
             slot.seq += 1;
-            slot.reductions = reductions;
-            slot.speech = speech;
+            slot.add(reductions, speech);
             slot.input = input;
             slot.output = output;
             slot.processed = processed;
@@ -165,6 +164,33 @@ mod tests {
             None,
             "声向けの処理を通していない"
         );
+    }
+
+    /// 画面が読む前に通知が続いても、下げた量は一番強い値、発声は1度でも話したかを残す。
+    #[test]
+    fn levels_between_reads_keep_the_strongest_reduction_and_any_speech() {
+        let levels = Mutex::new(LevelSlot::default());
+        let (tx, _rx) = flume::unbounded();
+        let level = |noise: f32, speech: bool| {
+            on_event(
+                "audio-level",
+                serde_json::json!({"input": [0.1, 0.1], "output": [0.1, 0.1],
+                    "reduction_db": {"noise": noise}, "speech": speech}),
+                &levels,
+                &tx,
+            )
+        };
+        level(-12.0, true);
+        level(-2.0, false);
+        let slot = levels.lock().unwrap().take();
+        assert_eq!(slot.seq, 2);
+        assert_eq!(slot.reductions.noise, Some(-12.0));
+        assert_eq!(slot.speech, Some(true));
+        // 読んだあとは重ね直す。
+        level(-2.0, false);
+        let slot = levels.lock().unwrap().take();
+        assert_eq!(slot.reductions.noise, Some(-2.0));
+        assert_eq!(slot.speech, Some(false));
     }
 
     #[test]

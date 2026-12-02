@@ -8,6 +8,11 @@ use crate::meter;
 /// 文字に出す、一番強く下げた量を保つ時間。送信ごとの細かい揺れで数字が読めなくならないようにする。
 pub const HOLD: Duration = Duration::from_millis(800);
 
+/// 保つ時間の区切り（ms）。区切りごとに一番強い量と、それを受けた時刻を持つ。
+const SLICE_MS: u128 = 100;
+/// 区切りの数。保つ時間の区切りに、期限の境目にまたがる1つを足す。
+const SLICES: usize = (HOLD.as_millis() / SLICE_MS) as usize + 1;
+
 /// 「声を守っています」を点けておく時間。発声の判定は 16ms の送信ごとに変わり、音節の切れ目
 /// （おおむね 50〜200ms）でも外れるので、それより長く保って灯りを瞬かせない。
 /// 話し終えてから消えるまでは、UI の動きの上限 300ms（DESIGN.md 5.6）に収める。
@@ -53,8 +58,12 @@ pub struct Stage {
     target: f32,
     /// ゲージに描く量。
     gauge: f32,
-    /// 保つ時間のあいだの一番強い量と、それを受けた時刻。
-    strongest: Option<(f32, Instant)>,
+    /// 区切りを数え始めた時刻（最初に量を受けた時刻）。
+    origin: Option<Instant>,
+    /// 区切りごとの一番強い量と、それを最後に受けた時刻。区切りの番号の剰余の位置に置く。
+    /// 量ごとに受けた時刻から [`HOLD`] 保つので、途中の強い量を後の弱い量で落とさない。
+    /// 同じ区切りで一番強い量より後に受けた弱い量は、一番強い量と一緒に消える（最大 1 区切り早い）。
+    strongest: [Option<(f32, Instant)>; SLICES],
 }
 
 impl Stage {
@@ -65,8 +74,12 @@ impl Stage {
         let Some(amount) = amount else {
             return;
         };
-        if !self.held(now).is_some_and(|held| held > amount) {
-            self.strongest = Some((amount, now));
+        let origin = *self.origin.get_or_insert(now);
+        let slice = |at: Instant| at.saturating_duration_since(origin).as_millis() / SLICE_MS;
+        let current = slice(now);
+        let kept = &mut self.strongest[(current % SLICES as u128) as usize];
+        if !kept.is_some_and(|(held, at)| slice(at) == current && held > amount) {
+            *kept = Some((amount, now));
         }
     }
 
@@ -86,12 +99,15 @@ impl Stage {
         self.gauge
     }
 
-    /// 文字に出す量（dB）。保つ時間のあいだの一番強い量で、過ぎたら `None`。
+    /// 文字に出す量（dB）。直前 [`HOLD`] に受けた一番強い量で、何も無ければ `None`。
     /// 期限は読む時点で見る（無音ではエンジンが送らなくなり、次の受信が来ないため）。
     pub fn held(&self, now: Instant) -> Option<f32> {
         self.strongest
-            .filter(|&(_, at)| now.saturating_duration_since(at) < HOLD)
-            .map(|(amount, _)| amount)
+            .iter()
+            .flatten()
+            .filter(|&&(_, at)| now.saturating_duration_since(at) < HOLD)
+            .map(|&(amount, _)| amount)
+            .reduce(f32::max)
     }
 }
 
@@ -237,6 +253,25 @@ mod tests {
         let at = start + Duration::from_millis(200) + HOLD;
         r.receive(noise(Some(-2.0)), None, at);
         assert_eq!(r.noise.held(at), Some(2.0));
+    }
+
+    /// 途中の強い量は、より強い量が切れたあとも自分の期限まで残る（後の弱い量で落とさない）。
+    #[test]
+    fn hold_keeps_a_middle_peak_after_a_stronger_one_expires() {
+        let (mut r, start) = running();
+        let ms = |ms| start + Duration::from_millis(ms);
+        r.receive(noise(Some(-12.0)), None, start);
+        r.receive(noise(Some(-8.0)), None, ms(400));
+        assert_eq!(r.noise.held(ms(400)), Some(12.0));
+        r.receive(noise(Some(-2.0)), None, ms(800));
+        assert_eq!(
+            r.noise.held(ms(800)),
+            Some(8.0),
+            "12 dB は切れ、8 dB は残る"
+        );
+        assert_eq!(r.noise.held(ms(1199)), Some(8.0));
+        assert_eq!(r.noise.held(ms(1200)), Some(2.0));
+        assert_eq!(r.noise.held(ms(1600)), None);
     }
 
     #[test]

@@ -612,9 +612,15 @@ impl MainView {
                 self.engine.send(command);
             }
         }
-        // 隠れている間は読まない。出し直したら、最新の値と経った時間から続ける。
+        // 隠れている間は描かない。出し直したら、最新の値と経った時間から続ける。下げた量と発声は読むたびに
+        // 重ね直すので、隠れている間も読み捨てる（出し直したときに、隠れていた間の量を出さない）。
+        let slot = self
+            .engine
+            .levels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if !self.hidden.get() {
-            let slot = *self.engine.levels.lock().unwrap_or_else(|e| e.into_inner());
             if slot.seq != self.level_seq {
                 self.level_seq = slot.seq;
                 let at = slot.received_at.unwrap_or_else(Instant::now);

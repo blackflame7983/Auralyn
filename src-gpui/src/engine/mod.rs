@@ -464,7 +464,8 @@ const RACK_FILE: &str = "gpui_rack.json";
 /// 音づくりの保存先。
 const SOUND_FILE: &str = "gpui_sound.json";
 
-/// 最新のメーターの値。`seq` が進んだときだけ画面が読む。
+/// メーターの値。`seq` が進んだときだけ画面が読む（`take`）。レベルは最新の値、下げた量と発声は
+/// 画面が前に読んでから届いたぶんを重ねる（読む前に次の通知が来ても、短いピークと発声を落とさない）。
 #[derive(Default, Clone, Copy)]
 pub struct LevelSlot {
     pub seq: u64,
@@ -472,11 +473,39 @@ pub struct LevelSlot {
     pub output: [f32; 2],
     /// 出力音量・ピーク保護・ミュートの前の値。テスト音などで子が送らないときは無い。
     pub processed: Option<[f32; 2]>,
-    /// 各段が掛けたゲイン（dB）。働いていない段は無い。
+    /// 各段が掛けたゲイン（dB）の、前に読んでから一番強く下げた値。働いていない段は無い。
     pub reductions: vst_host_lib::ipc::StageReductions,
-    /// ノイズ低減の前の音の発声の判定。声向けの処理を通していないあいだは無い。
+    /// ノイズ低減の前の音の発声の判定の、前に読んでから1度でも話したか。最後の通知で声向けの処理を
+    /// 通していなければ無い（灯りの保持を捨てる合図なので、前の発声より優先する）。
     pub speech: Option<bool>,
     pub received_at: Option<Instant>,
+    /// 画面が読んだ。次の通知で下げた量と発声を重ね直す。
+    taken: bool,
+}
+
+impl LevelSlot {
+    /// 画面が読む。下げた量と発声は、次の通知から重ね直す。
+    pub fn take(&mut self) -> Self {
+        self.taken = true;
+        *self
+    }
+
+    fn add(&mut self, reductions: vst_host_lib::ipc::StageReductions, speech: Option<bool>) {
+        if std::mem::take(&mut self.taken) {
+            self.reductions = reductions;
+            self.speech = speech;
+            return;
+        }
+        // 両方あれば強いほう（負の大きいほう）、片方だけならそれ。
+        let stronger = |held: Option<f32>, new: Option<f32>| match (held, new) {
+            (Some(held), Some(new)) => Some(held.min(new)),
+            (held, new) => held.or(new),
+        };
+        self.reductions.noise = stronger(self.reductions.noise, reductions.noise);
+        self.reductions.voice = stronger(self.reductions.voice, reductions.voice);
+        self.reductions.peak = stronger(self.reductions.peak, reductions.peak);
+        self.speech = speech.map(|speaking| speaking || self.speech == Some(true));
+    }
 }
 
 pub struct Engine {
