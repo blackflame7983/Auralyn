@@ -1057,7 +1057,8 @@ pub fn finish_unseen(window: &mut Window, cx: &mut App) {
     finish(GESTURE.with_borrow_mut(Gesture::lost), window, cx);
 }
 
-/// 窓をトレイへ隠すときに呼ぶ。隠れている間は描かないので、描いていても離したことにする。
+/// 窓をトレイへ隠すとき（隠れている間は描かない）と、配信 VST の保存のように今の値をまとめて扱う操作の前に呼ぶ。
+/// 描いていても離したことにする。`Release` は今の処理のあとで購読へ届くので、確定より後に送るものは `defer` する。
 pub fn finish_moving(window: &mut Window, cx: &mut App) {
     finish(GESTURE.with_borrow_mut(Gesture::take), window, cx);
 }
