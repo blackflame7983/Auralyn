@@ -1128,7 +1128,6 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
 
 #[cfg(test)]
 mod tests {
-    use crate::color;
     use gpui_kit::{px, SharedString};
 
     #[test]
@@ -1153,17 +1152,19 @@ mod tests {
 
     #[test]
     fn the_page_inset_is_wide_only_where_two_columns_fit_inside_it() {
-        // 外周 24px は2列が並ぶページだけ。1列に折り返すページは 16px にして中身へ幅を譲る（DESIGN 5.5）。
-        let two_columns = color::width("column") * 2. + color::space("section");
-        assert!(color::space("page-narrow") < color::space("page"));
-        for width in (300..=1600).map(|width| px(width as f32)) {
-            let wide = width - color::space("page") * 2. >= two_columns;
-            let expected = if wide { "page" } else { "page-narrow" };
-            assert_eq!(
-                super::page_inset(width),
-                color::space(expected),
-                "{width:?}"
-            );
+        // 外周 24px は2列（320 + 16 + 320 = 656px）が外周 24px の内側に並ぶページ（704px 以上）だけ。
+        // 1列に折り返すページは 16px にして中身へ幅を譲る（DESIGN 5.5）。期待は px で書き、トークンや式が
+        // 変わったら落ちるようにする（688px は 16px の外周なら2列が入る幅で、ここではまだ狭い）。
+        for (width, inset) in [
+            (320., 16.),
+            (687., 16.),
+            (688., 16.),
+            (703., 16.),
+            (704., 24.),
+            (705., 24.),
+            (1920., 24.),
+        ] {
+            assert_eq!(super::page_inset(px(width)), px(inset), "{width}px");
         }
     }
 }
