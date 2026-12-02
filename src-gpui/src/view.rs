@@ -185,8 +185,6 @@ pub struct MainView {
     _hotkeys_away: Subscription,
     /// 上のお知らせを Esc で閉じる。
     _notice_esc: Subscription,
-    /// 見える画面が替わったら、動かしている途中のつまみを離したことにする。
-    _page_turn: Subscription,
     _ticker: Task<()>,
     /// `AURALYN_FRAME_STATS=1` のときだけ、描画の回数と時間を数える（`frame_stats`）。
     frame_stats: Option<FrameStats>,
@@ -389,7 +387,7 @@ impl MainView {
         if desktop.tray_error.is_none() {
             let hidden = hidden.clone();
             window.on_window_should_close(cx, move |window, cx| {
-                crate::part::finish_moving(cx);
+                crate::part::finish_moving(window, cx);
                 desktop::set_shown(window, false);
                 hidden.set(true);
                 false
@@ -444,17 +442,6 @@ impl MainView {
             {
                 this.message = None;
                 cx.notify();
-            }
-        });
-        // 画面・音づくりの子・設定の区切りを移ると `page_epoch` が進み、前の中身は描かれなくなる。
-        // そこで動かしていたつまみには離したことが届かないので、動かした値で確定させる（`part::finish_moving`）。
-        let page_turn = cx.observe_self({
-            let mut shown = 0;
-            move |this, cx| {
-                if this.page_epoch != shown {
-                    shown = this.page_epoch;
-                    crate::part::finish_moving(cx);
-                }
             }
         });
         Self {
@@ -526,13 +513,13 @@ impl MainView {
             _hotkeys_blur: hotkeys_blur,
             _hotkeys_away: hotkeys_away,
             _notice_esc: notice_esc,
-            _page_turn: page_turn,
             _ticker: ticker,
             frame_stats: FrameStats::from_env(now),
         }
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::part::finish_unseen(window, cx);
         let mut changed = false;
         for notice in self.engine.notices.try_iter().collect::<Vec<_>>() {
             self.apply(notice, window, cx);
@@ -1485,8 +1472,10 @@ impl MainView {
 }
 
 impl Render for MainView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let started = self.frame_stats.is_some().then(Instant::now);
+        // スライダー（`part::Level` の行）はどれも、この描画の中で描く（画面の Entity はこれだけで、使い回し（`cached`）もしない）。
+        crate::part::begin_pass(window, cx);
         let lang = self.lang;
         let entity = cx.entity();
         let help = self.page == Page::Settings && self.settings_section == Section::Help;
