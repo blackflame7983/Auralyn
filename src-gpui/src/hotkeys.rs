@@ -302,7 +302,7 @@ impl Hotkeys {
         });
     }
 
-    /// 操作ごとに1行（名前・いまのキー・変更・外す）。結果と、キーを待っている間の案内は見出しの右に出す。
+    /// 操作ごとに1行（名前・いまのキー・変更・外す）。結果と、キーを待っている間の案内は見出しの下に出す。
     /// `error` は保存を読めなかった理由（このときは1つも登録していない）。
     pub fn render(&self, lang: Lang, desktop: &Desktop, on: OnEdit) -> impl IntoElement {
         let error = desktop.shortcuts_error.as_deref();
@@ -339,9 +339,7 @@ impl Hotkeys {
             }));
         card(core(lang, keys::SETTINGS_SHORTCUTS), div(), body)
             .icon(IconName::Keyboard)
-            .when_some(status, |this, (text, warning)| {
-                this.summary(text).summary_warning(warning)
-            })
+            .when_some(status, |this, (text, warning)| this.result(text, warning))
     }
 
     /// 一覧から選ぶ（操作・修飾キー・キー）。押して取れないキーの代わり。普段は畳む。
@@ -387,8 +385,7 @@ impl Hotkeys {
             .hint(lang, core(lang, keys::HOTKEY_LIST_HINT))
             .fold(&self.list, false)
             .when_some(status, |this, message| {
-                this.summary(message.text.clone())
-                    .summary_warning(message.warning)
+                this.result(message.text.clone(), message.warning)
             })
     }
 

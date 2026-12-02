@@ -272,10 +272,12 @@ impl PresetsPanel {
         )
         .icon(IconName::Layers)
         .hint(lang, core(lang, keys::MODES_HINT))
-        // 適用・保存・読み込みの結果は、行を空けておかず見出しの右に出す（断ったときは注意の色）。
+        // 適用・保存・読み込みの結果は、行を空けておかず見出しの下に出す（断ったときは注意の色）。
         .when_some(self.done.as_ref(), |this, done| {
-            this.summary(done_text(done, lang))
-                .summary_warning(matches!(done, ProfileFile::NotImported(_)))
+            this.result(
+                done_text(done, lang),
+                matches!(done, ProfileFile::NotImported(_)),
+            )
         })
     }
 

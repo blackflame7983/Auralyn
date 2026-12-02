@@ -38,7 +38,7 @@ pub struct Card {
     title: &'static str,
     hint: Option<(Lang, SharedString)>,
     summary: Option<SharedString>,
-    summary_warning: bool,
+    result: Option<(SharedString, bool)>,
     trailing: Option<AnyElement>,
     fold: Option<Fold>,
     open_by_default: bool,
@@ -153,7 +153,7 @@ impl Card {
             title,
             hint: None,
             summary: None,
-            summary_warning: false,
+            result: None,
             trailing: None,
             fold: None,
             open_by_default: false,
@@ -185,16 +185,16 @@ impl Card {
         self
     }
 
-    /// 見出しの右に出す今の状態・操作の結果の短い文（薄い色）。収まらなければ省き、全文をツールチップに出す。
-    /// 畳める区画では、行の読み上げの説明にも入れる。結果のために行を空けておかない（監査 S4）。
+    /// 見出しの右に出す今の状態の短い文（薄い色）。畳める区画では、行の読み上げの説明にも入れる。
     pub fn summary(mut self, summary: impl Into<SharedString>) -> Self {
         self.summary = Some(summary.into()).filter(|summary| !summary.is_empty());
         self
     }
 
-    /// 見出しの右の文を注意の色にする（断った理由・失敗）。
-    pub fn summary_warning(mut self, warning: bool) -> Self {
-        self.summary_warning = warning;
+    /// 操作の結果の文。見出しのすぐ下に折り返して全文を出し、出ている間だけ場所を取る（監査 S4）。
+    /// `warning`（断った理由・失敗）は注意の色にする。
+    pub fn result(mut self, text: impl Into<SharedString>, warning: bool) -> Self {
+        self.result = Some((text.into(), warning));
         self
     }
 
@@ -261,40 +261,40 @@ impl RenderOnce for Card {
                     .when_some(self.summary.clone(), |this, summary| {
                         this.child(
                             div()
-                                .id(SharedString::from(format!("{title}-summary")))
                                 .min_w_0()
                                 .truncate()
                                 .text_sm()
-                                .text_color(if self.summary_warning {
-                                    color::warning()
-                                } else {
-                                    color::muted()
-                                })
-                                .tooltip({
-                                    let summary = summary.clone();
-                                    move |window, cx| {
-                                        Tooltip::new(summary.clone()).build(window, cx)
-                                    }
-                                })
+                                .text_color(color::muted())
                                 .child(summary),
                         )
                     })
                     .children(self.trailing.map(own)),
             );
+        let head = match (&self.fold, open) {
+            (Some(fold), Some(open)) => disclosure(
+                SharedString::from(format!("{title}-fold")),
+                fold,
+                open,
+                title,
+                header,
+            )
+            .when_some(self.summary, |this, summary| this.aria_description(summary))
+            .into_any_element(),
+            _ => header.into_any_element(),
+        };
+        let result = self.result.map(|(text, warning)| {
+            div()
+                .text_sm()
+                .text_color(if warning {
+                    color::warning()
+                } else {
+                    color::muted()
+                })
+                .child(text)
+        });
         panel()
-            .map(|this| match (&self.fold, open) {
-                (Some(fold), Some(open)) => this.child(
-                    disclosure(
-                        SharedString::from(format!("{title}-fold")),
-                        fold,
-                        open,
-                        title,
-                        header,
-                    )
-                    .when_some(self.summary, |this, summary| this.aria_description(summary)),
-                ),
-                _ => this.child(header),
-            })
+            // 結果は開閉の行の外に置き（押しても畳まない）、畳んでいる間も見出しの下に出す。
+            .child(div().flex().flex_col().gap_1().child(head).children(result))
             .map(|this| match (&self.fold, open) {
                 (Some(fold), Some(true)) => this.child(reveal(
                     ElementId::NamedInteger(
