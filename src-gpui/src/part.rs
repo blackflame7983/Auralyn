@@ -278,7 +278,13 @@ impl RenderOnce for Card {
                 title,
                 header,
             )
-            .when_some(self.summary, |this, summary| this.aria_description(summary))
+            .when_some(
+                fold_description(
+                    self.summary.as_ref(),
+                    self.result.as_ref().map(|(text, _)| text),
+                ),
+                |this, description| this.aria_description(description),
+            )
             .into_any_element(),
             _ => header.into_any_element(),
         };
@@ -306,6 +312,18 @@ impl RenderOnce for Card {
                 (Some(_), _) => this,
                 (None, _) => this.child(self.body),
             })
+    }
+}
+
+/// 開閉の行の読み上げの説明。行に `aria_label` があると中の文は読まれないので、見出しの右の状態と、
+/// 行の外（見出しの下）に出す操作の結果の両方を入れ、Tab で行へ戻っても結果が聞こえるようにする。
+fn fold_description(
+    summary: Option<&SharedString>,
+    result: Option<&SharedString>,
+) -> Option<SharedString> {
+    match (summary, result) {
+        (Some(summary), Some(result)) => Some(format!("{summary} · {result}").into()),
+        (summary, result) => summary.or(result).cloned(),
     }
 }
 
@@ -1111,7 +1129,27 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
 #[cfg(test)]
 mod tests {
     use crate::color;
-    use gpui_kit::px;
+    use gpui_kit::{px, SharedString};
+
+    #[test]
+    fn the_fold_row_reads_the_result_shown_below_the_heading() {
+        // 結果は開閉の行の外に描くので、行の説明に入れないと Tab で行へ戻ったときに聞こえない。
+        let summary = SharedString::from("2件");
+        let result = SharedString::from("割り当てました");
+        assert_eq!(
+            super::fold_description(None, Some(&result)).as_deref(),
+            Some("割り当てました")
+        );
+        assert_eq!(
+            super::fold_description(Some(&summary), Some(&result)).as_deref(),
+            Some("2件 · 割り当てました")
+        );
+        assert_eq!(
+            super::fold_description(Some(&summary), None).as_deref(),
+            Some("2件")
+        );
+        assert_eq!(super::fold_description(None, None), None);
+    }
 
     #[test]
     fn the_page_inset_is_wide_only_where_two_columns_fit_inside_it() {

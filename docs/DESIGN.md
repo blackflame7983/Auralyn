@@ -523,7 +523,7 @@ Auralyn は作業の道具なので、動きは状態の変化を伝えるため
 | 選択欄 | gpui-kit `Select`・`SelectState` | |
 | 見出しつきの区画 | `part::Card` | 見出しの前にアイコン、後ろに ⓘ。今の状態は見出しの右に `Card::summary` で短く出す。操作の結果は見出しのすぐ下に `Card::result` で折り返して全文を出し（断った・失敗は注意の色）、出ている間だけ場所を取る（結果のために行を空けておかない） |
 | 見出しの無い区画 | `part::panel` | `Card` と同じ面（5.1） |
-| 畳む区画 | `part::Fold`、`Card::fold`、`part::disclosure` | 見出しの行全体を押すか、Enter・Space で開閉する。∨/∧ は行の右端に出す。畳んだ間の様子は見出しの右に `Card::summary` で出す。見出しの中の Switch・ⓘ では開閉しない。注意・失敗の間は畳まない。開閉はアプリを終えるまで覚え、保存しない。∨/∧ を描くのは part.rs だけ（試験 `only_part_draws_fold_chevrons`） |
+| 畳む区画 | `part::Fold`、`Card::fold`、`part::disclosure` | 見出しの行全体を押すか、Enter・Space で開閉する。∨/∧ は行の右端に出す。畳んだ間の様子は見出しの右に `Card::summary` で出す。行は `aria_label` で中の文が読まれないので、見出しの右の状態と見出しの下の結果（`Card::result`）を行の読み上げの説明に入れる（Tab で行へ戻っても聞こえる）。見出しの中の Switch・ⓘ では開閉しない。注意・失敗の間は畳まない。開閉はアプリを終えるまで覚え、保存しない。∨/∧ を描くのは part.rs だけ（試験 `only_part_draws_fold_chevrons`） |
 | 補足 | `part::hint`（ⓘ と `Popover`）、`part::note` | 5.3 |
 | 押せない理由 | `part::action` | 6章 |
 | 2列・縦の重ね | `part::columns`・`part::stack`・`part::across` | 5.5 |
