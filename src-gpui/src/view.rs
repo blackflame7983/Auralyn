@@ -1944,7 +1944,7 @@ impl Render for MainView {
     }
 }
 
-/// 上のお知らせ。ページの上端に浮く面（`popover`）として重ね、× か Esc で閉じる。
+/// 上のお知らせ。ページの上端に浮く面（`popover` に注意の色を薄く重ねた `color::notice`）として重ね、× か Esc で閉じる。
 /// GPUI Kit の Alert の閉じる印はキーで届かないので、自前の面に読み上げの名前を付けた閉じるボタンを置く。
 /// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。
 fn message_banner(
@@ -1976,7 +1976,7 @@ fn message_banner(
                 .rounded(px(color::radius("card")))
                 .border_1()
                 .border_color(color::warning().opacity(color::opacity("edge")))
-                .bg(color::popover())
+                .bg(color::notice())
                 .shadow_md()
                 .child(Icon::new(IconName::TriangleAlert).text_color(color::warning()))
                 .child(

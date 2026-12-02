@@ -135,8 +135,12 @@ fn paint_parts(kit: &mut ThemeColor) {
 }
 
 fn token(name: &str) -> Hsla {
+    token_in(name, theme())
+}
+
+fn token_in(name: &str, theme: Theme) -> Hsla {
     let color = tokens()
-        .color(name, theme())
+        .color(name, theme)
         .unwrap_or_else(|| panic!("design/tokens.json に色 {name} がありません"));
     rgb(u32::from_be_bytes([0, color.r, color.g, color.b])).into()
 }
@@ -153,6 +157,14 @@ pub fn card() -> Hsla {
 }
 pub fn popover() -> Hsla {
     token("popover")
+}
+/// お知らせの浮く面：`popover` に注意の色を `tint` だけ重ねる。ライトでは `popover` とカードが同じ白なので、
+/// 面の色でも下のカードと地から見分ける（試験 `the_notice_stands_off_the_page_in_every_theme`）。
+pub fn notice() -> Hsla {
+    notice_in(theme())
+}
+fn notice_in(theme: Theme) -> Hsla {
+    token_in("popover", theme).blend(token_in("warning", theme).opacity(opacity("tint")))
 }
 pub fn foreground() -> Hsla {
     token("foreground")
@@ -242,6 +254,44 @@ pub fn width(name: &str) -> Pixels {
 
 #[cfg(test)]
 mod tests {
+    use auralyn_core::design::Theme;
+    use gpui_kit::{Hsla, Rgba};
+
+    /// WCAG のコントラスト比。
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let luminance = |color: Hsla| {
+            let Rgba { r, g, b, .. } = color.into();
+            let lin = |v: f32| {
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        };
+        let [a, b] = [luminance(a), luminance(b)];
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn the_notice_stands_off_the_page_in_every_theme() {
+        // お知らせはカードと地の上に浮くので、どちらとも面の段（1.1:1）以上離し、文字と注意の印は読める比に保つ。
+        for theme in Theme::ALL {
+            let notice = super::notice_in(theme);
+            for (name, least) in [
+                ("card", 1.1),
+                ("background", 1.1),
+                ("foreground", 4.5),
+                ("muted-foreground", 4.5),
+                ("warning", 3.0),
+            ] {
+                let ratio = contrast(notice, super::token_in(name, theme));
+                assert!(ratio >= least, "{theme:?} {name}: {ratio:.2}");
+            }
+        }
+    }
+
     #[test]
     fn every_color_is_in_the_tokens_of_every_theme() {
         for theme in auralyn_core::design::Theme::ALL {
@@ -258,6 +308,7 @@ mod tests {
             super::background,
             super::card,
             super::popover,
+            super::notice,
             super::foreground,
             super::muted,
             super::border,
