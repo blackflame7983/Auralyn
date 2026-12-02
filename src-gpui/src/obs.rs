@@ -6,6 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use auralyn_ui_model::number;
 use auralyn_ui_model::obs::{
     self, Invalid, Reach, State, Target, Verdict, DEFAULT_HOST, DEFAULT_PORT, RECHECK_MS,
 };
@@ -452,7 +453,7 @@ impl ObsPanel {
         let verdict = self.reach.as_ref().map(|reach| {
             let peak = reach
                 .peak_db
-                .map(|peak| core_with(lang, keys::OBS_PEAK, &[("peak", &format!("{peak:.1}"))]))
+                .map(|peak| core_with(lang, keys::OBS_PEAK, &[("peak", &number::fixed(peak, 1))]))
                 .unwrap_or_default();
             match reach.verdict() {
                 Verdict::Confirmed => format!("{}{peak}", core(lang, keys::OBS_REACHED)),

@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use auralyn_ui_model::number;
 use auralyn_ui_model::obs_timing::{
     result_offset, Blocked, Comparison, Direction, Form, Missing, Role, MAX_NOTE_CHARS,
 };
@@ -448,7 +449,7 @@ impl TimingPanel {
                                     keys::OBS_TIMING_SOURCE,
                                     &[
                                         ("source", &target.source),
-                                        ("value", &target.current_offset_ms),
+                                        ("value", &number::whole(target.current_offset_ms)),
                                     ],
                                 ))
                                 .outline()
@@ -469,9 +470,9 @@ fn offset_line(lang: Lang, source: &str, before: i64, delay: i64, after: i64) ->
         keys::OBS_TIMING_OFFSET,
         &[
             ("source", &source),
-            ("before", &before),
-            ("delay", &delay),
-            ("after", &after),
+            ("before", &number::whole(before)),
+            ("delay", &number::whole(delay)),
+            ("after", &number::whole(after)),
         ],
     )
 }
@@ -483,9 +484,9 @@ pub fn timing_line(lang: Lang, timing: &TimingMetadata) -> String {
         keys::OBS_TIMING_HISTORY,
         &[
             ("source", &timing.source),
-            ("before", &timing.current_offset_ms),
-            ("after", &timing.result_offset_ms),
-            ("delay", &timing.additional_delay_ms),
+            ("before", &number::whole(timing.current_offset_ms)),
+            ("after", &number::whole(timing.result_offset_ms)),
+            ("delay", &number::whole(timing.additional_delay_ms)),
             ("note", &timing.measurement.reference_note),
         ],
     )

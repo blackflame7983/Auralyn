@@ -84,11 +84,11 @@ fn on_off(lang: Lang, value: bool) -> String {
     .unwrap_or_default()
 }
 
-/// 小数は 3 桁までにして、末尾の 0 は付けない。
+/// 小数は 3 桁までにして、末尾の 0 は付けない。負の数は負号「−」で書く。
 fn number(n: &serde_json::Number) -> String {
     let value = n.as_f64().unwrap_or_default();
     let rounded = (value * 1000.0).round() / 1000.0 + 0.0;
-    format!("{rounded}")
+    auralyn_ui_model::number::signed(format!("{rounded}"))
 }
 
 fn translate(lang: Lang, ui: &UiText) -> Option<String> {
