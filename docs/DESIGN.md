@@ -511,7 +511,7 @@ Auralyn は作業の道具なので、動きは状態の変化を伝えるため
 | :--- | :--- | :--- |
 | 操作・選ぶ | gpui-kit `Button`、`part::segment`、`part::choices`、`Switch`、`Checkbox` | 5.2 |
 | 量を変える | `part::Level`（`Level::row`、右の列は `stacked`） | 名前・溝・値を1行に置く。値を押すと数を入れ、ダブルクリックで既定へ戻す。動かしている間は、届いた値でつまみを動かさない。値に単位を添えて読ませる〔未実装 #1019〕。`Slider` を作るのは part.rs だけ（試験 `only_part_builds_sliders`） |
-| 音を消す | `part::mute` | 枠線のボタン。音を消している間は危険の色にし、押した状態を読み上げる。Switch で作らない（試験 `only_part_builds_mute_toggles`）。VST の右クリックのメニューは印つきの項目のまま |
+| 音を消す | `part::mute` | 枠線のボタン。音を消している間は危険の色にし、押した状態を読み上げる。Switch で作らない。何を消すかは `part::Muting` で渡し、ミュートの文言を読むのは part.rs だけ（試験 `only_part_builds_mute_toggles`・`only_part_names_mute_toggles`）。VST の右クリックのメニューは印つきの項目のまま |
 | 文字の入力 | gpui-kit `Input`・`InputState` | 自前の文字入力を作らない（日本語入力） |
 | 選択欄 | gpui-kit `Select`・`SelectState` | |
 | 見出しつきの区画 | `part::Card` | 見出しの前にアイコン、後ろに ⓘ |

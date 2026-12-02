@@ -921,15 +921,26 @@ pub fn tenth(value: f32) -> String {
     number::fixed(value, 1)
 }
 
-/// ミュートの切り替え（VST の枠、配信ミックスの声とオケ）。文字は「ミュート」、`named` は読み上げの名前（何を消すか）。
+/// ミュートで何の音を消すか。読み上げの名前になる。
+#[derive(Clone, Copy)]
+pub enum Muting<'a> {
+    /// VST の枠（その名前）。
+    Vst(&'a str),
+    /// 配信ミックスの声。
+    Voice,
+    /// 配信ミックスのオケ。
+    Music,
+}
+
+/// ミュートの切り替え（VST の枠、配信ミックスの声とオケ）。文字は「ミュート」、読み上げの名前は `what` で決まる。
 /// 音を消している間は危険の色で塗り、通常のトグルと見分ける（DESIGN 5.2）。押したときの処理は使う側が付ける。
 /// 右の列の緊急ミュートと押せる注意の札は 5.8 の例外で、これを使わない。
-pub fn mute(
-    id: impl Into<ElementId>,
-    lang: Lang,
-    muted: bool,
-    named: impl Into<SharedString>,
-) -> Button {
+pub fn mute(id: impl Into<ElementId>, lang: Lang, muted: bool, what: Muting) -> Button {
+    let named: SharedString = match what {
+        Muting::Vst(name) => core_with(lang, keys::VST_MUTE_NAMED, &[("arg0", &name)]).into(),
+        Muting::Voice => core(lang, keys::MIX_VOICE_MUTE).into(),
+        Muting::Music => core(lang, keys::MIX_MUSIC_MUTE).into(),
+    };
     Button::new(id)
         .label(core(lang, keys::VST_MUTE))
         .map(|this| if muted { this.danger() } else { this.outline() })

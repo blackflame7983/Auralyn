@@ -687,7 +687,7 @@ fn volume(slot: &Slot, gain: &Level, look: Look, send: OnCommand) -> impl IntoEl
                     SharedString::from(format!("{}-mute-{}", ops.prefix, slot.id)),
                     lang,
                     slot.muted,
-                    named(keys::VST_MUTE_NAMED),
+                    crate::part::Muting::Vst(name),
                 )
                 .on_click(move |_, _, cx| send(command.clone(), cx)),
             ),

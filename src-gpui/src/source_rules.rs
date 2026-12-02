@@ -107,3 +107,34 @@ fn only_part_builds_mute_toggles() {
         "part::mute を使ってください: {offenders:?}"
     );
 }
+
+/// ミュートの切り替えの文言（「ミュート」と、何を消すかの読み上げの名前）は `part::mute` だけが読む（`part::Muting`）。
+/// ID・文言・状態を変数で渡して別に作っても、この鍵を読めば見つかる（上の字句の試験の穴を埋める）。
+/// 例外：VST の右クリックのメニューの印つきの項目（DESIGN 5.8）。
+#[test]
+fn only_part_names_mute_toggles() {
+    const NAMES: [&str; 4] = [
+        "VST_MUTE",
+        "VST_MUTE_NAMED",
+        "MIX_VOICE_MUTE",
+        "MIX_MUSIC_MUTE",
+    ];
+    const ALLOWED: &str = "item(keys::VST_MUTE,";
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mentions = |text: &str, name: &str| {
+        text.match_indices(name).any(|(at, _)| {
+            !text[..at].ends_with(ident) && !text[at + name.len()..].starts_with(ident)
+        })
+    };
+    let offenders: Vec<_> = outside_part(|text| {
+        let text = text.replace(ALLOWED, "");
+        NAMES.iter().any(|name| mentions(&text, name))
+    })
+    .into_iter()
+    .filter(|file| file != "i18n.rs")
+    .collect();
+    assert!(
+        offenders.is_empty(),
+        "part::mute に何を消すか（part::Muting）を渡してください: {offenders:?}"
+    );
+}

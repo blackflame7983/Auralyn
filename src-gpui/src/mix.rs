@@ -20,7 +20,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::{Command, MixAction};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{action, card, note, percent, with_hint, Card, Fold, Level, OnCommand};
+use crate::part::{action, card, note, percent, with_hint, Card, Fold, Level, Muting, OnCommand};
 use crate::prep::{Goto, OnGoto};
 
 type Names = SelectState<Vec<SharedString>>;
@@ -644,23 +644,18 @@ impl MixPanel {
                         let gain = |level: &Level,
                                     label: &'static str,
                                     id: &'static str,
-                                    named: &'static str,
+                                    what: Muting,
                                     muted: bool,
                                     change: fn(bool) -> Change| {
                             let send = send.clone();
                             level
                                 .row(lang, core(lang, label), percent)
                                 .label(core(lang, label))
-                                .trailing(
-                                    crate::part::mute(id, lang, muted, core(lang, named)).on_click(
-                                        move |_, _, cx| {
-                                            send(
-                                                Command::Mix(MixAction::Levels(change(!muted))),
-                                                cx,
-                                            )
-                                        },
-                                    ),
-                                )
+                                .trailing(crate::part::mute(id, lang, muted, what).on_click(
+                                    move |_, _, cx| {
+                                        send(Command::Mix(MixAction::Levels(change(!muted))), cx)
+                                    },
+                                ))
                         };
                         this.child(
                             div()
@@ -674,7 +669,7 @@ impl MixPanel {
                                     &self.voice_gain,
                                     keys::MIX_VOICE,
                                     "mix-voice-mute",
-                                    keys::MIX_VOICE_MUTE,
+                                    Muting::Voice,
                                     levels.voice_muted,
                                     Change::VoiceMuted,
                                 ))
@@ -682,7 +677,7 @@ impl MixPanel {
                                     &self.music_gain,
                                     keys::MIX_MUSIC,
                                     "mix-music-mute",
-                                    keys::MIX_MUSIC_MUTE,
+                                    Muting::Music,
                                     levels.music_muted,
                                     Change::MusicMuted,
                                 ))
