@@ -620,12 +620,14 @@ impl MainView {
                 self.processed
                     .receive(slot.processed.unwrap_or(slot.output), at);
                 let r = slot.reductions;
-                self.reductions.receive([r.noise, r.voice, r.peak], at);
+                self.reductions
+                    .receive([r.noise, r.voice, r.peak], None, at);
             }
             let now = Instant::now();
             changed |= self.input.tick(now);
             changed |= self.output.tick(now);
             changed |= self.processed.tick(now);
+            changed |= self.reductions.tick(now);
         }
         let quiet = self.source_hint.update(
             self.phase.running(),
@@ -851,12 +853,18 @@ impl MainView {
             Phase::Starting | Phase::Stopping => {}
         }
         match (was_running, self.phase.running()) {
-            (false, true) => [&mut self.input, &mut self.output, &mut self.processed]
-                .into_iter()
-                .for_each(Meter::start),
-            (true, false) => [&mut self.input, &mut self.output, &mut self.processed]
-                .into_iter()
-                .for_each(Meter::stop),
+            (false, true) => {
+                [&mut self.input, &mut self.output, &mut self.processed]
+                    .into_iter()
+                    .for_each(Meter::start);
+                self.reductions.start();
+            }
+            (true, false) => {
+                [&mut self.input, &mut self.output, &mut self.processed]
+                    .into_iter()
+                    .for_each(Meter::stop);
+                self.reductions.stop();
+            }
             _ => return,
         }
         // 音が流れ始めた・止まったら、見えている統計を読み直す（前の値を出し続けない）。
@@ -1075,7 +1083,8 @@ impl MainView {
     /// ホームの声の通り道（DESIGN.md 10.5）。下げた量は動いている間だけ出す。
     fn render_voice_path(&self, lang: Lang, entity: Entity<Self>) -> impl IntoElement {
         let running = self.phase.running();
-        let held = |hold: chain::Hold| hold.amount().filter(|_| running);
+        let now = Instant::now();
+        let held = |stage: chain::Stage| stage.held(now).filter(|_| running);
         // まだ読めていない段は、OFF と見せずに「—」にする。
         let [noise_on, effects_on, peak_on] = match self.sound.stages_on() {
             Some(on) => on.map(Some),
