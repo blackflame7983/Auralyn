@@ -191,6 +191,45 @@ impl Envelope {
     }
 }
 
+/// 録った音の波形の受け口。この音声の間に録り始めた録音の包絡だけを受ける。
+/// 音声を止めても子は録音を残し、包絡を送り直す（再開した同じ子からも届く）が、それは止める前の
+/// 録音なので受けない。止めたあとは、次に録り始めるまで波形を出さない。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Wave {
+    /// 待っていない（起動したとき・音声を止めたあと）。届いた包絡は受けない。
+    #[default]
+    Closed,
+    /// 録っている。録り終えたら届く包絡を受ける。
+    Waiting,
+    Shown(Envelope),
+}
+
+impl Wave {
+    /// 録り始めた（録り直しを含む）。前の波形を消し、この録音の包絡を待つ。
+    pub fn recording(&mut self) {
+        *self = Self::Waiting;
+    }
+
+    /// 包絡が届いた。待っているときだけ受ける。
+    pub fn receive(&mut self, envelope: Envelope) {
+        if *self == Self::Waiting {
+            *self = Self::Shown(envelope);
+        }
+    }
+
+    /// 音声が止まった。
+    pub fn close(&mut self) {
+        *self = Self::Closed;
+    }
+
+    pub fn envelope(&self) -> Option<&Envelope> {
+        match self {
+            Self::Shown(envelope) => Some(envelope),
+            Self::Closed | Self::Waiting => None,
+        }
+    }
+}
+
 /// 時間の表示（「3.4s」。0.1 秒未満は切り捨て）。
 pub fn seconds(ms: u32) -> String {
     format!("{}.{}s", ms / 1000, ms % 1000 / 100)
@@ -315,6 +354,33 @@ mod tests {
         );
         assert_eq!(Envelope::new(vec![0.5], vec![0.5, 0.5]), None);
         assert_eq!(Envelope::new(Vec::new(), Vec::new()), None);
+    }
+
+    fn envelope(peak: f32) -> Envelope {
+        Envelope::new(vec![peak], vec![peak]).unwrap()
+    }
+
+    #[test]
+    fn the_wave_shows_only_the_take_recorded_in_this_audio_session() {
+        let mut wave = Wave::default();
+        wave.receive(envelope(0.5));
+        assert_eq!(
+            wave.envelope(),
+            None,
+            "録っていない間に届いた包絡は受けない"
+        );
+        wave.recording();
+        wave.receive(envelope(0.5));
+        assert_eq!(wave.envelope(), Some(&envelope(0.5)));
+        // 止めると消え、子が送り直した止める前の録音の包絡は、再開しても受けない。
+        wave.close();
+        wave.receive(envelope(0.5));
+        assert_eq!(wave.envelope(), None);
+        // 録り直すと、その録音の包絡を受ける。
+        wave.recording();
+        assert_eq!(wave.envelope(), None);
+        wave.receive(envelope(0.25));
+        assert_eq!(wave.envelope(), Some(&envelope(0.25)));
     }
 
     #[test]

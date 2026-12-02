@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use auralyn_ui_model::voice_check::{
-    self, Envelope, Listening, Playback, Recording, Source, State,
+    self, Envelope, Listening, Playback, Recording, Source, State, Wave,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -27,8 +27,8 @@ type Names = SelectState<Vec<SharedString>>;
 
 pub struct VoicePanel {
     recording: Recording,
-    /// 録った音の包絡。録り終えたあとにエンジンが1度だけ送る。録り直す・音声が止まると消す。
-    envelope: Option<Envelope>,
+    /// 録った音の波形。この音声の間に録り始めた録音の包絡だけを受け、録り直す・音声が止まると消す。
+    wave: Wave,
     /// 今の録音を WAV で保存できた。録り直したら消す。
     saved: bool,
     /// 試聴のいまの様子。`None` は試聴を開いていない。
@@ -50,7 +50,7 @@ impl VoicePanel {
     pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             recording: Recording::default(),
-            envelope: None,
+            wave: Wave::default(),
             saved: false,
             listening: None,
             listen_failed: None,
@@ -67,13 +67,13 @@ impl VoicePanel {
         if recording.state == State::Recording {
             self.saved = false;
             self.listen_failed = None;
-            self.envelope = None;
+            self.wave.recording();
         }
         self.recording = recording;
     }
 
     pub fn set_envelope(&mut self, envelope: Envelope) {
-        self.envelope = Some(envelope);
+        self.wave.receive(envelope);
     }
 
     /// 試聴を開く命令（音づくりの画面を出しているときに毎回聞く）。録り終えていて、まだ開いておらず、
@@ -133,8 +133,8 @@ impl VoicePanel {
         self.listening = None;
         self.listen_failed = None;
         self.opening = false;
-        // 子が作り直されると録った音も無くなるので、波形も残さない。
-        self.envelope = None;
+        // 子が作り直されると録った音も無くなる。同じ子で再開しても、止める前の録音の包絡は受けない。
+        self.wave.close();
     }
 
     pub fn saved(&mut self) {
@@ -223,9 +223,7 @@ impl VoicePanel {
                 )
                 // 録った音の波形。保存・試聴できる間だけ出し、何も録っていなければ描かない。
                 .when_some(
-                    self.envelope
-                        .as_ref()
-                        .filter(|_| recording.can_save(running)),
+                    self.wave.envelope().filter(|_| recording.can_save(running)),
                     |this, envelope| {
                         let cursor = self.listening.as_ref().and_then(Listening::cursor);
                         this.child(
