@@ -1067,13 +1067,12 @@ pub fn finish_moving(window: &mut Window, cx: &mut App) {
 /// 描かれていないスライダーには離したことが届かず、試しの値がエンジンに残って、あとの別の確定に混ざって保存されるため。
 /// `handle_release` は押されている印が立っているときだけ出して印を下ろすので、あとでマウスを離しても2回目は出ない。
 /// ドラッグを終えないと、押したまま戻ったときに同じドラッグの `on_drag_move` でまた動き出し、離して2回目の確定が走る。
+/// つまみが消えていれば（VST の行を消したなど）持ち主を下ろすだけで、ドラッグには触れない（そのあと始めた別のドラッグかもしれない）。
 fn finish(lost: Option<WeakEntity<SliderState>>, window: &mut Window, cx: &mut App) {
-    let Some(slider) = lost else {
+    let Some(state) = lost.and_then(|slider| slider.upgrade()) else {
         return;
     };
-    if let Some(state) = slider.upgrade() {
-        state.update(cx, |state, cx| state.handle_release(cx));
-    }
+    state.update(cx, |state, cx| state.handle_release(cx));
     cx.stop_active_drag(window);
 }
 
