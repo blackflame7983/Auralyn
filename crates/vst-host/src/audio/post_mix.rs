@@ -896,6 +896,32 @@ impl AudioHost {
         Ok(())
     }
     pub fn post_mix(&mut self, request: Request) -> Result<Snapshot> {
+        self.change_post_mix(request, true)?;
+        let mut snapshot = self.post_mix.snapshot()?;
+        if !self.connection_lost() && self.post_mix.enabled() {
+            snapshot.apply_status(self.execute_running_command(IpcCommand::PostMixStatus)?);
+        }
+        Ok(snapshot)
+    }
+    /// スライダーを動かしている間の音量。照合・守り・検証・失敗の後始末は `Request::Gain` と同じで、子へ送るだけ。
+    /// 世代を進めず、状態も読まない（離したときの `Request::Gain` が行う）。
+    pub fn preview_post_mix_gain(
+        &mut self,
+        expected_epoch: String,
+        expected_revision: String,
+        id: String,
+        value: f32,
+    ) -> Result<()> {
+        let request = Request::Gain {
+            expected_epoch,
+            expected_revision,
+            id,
+            value,
+        };
+        self.change_post_mix(request, false)
+    }
+    /// `advance` が偽なら、通っても世代を進めない。
+    fn change_post_mix(&mut self, request: Request, advance: bool) -> Result<()> {
         if let Some((epoch, revision)) = request.witness() {
             anyhow::ensure!(
                 epoch == self.post_mix.epoch && revision == self.post_mix.revision.to_string(),
@@ -1064,10 +1090,12 @@ impl AudioHost {
                     })?;
                 }
             }
-            state.revision = state
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| anyhow!("配信VSTの世代を更新できません"))?;
+            if advance {
+                state.revision = state
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| anyhow!("配信VSTの世代を更新できません"))?;
+            }
             Ok(())
         })();
         if let Err(error) = result {
@@ -1091,11 +1119,7 @@ impl AudioHost {
             }
             return Err(error);
         }
-        let mut snapshot = state.snapshot()?;
-        if !self.connection_lost() && self.post_mix.enabled() {
-            snapshot.apply_status(self.execute_running_command(IpcCommand::PostMixStatus)?);
-        }
-        Ok(snapshot)
+        Ok(())
     }
 }
 impl State {
@@ -1188,6 +1212,73 @@ mod tests {
         assert!(!json.contains("private-state") && !json.contains("\"state\""));
         std::fs::remove_file(root.join("post-mix.json")).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+    /// 動かしている間の音量は子へ届くが、世代を進めない。離したときの確定は、試しの前に読んだ世代のまま通る。
+    #[test]
+    fn preview_gain_reaches_the_child_without_advancing_and_the_release_still_commits() {
+        use crate::audio::compat_support::*;
+        let rack = IpcResponse::PluginRack {
+            plugins: vec![RackPlugin {
+                id: "a".into(),
+                path: "fixture.vst3".into(),
+                name: "fixture".into(),
+                enabled: true,
+                muted: false,
+                gain: 1.0,
+                class_id: None,
+                channel_layout: Default::default(),
+            }],
+            restore_eligible: true,
+            revision: 0,
+            running: false,
+        };
+        let idle = IpcResponse::ProcessingState {
+            present: false,
+            failed: false,
+        };
+        let (mut host, primary) = scripted_parts([]);
+        let (mut child, post) = scripted_parts([
+            ("GetPluginRack", vec![response_line(&rack)]),
+            ("ProcessingState", vec![response_line(&idle)]),
+        ]);
+        child.post_role = true;
+        crate::audio::reaper_seam::share(&host, &mut child);
+        child.ensure_engine_running().unwrap();
+        host.post_mix.child = Some(Box::new(child));
+        host.post_mix.restored = true;
+        let epoch = host.post_mix.epoch.clone();
+        for gain in [0.5, 0.8] {
+            host.preview_post_mix_gain(epoch.clone(), "0".into(), "a".into(), gain)
+                .unwrap();
+        }
+        let sent_gains = || -> Vec<f64> {
+            post.sent_json()
+                .iter()
+                .filter(|c| c["type"] == "SetGain")
+                .map(|c| c["payload"]["value"].as_f64().unwrap())
+                .collect()
+        };
+        assert_eq!(sent_gains(), [0.5, 0.8]);
+        assert_eq!(host.post_mix(Request::Snapshot).unwrap().revision, "0");
+        assert!(!primary.dir.join("post-mix.json").exists());
+
+        let committed = host
+            .post_mix(Request::Gain {
+                expected_epoch: epoch.clone(),
+                expected_revision: "0".into(),
+                id: "a".into(),
+                value: 0.8,
+            })
+            .unwrap();
+        assert_eq!(committed.revision, "1");
+        // 確定で世代が進んだので、古い世代を付けた試しは断り、子へ送らない。
+        assert!(host
+            .preview_post_mix_gain(epoch, "0".into(), "a".into(), 1.0)
+            .is_err());
+        assert_eq!(sent_gains(), [0.5, 0.8, 0.8]);
+        drop(host);
+        let _ = std::fs::remove_dir_all(&post.dir);
+        let _ = std::fs::remove_dir_all(&primary.dir);
     }
     #[test]
     fn stale_reset_is_rejected_and_corrupt_bytes_are_backed_up() {
