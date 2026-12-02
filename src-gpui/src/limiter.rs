@@ -38,7 +38,7 @@ impl LimiterPanel {
     /// `answered` は変えた命令への返事（`peak::moves_sliders`）。
     pub fn set(&mut self, peak: Option<Peak>, answered: bool, window: &mut Window, cx: &mut App) {
         let before = self.peak;
-        let dragging = self.ceiling.held() || self.release.held();
+        let dragging = self.ceiling.held(cx) || self.release.held(cx);
         if let Some(peak) =
             peak.filter(|&peak| peak::moves_sliders(before, peak, answered, dragging))
         {

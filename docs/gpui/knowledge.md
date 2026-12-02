@@ -29,7 +29,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 
 ## 落とし穴
 
-- **`SliderState` は動かしている最中かを外に出さない（gpui-base 0.11.0）。** 動かしている間に `set_value` すると、つまみが届いた値へ飛ぶ。`Change` で立て `Release` で下ろす印を自分で持つ（`part::Level`）。
+- **`SliderState` は動かしている最中かを外に出さない（gpui-base 0.11.0）。** 動かしている間に `set_value` すると、つまみが届いた値へ飛ぶ。`Change` で立て `Release` で下ろす印を自分で持つ（`part::Level`）。`Release` はスライダーを描いていて使える間しか届かない（動かしている途中に画面を移る・行が消える・使えなくなると来ない）ので、ドラッグが続いているか（`cx.has_active_drag()`、窓のどこで離しても終わる）も合わせて見る。
 - **押せる行の中の `Button`・`Switch` を押すと、行のクリックも起きる（gpui-component 0.11.0、無効のときを除く）。** 中の部品を包む要素で `on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())` する（`part::Card` の見出し）。
 
 - **閉じるときの「ウィンドウ ハンドルが無効です」（0.3.14、Windows）。** `WindowsWindow` の `Drop` は `ShowWindowAsync(SW_HIDE)` のあと、`RevokeDragDrop` と `DestroyWindow` を executor で後から呼ぶ。窓がもう壊れているとこれらが失敗し、`log_err` がモジュール名の無い ERROR（0x80070578・0x80040102 = `DRAGDROP_E_INVALIDHWND`）を出す。終了そのものは正常で、アプリ側で消す手段は無い。

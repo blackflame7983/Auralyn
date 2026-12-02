@@ -636,7 +636,7 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
 
 /// 量を変える1つ（音量・強さ・天井など）。スライダーの状態と、既定の値（溝の目印、ダブルクリックと ↶ で戻す値）を持つ。
 /// 送り方（動かしている間に送るか、離したときだけか、下書きか）は、使う側が `state` を購読して決める。
-/// 動かしている間（`Change` から `Release` まで）は、エンジンや保存から読んだ値でつまみを動かさない（`sync`）。
+/// 動かしている間（`held`）は、エンジンや保存から読んだ値でつまみを動かさない（`sync`）。
 #[derive(Clone)]
 pub struct Level {
     state: Entity<SliderState>,
@@ -678,14 +678,16 @@ impl Level {
         self.state.read(cx).value().end()
     }
 
-    /// 動かしている間（離すまで）か。
-    pub fn held(&self) -> bool {
-        self.held.get()
+    /// 動かしている間か：`Change` のあと `Release` がまだ来ず、ポインタのドラッグが続いている。
+    /// `Release` はスライダーが描かれていて使える間しか届かない（画面を移る・行が消える・使えなくなると来ない）が、
+    /// ドラッグは窓のどこで離しても終わる（gpui-pre の `dispatch_mouse_event`）。押しただけで動かしていない間はドラッグではない。
+    pub fn held(&self, cx: &App) -> bool {
+        self.held.get() && cx.has_active_drag()
     }
 
     /// エンジンや保存から読んだ値にする。動かしている間は動かさない（離したときの値が送られる）。
     pub fn sync(&self, value: f32, window: &mut Window, cx: &mut App) {
-        if !self.held() {
+        if !self.held(cx) {
             self.state
                 .update(cx, |state, cx| state.set_value(value, window, cx));
         }
