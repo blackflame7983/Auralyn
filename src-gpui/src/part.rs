@@ -38,6 +38,7 @@ pub struct Card {
     title: &'static str,
     hint: Option<(Lang, SharedString)>,
     summary: Option<SharedString>,
+    summary_warning: bool,
     trailing: Option<AnyElement>,
     fold: Option<Fold>,
     open_by_default: bool,
@@ -152,6 +153,7 @@ impl Card {
             title,
             hint: None,
             summary: None,
+            summary_warning: false,
             trailing: None,
             fold: None,
             open_by_default: false,
@@ -183,9 +185,16 @@ impl Card {
         self
     }
 
-    /// 見出しの右に出す今の状態の短い文（薄い色）。畳める区画では、行の読み上げの説明にも入れる。
+    /// 見出しの右に出す今の状態・操作の結果の短い文（薄い色）。収まらなければ省き、全文をツールチップに出す。
+    /// 畳める区画では、行の読み上げの説明にも入れる。結果のために行を空けておかない（監査 S4）。
     pub fn summary(mut self, summary: impl Into<SharedString>) -> Self {
         self.summary = Some(summary.into()).filter(|summary| !summary.is_empty());
+        self
+    }
+
+    /// 見出しの右の文を注意の色にする（断った理由・失敗）。
+    pub fn summary_warning(mut self, warning: bool) -> Self {
+        self.summary_warning = warning;
         self
     }
 
@@ -252,10 +261,21 @@ impl RenderOnce for Card {
                     .when_some(self.summary.clone(), |this, summary| {
                         this.child(
                             div()
+                                .id(SharedString::from(format!("{title}-summary")))
                                 .min_w_0()
                                 .truncate()
                                 .text_sm()
-                                .text_color(color::muted())
+                                .text_color(if self.summary_warning {
+                                    color::warning()
+                                } else {
+                                    color::muted()
+                                })
+                                .tooltip({
+                                    let summary = summary.clone();
+                                    move |window, cx| {
+                                        Tooltip::new(summary.clone()).build(window, cx)
+                                    }
+                                })
                                 .child(summary),
                         )
                     })

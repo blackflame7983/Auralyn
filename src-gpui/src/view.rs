@@ -1561,6 +1561,10 @@ impl Render for MainView {
                 })
             })
         };
+        let banner = self
+            .message
+            .clone()
+            .map(|message| message_banner(message, lang, &entity));
         div()
             .size_full()
             .flex()
@@ -1575,72 +1579,6 @@ impl Render for MainView {
                     .flex()
                     .flex_col()
                     .child(band)
-                    .when_some(self.message.clone(), |this, message| {
-                        // GPUI Kit の Alert の閉じる印はキーで届かないので、自前の帯に読み上げの名前を付けた閉じるボタンを置く。
-                        let entity = entity.clone();
-                        this.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .id("message")
-                                .role(Role::Alert)
-                                .gap_2()
-                                .pl_4()
-                                .py_1()
-                                .border_b_1()
-                                .border_color(color::warning().opacity(color::opacity("edge")))
-                                .bg(color::warning().opacity(color::opacity("wash")))
-                                .child(
-                                    Icon::new(IconName::TriangleAlert)
-                                        .text_color(color::warning()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(div().text_sm().child(message.text))
-                                        .when_some(message.detail, |this, detail| {
-                                            this.child(crate::part::hint("message-detail", lang, detail))
-                                        })
-                                        .when(message.connect, |this| {
-                                            let entity = entity.clone();
-                                            this.child(
-                                                Button::new("message-connect")
-                                                    .label(core(lang, keys::OPEN_CONNECT))
-                                                    .icon(IconName::ChevronRight)
-                                                    .outline()
-                                                    .xsmall()
-                                                    .on_click(move |_, _, cx| {
-                                                        entity.update(cx, |this, cx| {
-                                                            this.message = None;
-                                                            this.open(Page::Connect);
-                                                            cx.notify();
-                                                        })
-                                                    }),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    Button::new("message-close")
-                                        .icon(IconName::Close)
-                                        .ghost()
-                                        .small()
-                                        .mr_2()
-                                        .tooltip(core(lang, keys::CLOSE))
-                                        .accessibility_label(core(lang, keys::CLOSE))
-                                        .on_click(move |_, _, cx| {
-                                            entity.update(cx, |this, cx| {
-                                                this.message = None;
-                                                cx.notify();
-                                            })
-                                        }),
-                                ),
-                        )
-                    })
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
                             crate::part::scroll_y(&self.page_scroll, div()
@@ -1999,12 +1937,87 @@ impl Render for MainView {
                                 )), color::background())
                                 .h_full()
                                 .min_w_0()
-                                .flex_1(),
+                                .flex_1()
+                                // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
+                                .children(banner),
                         ),
                     ),
             )
             .child(self.render_safety_column(cx))
     }
+}
+
+/// 上のお知らせ。ページの上端に浮く面（`popover`）として重ね、× か Esc で閉じる。
+/// GPUI Kit の Alert の閉じる印はキーで届かないので、自前の面に読み上げの名前を付けた閉じるボタンを置く。
+fn message_banner(message: Message, lang: Lang, entity: &Entity<MainView>) -> impl IntoElement {
+    let close = entity.clone();
+    div()
+        .absolute()
+        .top(color::space("item"))
+        .left(color::space("page"))
+        .right(color::space("page"))
+        .child(
+            div()
+                .id("message")
+                .role(Role::Alert)
+                .max_w(color::width("column-max"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .rounded(px(color::radius("card")))
+                .border_1()
+                .border_color(color::warning().opacity(color::opacity("edge")))
+                .bg(color::popover())
+                .shadow_md()
+                .child(Icon::new(IconName::TriangleAlert).text_color(color::warning()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_sm().child(message.text))
+                        .when_some(message.detail, |this, detail| {
+                            this.child(crate::part::hint("message-detail", lang, detail))
+                        })
+                        .when(message.connect, |this| {
+                            let entity = entity.clone();
+                            this.child(
+                                Button::new("message-connect")
+                                    .label(core(lang, keys::OPEN_CONNECT))
+                                    .icon(IconName::ChevronRight)
+                                    .outline()
+                                    .xsmall()
+                                    .on_click(move |_, _, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.message = None;
+                                            this.open(Page::Connect);
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                        }),
+                )
+                .child(
+                    Button::new("message-close")
+                        .icon(IconName::Close)
+                        .ghost()
+                        .small()
+                        .tooltip(core(lang, keys::CLOSE))
+                        .accessibility_label(core(lang, keys::CLOSE))
+                        .on_click(move |_, _, cx| {
+                            close.update(cx, |this, cx| {
+                                this.message = None;
+                                cx.notify();
+                            })
+                        }),
+                ),
+        )
 }
 
 /// 並びの中の位置（無ければ先頭）。

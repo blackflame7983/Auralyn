@@ -317,6 +317,9 @@ pub struct Band {
     pub lang: Lang,
 }
 
+/// 止まっている間の経過時間の印（時:分:秒の形）。
+const ELAPSED_IDLE: &str = "\u{2014}:\u{2014}:\u{2014}";
+
 /// `on_voice_check` は声を扱う使い道のときだけ渡す（押すと音づくりのボイスチェックを開く）。
 pub fn band(
     band: Band,
@@ -352,11 +355,21 @@ pub fn band(
                 .w(color::width("clock"))
                 .text_sm()
                 .text_color(color::muted())
-                .when_some(elapsed, |this, elapsed| {
+                .map(|this| {
                     let what = core(lang, keys::BAND_ELAPSED);
-                    this.aria_label(format!("{what} {elapsed}"))
-                        .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
-                        .child(elapsed)
+                    match elapsed {
+                        Some(elapsed) => this
+                            .aria_label(format!("{what} {elapsed}"))
+                            .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
+                            .child(elapsed),
+                        // 止まっている間も時計の場所を空けたままにせず、低いコントラストの印で埋める（監査 S4）。
+                        // 印の文字は読ませず、名前だけを読む。
+                        None => this
+                            .role(Role::Label)
+                            .aria_label(what)
+                            .opacity(color::opacity("half"))
+                            .child(ELAPSED_IDLE),
+                    }
                 }),
         )
         .child(preset_chip(preset, lang))

@@ -228,14 +228,6 @@ impl PresetsPanel {
                             this.child(note(core(lang, keys::SETUPS_EMPTY)))
                         }),
                 )
-                // 結果の行は出ていなくても高さを取っておく（出し入れで下が動かないように）。
-                .child(
-                    div()
-                        .min_h(px(20.))
-                        .when_some(self.done.as_ref(), |this, done| {
-                            this.child(note(done_text(done, lang)))
-                        }),
-                )
                 .child(self.render_save(lang, cx, send.clone()))
                 .child(
                     div()
@@ -280,6 +272,11 @@ impl PresetsPanel {
         )
         .icon(IconName::Layers)
         .hint(lang, core(lang, keys::MODES_HINT))
+        // 適用・保存・読み込みの結果は、行を空けておかず見出しの右に出す（断ったときは注意の色）。
+        .when_some(self.done.as_ref(), |this, done| {
+            this.summary(done_text(done, lang))
+                .summary_warning(matches!(done, ProfileFile::NotImported(_)))
+        })
     }
 
     /// 1行。高さは固定で、操作の場所も幅を固定する（確かめ・名前の変更で入れ替わっても行が動かない）。
@@ -619,11 +616,23 @@ impl PresetsPanel {
             .pt_3()
             .border_t_1()
             .border_color(color::border())
+            // 名前を使えない理由は、行を空けておかず見出しの右に出す（下の行を動かさない）。
             .child(
                 div()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(core(lang, keys::SETUPS_NAME)),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .h_5()
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(core(lang, keys::SETUPS_NAME)),
+                    )
+                    .when_some(issue, |this, issue| {
+                        this.child(crate::part::why("preset-name-issue", issue))
+                    }),
             )
             .child(
                 div()
@@ -660,11 +669,6 @@ impl PresetsPanel {
                                 }
                             }),
                     ),
-            )
-            .child(
-                div()
-                    .min_h(px(20.))
-                    .when_some(issue, |this, issue| this.child(note(issue))),
             )
     }
 }
