@@ -366,8 +366,9 @@ impl AudioHost {
             error,
         })
     }
-    /// スライダーを動かしている間の音量。照合・守り・検証は `Request::Levels` と同じで、Engineへ送るだけ。
-    /// 保存も世代の更新も、保存したファイルの読み直しもしない（離したときの `Request::Levels` が行う）。
+    /// スライダーを動かしている間の音量。照合・守り・値の検証は `Request::Levels` と同じで、Engineへ送るだけ。
+    /// 保存も世代の更新も、保存したファイルの読み直しも、確定のあとの状態の読み直しもしない（離したときの
+    /// `Request::Levels` が行う）。Engineの世代は、送るために試しのたびに読む。
     pub fn preview_mixing_levels(
         &mut self,
         expected_epoch: &str,
