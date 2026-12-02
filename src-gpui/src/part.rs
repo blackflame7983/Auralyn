@@ -355,20 +355,26 @@ pub fn paragraphs(lang: Lang, keys: &[&'static str]) -> String {
 /// ⓘ の窓の幅の上限。長い説明も窓に収まるよう折り返す。
 const HINT_WIDTH: f32 = 320.;
 
-/// 広い窓では2列、狭くなると1列に折り返す（各列は 320〜560px）。左に主な情報、右に補助を置く。
+/// ページの区画（題名・カード・列）を縦に重ねる。間は `space.section` にし、画面ごとに選ばない（DESIGN 5.5）。
+pub fn stack() -> Div {
+    div().flex().flex_col().gap(color::space("section"))
+}
+
+/// 広い窓では2列、狭くなると1列に折り返す（各列は `column`〜`column-max`）。左に主な情報、右に補助を置く。
+/// 窓の幅は読まない（DESIGN 10.8）。
 pub fn columns(left: impl IntoElement, right: impl IntoElement) -> impl IntoElement {
     let column = |content: AnyElement| {
         div()
             .flex_1()
             .min_w(color::width("column"))
-            .max_w(color::width("content"))
+            .max_w(color::width("column-max"))
             .child(content)
     };
     div()
         .flex()
         .flex_wrap()
         .items_start()
-        .gap_3()
+        .gap(color::space("section"))
         .child(column(left.into_any_element()))
         .child(column(right.into_any_element()))
 }

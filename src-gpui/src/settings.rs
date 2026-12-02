@@ -53,10 +53,7 @@ impl Section {
 
 /// 選んだ区切りの中身と、版。区切りは左のレールの子で選ぶ。
 pub fn render(body: impl IntoElement, lang: Lang) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_6()
+    crate::part::stack()
         .max_w(color::width("content"))
         .child(body)
         .child(note(format!(

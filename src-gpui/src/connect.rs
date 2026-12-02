@@ -562,7 +562,6 @@ impl ConnectPage {
             .flex()
             .flex_col()
             .gap_4()
-            .max_w(px(480.))
             .child(field(core(lang, keys::PURPOSE), Select::new(&self.purpose)))
             .when_some(self.other_usage(cx), |this, other| {
                 let input = other

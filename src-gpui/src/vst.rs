@@ -272,11 +272,7 @@ impl VstPage {
     pub fn render(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
         let scanning = self.scanning == Some(true);
         let chosen = self.catalog.read(cx).selected_value().cloned();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .max_w(px(640.))
+        crate::part::stack()
             .child(
                 div()
                     .flex()

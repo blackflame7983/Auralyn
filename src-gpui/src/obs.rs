@@ -440,10 +440,7 @@ impl ObsPanel {
             self.changes.busy() || self.reaching,
             on,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        crate::part::stack()
             .child(connection)
             .child(changes)
             .child(timing)

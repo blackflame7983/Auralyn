@@ -1647,10 +1647,10 @@ impl Render for MainView {
                                 .id("page")
                                 .role(Role::Main)
                                 .aria_label(self.page.label(lang))
-                                .p_4()
+                                .p(color::space("page"))
                                 .child(crate::part::reveal(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
-                                    div().flex().flex_col().gap_3().when(self.page != Page::Home, |this| {
+                                    crate::part::stack().when(self.page != Page::Home, |this| {
                                         this.child(crate::part::page_title(self.page.name(lang)))
                                     }).map(|this| {
                                         match self.page {
@@ -1728,17 +1728,14 @@ impl Render for MainView {
                                     })
                                     // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
                                     .when(!self.first_run, |this| this.child(crate::part::columns(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_3()
+                                        crate::part::stack()
                                             .children(home::sound_flow(&self.flow, self.music, lang))
                                             .when(self.music && self.show_source_hint, |this| {
                                                 let playback = self.input_name.as_deref().and_then(
                                                     auralyn_ui_model::music::cable_playback_name,
                                                 );
                                                 this.child(
-                                                    div().max_w(color::width("content")).child(note(
+                                                    note(
                                                         match playback {
                                                             Some(name) => core_with(
                                                                 lang,
@@ -1751,26 +1748,18 @@ impl Render for MainView {
                                                             )
                                                             .to_string(),
                                                         },
-                                                    )),
+                                                    ),
                                                 )
                                             })
                                             .when(self.music, |this| {
-                                                this.children(
-                                                    self.presets
-                                                        .render_music(lang, cx, send.clone())
-                                                        .map(|card| {
-                                                            div().max_w(color::width("content")).child(card)
-                                                        }),
-                                                )
+                                                this.children(self.presets.render_music(lang, cx, send.clone()))
                                             })
                                             .when(!self.music, |this| {
-                                                this.child(div().max_w(color::width("content")).child(
-                                                    self.render_voice_path(lang, entity.clone()),
-                                                ))
+                                                this.child(self.render_voice_path(lang, entity.clone()))
                                             })
                                             // 接続の確認は声の送り先（OBS・通話）を確かめるので、音楽を聴くときは出さない。
                                             .when(!self.music, |this| {
-                                                this.child(div().max_w(color::width("content")).child(self.prep.render(
+                                                this.child(self.prep.render(
                                                     lang,
                                                     {
                                                         let entity = entity.clone();
@@ -1786,26 +1775,21 @@ impl Render for MainView {
                                                         })
                                                     },
                                                     goto(&entity),
-                                                )))
+                                                ))
                                             }),
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_3()
+                                        crate::part::stack()
                                             // 右の列の先頭に VST の短い一覧（今どの VST を通しているかをホームで見て切り替える）。
                                             .child({
                                                 let entity = entity.clone();
-                                                div().max_w(color::width("content")).child(
-                                                    self.vst.render_quick(lang, send.clone(), move |_, cx| {
-                                                        entity.update(cx, |this, cx| {
-                                                            this.open(Page::Vst);
-                                                            cx.notify();
-                                                        })
-                                                    }),
-                                                )
+                                                self.vst.render_quick(lang, send.clone(), move |_, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.open(Page::Vst);
+                                                        cx.notify();
+                                                    })
+                                                })
                                             })
                                             .when(!self.music || self.mix.in_use(), |this| {
-                                                this.child(div().max_w(color::width("content")).child(
+                                                this.child(
                                                     self.mix.render(
                                                         lang,
                                                         self.live.ready(),
@@ -1813,8 +1797,8 @@ impl Render for MainView {
                                                         send.clone(),
                                                         goto(&entity),
                                                     ),
-                                                ))
-                                                .child(div().max_w(color::width("content")).child(
+                                                )
+                                                .child(
                                                     self.post.render(
                                                         lang,
                                                         self.mix.active(),
@@ -1823,15 +1807,12 @@ impl Render for MainView {
                                                         cx,
                                                         send,
                                                     ),
-                                                ))
+                                                )
                                             }),
                                     ))),
                                 Page::Settings => this.child(settings::render(
                                     match self.settings_section {
-                                        Section::Appearance => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
+                                        Section::Appearance => crate::part::stack()
                                             .child(settings::language(lang, {
                                                 let entity = entity.clone();
                                                 move |lang, window, cx| {
@@ -1851,10 +1832,7 @@ impl Render for MainView {
                                                 }
                                             }))
                                             .into_any_element(),
-                                        Section::Obs => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
+                                        Section::Obs => crate::part::stack()
                                             .child(self.obs.render(lang, cx, on_order))
                                             .child(self.scenes.render(lang, {
                                                 let entity = entity.clone();
@@ -1866,10 +1844,7 @@ impl Render for MainView {
                                                 })
                                             }))
                                             .into_any_element(),
-                                        Section::Shortcuts => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
+                                        Section::Shortcuts => crate::part::stack()
                                             .map(|this| {
                                                 let on: hotkeys::OnEdit = {
                                                     let entity = entity.clone();
@@ -1885,10 +1860,7 @@ impl Render for MainView {
                                             })
                                             .child(settings::app_keys(lang))
                                             .into_any_element(),
-                                        Section::System => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
+                                        Section::System => crate::part::stack()
                                             .child(settings::desktop(
                                                 lang,
                                                 self.desktop.tray_error.as_deref(),
@@ -1905,10 +1877,7 @@ impl Render for MainView {
                                                 send,
                                             ))
                                             .into_any_element(),
-                                        Section::Help => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
+                                        Section::Help => crate::part::stack()
                                             .child(settings::trouble(
                                                 lang,
                                                 self.desktop.tray_error.is_none(),
@@ -1920,10 +1889,7 @@ impl Render for MainView {
                                 )),
                                 Page::Vst => this.child(crate::part::columns(
                                     self.vst.render(lang, cx, send.clone()),
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_3()
+                                    crate::part::stack()
                                         .child(self.scan_folders.render(
                                             lang,
                                             self.vst.scanning(),
