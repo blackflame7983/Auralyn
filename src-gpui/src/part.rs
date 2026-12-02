@@ -1,7 +1,7 @@
 //! 画面どうしで同じ形の部品：見出しつきの区画と、補足の文、ファイルの窓。画面からエンジンへの命令の送り口。
 //! 量（`Level`）・ミュート（`mute`）・開閉の行（`disclosure`）は、役割ごとにここの1つだけを使う（`source_rules` の試験）。
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -1042,7 +1042,17 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
 
 thread_local! {
     /// 最後に動き始めた（`Change` を出した）スライダー。画面のスレッドだけが触る。
-    static MOVING: Cell<Option<EntityId>> = const { Cell::new(None) };
+    static MOVING: RefCell<Option<WeakEntity<SliderState>>> = const { RefCell::new(None) };
+}
+
+/// 動かしている途中のつまみがあれば、今の値で離したことにする（`Release` を出すので、使う側が確定する）。
+/// 画面を移る・窓を隠すときに呼ぶ。描かれていないスライダーには離したことが届かず、動かした値が試しのまま
+/// エンジンに残って、あとの別の確定に混ざって保存されるため。離し終えたつまみには何もしない
+/// （出すかはスライダーの押されている印で決まり、出したら印を下ろすので、マウスを離しても2回目は出ない）。
+pub fn finish_moving(cx: &mut App) {
+    if let Some(state) = MOVING.take().and_then(|moving| moving.upgrade()) {
+        state.update(cx, |state, cx| state.handle_release(cx));
+    }
 }
 
 /// 量を変える1つ（音量・強さ・天井など）。スライダーの状態と、既定の値（溝の目印、ダブルクリックと ↶ で戻す値）を持つ。
@@ -1074,7 +1084,7 @@ impl Level {
             move |state, event: &SliderEvent, _| {
                 let moving = matches!(event, SliderEvent::Change(_));
                 if moving {
-                    MOVING.set(Some(state.entity_id()));
+                    MOVING.set(Some(state.downgrade()));
                 }
                 held.set(moving);
             }
@@ -1099,11 +1109,15 @@ impl Level {
     }
 
     /// 動かしている間か：`Change` のあと `Release` がまだ来ず、ポインタのドラッグが続いていて、最後に動き始めたのがこのつまみ。
-    /// `Release` はスライダーが描かれていて使える間しか届かない（画面を移る・行が消える・使えなくなると来ない）が、
-    /// ドラッグは窓のどこで離しても終わる（gpui-pre の `dispatch_mouse_event`）。押しただけで動かしていない間はドラッグではない。
+    /// `Release` はスライダーが描かれていて使える間しか届かない（行が消える・使えなくなると来ない。画面を移るときは
+    /// `finish_moving` が出す）が、ドラッグは窓のどこで離しても終わる（gpui-pre の `dispatch_mouse_event`）。
+    /// 押しただけで動かしていない間はドラッグではない。
     /// 途中で離れたつまみの印は、ほかのつまみを動かし始めた時点で効かなくする（どのスライダーのドラッグかは gpui-base が外に出さない）。
     pub fn held(&self, cx: &App) -> bool {
-        self.held.get() && cx.has_active_drag() && MOVING.get() == Some(self.state.entity_id())
+        self.held.get()
+            && cx.has_active_drag()
+            && MOVING.with_borrow(|moving| moving.as_ref().map(|moving| moving.entity_id()))
+                == Some(self.state.entity_id())
     }
 
     /// エンジンや保存から読んだ値にする。動かしている間は動かさない（離したときの値が送られる）。

@@ -30,7 +30,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 
 ## 落とし穴
 
-- **`SliderState` は動かしている最中かを外に出さない（gpui-base 0.11.0）。** 動かしている間に `set_value` すると、つまみが届いた値へ飛ぶ。`Change` で立て `Release` で下ろす印を自分で持つ（`part::Level`）。`Release` はスライダーを描いていて使える間しか届かない（動かしている途中に画面を移る・行が消える・使えなくなると来ない）ので、ドラッグが続いているか（`cx.has_active_drag()`、窓のどこで離しても終わる）も合わせて見る。
+- **`SliderState` は動かしている最中かを外に出さない（gpui-base 0.11.0）。** 動かしている間に `set_value` すると、つまみが届いた値へ飛ぶ。`Change` で立て `Release` で下ろす印を自分で持つ（`part::Level`）。`Release` はスライダーを描いていて使える間しか届かない（動かしている途中に画面を移る・行が消える・使えなくなると来ない）ので、ドラッグが続いているか（`cx.has_active_drag()`、窓のどこで離しても終わる）も合わせて見る。届かなかった操作を終えるには `SliderState::handle_release`（`pub` だが `#[doc(hidden)]`）を呼ぶ。押されている印（`dragging`）が立っているときだけ `Release` を出して印を下ろすので、2回出ない。印を下ろさずに `cx.emit(Release)` すると、画面へ戻ったあと窓のどこかでマウスを離したときに（`on_mouse_up_out`）、もう1回 `Release` が出る（`part::finish_moving`）。
 - **押せる行の中の `Button`・`Switch` を押すと、行のクリックも起きる（gpui-component 0.11.0、無効のときを除く）。** 中の部品を包む要素で `on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())` する（`part::Card` の見出し）。
 - **`.focusable()` の要素のフォーカスは、その要素を描いている間だけ残る（0.3.14）。** 描かない間に別の要素へ替えると消え、あとで戻しても別のフォーカスになる。替えたあとフォーカスを戻す要素は、自分で持つ `FocusHandle` を `track_focus` する（`part::Level` の値のボタン）。
 
