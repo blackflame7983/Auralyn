@@ -753,6 +753,7 @@ impl ConnectPage {
                                 .truncate()
                                 .child(summary.clone()),
                         ),
+                    cx,
                 )
                 .aria_description(summary)
                 .px_3()
@@ -765,6 +766,7 @@ impl ConnectPage {
             // 開閉の行との間（1rem）は `Unfold` が中身の上に持つ。
             .child(Unfold::new(
                 "connect-advanced-body",
+                &self.advanced,
                 open,
                 rems(1.),
                 body(div().flex().flex_col().gap_4()),

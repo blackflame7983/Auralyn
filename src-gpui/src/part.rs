@@ -1,7 +1,7 @@
 //! 画面どうしで同じ形の部品：見出しつきの区画と、補足の文、ファイルの窓。画面からエンジンへの命令の送り口。
 //! 量（`Level`）・ミュート（`mute`）・開閉の行（`disclosure`）は、役割ごとにここの1つだけを使う（`source_rules` の試験）。
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -48,13 +48,22 @@ pub struct Card {
 
 /// 区画を畳んでいるか。区画を持つ画面が覚え、見出しの行を押して切り替える。
 /// 利用者が選ぶまで（`chosen` が `None`）は、画面が決めた既定（`Card::open_by_default`、無ければ畳む）に従う。
-/// 開閉の動きは `Unfold` が、この状態だけから決める。
+/// 開閉の動きは `Unfold` が、この状態だけから決める。見出しの行のフォーカス（`head`）もここに持ち、
+/// 閉じていく中身にあったフォーカスを `Unfold` がそこへ戻す。
 #[derive(Clone, Default)]
 pub struct Fold {
     chosen: Rc<Cell<Option<bool>>>,
+    head: Rc<OnceCell<FocusHandle>>,
 }
 
 impl Fold {
+    /// 見出しの行（`disclosure`）のフォーカス。初めて描くときに作る。
+    fn head(&self, cx: &App) -> FocusHandle {
+        self.head
+            .get_or_init(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
     /// 既定で畳む区画が、いま開いているか。
     pub fn is_open(&self) -> bool {
         self.open_or(false)
@@ -78,15 +87,16 @@ pub fn disclosure(
     open: bool,
     label: impl Into<SharedString>,
     content: impl IntoElement,
+    cx: &App,
 ) -> Stateful<Div> {
+    let head = fold.head(cx);
     let fold = fold.clone();
     div()
         .id(id)
         .role(Role::Button)
         .aria_label(label)
         .aria_expanded(open)
-        .focusable()
-        .tab_stop(true)
+        .track_focus(&head)
         .cursor_pointer()
         .flex()
         .items_center()
@@ -118,15 +128,23 @@ pub fn disclosure(
 #[derive(IntoElement)]
 pub struct Unfold {
     id: ElementId,
+    fold: Fold,
     open: bool,
     gap: Rems,
     body: AnyElement,
 }
 
 impl Unfold {
-    pub fn new(id: impl Into<ElementId>, open: bool, gap: Rems, body: impl IntoElement) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        fold: &Fold,
+        open: bool,
+        gap: Rems,
+        body: impl IntoElement,
+    ) -> Self {
         Self {
             id: id.into(),
+            fold: fold.clone(),
             open,
             gap,
             body: body.into_any_element(),
@@ -146,6 +164,19 @@ impl RenderOnce for Unfold {
             cx,
         );
         let moving = matches!(shown.status, MotionStatus::Delayed | MotionStatus::Running);
+        // 閉じていく中身は描き続けるので、Tab の順からは外れない（gpui-pre は描いた部品の tab stop を外す口を持たない）。
+        // 閉じる間だけ中身の入れ物にフォーカスを追わせ（Tab では止まらない）、前の1枚で中にフォーカスがあれば見出しへ戻す。
+        // 止まっている間は追わせない（空いた所を押すと入れ物にフォーカスが移り、読み上げに名前の無い部品が増える）ので、
+        // 閉じ始めは2枚目で戻し、動きを減らす設定ですぐ閉じたときは戻せない。
+        let inside = window
+            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        if !self.open && inside.contains_focused(window, cx) {
+            self.fold.head(cx).focus(window, cx);
+            // 描いている間の focus は描き直しを頼まないので、見出しのフォーカスの印を次の1枚で描く。
+            window.request_animation_frame();
+        }
         if !self.open && !moving {
             return Empty.into_any_element();
         }
@@ -161,7 +192,10 @@ impl RenderOnce for Unfold {
                 }
             })
             .id(self.id)
-            .when(moving, |this| this.h(height * shown.value).overflow_hidden())
+            .when(moving, |this| {
+                this.h(height * shown.value).overflow_hidden()
+            })
+            .when(!self.open, |this| this.track_focus(&inside))
             .child(div().pt(self.gap).child(self.body))
             .into_any_element()
     }
@@ -305,7 +339,7 @@ impl Card {
 }
 
 impl RenderOnce for Card {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let title = self.title;
         let open = self
             .fold
@@ -376,6 +410,7 @@ impl RenderOnce for Card {
                 open,
                 title,
                 header,
+                cx,
             )
             .when_some(
                 fold_description(
@@ -400,15 +435,16 @@ impl RenderOnce for Card {
         panel()
             // 結果は開閉の行の外に置き（押しても畳まない）、畳んでいる間も見出しの下に出す。
             .child(div().flex().flex_col().gap_1().child(head).children(result))
-            .map(|this| match open {
+            .map(|this| match (&self.fold, open) {
                 // 見出しとの間は `Unfold` が中身の上に持つ（面の間 `gap_3` と同じ 0.75rem）。
-                Some(open) => this.gap_0().child(Unfold::new(
+                (Some(fold), Some(open)) => this.gap_0().child(Unfold::new(
                     SharedString::from(format!("{title}-body")),
+                    fold,
                     open,
                     rems(0.75),
                     self.body,
                 )),
-                None => this.child(self.body),
+                _ => this.child(self.body),
             })
     }
 }
