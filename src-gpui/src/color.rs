@@ -196,6 +196,10 @@ pub fn aurora_green() -> Hsla {
 pub fn aurora_teal() -> Hsla {
     token("aurora-teal")
 }
+/// オーロラの上端の淡い赤紫。音の表示の先端にだけ使う（BRANDING.md）。
+pub fn aurora_rose() -> Hsla {
+    token("aurora-rose")
+}
 pub fn primary() -> Hsla {
     token("primary")
 }
@@ -267,6 +271,7 @@ mod tests {
             super::success,
             super::aurora_green,
             super::aurora_teal,
+            super::aurora_rose,
             super::primary,
         ] {
             assert!(color().a > 0.0);

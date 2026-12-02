@@ -216,6 +216,14 @@ pub fn position(level: f32) -> f32 {
     if !db.is_finite() {
         return 0.0;
     }
+    db_position(db)
+}
+
+/// 目盛りを置く dBFS：下端（−60）・「小さめ」の境目（−30）・黄色の境目（−6）・上端（0）。
+pub const SCALE_DB: [f32; 4] = [FLOOR_DB, QUIET_DB, LOUD_DB, 0.0];
+
+/// dBFS の値の、メーターと同じ目盛りでの位置（0〜1）。
+pub fn db_position(db: f32) -> f32 {
     ((db - FLOOR_DB) / -FLOOR_DB).clamp(0.0, 1.0)
 }
 
@@ -246,6 +254,19 @@ mod tests {
     fn comfortable_band_sits_between_quiet_and_loud() {
         let (low, high) = comfortable_band();
         assert!((low - 0.5).abs() < 1e-4 && (high - 0.9).abs() < 1e-4);
+    }
+
+    #[test]
+    fn scale_marks_sit_where_the_meter_draws_those_levels() {
+        let marks = SCALE_DB.map(db_position);
+        for (mark, expected) in marks.into_iter().zip([0.0, 0.5, 0.9, 1.0]) {
+            assert!((mark - expected).abs() < 1e-4, "{mark} {expected}");
+        }
+        let (low, high) = comfortable_band();
+        assert!((marks[1] - low).abs() < 1e-4 && (marks[2] - high).abs() < 1e-4);
+        assert!((db_position(-12.0) - position(amplitude(-12.0))).abs() < 1e-4);
+        assert_eq!(db_position(-90.0), 0.0);
+        assert_eq!(db_position(6.0), 1.0);
     }
 
     fn live(value: [f32; 2]) -> (Meter, Instant) {
