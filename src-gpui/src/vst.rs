@@ -3,6 +3,7 @@
 //! 並びと VST の中の設定は、エンジンが変わるたびに保存する（`engine/slots.rs`）。プリセットは音づくりの `presets`。テンプレートは、まだこの画面に無い。
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use auralyn_ui_model::rack::{self, Candidate};
 use gpui_kit::assets::IconName;
@@ -145,6 +146,8 @@ pub fn fill_catalog(
 /// 並びの一覧。
 pub fn list(rack: &[Slot], gains: &Gains, look: Look, send: OnCommand) -> impl IntoElement {
     let last = rack.len().saturating_sub(1);
+    // 今の並びの ID。ドラッグ中に並びが変わっても、差し込む線を落としたときの位置で引く。
+    let order: Rc<[String]> = rack.iter().map(|slot| slot.id.clone()).collect();
     div()
         .id(SharedString::from(format!("{}-rack", look.ops.prefix)))
         .role(Role::List)
@@ -158,6 +161,7 @@ pub fn list(rack: &[Slot], gains: &Gains, look: Look, send: OnCommand) -> impl I
                 index,
                 index == last,
                 look,
+                order.clone(),
                 send.clone(),
             )
         }))
@@ -375,6 +379,7 @@ fn row(
     index: usize,
     last: bool,
     look: Look,
+    order: Rc<[String]>,
     send: OnCommand,
 ) -> impl IntoElement {
     let Look { ops, locked, lang } = look;
@@ -407,7 +412,7 @@ fn row(
         .flex()
         .items_center()
         .gap_2()
-        .child(grip(slot, index, look))
+        .child(grip(slot, look))
         .child(
             div()
                 .flex_none()
@@ -535,7 +540,7 @@ fn row(
             this.child(volume(slot, gain, look, send.clone()))
         })
         .when(!locked, |this| {
-            this.child(drop_target(slot.id.clone(), index, ops, send.clone()))
+            this.child(drop_target(index, order, ops, send.clone()))
         })
         .context_menu(move |popup, _, _| menu.build(popup, look, send.clone()))
 }
@@ -547,10 +552,12 @@ const INDENT: f32 = 52.;
 const REACH: f32 = 4.;
 
 /// 枠に重ねる落とす先（枠と、上下の間の半分）。ほかの枠のつまみを持って重ねると、落とせば入る側の縁
-/// （`rack::lands_below`）に、主の色の 2px の線を引く。線は並びの間に出るので、枠の中身を動かさない。
+/// （`rack::drops_below`）に、主の色の 2px の線を引く。線は並びの間に出るので、枠の中身を動かさない。
+/// 側は今の並び `order` での位置で決める（エンジンも落としたときに ID から今の位置を引き直す）。
 /// 当たりの箱は下の操作を塞がない（gpui-pre の `HitboxBehavior::Normal`）。
-fn drop_target(id: String, index: usize, ops: Ops, send: OnCommand) -> impl IntoElement {
+fn drop_target(index: usize, order: Rc<[String]>, ops: Ops, send: OnCommand) -> impl IntoElement {
     let prefix = ops.prefix;
+    let over = order.clone();
     div()
         .absolute()
         .left_0()
@@ -558,12 +565,12 @@ fn drop_target(id: String, index: usize, ops: Ops, send: OnCommand) -> impl Into
         .top(px(-REACH))
         .bottom(px(-REACH))
         .can_drop(move |dragged, _, _| {
-            dragged
-                .downcast_ref::<Dragged>()
-                .is_some_and(|dragged| dragged.prefix == prefix && dragged.id != id)
+            dragged.downcast_ref::<Dragged>().is_some_and(|dragged| {
+                dragged.prefix == prefix && rack::drops_below(&order, &dragged.id, index).is_some()
+            })
         })
         .drag_over::<Dragged>(move |style, dragged, _, _| {
-            let style = if rack::lands_below(dragged.index, index) {
+            let style = if rack::drops_below(&over, &dragged.id, index) == Some(true) {
                 style.border_b_2()
             } else {
                 style.border_t_2()
@@ -578,8 +585,6 @@ fn drop_target(id: String, index: usize, ops: Ops, send: OnCommand) -> impl Into
 struct Dragged {
     prefix: &'static str,
     id: String,
-    /// 持ち上げたときの位置。差し込む線をどちらの縁に引くかに使う。
-    index: usize,
     name: SharedString,
 }
 
@@ -603,13 +608,12 @@ impl Render for Dragged {
 
 /// 並べ替えのつまみ。押したまま動かすと、ほかの枠へ落とせる（キーでは上へ・下へのボタン）。
 /// 並べ替えを止めている間と読めていない VST（削除だけ）は、場所は残して色だけ薄くする。
-fn grip(slot: &Slot, index: usize, look: Look) -> impl IntoElement {
+fn grip(slot: &Slot, look: Look) -> impl IntoElement {
     let Look { ops, locked, lang } = look;
     let movable = slot.loaded && !locked;
     let dragged = Dragged {
         prefix: ops.prefix,
         id: slot.id.clone(),
-        index,
         name: slot.name.clone().into(),
     };
     div()
