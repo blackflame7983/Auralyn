@@ -4,10 +4,10 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
+use gpui_kit::base::{transition_with_status, MotionReveal, MotionStatus, Transition};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::popover::Popover;
@@ -47,11 +47,10 @@ pub struct Card {
 
 /// 区画を畳んでいるか。区画を持つ画面が覚え、見出しの行を押して切り替える。
 /// 利用者が選ぶまで（`chosen` が `None`）は、画面が決めた既定（`Card::open_by_default`、無ければ畳む）に従う。
-/// `opened` は開いた回数で、開くたびに中身をふわっと出すのに使う。
+/// 開閉の動きは `Unfold` が、この状態だけから決める。
 #[derive(Clone, Default)]
 pub struct Fold {
     chosen: Rc<Cell<Option<bool>>>,
-    opened: Rc<Cell<u64>>,
 }
 
 impl Fold {
@@ -65,9 +64,6 @@ impl Fold {
     }
 
     pub fn set(&self, open: bool) {
-        if open && !self.is_open() {
-            self.opened.set(self.opened.get() + 1);
-        }
         self.chosen.set(Some(open));
     }
 }
@@ -111,21 +107,52 @@ pub fn disclosure(
         )
 }
 
-/// 開いた区画の中身が出てくる時間と、下から上がる量。
-const REVEAL: Duration = Duration::from_millis(220);
-const REVEAL_RISE: f32 = 8.;
+/// 畳む区画の中身。開くときは `motion.open`、閉じるときは `motion.close` で、中身の高さを測って切り取りながら
+/// 伸び縮みさせる（gpui-base の `MotionReveal`。DESIGN 5.6 の「高さを動かさない」の、この部品だけの例外）。
+/// 閉じている途中に開き直すと、今の高さから折り返す（`transition` が残りの時間を縮める）。
+/// 動いている間だけ切り取り、開き終えたら中身をそのまま置く（中身の高さが変わってもすぐ追う）。閉じ終えたら描かない。
+/// 見出しとの間 `gap` は中身の上に含め、閉じ終える前に間だけが残らないようにする。動きを減らす設定では、すぐ開く・閉じる。
+#[derive(IntoElement)]
+pub struct Unfold {
+    id: ElementId,
+    open: bool,
+    gap: Rems,
+    body: AnyElement,
+}
 
-/// 開いた区画の中身を下からふわっと出す。`id` が変わるたびに動き直す。
-pub fn reveal<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
-    element.with_animation(
-        id,
-        Animation::new(REVEAL).with_easing(ease_out_quint()),
-        |this, delta| {
-            this.opacity(delta)
-                .relative()
-                .top(px(REVEAL_RISE * (1. - delta)))
-        },
-    )
+impl Unfold {
+    pub fn new(id: impl Into<ElementId>, open: bool, gap: Rems, body: impl IntoElement) -> Self {
+        Self {
+            id: id.into(),
+            open,
+            gap,
+            body: body.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for Unfold {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let policy = Transition::new(color::motion(if self.open { "open" } else { "close" }))
+            .ease(ease_out_quint());
+        let shown = transition_with_status(
+            (self.id.clone(), "unfold"),
+            if self.open { 1. } else { 0. },
+            policy,
+            window,
+            cx,
+        );
+        let settled = matches!(shown.status, MotionStatus::Idle | MotionStatus::Finished);
+        let body = div().pt(self.gap).child(self.body);
+        // 動いている間と開き終えた後で、中身の要素の ID の道筋（`self.id` の下）をそろえ、中の状態を保つ。
+        match (self.open, settled) {
+            (false, true) => Empty.into_any_element(),
+            (true, true) => div().id(self.id).child(body).into_any_element(),
+            _ => {
+                MotionReveal::new(self.id, shown.value, body.into_any_element()).into_any_element()
+            }
+        }
+    }
 }
 
 /// 画面の中で切り替わる部分（入力の種類・開いた欄）が下から上がる量。
@@ -309,16 +336,15 @@ impl RenderOnce for Card {
         panel()
             // 結果は開閉の行の外に置き（押しても畳まない）、畳んでいる間も見出しの下に出す。
             .child(div().flex().flex_col().gap_1().child(head).children(result))
-            .map(|this| match (&self.fold, open) {
-                (Some(fold), Some(true)) => this.child(reveal(
-                    ElementId::NamedInteger(
-                        SharedString::from(format!("{title}-body")),
-                        fold.opened.get(),
-                    ),
-                    div().child(self.body),
+            .map(|this| match open {
+                // 見出しとの間は `Unfold` が中身の上に持つ（面の間 `gap_3` と同じ 0.75rem）。
+                Some(open) => this.gap_0().child(Unfold::new(
+                    SharedString::from(format!("{title}-body")),
+                    open,
+                    rems(0.75),
+                    self.body,
                 )),
-                (Some(_), _) => this,
-                (None, _) => this.child(self.body),
+                None => this.child(self.body),
             })
     }
 }

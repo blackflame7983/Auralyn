@@ -19,7 +19,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::StartWith;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{hint, note, reveal, shift, with_hint, Fold};
+use crate::part::{hint, note, shift, with_hint, Fold, Unfold};
 
 type Choices = SelectState<Vec<SharedString>>;
 /// 機器の選択欄。機器の多い環境でも探せるよう、名前で絞り込める（#990）。値は名前で引くので、絞り込んでも選んだ機器はずれない。
@@ -729,7 +729,6 @@ impl ConnectPage {
         div()
             .flex()
             .flex_col()
-            .gap_4()
             .child(
                 // 行全体を押せる枠にする（右端の小さな印だけでは押せる所に見えない）。キーでも開け閉めできる。
                 crate::part::disclosure(
@@ -763,12 +762,13 @@ impl ConnectPage {
                 .hover(|style| style.bg(color::track()))
                 .focus_visible(|style| style.border_color(color::primary())),
             )
-            .when(open, |this| {
-                this.child(reveal(
-                    "connect-advanced-body".into(),
-                    body(div().flex().flex_col().gap_4()),
-                ))
-            })
+            // 開閉の行との間（1rem）は `Unfold` が中身の上に持つ。
+            .child(Unfold::new(
+                "connect-advanced-body",
+                open,
+                rems(1.),
+                body(div().flex().flex_col().gap_4()),
+            ))
     }
 
     /// アプリの音声：アプリと原音の出力先を選ぶ。一覧は「更新」で読む（音を出しているアプリだけが出る）。
