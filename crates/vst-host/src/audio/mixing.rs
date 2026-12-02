@@ -312,6 +312,7 @@ impl AudioHost {
                     .ok_or_else(|| anyhow!("ミックス設定の世代を更新できません"))?;
             }
             Request::Levels { levels, .. } => {
+                levels.validate().map_err(anyhow::Error::msg)?;
                 self.mixing.unchanged()?;
                 let mut next = self.send_mixing_levels(&levels)?;
                 next.config.levels = levels;
@@ -374,6 +375,7 @@ impl AudioHost {
         levels: &model::Levels,
     ) -> Result<()> {
         self.expect_mixing(expected_epoch, expected_revision)?;
+        levels.validate().map_err(anyhow::Error::msg)?;
         self.send_mixing_levels(levels).map(drop)
     }
     fn expect_mixing(&self, epoch: &str, revision: &str) -> Result<()> {
@@ -383,10 +385,9 @@ impl AudioHost {
         );
         self.guard_mode_vst()
     }
-    /// 音量をEngineへ送り、適用中の選択を返す。保存の書き換えの確認・保存・世代の更新は呼び出し側が行う。
+    /// 音量をEngineへ送り、適用中の選択を返す。値の検証・保存の書き換えの確認・保存・世代の更新は呼び出し側が行う。
     /// Engineの世代を読むのは、Engineが自分の世代を付けた頼みしか受けないため。
     fn send_mixing_levels(&mut self, levels: &model::Levels) -> Result<Start> {
-        levels.validate().map_err(anyhow::Error::msg)?;
         let selected = self
             .mixing
             .selected
@@ -557,6 +558,18 @@ mod tests {
         std::fs::write(f.dir.join("mixing.json"), b"null").unwrap();
         levels.voice.gain = 0.3;
         host.preview_mixing_levels(&epoch, "1", &levels).unwrap();
+        // 確定は、保存したファイルを確かめる前に値を確かめる。
+        let mut wrong = levels.clone();
+        wrong.voice.gain = 3.0;
+        let refused = host.mixing(Request::Levels {
+            expected_epoch: epoch.clone(),
+            expected_revision: "1".into(),
+            levels: wrong.clone(),
+        });
+        assert_eq!(
+            refused.err().map(|error| error.to_string()),
+            wrong.validate().err()
+        );
         assert!(host
             .mixing(Request::Levels {
                 expected_epoch: epoch,
