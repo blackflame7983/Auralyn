@@ -451,9 +451,10 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 | :--- | :--- | :--- |
 | 窓 | 既定 1024×768、最小 900×600 | `src-gpui/src/main.rs` |
 | 外枠 | レールの幅 76px（1項目 56px）、子の列 168px（1項目 34px）、上の帯の高さ 48px、右の列 212px（内側と間 12px） | `src-gpui/src/shell.rs` の `RAIL_WIDTH`・`SUBNAV_WIDTH`・`BAND_HEIGHT`、`src-gpui/src/view.rs` の `SAFETY_COLUMN_WIDTH` |
-| 中身 | ページの外周 24px（`space.page`）、題名の下・カードの間・列の間 16px（`space.section`）、カードの内側 16px（`space.inset`）、カードの中の要素の間 8〜12px（`space.item`）。2列は各 320〜680px（`column`〜`column-max`）、1列の画面（音づくりの子）は最大 560px（`content`）。ⓘ の窓は最大 320px | `crates/auralyn-core/tokens.json` の `space` と `width` を `color::space`・`color::width` で取る。`part::stack`（区画を縦に重ねる）・`part::columns`・`part::across`（2列の上に2列と同じ幅で置く）・`part::Card`・`part::panel`・`part::hint` |
+| 中身 | ページの外周 24px（`space.page`、2列が並ばない狭いページは 16px の `space.page-narrow`）、題名の下・カードの間・列の間 16px（`space.section`）、カードの内側 16px（`space.inset`）、カードの中の要素の間 8〜12px（`space.item`）。2列は各 320〜680px（`column`〜`column-max`）、1列の画面（音づくりの子）は最大 560px（`content`）。ⓘ の窓は最大 320px | `crates/auralyn-core/tokens.json` の `space` と `width` を `color::space`・`color::width` で取る。`part::page`（ページの領域と外周）・`part::stack`（区画を縦に重ねる）・`part::columns`・`part::across`（2列の上に2列と同じ幅で置く）・`part::Card`・`part::panel`・`part::hint` |
 | 部品 | `Button` の Medium 高さ 32px、Small 24px、XSmall 20px（アイコンだけは同じ辺の正方形）。`Input`・`Select` の Medium 32px | gpui-component 0.11.0 の既定 |
 
+- 外周と2列は、窓でなくページの領域の幅（窓からレール 76px・右の列 212px、子の列のあるページはさらに 168px を除いた幅）で決まる。外周 24px の内側に2列の最小（320×2＋列の間 16＝656px）が入る 704px 以上で外周 24px、それより狭いと 16px にし、中身へ幅を譲る（`part::page_inset`。GPUI の `container_query` でページの領域を測る）。2列は外周の内側が 656px 以上で並ぶので、ページの領域で 688px 以上になる（688〜703px は外周 16px の2列）。例：1024 幅ではホーム・VST・接続（約 736px）が外周 24px の2列、音づくり・設定（約 568px）が外周 16px の1列。900 幅（約 612px・444px）はどのページも外周 16px の1列。
 - ページの余白・間隔・最大幅は画面ごとに選ばず、上の部品とトークンの名前から取る。画面に px の最大幅を書かない（`src-gpui/src/source_rules.rs` の `only_part_sets_max_widths_in_px`）。
 - 余った高さを、カードや帯を伸ばして埋めない。
 - ホームの並びは 10.5、窓の大きさで出すものを変える規則は 10.8。
@@ -864,7 +865,7 @@ UI・文言を変える PR で確かめる。実機の合否は、確かめた�
 
 - 窓の既定は 1024×768、最小は 900×600 にする（`src-gpui/src/main.rs`）。
 - 中身の2列は `part::columns` で組む。各列は 320〜680px で、ページの幅が足りなければ1列に折り返す。
-- 窓の幅を読んで切り替えない。既定の窓で2列、最小の窓で1列になる。
+- 窓の幅を読んで切り替えない。2列と外周はページの領域の幅で決まる（5.5）。既定の窓（1024）ではホーム・VST・接続が2列、子の列のある音づくり・設定は1列、最小の窓（900）ではどのページも1列になる。
 - 最小の窓で、右の列の全操作とページの主操作に届く〔未確認〕。
 - 窓が大きいときは、飾りや大きなメーターで埋めない。
 - 窓が大きいときは、次の順で使う〔一部 #976：1 はホームの声の通り道・VST・接続・設定で入れた。音づくりの子の右の列は単位3〕。

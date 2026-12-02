@@ -289,7 +289,7 @@ mod tests {
         ] {
             assert!(super::width(name) > gpui_kit::px(0.));
         }
-        for name in ["page", "section", "inset", "item"] {
+        for name in ["page", "page-narrow", "section", "inset", "item"] {
             assert!(super::space(name) > gpui_kit::px(0.));
         }
         for name in [

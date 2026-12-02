@@ -25,6 +25,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 | 窓をトレイへ隠す | GPUI に窓を隠す手段が無い（`App::hide` は Windows では何もしない）。`window.on_window_should_close` で false を返して閉じるのを止め、`window.window_handle()`（`raw-window-handle`）の HWND に Win32 の `ShowWindow(SW_HIDE)`。出すときは `SW_SHOW` のあと `activate_window` | `desktop.rs` の `set_shown`、`view.rs` の `new` |
 | 自前の描画 | `canvas(prepaint, paint)` の paint で `PathBuilder::fill()`／`stroke(px(..))` に `add_polygon` で点を渡し、`window.paint_path`。はみ出しは `with_content_mask` で切る。塗りには `linear_gradient` の `Background` も渡せ、グラデーションはパスの外接矩形に掛かる（2色まで） | `home.rs` の `paint_wave` |
 | 動きを減らす設定 | `cx.reduce_motion()`（`App`）を渡し、時間の流れの描画を止めて今の値だけにする。Windows の設定は、起動時に1回読んで渡す（下の落とし穴） | `view.rs` の `tick`、`auralyn-ui-model` の `flow` |
+| 領域の幅で余白を変える | `container_query` のコールバックが、割り当てられた大きさを受けて中身を作る。中身は配置のあとに別の根として組まれ、入れ物の大きさに影響しないので、縦に送る領域ごと中に入れる。窓の幅は読まない | `part::page` |
 | 日本語入力 | GPUI Kit の `Input` / `InputState` を使う。自前の文字入力は作らない | `view.rs` |
 
 ## 落とし穴

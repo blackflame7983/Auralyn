@@ -387,7 +387,7 @@ pub fn stack() -> Div {
     div().flex().flex_col().gap(color::space("section"))
 }
 
-/// 2列の上に、2列と同じ幅で置く（ホームの声の通り道）。1列に折り返したときは、その1列の幅になる。
+/// 2列の上に、2列と同じ幅で置く（ホームの声の通り道、ホットキーの一覧）。1列に折り返したときは、その1列の幅になる。
 pub fn across(content: impl IntoElement) -> Div {
     div().w_full().max_w(two_columns()).child(content)
 }
@@ -395,6 +395,47 @@ pub fn across(content: impl IntoElement) -> Div {
 /// 2列を並べたときの幅の上限：`column-max` の2列と、列の間。
 fn two_columns() -> Pixels {
     color::width("column-max") * 2. + color::space("section")
+}
+
+/// ページの外周。外周 `space.page` の内側に2列（`column` の2列と列の間）が並ぶ幅からは `space.page`、
+/// それより狭いページ（1列に折り返す）では `space.page-narrow` にして、中身へ幅を譲る（DESIGN 5.5）。
+/// `width` はページの領域の幅（`page` の `container_query` が測る）で、窓の幅ではない。
+pub fn page_inset(width: Pixels) -> Pixels {
+    let wide = color::space("page");
+    if width - wide * 2. >= color::width("column") * 2. + color::space("section") {
+        wide
+    } else {
+        color::space("page-narrow")
+    }
+}
+
+/// ページの領域：縦に送り、外周を `page_inset` で決める。`overlay` は外周を受け、ページの上に重ねるもの（お知らせ）を返す。
+/// 外周はページの領域の幅で選び、窓の幅は読まない（DESIGN 10.8）。
+pub fn page(
+    scroll: &ScrollHandle,
+    label: &'static str,
+    content: impl IntoElement,
+    overlay: Option<impl FnOnce(Pixels) -> AnyElement + 'static>,
+) -> impl IntoElement {
+    let scroll = scroll.clone();
+    let content = content.into_any_element();
+    container_query(move |size, _, _| {
+        let inset = page_inset(size.width);
+        scroll_y(
+            &scroll,
+            div()
+                .id("page")
+                .role(Role::Main)
+                .aria_label(label)
+                .p(inset)
+                .child(content),
+            color::background(),
+        )
+        .size_full()
+        .children(overlay.map(|overlay| overlay(inset)))
+    })
+    .min_w_0()
+    .flex_1()
 }
 
 /// 広い窓では2列、狭くなると1列に折り返す（各列は `column`〜`column-max`）。左に主な情報、右に補助を置く。
@@ -1065,4 +1106,26 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
                 .text_color(color::foreground())
                 .accessibility_label(label),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::color;
+    use gpui_kit::px;
+
+    #[test]
+    fn the_page_inset_is_wide_only_where_two_columns_fit_inside_it() {
+        // 外周 24px は2列が並ぶページだけ。1列に折り返すページは 16px にして中身へ幅を譲る（DESIGN 5.5）。
+        let two_columns = color::width("column") * 2. + color::space("section");
+        assert!(color::space("page-narrow") < color::space("page"));
+        for width in (300..=1600).map(|width| px(width as f32)) {
+            let wide = width - color::space("page") * 2. >= two_columns;
+            let expected = if wide { "page" } else { "page-narrow" };
+            assert_eq!(
+                super::page_inset(width),
+                color::space(expected),
+                "{width:?}"
+            );
+        }
+    }
 }

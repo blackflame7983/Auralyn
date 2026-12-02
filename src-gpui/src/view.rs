@@ -1561,10 +1561,10 @@ impl Render for MainView {
                 })
             })
         };
-        let banner = self
-            .message
-            .clone()
-            .map(|message| message_banner(message, lang, &entity));
+        let banner = self.message.clone().map(|message| {
+            let entity = entity.clone();
+            move |inset| message_banner(message, lang, &entity, inset).into_any_element()
+        });
         div()
             .size_full()
             .flex()
@@ -1581,12 +1581,7 @@ impl Render for MainView {
                     .child(band)
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::scroll_y(&self.page_scroll, div()
-                                .id("page")
-                                .role(Role::Main)
-                                .aria_label(self.page.label(lang))
-                                .p(color::space("page"))
-                                .child(crate::part::reveal(
+                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::reveal(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
                                     crate::part::stack().when(self.page != Page::Home, |this| {
                                         this.child(crate::part::page_title(self.page.name(lang)))
@@ -1801,13 +1796,17 @@ impl Render for MainView {
                                                     })
                                                 })
                                             };
-                                            crate::part::columns(
-                                                self.hotkeys.render(lang, &self.desktop, on.clone()),
-                                                crate::part::stack()
-                                                    .child(self.hotkeys.render_list(lang, on))
-                                                    .child(settings::app_keys(lang)),
-                                            )
-                                            .into_any_element()
+                                            // ホットキーの行は名前のほかに約 334px を使うので、2列の1列には収まらない。
+                                            // 一覧は2列の上に全幅で置き、一覧から選ぶ・アプリのキーをその下の2列に振り分ける。
+                                            crate::part::stack()
+                                                .child(crate::part::across(
+                                                    self.hotkeys.render(lang, &self.desktop, on.clone()),
+                                                ))
+                                                .child(crate::part::columns(
+                                                    self.hotkeys.render_list(lang, on),
+                                                    settings::app_keys(lang),
+                                                ))
+                                                .into_any_element()
                                         }
                                         Section::System => crate::part::columns(
                                             crate::part::stack()
@@ -1934,12 +1933,10 @@ impl Render for MainView {
                                 )),
                             }
                                     }),
-                                )), color::background())
-                                .h_full()
-                                .min_w_0()
-                                .flex_1()
+                                ),
                                 // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
-                                .children(banner),
+                                banner,
+                            ),
                         ),
                     ),
             )
@@ -1949,13 +1946,19 @@ impl Render for MainView {
 
 /// 上のお知らせ。ページの上端に浮く面（`popover`）として重ね、× か Esc で閉じる。
 /// GPUI Kit の Alert の閉じる印はキーで届かないので、自前の面に読み上げの名前を付けた閉じるボタンを置く。
-fn message_banner(message: Message, lang: Lang, entity: &Entity<MainView>) -> impl IntoElement {
+/// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。
+fn message_banner(
+    message: Message,
+    lang: Lang,
+    entity: &Entity<MainView>,
+    inset: Pixels,
+) -> impl IntoElement {
     let close = entity.clone();
     div()
         .absolute()
         .top(color::space("item"))
-        .left(color::space("page"))
-        .right(color::space("page"))
+        .left(inset)
+        .right(inset)
         .child(
             div()
                 .id("message")

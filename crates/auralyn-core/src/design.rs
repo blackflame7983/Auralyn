@@ -83,7 +83,7 @@ pub struct Tokens {
     pub radius: BTreeMap<String, f32>,
     /// 幅（px）：`content` は1列の中身の最大幅、`column` と `column-max` は2列の各列の最小幅と最大幅、`flex-min` は伸びる欄の最小幅、`field` は短い欄の幅。
     pub width: BTreeMap<String, f32>,
-    /// 余白（px）：`page` ページの外周、`section` 題名の下・カードの間・列の間、`inset` カードの内側、`item` カードの中の要素の間。
+    /// 余白（px）：`page` ページの外周、`page-narrow` 2列が並ばない狭いページの外周、`section` 題名の下・カードの間・列の間、`inset` カードの内側、`item` カードの中の要素の間。
     pub space: BTreeMap<String, f32>,
     /// 不透明度の段：`wash` 薄い地、`tint` 選んだ・乗せた地、`selection` 文字の選択、`edge` 縁、`half` 押せない・OFF、`press` 押している、`hover` 乗せている。
     pub opacity: BTreeMap<String, f32>,
