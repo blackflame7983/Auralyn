@@ -15,7 +15,6 @@ use gpui_kit::*;
 
 use crate::color;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{REVEAL, REVEAL_RISE};
 
 /// レールの幅（76px）。
 const RAIL_WIDTH: f32 = 76.;
@@ -231,7 +230,7 @@ pub struct Children {
     pub selected: usize,
 }
 
-/// レールの右に出す、今の行き先の中の子の列。行き先を開くたびに横からふわっと出す（`epoch`）。
+/// レールの右に出す、今の行き先の中の子の列。行き先を開くたびに、ページと同じく不透明度だけで出す（`epoch`、`part::fade`）。
 pub fn subnav(
     title: &'static str,
     children: Children,
@@ -248,7 +247,8 @@ pub fn subnav(
         .h_full()
         .border_r_1()
         .border_color(color::border())
-        .child(
+        .child(crate::part::fade(
+            ElementId::NamedInteger("subnav".into(), epoch),
             div()
                 .flex()
                 .flex_col()
@@ -284,17 +284,8 @@ pub fn subnav(
                                 )
                                 .on_click(move |_, window, cx| on_child(index, window, cx))
                         }),
-                )
-                .with_animation(
-                    ElementId::NamedInteger("subnav".into(), epoch),
-                    Animation::new(REVEAL).with_easing(ease_out_quint()),
-                    |this, delta| {
-                        this.opacity(delta)
-                            .relative()
-                            .left(px(-REVEAL_RISE * (1. - delta)))
-                    },
                 ),
-        )
+        ))
 }
 
 /// 帯の入出力の機器名。

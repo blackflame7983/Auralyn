@@ -111,37 +111,45 @@ pub fn disclosure(
         )
 }
 
-/// 開いた区画の中身が出てくる時間と、下から上がる量。画面を開いたときも同じ動きにする。
-pub const REVEAL: Duration = Duration::from_millis(220);
-pub const REVEAL_RISE: f32 = 8.;
+/// 開いた区画の中身が出てくる時間と、下から上がる量。
+const REVEAL: Duration = Duration::from_millis(220);
+const REVEAL_RISE: f32 = 8.;
 
-/// 画面の中で切り替わる部分（入力の種類・開いた欄）の動き。画面を開くときより短く、小さくする。
-const SHIFT: Duration = Duration::from_millis(160);
-const SHIFT_RISE: f32 = 4.;
-
-/// 中身を下からふわっと出す。`id` が変わるたびに動き直す。
+/// 開いた区画の中身を下からふわっと出す。`id` が変わるたびに動き直す。
 pub fn reveal<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
-    rise(id, element, REVEAL, REVEAL_RISE)
-}
-
-/// 画面の中で切り替わった部分を、控えめにふわっと出す。`id` に今の選択を含めると、選び直すたびに動く。
-pub fn shift<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
-    rise(id, element, SHIFT, SHIFT_RISE)
-}
-
-fn rise<E: IntoElement + Styled + 'static>(
-    id: ElementId,
-    element: E,
-    duration: Duration,
-    distance: f32,
-) -> impl IntoElement {
     element.with_animation(
         id,
-        Animation::new(duration).with_easing(ease_out_quint()),
-        move |this, delta| {
+        Animation::new(REVEAL).with_easing(ease_out_quint()),
+        |this, delta| {
             this.opacity(delta)
                 .relative()
-                .top(px(distance * (1. - delta)))
+                .top(px(REVEAL_RISE * (1. - delta)))
+        },
+    )
+}
+
+/// 画面の中で切り替わる部分（入力の種類・開いた欄）が下から上がる量。
+const SHIFT_RISE: f32 = 4.;
+
+/// ページ・子の列を開いたとき、中身を不透明度だけで短く出す（`motion.page`）。動かさないので、切り替えの速さを損なわない。
+/// `id` が変わるたびに動き直す。
+pub fn fade<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(color::motion("page")).with_easing(ease_out_quint()),
+        |this, delta| this.opacity(delta),
+    )
+}
+
+/// 画面の中で切り替わった部分を、控えめにふわっと出す（`motion.shift`）。`id` に今の選択を含めると、選び直すたびに動く。
+pub fn shift<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(color::motion("shift")).with_easing(ease_out_quint()),
+        |this, delta| {
+            this.opacity(delta)
+                .relative()
+                .top(px(SHIFT_RISE * (1. - delta)))
         },
     )
 }

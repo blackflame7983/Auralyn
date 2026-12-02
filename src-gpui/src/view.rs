@@ -87,7 +87,7 @@ pub struct MainView {
     desktop: Desktop,
     lang: Lang,
     page: Page,
-    /// 画面を開いた回数。変わるたびに中身を下からふわっと出し、送り位置を先頭へ戻す（`turn_page`）。
+    /// 画面を開いた回数。変わるたびに中身を不透明度だけで短く出し（`part::fade`）、送り位置を先頭へ戻す（`turn_page`）。
     page_epoch: u64,
     /// 中央の列と右の列の送り位置（続きの印に使う）。
     page_scroll: ScrollHandle,
@@ -1627,7 +1627,7 @@ impl Render for MainView {
                     .child(band)
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::reveal(
+                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::fade(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
                                     crate::part::stack().when(self.page != Page::Home, |this| {
                                         this.child(crate::part::page_title(self.page.name(lang)))

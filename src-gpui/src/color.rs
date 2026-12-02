@@ -1,6 +1,7 @@
 //! 色は `design/tokens.json`（`auralyn-core` が埋め込んで読む）の、選んでいるテーマから取る。値をここで書かない。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use auralyn_core::design::{tokens, Theme};
 use gpui_kit::component::ThemeColor;
@@ -252,6 +253,16 @@ pub fn width(name: &str) -> Pixels {
         .unwrap_or_else(|| panic!("tokens.json に幅 {name} がありません")))
 }
 
+/// 動きの時間。値は `tokens.json` の `motion`（ms）から取る（DESIGN 5.6）。
+pub fn motion(name: &str) -> Duration {
+    Duration::from_secs_f32(
+        tokens()
+            .motion(name)
+            .unwrap_or_else(|| panic!("tokens.json に動きの時間 {name} がありません"))
+            / 1000.,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use auralyn_core::design::Theme;
@@ -353,6 +364,11 @@ mod tests {
             "hover",
         ] {
             assert!(super::opacity(name) > 0.0);
+        }
+        for name in [
+            "page", "shift", "open", "close", "enter", "exit", "slide", "pulse",
+        ] {
+            assert!(!super::motion(name).is_zero());
         }
     }
 }

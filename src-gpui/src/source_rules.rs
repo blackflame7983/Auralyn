@@ -139,6 +139,18 @@ fn only_part_names_mute_toggles() {
     );
 }
 
+/// 動きは `part` だけが作り、時間はトークン（`color::motion`）から取る。本番中に目を引く動き（実行中の点・緊急ミュートの脈）を
+/// 画面ごとに足させない（DESIGN 5.6、ui-ux-100 の原則5）。
+#[test]
+fn only_part_animates() {
+    let offenders =
+        outside_part(|text| text.contains("with_animation(") || text.contains("Animation::new("));
+    assert!(
+        offenders.is_empty(),
+        "part::fade・part::shift など part の動きを使ってください: {offenders:?}"
+    );
+}
+
 /// ページの幅の上限は、トークンの名前（`color::width`）から `part` が決める。画面に px の最大幅を書かない（G3、監査 S3）。
 #[test]
 fn only_part_sets_max_widths_in_px() {
