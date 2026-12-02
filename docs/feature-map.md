@@ -5,10 +5,10 @@
 
 | 利用者の機能 | 行き先 | 画面（`src-gpui/src/`） | 規則（`crates/auralyn-ui-model/src/`） | 中核（`crates/vst-host/src/`） |
 | --- | --- | --- | --- | --- |
-| ホーム・開始停止・メーター・音の流れ | ホーム | `home.rs`、`view.rs`、`view/safety.rs`、`live.rs` | `meter.rs`、`flow.rs`、`session.rs` | `audio.rs`、`audio/` |
+| ホーム・開始停止・メーター・音の流れ | ホーム | `home.rs`、`view.rs`、`view/safety.rs`、`live.rs` | `meter.rs`、`flow.rs`、`session.rs`、`chain.rs` | `audio.rs`、`audio/` |
 | 接続の確認（経路・送り先・履歴） | ホーム | `prep.rs`、`prep_file.rs` | `preparation.rs`、`diagnostics.rs` | `routing_diag.rs` |
 | 接続・ASIO・周波数とバッファ・入力のペア | 接続 | `connect.rs`、`setup.rs`、`setups.rs`、`usage_file.rs` | `connect.rs`、`setup.rs`、`channel_signal.rs` | `audio_engine/devices.rs`、`audio_engine/channel_scan.rs` |
-| 音づくり・ノイズ低減・ピーク保護・プリセット（歌／雑談を含む） | 音づくり | `sound.rs`、`limiter.rs`、`measure.rs`、`presets.rs`、`preset_file.rs`、`modes.rs` | `sound.rs`、`peak.rs`、`measurement.rs`、`profile.rs`、`live_modes.rs` | `audio_engine/`、`profile/` |
+| 音づくり・ノイズ低減・ピーク保護・プリセット（歌／雑談を含む） | 音づくり | `sound.rs`、`limiter.rs`、`measure.rs`、`presets.rs`、`preset_file.rs`、`modes.rs` | `sound.rs`、`peak.rs`、`chain.rs`、`measurement.rs`、`profile.rs`、`live_modes.rs` | `audio_engine/`、`profile/` |
 | VSTの追加・並び・音量 | VST | `vst.rs`、`vst_folders.rs`、`scan_file.rs`、`recent_file.rs`、`store.rs`、`recovery.rs` | `rack.rs`、`scan_folders.rs`、`recovery.rs` | `vst_host/`、`bundle/` |
 | 配信ミックス・ミックス後の VST | 接続・VST | `mix.rs`、`post_mix.rs` | `mix.rs`、`post_mix.rs`、`music.rs`、`live_output.rs` | `audio_engine/mixing/` |
 | ボイスチェック（録音・試聴） | 音づくり | `voice.rs` | `voice_check.rs` | `audio_engine/` |

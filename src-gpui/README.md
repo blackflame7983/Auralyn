@@ -50,4 +50,11 @@ cargo run -p auralyn-gpui
 
 `npm run verify -- --static --rust`（Windows）が、ワークスペース全体の fmt・Clippy と試験を回す。CI は Linux で `auralyn-core`・`auralyn-ui-model` の Clippy・試験と全体の書式を、Windows で `auralyn-gpui` の試験（`cargo test --locked -p auralyn-gpui`）を見る。`vst-host` の試験と、`vst-host`・`src-gpui` の Clippy は CI に無い。実機での合否は、確かめた日・手順・結果を PR に書く。
 
+描画の負荷を測るときは、環境変数 `AURALYN_FRAME_STATS=1` を付けて起動する。1秒ごとに target `frame` の info ログへ `window_ms=1001 renders=61 render_avg_us=850 render_max_us=2400 tick_notifies=61` の形の1行を出す（`MainView::render` を組んだ回数と、組む時間の平均・最長、周期が `cx.notify()` した回数。`renders` は notify 以外の描き直しも含む）。リリースビルドは窓だけのアプリでコンソールを持たないので、標準エラーをファイルへ向けて起動する。
+
+```powershell
+$env:AURALYN_FRAME_STATS = "1"
+Start-Process target\release\auralyn-gpui.exe -RedirectStandardError frame.log
+```
+
 ビルド領域はリポジトリ直下の `target`（ワークスペースで1つ、`Cargo.lock` も1つ）。
