@@ -1,5 +1,6 @@
 //! スライダーの値を押して数を入れる欄（#988）。同時に開くのは1つだけなので、アプリ全体で1つ持つ。
-//! Enter で入れた数にして送り、保存する（離したときと同じ Change→Release）。Esc で取り消し、フォーカスが外れても閉じる。
+//! Enter で入れた数にして送り、保存する（離したときと同じ Change→Release）。Esc で取り消す。どちらも値のボタンへフォーカスを戻す。
+//! Tab や別の所を押してフォーカスが外れたときも閉じるが、フォーカスは移った先に残す。
 
 use auralyn_ui_model::typed::typed;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -9,8 +10,8 @@ use gpui_kit::*;
 struct Open {
     slider: EntityId,
     input: Entity<InputState>,
-    /// 開く前のフォーカス（値のボタン）。閉じたら戻す。
-    back: Option<FocusHandle>,
+    /// 値のボタン。Enter・Esc で閉じたら戻す。
+    back: FocusHandle,
     _events: Subscription,
 }
 
@@ -27,9 +28,14 @@ pub fn editing(slider: &Entity<SliderState>, cx: &App) -> Option<Entity<InputSta
         .map(|open| open.input.clone())
 }
 
-/// 欄を開く。`shown` は今の値の表示（選んだ状態で入れておく）。
-pub fn open(slider: &Entity<SliderState>, shown: String, window: &mut Window, cx: &mut App) {
-    let back = window.focused(cx);
+/// 欄を開く。`back` は値のボタン、`shown` は今の値の表示（選んだ状態で入れておく）。
+pub fn open(
+    slider: &Entity<SliderState>,
+    back: &FocusHandle,
+    shown: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let input = cx.new(|cx| InputState::new(window, cx).default_value(shown));
     input.update(cx, |input, cx| {
         input.focus(window, cx);
@@ -54,29 +60,34 @@ pub fn open(slider: &Entity<SliderState>, shown: String, window: &mut Window, cx
                     });
                     close(window, cx);
                 }
-                InputEvent::Blur => close(window, cx),
+                InputEvent::Blur => finish(false, window, cx),
                 _ => {}
             },
         );
     cx.set_global(ValueEdit(Some(Open {
         slider: slider.entity_id(),
         input,
-        back,
+        back: back.clone(),
         _events: events,
     })));
     window.refresh();
 }
 
-/// 欄を閉じ、開く前のフォーカスへ戻す（Esc・Enter のあと）。
+/// 欄を閉じ、値のボタンへフォーカスを戻す（Esc・Enter のあと）。
 pub fn close(window: &mut Window, cx: &mut App) {
+    finish(true, window, cx);
+}
+
+/// 欄を閉じる。`refocus` は値のボタンへフォーカスを戻すか。
+fn finish(refocus: bool, window: &mut Window, cx: &mut App) {
     // 受け手の中で自分の購読を落とさないよう、次に回す。
-    window.defer(cx, |window, cx| {
-        let open = cx
+    window.defer(cx, move |window, cx| {
+        let back = cx
             .try_global::<ValueEdit>()
             .and_then(|edit| edit.0.as_ref())
-            .and_then(|open| open.back.clone());
+            .map(|open| open.back.clone());
         cx.set_global(ValueEdit::default());
-        if let Some(back) = open {
+        if let Some(back) = back.filter(|_| refocus) {
             window.focus(&back, cx);
         }
         window.refresh();

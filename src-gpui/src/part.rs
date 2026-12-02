@@ -642,6 +642,8 @@ pub struct Level {
     state: Entity<SliderState>,
     default: f32,
     held: Rc<Cell<bool>>,
+    /// 値のボタンのフォーカス。数の欄を出している間（ボタンを描かない間）も残し、Enter・Esc で閉じたら戻す。
+    focus: FocusHandle,
 }
 
 impl Level {
@@ -665,6 +667,7 @@ impl Level {
             state,
             default,
             held,
+            focus: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -874,6 +877,7 @@ fn value_box(
                 .into_any_element(),
             None => {
                 let state = level.state.clone();
+                let back = level.focus.clone();
                 div()
                     .id(ElementId::NamedInteger(
                         "slider-value".into(),
@@ -885,15 +889,14 @@ fn value_box(
                         let open = shown.clone();
                         this.role(Role::Button)
                             .aria_label(core_with(lang, keys::TYPE_VALUE, &[("name", &named)]))
-                            .focusable()
-                            .tab_stop(true)
+                            .track_focus(&level.focus)
                             .cursor_pointer()
                             .hover(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
                             .focus_visible(|style| {
                                 style.bg(color::muted().opacity(color::opacity("tint")))
                             })
                             .on_click(move |_, window, cx| {
-                                crate::value_edit::open(&state, open.clone(), window, cx)
+                                crate::value_edit::open(&state, &back, open.clone(), window, cx)
                             })
                     })
                     .child(shown)
