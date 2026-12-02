@@ -186,7 +186,6 @@
   "prep.failed": "Output failure / audio error",
   "prep.pending": "Settings pending / awaiting verification",
   "prep.muted": "Muted / 0%",
-  "prep.steps": "Connection details",
   "prep.ackPurpose": "This records whether this step is done, for this session only. Changing the sound or output settings, or stopping, cancels it.",
   "structure.noise.adaptive": "Adapt to the room",
   "structure.diagnostics": "Diagnostics",

@@ -3,7 +3,6 @@
 
 use auralyn_ui_model::peak::{self, Limit, Peak};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::slider::SliderState;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -11,18 +10,16 @@ use gpui_kit::*;
 
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, paragraphs, OnCommand};
-use crate::sound::{range, slider_row, unknown, Row};
+use crate::part::{card, note, paragraphs, tenth, whole, Level, OnCommand};
 
 pub struct LimiterPanel {
     limit: Limit,
     /// 天井（dBFS）と復帰時間（ms）。動かしている間も送り、離したら読み直す（`MainView` が購読する）。
-    pub ceiling: Entity<SliderState>,
-    pub release: Entity<SliderState>,
+    /// 動かしている間の読み直しでは、つまみを動かさない（`Level::sync`）。
+    pub ceiling: Level,
+    pub release: Level,
     /// `None` は読めていない。
     peak: Option<Peak>,
-    /// つまみを動かしている間（離すまで）。この間の読み直しではつまみを動かさない。
-    dragging: bool,
     /// 最後に読めた ON/OFF。止まっていて読めない間も、スイッチはこれを示す（次の開始で付け直される）。
     enabled: bool,
 }
@@ -31,10 +28,9 @@ impl LimiterPanel {
     pub fn new<V: 'static>(limit: Limit, cx: &mut Context<V>) -> Self {
         Self {
             limit,
-            ceiling: range(cx, peak::CEILING_DB),
-            release: range(cx, peak::RELEASE_MS),
+            ceiling: Level::new(cx, peak::CEILING_DB, peak::DEFAULT_CEILING_DB),
+            release: Level::new(cx, peak::RELEASE_MS, peak::DEFAULT_RELEASE_MS),
             peak: None,
-            dragging: false,
             enabled: false,
         }
     }
@@ -42,13 +38,12 @@ impl LimiterPanel {
     /// `answered` は変えた命令への返事（`peak::moves_sliders`）。
     pub fn set(&mut self, peak: Option<Peak>, answered: bool, window: &mut Window, cx: &mut App) {
         let before = self.peak;
+        let dragging = self.ceiling.held() || self.release.held();
         if let Some(peak) =
-            peak.filter(|&peak| peak::moves_sliders(before, peak, answered, self.dragging))
+            peak.filter(|&peak| peak::moves_sliders(before, peak, answered, dragging))
         {
-            self.ceiling
-                .update(cx, |state, cx| state.set_value(peak.ceiling_db, window, cx));
-            self.release
-                .update(cx, |state, cx| state.set_value(peak.release_ms, window, cx));
+            self.ceiling.sync(peak.ceiling_db, window, cx);
+            self.release.sync(peak.release_ms, window, cx);
         }
         if let Some(peak) = peak {
             self.enabled = peak.enabled;
@@ -57,8 +52,7 @@ impl LimiterPanel {
     }
 
     /// 離したときに送る天井と復帰時間（スライダーの値を刻みにそろえる）。
-    pub fn limits(&mut self, cx: &App) -> Command {
-        self.dragging = false;
+    pub fn limits(&self, cx: &App) -> Command {
         let (ceiling_db, release_ms) = self.chosen(cx);
         Command::SetPeakLimits {
             limit: self.limit,
@@ -68,8 +62,7 @@ impl LimiterPanel {
     }
 
     /// 動かしている間に送る値（送るだけ）。
-    pub fn preview(&mut self, cx: &App) -> Command {
-        self.dragging = true;
+    pub fn preview(&self, cx: &App) -> Command {
         let (ceiling_db, release_ms) = self.chosen(cx);
         Command::PreviewPeakLimits {
             limit: self.limit,
@@ -80,8 +73,8 @@ impl LimiterPanel {
 
     fn chosen(&self, cx: &App) -> (f32, f32) {
         (
-            peak::snap(peak::CEILING_DB, self.ceiling.read(cx).value().end()),
-            peak::snap(peak::RELEASE_MS, self.release.read(cx).value().end()),
+            peak::snap(peak::CEILING_DB, self.ceiling.value(cx)),
+            peak::snap(peak::RELEASE_MS, self.release.value(cx)),
         )
     }
 
@@ -96,7 +89,7 @@ impl LimiterPanel {
     }
 
     /// `locked` は操作ロック中。エンジンが断るので、先に操作を止めて理由を出す。
-    pub fn render(&self, lang: Lang, locked: bool, cx: &App, send: OnCommand) -> impl IntoElement {
+    pub fn render(&self, lang: Lang, locked: bool, send: OnCommand) -> impl IntoElement {
         let limit = self.limit;
         let true_peak = limit == Limit::TruePeak;
         let unread = self.peak.is_none();
@@ -148,7 +141,7 @@ impl LimiterPanel {
                     .child(div().text_sm().child(core_with(
                         lang,
                         keys::TRUE_PEAK_REDUCTION,
-                        &[("db", &format!("{:.1}", lookahead.reduction_db))],
+                        &[("db", &tenth(lookahead.reduction_db))],
                     )))
                 })
                 .child(
@@ -158,40 +151,26 @@ impl LimiterPanel {
                         .font_weight(FontWeight::MEDIUM)
                         .child(core(lang, keys::PEAK_DETAILS)),
                 )
-                .child(slider_row(
-                    lang,
-                    Row {
-                        label: keys::PEAK_CEILING,
-                        named: format!("{} {}", core(lang, title), core(lang, keys::PEAK_CEILING))
-                            .into(),
-                        state: &self.ceiling,
-                        default: peak::DEFAULT_CEILING_DB,
-                        show: if unread {
-                            unknown
-                        } else {
-                            |v| format!("{v:.1}")
-                        },
-                        disabled,
-                    },
-                    cx,
-                ))
-                .child(slider_row(
-                    lang,
-                    Row {
-                        label: keys::PEAK_RELEASE,
-                        named: format!("{} {}", core(lang, title), core(lang, keys::PEAK_RELEASE))
-                            .into(),
-                        state: &self.release,
-                        default: peak::DEFAULT_RELEASE_MS,
-                        show: if unread {
-                            unknown
-                        } else {
-                            |v| format!("{v:.0}")
-                        },
-                        disabled,
-                    },
-                    cx,
-                )),
+                .child(
+                    self.ceiling
+                        .row(
+                            lang,
+                            format!("{} {}", core(lang, title), core(lang, keys::PEAK_CEILING)),
+                            if unread { unknown } else { tenth },
+                        )
+                        .label(core(lang, keys::PEAK_CEILING))
+                        .disabled(disabled),
+                )
+                .child(
+                    self.release
+                        .row(
+                            lang,
+                            format!("{} {}", core(lang, title), core(lang, keys::PEAK_RELEASE)),
+                            if unread { unknown } else { whole },
+                        )
+                        .label(core(lang, keys::PEAK_RELEASE))
+                        .disabled(disabled),
+                ),
         )
         .icon(if true_peak {
             IconName::ShieldCheck
@@ -214,4 +193,9 @@ impl LimiterPanel {
             ),
         )
     }
+}
+
+/// まだ読めていない値（スライダーは既定の値のまま）。
+fn unknown(_: f32) -> String {
+    "—".into()
 }

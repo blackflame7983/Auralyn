@@ -677,7 +677,6 @@ pub mod keys {
     pub const PREP_SIGNAL: &str = "prep.signal";
     pub const PREP_SIGNAL_UNKNOWN: &str = "prep.signalUnknown";
     pub const PREP_STALE: &str = "prep.stale";
-    pub const PREP_STEPS: &str = "prep.steps";
     pub const PREP_TARGET: &str = "prep.target";
     pub const PREP_TITLE: &str = "prep.title";
     pub const PREP_UNCONFIRM: &str = "prep.unconfirm";
@@ -772,7 +771,7 @@ pub mod keys {
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
     #[cfg(test)]
-    pub const ALL: [&str; 759] = [
+    pub const ALL: [&str; 758] = [
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
         BAND_NEXT_ROUTE,
@@ -1471,7 +1470,6 @@ pub mod keys {
         PREP_SIGNAL,
         PREP_SIGNAL_UNKNOWN,
         PREP_STALE,
-        PREP_STEPS,
         PREP_TARGET,
         PREP_TITLE,
         PREP_UNCONFIRM,

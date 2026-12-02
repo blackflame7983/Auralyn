@@ -186,7 +186,6 @@
   "prep.failed": "出力失敗・音声エラー",
   "prep.pending": "設定の反映・確認待ち",
   "prep.muted": "出力ミュート・音量ゼロ",
-  "prep.steps": "接続の詳細",
   "prep.ackPurpose": "準備が済んだかを、このセッションの間だけ記録します。音や出力の設定を変えたり、止めたりすると取り消されます。",
   "structure.noise.adaptive": "環境に合わせる",
   "structure.diagnostics": "診断情報",

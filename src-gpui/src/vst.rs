@@ -10,7 +10,7 @@ use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
-use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
@@ -20,7 +20,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::{Command, Slot};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, OnCommand};
+use crate::part::{card, note, Level, OnCommand};
 
 /// 追加の候補の1行。検索は [`Candidate::matches`] に任せる。
 #[derive(Clone)]
@@ -85,7 +85,7 @@ pub struct Look {
 
 /// 読めている VST ごとの音量のスライダー（ID で引く）。動かしている間は送るだけ、離したら保存する。
 #[derive(Default)]
-pub struct Gains(HashMap<String, (Entity<SliderState>, Subscription)>);
+pub struct Gains(HashMap<String, (Level, Subscription)>);
 
 impl Gains {
     /// 並びに合わせてスライダーを作り直し、値をエンジンの値に合わせる。`send` はスライダーの音量の送り先。
@@ -99,35 +99,33 @@ impl Gains {
     ) {
         let mut old = std::mem::take(&mut self.0);
         for slot in rack.iter().filter(|slot| slot.loaded) {
-            let (state, subscription) = old.remove(&slot.id).unwrap_or_else(|| {
-                let state = cx.new(|_| SliderState::new().min(0.).max(200.).step(1.));
+            let (level, subscription) = old.remove(&slot.id).unwrap_or_else(|| {
+                let level = Level::new(cx, (0., 200., 1.), 100.);
                 let id = slot.id.clone();
-                let subscription = cx.subscribe(&state, move |this, _, event: &SliderEvent, _| {
-                    let command = match event {
-                        SliderEvent::Change(_) => ops.preview_gain,
-                        SliderEvent::Release(_) => Some(ops.gain),
-                    };
-                    let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                    if let Some(command) = command {
-                        send(
-                            this,
-                            command(id.clone(), rack::gain_from_percent(value.end())),
-                        );
-                    }
-                });
-                (state, subscription)
+                let subscription =
+                    cx.subscribe(level.state(), move |this, _, event: &SliderEvent, _| {
+                        let command = match event {
+                            SliderEvent::Change(_) => ops.preview_gain,
+                            SliderEvent::Release(_) => Some(ops.gain),
+                        };
+                        let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                        if let Some(command) = command {
+                            send(
+                                this,
+                                command(id.clone(), rack::gain_from_percent(value.end())),
+                            );
+                        }
+                    });
+                (level, subscription)
             });
-            let percent = rack::gain_percent(slot.gain);
-            state.update(cx, |state, cx| state.set_value(percent, window, cx));
-            self.0.insert(slot.id.clone(), (state, subscription));
+            // 動かしている間に届いた並びでは、つまみを戻さない（離したときの値が送られる）。
+            level.sync(rack::gain_percent(slot.gain), window, cx);
+            self.0.insert(slot.id.clone(), (level, subscription));
         }
     }
 
-    /// スライダーと、その値（動かしている間もついてくる）。
-    fn get<'a>(&'a self, id: &str, cx: &App) -> Option<(&'a Entity<SliderState>, f32)> {
-        self.0
-            .get(id)
-            .map(|(state, _)| (state, state.read(cx).value().end()))
+    fn get(&self, id: &str) -> Option<&Level> {
+        self.0.get(id).map(|(level, _)| level)
     }
 }
 
@@ -148,13 +146,7 @@ pub fn fill_catalog(
 }
 
 /// 並びの一覧。
-pub fn list(
-    rack: &[Slot],
-    gains: &Gains,
-    look: Look,
-    cx: &App,
-    send: OnCommand,
-) -> impl IntoElement {
+pub fn list(rack: &[Slot], gains: &Gains, look: Look, send: OnCommand) -> impl IntoElement {
     let last = rack.len().saturating_sub(1);
     div()
         .id(SharedString::from(format!("{}-rack", look.ops.prefix)))
@@ -165,7 +157,7 @@ pub fn list(
         .children(rack.iter().enumerate().map(|(index, slot)| {
             row(
                 slot,
-                gains.get(&slot.id, cx),
+                gains.get(&slot.id),
                 index,
                 index == last,
                 look,
@@ -348,7 +340,7 @@ impl VstPage {
                         locked: false,
                         lang,
                     };
-                    this.child(list(&self.rack, &self.gains, look, cx, send.clone()))
+                    this.child(list(&self.rack, &self.gains, look, send.clone()))
                 }
             })
             .when(self.rack.iter().any(|slot| !slot.loaded), |this| {
@@ -375,7 +367,7 @@ impl VstPage {
 /// 1024 幅の2列（1列 約 320px）でも名前が読めるよう、1段目には名前と ON/OFF だけを置く。
 fn row(
     slot: &Slot,
-    gain: Option<(&Entity<SliderState>, f32)>,
+    gain: Option<&Level>,
     index: usize,
     last: bool,
     look: Look,
@@ -555,8 +547,8 @@ fn row(
                 send((ops.place)(dragged.id.clone(), index), cx)
             })
         })
-        .when_some(gain, |this, (gain, percent)| {
-            this.child(volume(slot, gain, percent, look, send.clone()))
+        .when_some(gain, |this, gain| {
+            this.child(volume(slot, gain, look, send.clone()))
         })
         .context_menu(move |popup, _, _| menu.build(popup, look, send.clone()))
 }
@@ -683,59 +675,23 @@ impl Menu {
 }
 
 /// 下の行：音量（0〜200%）と、ミュート。番号の幅だけ字下げして名前にそろえる。
-fn volume(
-    slot: &Slot,
-    gain: &Entity<SliderState>,
-    percent: f32,
-    look: Look,
-    send: OnCommand,
-) -> impl IntoElement {
+fn volume(slot: &Slot, gain: &Level, look: Look, send: OnCommand) -> impl IntoElement {
     let Look { ops, lang, .. } = look;
     let name = slot.name.as_str();
     let named = |key| core_with(lang, key, &[("arg0", &name)]);
     let command = (ops.mute)(slot.id.clone(), !slot.muted);
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .pl(px(INDENT))
-        .child(div().flex_1().child(crate::part::slider(
-            gain,
-            crate::part::Guide {
-                range: (0., 200.),
-                value: percent,
-                mark: Some(100.),
-                disabled: false,
-                label: named(keys::VST_GAIN_NAMED).into(),
-            },
-        )))
-        .child(
-            div()
-                .flex_none()
-                .w(px(48.))
-                .text_sm()
-                .text_color(color::muted())
-                .child(format!("{percent}%")),
-        )
-        .child(
-            Button::new(SharedString::from(format!(
-                "{}-mute-{}",
-                ops.prefix, slot.id
-            )))
-            .label(core(lang, keys::VST_MUTE))
-            // 音を消しているときは危険の色にし、通常のトグルと見分ける。
-            .map(|this| {
-                if slot.muted {
-                    this.danger()
-                } else {
-                    this.outline()
-                }
-            })
-            .small()
-            .toggled(slot.muted)
-            .accessibility_label(named(keys::VST_MUTE_NAMED))
-            .on_click(move |_, _, cx| send(command.clone(), cx)),
-        )
+    div().pl(px(INDENT)).child(
+        gain.row(lang, named(keys::VST_GAIN_NAMED), crate::part::percent)
+            .trailing(
+                crate::part::mute(
+                    SharedString::from(format!("{}-mute-{}", ops.prefix, slot.id)),
+                    lang,
+                    slot.muted,
+                    named(keys::VST_MUTE_NAMED),
+                )
+                .on_click(move |_, _, cx| send(command.clone(), cx)),
+            ),
+    )
 }
 
 /// ホームの短い一覧の1行：番号・名前（状態の札）・編集・通す/外す。行の高さは札や操作の有無で変えない。

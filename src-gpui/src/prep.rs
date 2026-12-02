@@ -20,7 +20,7 @@ use gpui_kit::*;
 
 use crate::engine::{Command, Observation};
 use crate::i18n::{core, keys, Lang};
-use crate::part::{choices, note};
+use crate::part::{choices, note, Card, Fold};
 use crate::settings::Section;
 use crate::sound::Part;
 
@@ -50,7 +50,6 @@ pub enum Action {
     /// VST の画面や機器のつまみで音を変えた：確認をやり直す。
     Reset,
     Refresh,
-    Toggle,
 }
 
 pub struct PrepPanel {
@@ -69,8 +68,8 @@ pub struct PrepPanel {
     sequence: u64,
     /// 送り先の種類を替えたので、名前の欄を空にする（欄を書き換えるには窓が要るので次の `tick` で）。
     clear_receiver: bool,
-    /// 利用者が開閉を選んだ。`None` の間は、問題があるときだけ開く。
-    open: Option<bool>,
+    /// 開閉。利用者が選ぶまでは、問題があるときだけ開く。
+    fold: Fold,
     _subscription: Subscription,
 }
 
@@ -105,7 +104,7 @@ impl PrepPanel {
             confirming: None,
             sequence: 0,
             clear_receiver: false,
-            open: None,
+            fold: Fold::default(),
             _subscription,
         }
     }
@@ -227,10 +226,6 @@ impl PrepPanel {
                 self.external();
                 return None;
             }
-            Action::Toggle => {
-                self.open = Some(!self.is_open());
-                return None;
-            }
             Action::Refresh => {}
         }
         Some(self.read(None))
@@ -238,10 +233,6 @@ impl PrepPanel {
 
     fn problem(&self) -> bool {
         !self.availability().usable() || self.context.usage.is_none()
-    }
-
-    fn is_open(&self) -> bool {
-        self.open.unwrap_or_else(|| self.problem())
     }
 
     /// `on` は操作、`goto` はほかの画面を開く。
@@ -263,35 +254,15 @@ impl PrepPanel {
             let goto = goto.clone();
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| goto(page, window, cx)
         };
-        let open = self.is_open();
-        crate::part::card(
+        Card::new(
             core(lang, keys::PREP_TITLE),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().text_sm().child(status))
-                .child(
-                    Button::new("prep-toggle")
-                        .label(core(lang, keys::PREP_STEPS))
-                        .icon(if open {
-                            IconName::ChevronUp
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .outline()
-                        .small()
-                        .on_click(act(Action::Toggle)),
-                ),
-            div().when(open, |this| {
-                this.child(crate::part::reveal(
-                    "prep-body".into(),
-                    div().child(self.render_body(lang, availability, next, &on, act, open_page)),
-                ))
-            }),
+            self.render_body(lang, availability, next, &on, act, open_page),
         )
         .icon(IconName::ListChecks)
         .hint(lang, core(lang, keys::PREP_ACK_PURPOSE))
+        .summary(status)
+        .fold(&self.fold, false)
+        .open_by_default(self.problem())
     }
 
     fn render_body<A, G>(
