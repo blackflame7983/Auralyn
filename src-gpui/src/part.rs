@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use auralyn_ui_model::number;
+use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
@@ -473,6 +473,34 @@ pub fn columns(left: impl IntoElement, right: impl IntoElement) -> impl IntoElem
         .gap(color::space("section"))
         .child(column(left.into_any_element()))
         .child(column(right.into_any_element()))
+}
+
+/// 声の通り道の段の値の下に置く細いゲージの太さ。
+const MINI_GAUGE_HEIGHT: f32 = 2.;
+
+/// 処理が下げた量のゲージ（DESIGN.md 10.6）。計器の溝（`well`）に、左端の 0 dB から右端の 20 dB までを
+/// 青緑（`aurora-teal`）で塗る。量の読み（平滑化・保持）は `chain::Stage`。
+pub fn mini_gauge(amount_db: f32) -> Div {
+    gauge_bar(amount_db, px(MINI_GAUGE_HEIGHT))
+}
+
+fn gauge_bar(amount_db: f32, height: Pixels) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .h(height)
+        .rounded_full()
+        .overflow_hidden()
+        .bg(color::well())
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(relative(chain::gauge_position(amount_db)))
+                .bg(color::aurora_teal()),
+        )
 }
 
 /// 補足の文（小さく、薄い色）。

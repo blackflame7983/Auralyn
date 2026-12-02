@@ -35,8 +35,10 @@ const SCALE_LINE: f32 = 12.;
 const LABELED_DB: [f32; 3] = [0., -30., -60.];
 /// 波形の片側の高さの上限（段の半分に対する割合）。
 const WAVE_SPAN: f32 = 0.92;
-/// 声の通り道の段の高さ。値の1行と、名前の2行分。
-const STAGE_HEIGHT: f32 = 60.;
+/// 声の通り道の段の高さ。値の1行と、下げた量の細いゲージと、名前の2行分。
+const STAGE_HEIGHT: f32 = 64.;
+/// 段の細いゲージの幅。段の幅いっぱいにすると区切りの線に見えるので、値の下に短く置く。
+const STAGE_GAUGE_WIDTH: f32 = 40.;
 /// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、狭い段では2行に折り返す。
 /// 1行の名前も同じ高さを取り、段ごとに値の行の位置をずらさない。
 const STAGE_NAME_HEIGHT: f32 = 36.;
@@ -290,12 +292,14 @@ pub enum Goto {
 }
 
 /// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数。
+/// `gauge` はゲージに描く下げた量（dB）。測る段が ON で音声が流れている間だけ。
 pub struct Stage {
     pub id: &'static str,
     pub icon: IconName,
     pub name: &'static str,
     pub on: bool,
     pub value: SharedString,
+    pub gauge: Option<f32>,
     pub goto: Goto,
 }
 
@@ -375,6 +379,14 @@ pub fn voice_path(
                                             .text_color(tint)
                                             .child(stage.value),
                                     ),
+                            )
+                            // ゲージの無い段も同じ高さを取り、名前の位置をそろえる。
+                            .child(
+                                div()
+                                    .w(px(STAGE_GAUGE_WIDTH))
+                                    .my_0p5()
+                                    .h(px(2.))
+                                    .children(stage.gauge.map(crate::part::mini_gauge)),
                             )
                             .child(
                                 div()

@@ -1091,14 +1091,15 @@ impl MainView {
             None => [None; 3],
         };
         let (passing, total) = self.vst.counts();
-        let stage = |id, icon, key, on: Option<bool>, held: Option<f32>, part| home::Stage {
+        let stage = |id, icon, key, on: Option<bool>, reading: chain::Stage, part| home::Stage {
             id,
             icon,
             name: core(lang, key),
             on: on.unwrap_or(false),
             value: on.map_or("\u{2014}".into(), |on| {
-                home::value(chain::shown(on, held), lang)
+                home::value(chain::shown(on, held(reading)), lang)
             }),
+            gauge: (running && on == Some(true)).then(|| reading.gauge()),
             goto: home::Goto::Sound(part),
         };
         let stages = vec![
@@ -1107,7 +1108,7 @@ impl MainView {
                 IconName::Wind,
                 keys::NOISE,
                 noise_on,
-                held(self.reductions.noise),
+                self.reductions.noise,
                 Part::Noise,
             ),
             stage(
@@ -1115,7 +1116,7 @@ impl MainView {
                 IconName::WandSparkles,
                 keys::EFFECTS,
                 effects_on,
-                held(self.reductions.voice),
+                self.reductions.voice,
                 Part::Voice,
             ),
             home::Stage {
@@ -1124,6 +1125,7 @@ impl MainView {
                 name: core(lang, keys::RAIL_VST),
                 on: passing > 0,
                 value: format!("{passing}/{total}").into(),
+                gauge: None,
                 goto: home::Goto::Vst,
             },
             stage(
@@ -1131,7 +1133,7 @@ impl MainView {
                 IconName::Shield,
                 keys::PEAK_TITLE,
                 peak_on,
-                held(self.reductions.peak),
+                self.reductions.peak,
                 Part::Peak,
             ),
         ];
