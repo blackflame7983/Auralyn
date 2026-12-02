@@ -1,5 +1,6 @@
 //! 配信ミックス（声にオケを混ぜる。オケは入力機器かアプリの音）。`AudioHost::mixing` を使い、保存も同じ `mixing.json`。
 //! 変更の操作には、最後に読んだ世代（epoch・revision）を付ける。ずれていれば断られるので、読み直して画面へ送る。
+//! 動かしている間の音量（`Preview`）は送るだけで、保存も世代の更新も読み直しもしない。
 
 use super::*;
 use auralyn_ui_model::mix::{
@@ -37,6 +38,8 @@ pub enum MixAction {
     Reload,
     /// 音量・ミュート・返し・時間差。時間差を変えたら、今の機材の組み合わせを一緒に記録する。
     Levels(MixChange),
+    /// スライダーを動かしている間の音量。エンジンへ送るだけで、保存も読み直しもしない（離したときの `Levels` で行う）。
+    Preview(MixChange),
     /// 今の時間差を、今の機材で確かめたものとして記録する。
     ConfirmOffset,
 }
@@ -90,6 +93,13 @@ impl Control {
                 expected_revision: revision,
             }),
             MixAction::Levels(change) => self.set_levels(Some(change)),
+            MixAction::Preview(change) => {
+                // 動かしている間に何度も知らせないよう、断られたら記録だけ残す。離したときの `Levels` が知らせる。
+                if let Err(e) = self.preview_levels(change) {
+                    log::warn!("preview_mixing_levels: {e}");
+                }
+                return;
+            }
             MixAction::ConfirmOffset => self.set_levels(None),
         };
         let done = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
@@ -134,9 +144,25 @@ impl Control {
         })
     }
 
-    /// 音量・ミュート・返し・時間差を変える。時間差を変えたら今の機材の組み合わせで記録を置き換え、
-    /// 変えなければ前の記録を保つ。`None` は何も変えずに、今の機材で記録し直す（確認済みにする）。
     fn set_levels(&mut self, change: Option<MixChange>) -> anyhow::Result<MixSnapshot> {
+        let levels = self.next_levels(change)?;
+        self.mix_request(|epoch, revision| MixRequest::Levels {
+            expected_epoch: epoch,
+            expected_revision: revision,
+            levels,
+        })
+    }
+
+    /// 最後に読んだ音量に重ねて送るだけ。最後に読んだ世代を付ける（試しでは世代が進まないので、離したときの `Levels` も通る）。
+    fn preview_levels(&mut self, change: MixChange) -> anyhow::Result<()> {
+        let levels = self.next_levels(Some(change))?;
+        let (epoch, revision) = self.mix_witness()?;
+        self.host.preview_mixing_levels(&epoch, &revision, &levels)
+    }
+
+    /// 音量・ミュート・返し・時間差を変えた後の値。時間差を変えたら今の機材の組み合わせで記録を置き換え、
+    /// 変えなければ前の記録を保つ。`None` は何も変えずに、今の機材で記録し直す（確認済みにする）。
+    fn next_levels(&mut self, change: Option<MixChange>) -> anyhow::Result<EngineLevels> {
         let confirm = change.is_none();
         let previous = self
             .mix_engine_levels()
@@ -159,11 +185,7 @@ impl Control {
             );
             levels.offset_context = context;
         }
-        self.mix_request(|epoch, revision| MixRequest::Levels {
-            expected_epoch: epoch,
-            expected_revision: revision,
-            levels,
-        })
+        Ok(levels)
     }
 
     /// 今の機材の組み合わせ。`source` は適用中のオケの取り込み口。
@@ -206,11 +228,17 @@ impl Control {
         }))
     }
 
-    /// 最後に読んだ世代を付けて頼む。まだ読んでいなければ先に読む。
+    /// 最後に読んだ世代を付けて頼む。
     fn mix_request(
         &mut self,
         request: impl FnOnce(String, String) -> MixRequest,
     ) -> anyhow::Result<MixSnapshot> {
+        let (epoch, revision) = self.mix_witness()?;
+        self.host.mixing(request(epoch, revision))
+    }
+
+    /// 最後に読んだ世代（epoch・revision）。まだ読んでいなければ先に読む。
+    fn mix_witness(&mut self) -> anyhow::Result<(String, String)> {
         if self.mixed.is_none() {
             self.mixed = Some(self.host.mixing(MixRequest::Snapshot)?);
         }
@@ -218,8 +246,7 @@ impl Control {
             .mixed
             .as_ref()
             .map(|s| (s.engine.epoch.clone(), s.engine.revision.clone()));
-        let (epoch, revision) = last.unwrap_or_default();
-        self.host.mixing(request(epoch, revision))
+        Ok(last.unwrap_or_default())
     }
 
     /// 適用中、無ければ保存のエンジン側の音量（オフセットを保つため、画面の値でなくこちらに重ねる）。

@@ -28,8 +28,7 @@ const OPS: Ops = Ops {
     remove: |id| Command::PostMix(PostAction::Remove(id), None),
     mute: |id, muted| Command::PostMix(PostAction::Muted { id, muted }, None),
     gain: |id, gain| Command::PostMix(PostAction::Gain { id, gain }, None),
-    // 配信音を仕上げる並びは、版を数えて書き換える仕組みなので、離したときだけ送る。
-    preview_gain: None,
+    preview_gain: |id, gain| Command::PostMix(PostAction::PreviewGain { id, gain }, None),
 };
 
 pub struct PostMixPanel {
