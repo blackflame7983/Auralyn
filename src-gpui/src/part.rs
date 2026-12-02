@@ -475,11 +475,25 @@ pub fn columns(left: impl IntoElement, right: impl IntoElement) -> impl IntoElem
         .child(column(right.into_any_element()))
 }
 
-/// 声の通り道の段の値の下に置く細いゲージの太さ。
+/// 処理が下げた量のゲージの太さ。音づくりの「いまの効き」と、声の通り道の段の値の下。
+const GAUGE_HEIGHT: f32 = 6.;
 const MINI_GAUGE_HEIGHT: f32 = 2.;
 
 /// 処理が下げた量のゲージ（DESIGN.md 10.6）。計器の溝（`well`）に、左端の 0 dB から右端の 20 dB までを
-/// 青緑（`aurora-teal`）で塗る。量の読み（平滑化・保持）は `chain::Stage`。
+/// 青緑（`aurora-teal`）で塗り、6・12 dB に目盛りの切れ目を入れる。量の読み（平滑化・保持）は `chain::Stage`。
+pub fn gauge(amount_db: f32) -> Div {
+    gauge_bar(amount_db, px(GAUGE_HEIGHT)).children(chain::GAUGE_TICKS_DB.map(|db| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(chain::gauge_position(db)))
+            .w(px(1.))
+            .bg(color::card())
+    }))
+}
+
+/// 声の通り道の段の値の下に置く細いゲージ。目盛りは引かない。
 pub fn mini_gauge(amount_db: f32) -> Div {
     gauge_bar(amount_db, px(MINI_GAUGE_HEIGHT))
 }

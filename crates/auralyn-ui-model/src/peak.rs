@@ -79,6 +79,15 @@ pub fn moves_sliders(before: Option<Peak>, after: Peak, answered: bool, dragging
     answered || (!dragging && before.map(limits) != Some(limits(after)))
 }
 
+/// true-peak 制限がいま下げている量（dB）。ON で、分けた配信用の出力に効いているときだけ。
+/// 500ms ごとに読み直した値をそのまま使う（`polls`）。
+pub fn acting_reduction(peak: Option<Peak>) -> Option<f32> {
+    peak.filter(|peak| peak.enabled)?
+        .lookahead
+        .filter(|lookahead| lookahead.applied)
+        .map(|lookahead| lookahead.reduction_db)
+}
+
 /// `None` は状態を読めていない（音声が止まっているときも読めない）。
 pub fn notes(peak: Option<Peak>) -> Vec<Note> {
     match peak {
@@ -150,6 +159,26 @@ mod tests {
         assert!(!moves_sliders(Some(read), moved, false, true));
         assert!(!moves_sliders(None, read, false, true));
         assert!(moves_sliders(Some(read), moved, true, true));
+    }
+
+    #[test]
+    fn true_peak_reduction_shows_only_while_it_acts_on_the_split_output() {
+        let true_peak = |enabled, applied| {
+            Some(Peak {
+                enabled,
+                lookahead: Some(Lookahead {
+                    applied,
+                    reduction_db: 3.5,
+                    samples: 64,
+                }),
+                ..peak(true, false).unwrap()
+            })
+        };
+        assert_eq!(acting_reduction(true_peak(true, true)), Some(3.5));
+        assert_eq!(acting_reduction(true_peak(true, false)), None);
+        assert_eq!(acting_reduction(true_peak(false, true)), None);
+        assert_eq!(acting_reduction(peak(true, false)), None, "sample の制限");
+        assert_eq!(acting_reduction(None), None);
     }
 
     #[test]

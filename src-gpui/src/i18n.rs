@@ -770,8 +770,18 @@ pub mod keys {
     pub const CONNECT_ADVANCED: &str = "gpuiShell.connectAdvanced";
     pub const OBS_CHANGES_CARD: &str = "gpuiShell.obsChangesCard";
     pub const FLOW_COMFORT: &str = "home.levelOk";
+    pub const EFFECT_TITLE: &str = "gpuiShell.effectTitle";
+    pub const EFFECT_HINT: &str = "gpuiShell.effectHint";
+    pub const EFFECT_STOPPED: &str = "gpuiShell.effectStopped";
+    pub const GUARD_ACTIVE: &str = "gpuiShell.guardActive";
+    pub const GUARD_WAITING: &str = "gpuiShell.guardWaiting";
     #[cfg(test)]
-    pub const ALL: [&str; 758] = [
+    pub const ALL: [&str; 763] = [
+        EFFECT_TITLE,
+        EFFECT_HINT,
+        EFFECT_STOPPED,
+        GUARD_ACTIVE,
+        GUARD_WAITING,
         APP_KEYS_NOTICE,
         BAND_ELAPSED,
         BAND_NEXT_ROUTE,

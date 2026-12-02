@@ -1876,11 +1876,16 @@ impl Render for MainView {
                                         cx,
                                         send,
                                     )),
-                                    part => div().child(self.sound.render(
-                                        lang,
-                                        part,
-                                        self.modes.armed(),
-                                        send,
+                                    // 操作の隣に、その処理のいまの効きを出す（窓が狭ければ下へ折り返す）。
+                                    part => div().child(crate::part::columns(
+                                        self.sound.render(lang, part, self.modes.armed(), send),
+                                        self.sound.render_effect(
+                                            lang,
+                                            part,
+                                            self.phase.running(),
+                                            &self.reductions,
+                                            Instant::now(),
+                                        ),
                                     )),
                                 }),
                                 Page::Connect => this.child(crate::part::columns(

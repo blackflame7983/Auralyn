@@ -83,6 +83,11 @@ impl LimiterPanel {
         self.enabled
     }
 
+    /// 読めた状態。`None` は読めていない。
+    pub fn reading(&self) -> Option<Peak> {
+        self.peak
+    }
+
     /// 見ている間 500ms ごとに読み直すか（`peak::polls`）。
     pub fn polls(&self) -> bool {
         peak::polls(self.peak)
