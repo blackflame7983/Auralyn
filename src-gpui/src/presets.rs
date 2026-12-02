@@ -598,7 +598,7 @@ impl PresetsPanel {
             .child(cancel(&self.rows, index, lang))
     }
 
-    /// 新しく保存する欄：名前・VSTも切り替える・保存。押せないときの理由は下の1行（いつも取っておく）。
+    /// 新しく保存する欄：名前・VSTも切り替える・保存。押せないときの理由は「名前」の右に出す。
     fn render_save(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
         let typed = self.name.read(cx).value();
         let rename_issue = self.rows.borrow().renaming.as_ref().and_then(|from| {
@@ -618,7 +618,7 @@ impl PresetsPanel {
             .pt_3()
             .border_t_1()
             .border_color(color::border())
-            // 名前を使えない理由は、行を空けておかず見出しの右に出す（下の行を動かさない）。
+            // 名前を使えない理由は、行を空けておかず「名前」の右に出す（高さを固定し、下の行を動かさない）。
             .child(
                 div()
                     .flex()
