@@ -407,7 +407,7 @@ fn row(
         .flex()
         .items_center()
         .gap_2()
-        .child(grip(slot, look))
+        .child(grip(slot, index, look))
         .child(
             div()
                 .flex_none()
@@ -525,29 +525,17 @@ fn row(
         .gap_2()
         .px_3()
         .py_2()
+        .relative()
         .rounded(px(crate::color::radius("sm")))
         // 並びはカードの中に置くので、枠を重ねず地の色の面で1つずつ区切る（DESIGN 5.1）。
-        // 枠の線は落とす先の目印（drag_over）に使うので、幅を取っておき地の色で塗る。
-        .border_1()
-        .border_color(color::background())
         .bg(color::background())
         .child(top)
         .child(tools)
-        .when(!locked, |this| {
-            let send = send.clone();
-            let id = slot.id.clone();
-            this.can_drop(move |dragged, _, _| {
-                dragged
-                    .downcast_ref::<Dragged>()
-                    .is_some_and(|dragged| dragged.prefix == prefix && dragged.id != id)
-            })
-            .drag_over::<Dragged>(|style, _, _, _| style.border_color(color::primary()))
-            .on_drop(move |dragged: &Dragged, _, cx| {
-                send((ops.place)(dragged.id.clone(), index), cx)
-            })
-        })
         .when_some(gain, |this, gain| {
             this.child(volume(slot, gain, look, send.clone()))
+        })
+        .when(!locked, |this| {
+            this.child(drop_target(slot.id.clone(), index, ops, send.clone()))
         })
         .context_menu(move |popup, _, _| menu.build(popup, look, send.clone()))
 }
@@ -555,11 +543,43 @@ fn row(
 /// つまみ（16px）・間（8px）・番号（20px）・間（8px）。2段目と音量を名前にそろえる字下げ。
 const INDENT: f32 = 52.;
 
+/// 落とす先が枠の上下へ広がる幅。並びの間（`gap_2` の 8px）の半分で、隣の枠の落とす先と重ならない。
+const REACH: f32 = 4.;
+
+/// 枠に重ねる落とす先（枠と、上下の間の半分）。ほかの枠のつまみを持って重ねると、落とせば入る側の縁
+/// （`rack::lands_below`）に、主の色の 2px の線を引く。線は並びの間に出るので、枠の中身を動かさない。
+/// 当たりの箱は下の操作を塞がない（gpui-pre の `HitboxBehavior::Normal`）。
+fn drop_target(id: String, index: usize, ops: Ops, send: OnCommand) -> impl IntoElement {
+    let prefix = ops.prefix;
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(-REACH))
+        .bottom(px(-REACH))
+        .can_drop(move |dragged, _, _| {
+            dragged
+                .downcast_ref::<Dragged>()
+                .is_some_and(|dragged| dragged.prefix == prefix && dragged.id != id)
+        })
+        .drag_over::<Dragged>(move |style, dragged, _, _| {
+            let style = if rack::lands_below(dragged.index, index) {
+                style.border_b_2()
+            } else {
+                style.border_t_2()
+            };
+            style.border_color(color::primary())
+        })
+        .on_drop(move |dragged: &Dragged, _, cx| send((ops.place)(dragged.id.clone(), index), cx))
+}
+
 /// ドラッグ中の枠：どの並びの、どの VST か。並びの外へは落とせない。
 #[derive(Clone)]
 struct Dragged {
     prefix: &'static str,
     id: String,
+    /// 持ち上げたときの位置。差し込む線をどちらの縁に引くかに使う。
+    index: usize,
     name: SharedString,
 }
 
@@ -583,12 +603,13 @@ impl Render for Dragged {
 
 /// 並べ替えのつまみ。押したまま動かすと、ほかの枠へ落とせる（キーでは上へ・下へのボタン）。
 /// 並べ替えを止めている間と読めていない VST（削除だけ）は、場所は残して色だけ薄くする。
-fn grip(slot: &Slot, look: Look) -> impl IntoElement {
+fn grip(slot: &Slot, index: usize, look: Look) -> impl IntoElement {
     let Look { ops, locked, lang } = look;
     let movable = slot.loaded && !locked;
     let dragged = Dragged {
         prefix: ops.prefix,
         id: slot.id.clone(),
+        index,
         name: slot.name.clone().into(),
     };
     div()

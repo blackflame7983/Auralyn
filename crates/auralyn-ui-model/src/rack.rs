@@ -66,6 +66,12 @@ pub fn place<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
     true
 }
 
+/// ドラッグで `from` の項目を `to` の枠へ落とすと、その枠の下に入るか（[`place`] の結果）。
+/// 下へ動かすと落とした枠の下に、上へ動かすと上に入る。差し込む線はこの側の縁に引く。
+pub fn lands_below(from: usize, to: usize) -> bool {
+    from < to
+}
+
 /// 動かしたあとに子へ送る順。`items` は（ID, 子に読めているか）で、読めていない項目は並びには残すが、子へ送る順には入れない。
 /// 動かせないなら `None`。
 pub fn reordered<T: Clone>(items: &[(T, bool)], from: usize, to: usize) -> Option<Vec<T>> {
@@ -213,6 +219,24 @@ mod tests {
         assert!(!place(&mut items, 4, 0));
         assert!(!place(&mut items, 0, 4));
         assert_eq!(items, ["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn the_insertion_line_is_on_the_side_where_the_item_lands() {
+        let items = ["a", "b", "c", "d"];
+        for from in 0..items.len() {
+            for to in (0..items.len()).filter(|to| *to != from) {
+                let mut moved = items.to_vec();
+                assert!(place(&mut moved, from, to));
+                // 落とした枠は、動かした項目の線の側の隣に残る。
+                let beside = if lands_below(from, to) {
+                    moved[to - 1]
+                } else {
+                    moved[to + 1]
+                };
+                assert_eq!(beside, items[to], "{from} → {to}");
+            }
+        }
     }
 
     #[test]
