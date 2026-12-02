@@ -26,6 +26,7 @@ use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith,
 };
+use crate::frame_stats::FrameStats;
 use crate::home;
 use crate::hotkeys::{self, Hotkeys};
 use crate::i18n::{core, core_with, keys, Lang};
@@ -181,6 +182,8 @@ pub struct MainView {
     /// 上のお知らせを Esc で閉じる。
     _notice_esc: Subscription,
     _ticker: Task<()>,
+    /// `AURALYN_FRAME_STATS=1` のときだけ、描画の回数と時間を数える（`frame_stats`）。
+    frame_stats: Option<FrameStats>,
 }
 
 impl MainView {
@@ -505,6 +508,7 @@ impl MainView {
             _hotkeys_away: hotkeys_away,
             _notice_esc: notice_esc,
             _ticker: ticker,
+            frame_stats: FrameStats::from_env(now),
         }
     }
 
@@ -646,6 +650,16 @@ impl MainView {
             );
             // shortcut: メーターのために窓全体（レール・帯・画面）を 16ms ごとに組み直す。重くなったらメーターの部分を別の Entity に分け、そこだけ notify する。
             cx.notify();
+            if let Some(stats) = &mut self.frame_stats {
+                stats.notified();
+            }
+        }
+        if let Some(line) = self
+            .frame_stats
+            .as_mut()
+            .and_then(|stats| stats.take(Instant::now()))
+        {
+            log::info!(target: "frame", "{line}");
         }
     }
 
@@ -1427,6 +1441,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let started = self.frame_stats.is_some().then(Instant::now);
         let lang = self.lang;
         let entity = cx.entity();
         let help = self.page == Page::Settings && self.settings_section == Section::Help;
@@ -1577,7 +1592,7 @@ impl Render for MainView {
             let entity = entity.clone();
             move |inset| message_banner(message, lang, &entity, inset).into_any_element()
         });
-        div()
+        let root = div()
             .size_full()
             .flex()
             .bg(color::background())
@@ -1957,7 +1972,11 @@ impl Render for MainView {
                         ),
                     ),
             )
-            .child(self.render_safety_column(cx))
+            .child(self.render_safety_column(cx));
+        if let (Some(stats), Some(started)) = (&mut self.frame_stats, started) {
+            stats.rendered(started.elapsed());
+        }
+        root
     }
 }
 
