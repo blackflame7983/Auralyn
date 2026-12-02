@@ -2070,8 +2070,11 @@ fn message_banner(
                 .id("message")
                 // GPUI は重なった要素の下にもクリックを届けるので、面の下に隠れた操作を押させない。
                 // 送り（ホイール）は下のページへ通す。止めるのは面だけで、横の空いた所は下を押せる。
+                // 本文の文字列は読み上げの節にならないので、Alert の名前にする。
                 .when(live, |this| {
-                    this.role(Role::Alert).block_mouse_except_scroll()
+                    this.role(Role::Alert)
+                        .aria_label(message.text.clone())
+                        .block_mouse_except_scroll()
                 })
                 .max_w(color::width("column-max"))
                 .flex()
