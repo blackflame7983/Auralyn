@@ -2035,10 +2035,11 @@ impl RenderOnce for Banner {
         if let Some(message) = &self.message {
             last.update(cx, |last, _| *last = Some(message.clone()));
         }
-        let progress = crate::part::arrival("message", self.message.is_some(), window, cx);
+        let live = self.message.is_some();
+        let progress = crate::part::arrival("message", live, window, cx);
         match (progress, self.message.or_else(|| last.read(cx).clone())) {
             (Some(progress), Some(message)) => {
-                message_banner(message, self.lang, &self.entity, self.inset, progress)
+                message_banner(message, self.lang, &self.entity, self.inset, progress, live)
                     .into_any_element()
             }
             _ => Empty.into_any_element(),
@@ -2049,12 +2050,14 @@ impl RenderOnce for Banner {
 /// 上のお知らせ。ページの上端に浮く面（`popover` に注意の色を薄く重ねた `color::notice`）として重ね、× か Esc で閉じる。
 /// GPUI Kit の Alert の閉じる印はキーで届かないので、自前の面に読み上げの名前を付けた閉じるボタンを置く。
 /// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。`progress` は出入りの進み具合。
+/// 閉じて消えていく間（`live` が偽）は見た目だけを残す：下を押させ、ⓘ・ボタンを描かず、Alert として読ませない。
 fn message_banner(
     message: Message,
     lang: Lang,
     entity: &Entity<MainView>,
     inset: Pixels,
     progress: f32,
+    live: bool,
 ) -> impl IntoElement {
     let close = entity.clone();
     div()
@@ -2065,10 +2068,11 @@ fn message_banner(
         .child(
             div()
                 .id("message")
-                .role(Role::Alert)
                 // GPUI は重なった要素の下にもクリックを届けるので、面の下に隠れた操作を押させない。
                 // 送り（ホイール）は下のページへ通す。止めるのは面だけで、横の空いた所は下を押せる。
-                .block_mouse_except_scroll()
+                .when(live, |this| {
+                    this.role(Role::Alert).block_mouse_except_scroll()
+                })
                 .max_w(color::width("column-max"))
                 .flex()
                 .items_center()
@@ -2091,10 +2095,10 @@ fn message_banner(
                         .items_center()
                         .gap_2()
                         .child(div().text_sm().child(message.text))
-                        .when_some(message.detail, |this, detail| {
+                        .when_some(message.detail.filter(|_| live), |this, detail| {
                             this.child(crate::part::hint("message-detail", lang, detail))
                         })
-                        .when(message.connect, |this| {
+                        .when(message.connect && live, |this| {
                             let entity = entity.clone();
                             this.child(
                                 Button::new("message-connect")
@@ -2112,20 +2116,22 @@ fn message_banner(
                             )
                         }),
                 )
-                .child(
-                    Button::new("message-close")
-                        .icon(IconName::Close)
-                        .ghost()
-                        .small()
-                        .tooltip(core(lang, keys::CLOSE))
-                        .accessibility_label(core(lang, keys::CLOSE))
-                        .on_click(move |_, _, cx| {
-                            close.update(cx, |this, cx| {
-                                this.message = None;
-                                cx.notify();
-                            })
-                        }),
-                ),
+                .when(live, |this| {
+                    this.child(
+                        Button::new("message-close")
+                            .icon(IconName::Close)
+                            .ghost()
+                            .small()
+                            .tooltip(core(lang, keys::CLOSE))
+                            .accessibility_label(core(lang, keys::CLOSE))
+                            .on_click(move |_, _, cx| {
+                                close.update(cx, |this, cx| {
+                                    this.message = None;
+                                    cx.notify();
+                                })
+                            }),
+                    )
+                }),
         )
 }
 
