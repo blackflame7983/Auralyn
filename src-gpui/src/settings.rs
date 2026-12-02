@@ -51,16 +51,13 @@ impl Section {
     }
 }
 
-/// 選んだ区切りの中身と、版。区切りは左のレールの子で選ぶ。
+/// 選んだ区切りの中身（カードを `part::columns` で2列に振り分けたもの）と、版。区切りは左のレールの子で選ぶ。
 pub fn render(body: impl IntoElement, lang: Lang) -> impl IntoElement {
-    crate::part::stack()
-        .max_w(color::width("content"))
-        .child(body)
-        .child(note(format!(
-            "{} {}",
-            core(lang, keys::VERSION).trim(),
-            env!("CARGO_PKG_VERSION")
-        )))
+    crate::part::stack().child(body).child(note(format!(
+        "{} {}",
+        core(lang, keys::VERSION).trim(),
+        env!("CARGO_PKG_VERSION")
+    )))
 }
 
 pub fn language(

@@ -1727,6 +1727,12 @@ impl Render for MainView {
                                         )))
                                     })
                                     // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
+                                    // 声の通り道は2列の上に全幅で置き、各段の名前と値を省かずに出す（監査 S2）。
+                                    .when(!self.first_run && !self.music, |this| {
+                                        this.child(crate::part::across(
+                                            self.render_voice_path(lang, entity.clone()),
+                                        ))
+                                    })
                                     .when(!self.first_run, |this| this.child(crate::part::columns(
                                         crate::part::stack()
                                             .children(home::sound_flow(&self.flow, self.music, lang))
@@ -1753,9 +1759,6 @@ impl Render for MainView {
                                             })
                                             .when(self.music, |this| {
                                                 this.children(self.presets.render_music(lang, cx, send.clone()))
-                                            })
-                                            .when(!self.music, |this| {
-                                                this.child(self.render_voice_path(lang, entity.clone()))
                                             })
                                             // 接続の確認は声の送り先（OBS・通話）を確かめるので、音楽を聴くときは出さない。
                                             .when(!self.music, |this| {
@@ -1812,8 +1815,8 @@ impl Render for MainView {
                                     ))),
                                 Page::Settings => this.child(settings::render(
                                     match self.settings_section {
-                                        Section::Appearance => crate::part::stack()
-                                            .child(settings::language(lang, {
+                                        Section::Appearance => crate::part::columns(
+                                            settings::language(lang, {
                                                 let entity = entity.clone();
                                                 move |lang, window, cx| {
                                                     entity.update(cx, |this, cx| {
@@ -1821,8 +1824,8 @@ impl Render for MainView {
                                                         cx.notify();
                                                     })
                                                 }
-                                            }))
-                                            .child(settings::appearance(lang, color::theme(), {
+                                            }),
+                                            settings::appearance(lang, color::theme(), {
                                                 let entity = entity.clone();
                                                 move |theme, window, cx| {
                                                     entity.update(cx, |this, cx| {
@@ -1830,66 +1833,79 @@ impl Render for MainView {
                                                         cx.notify();
                                                     })
                                                 }
-                                            }))
-                                            .into_any_element(),
-                                        Section::Obs => crate::part::stack()
-                                            .child(self.obs.render(lang, cx, on_order))
-                                            .child(self.scenes.render(lang, {
-                                                let entity = entity.clone();
-                                                Rc::new(move |edit, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.scenes.edit(edit, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                })
-                                            }))
-                                            .into_any_element(),
-                                        Section::Shortcuts => crate::part::stack()
-                                            .map(|this| {
-                                                let on: hotkeys::OnEdit = {
+                                            }),
+                                        )
+                                        .into_any_element(),
+                                        // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
+                                        Section::Obs => {
+                                            let (connection, timing) = self.obs.render(lang, cx, on_order);
+                                            crate::part::columns(
+                                                connection,
+                                                crate::part::stack().child(timing).child(self.scenes.render(lang, {
                                                     let entity = entity.clone();
                                                     Rc::new(move |edit, window, cx| {
                                                         entity.update(cx, |this, cx| {
-                                                            this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
+                                                            this.scenes.edit(edit, window, cx);
                                                             cx.notify();
                                                         })
                                                     })
-                                                };
-                                                this.child(self.hotkeys.render(lang, &self.desktop, on.clone()))
+                                                })),
+                                            )
+                                            .into_any_element()
+                                        }
+                                        Section::Shortcuts => {
+                                            let on: hotkeys::OnEdit = {
+                                                let entity = entity.clone();
+                                                Rc::new(move |edit, window, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
+                                                        cx.notify();
+                                                    })
+                                                })
+                                            };
+                                            crate::part::columns(
+                                                self.hotkeys.render(lang, &self.desktop, on.clone()),
+                                                crate::part::stack()
                                                     .child(self.hotkeys.render_list(lang, on))
-                                            })
-                                            .child(settings::app_keys(lang))
-                                            .into_any_element(),
-                                        Section::System => crate::part::stack()
-                                            .child(settings::desktop(
-                                                lang,
-                                                self.desktop.tray_error.as_deref(),
-                                            ))
-                                            .child(settings::diagnostics(
-                                                lang,
-                                                self.stats.as_ref(),
-                                                send.clone(),
-                                            ))
-                                            .child(settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold))
-                                            .child(settings::plugins(
-                                                lang,
-                                                self.cleared.as_ref(),
-                                                send,
-                                            ))
-                                            .into_any_element(),
-                                        Section::Help => crate::part::stack()
-                                            .child(settings::trouble(
+                                                    .child(settings::app_keys(lang)),
+                                            )
+                                            .into_any_element()
+                                        }
+                                        Section::System => crate::part::columns(
+                                            crate::part::stack()
+                                                .child(settings::desktop(
+                                                    lang,
+                                                    self.desktop.tray_error.as_deref(),
+                                                ))
+                                                .child(settings::diagnostics(
+                                                    lang,
+                                                    self.stats.as_ref(),
+                                                    send.clone(),
+                                                )),
+                                            crate::part::stack()
+                                                .child(settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold))
+                                                .child(settings::plugins(
+                                                    lang,
+                                                    self.cleared.as_ref(),
+                                                    send,
+                                                )),
+                                        )
+                                        .into_any_element(),
+                                        Section::Help => crate::part::columns(
+                                            settings::trouble(
                                                 lang,
                                                 self.desktop.tray_error.is_none(),
-                                            ))
-                                            .child(settings::glossary(lang))
-                                            .into_any_element(),
+                                            ),
+                                            settings::glossary(lang),
+                                        )
+                                        .into_any_element(),
                                     },
                                     lang,
                                 )),
                                 Page::Vst => this.child(crate::part::columns(
-                                    self.vst.render(lang, cx, send.clone()),
+                                    self.vst.render(lang, send.clone()),
                                     crate::part::stack()
+                                        .child(self.vst.render_add(lang, cx, send.clone()))
                                         .child(self.scan_folders.render(
                                             lang,
                                             self.vst.scanning(),

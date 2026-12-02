@@ -26,8 +26,11 @@ const AFTER_ALPHA: f32 = 0.95;
 const BAND_ALPHA: f32 = 0.12;
 /// 波形の片側の高さの上限（段の半分に対する割合）。
 const WAVE_SPAN: f32 = 0.92;
-/// 声の通り道の段の高さ。値と名前の2行。
-const STAGE_HEIGHT: f32 = 44.;
+/// 声の通り道の段の高さ。値の1行と、名前の2行分。
+const STAGE_HEIGHT: f32 = 60.;
+/// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、狭い段では2行に折り返す。
+/// 1行の名前も同じ高さを取り、段ごとに値の行の位置をずらさない。
+const STAGE_NAME_HEIGHT: f32 = 36.;
 
 /// 音の流れの帯。停止中と、まだ値が届いていないあいだは区画ごと出さない。
 /// `music` のときは声と呼ばず、話し声の大きさの帯も敷かない（音楽の大きさの目安ではない）。
@@ -322,10 +325,14 @@ pub fn voice_path(
                             .child(
                                 div()
                                     .w_full()
+                                    .h(px(STAGE_NAME_HEIGHT))
                                     .text_xs()
+                                    .line_height(relative(1.5))
                                     .text_color(color::muted())
                                     .text_center()
-                                    .truncate()
+                                    // Button の中は折り返さない（whitespace_nowrap）ので、名前だけ折り返す。
+                                    .whitespace_normal()
+                                    .line_clamp(2)
                                     .child(stage.name),
                             ),
                     )

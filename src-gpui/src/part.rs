@@ -367,6 +367,16 @@ pub fn stack() -> Div {
     div().flex().flex_col().gap(color::space("section"))
 }
 
+/// 2列の上に、2列と同じ幅で置く（ホームの声の通り道）。1列に折り返したときは、その1列の幅になる。
+pub fn across(content: impl IntoElement) -> Div {
+    div().w_full().max_w(two_columns()).child(content)
+}
+
+/// 2列を並べたときの幅の上限：`column-max` の2列と、列の間。
+fn two_columns() -> Pixels {
+    color::width("column-max") * 2. + color::space("section")
+}
+
 /// 広い窓では2列、狭くなると1列に折り返す（各列は `column`〜`column-max`）。左に主な情報、右に補助を置く。
 /// 窓の幅は読まない（DESIGN 10.8）。
 pub fn columns(left: impl IntoElement, right: impl IntoElement) -> impl IntoElement {

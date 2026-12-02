@@ -262,7 +262,13 @@ impl ObsPanel {
         }
     }
 
-    pub fn render(&self, lang: Lang, cx: &App, on: OnOrder) -> impl IntoElement {
+    /// 「OBSへの接続」と「OBSの設定」（左の列）と、畳んだ同期の調整（右の列の先頭）。
+    pub fn render(
+        &self,
+        lang: Lang,
+        cx: &App,
+        on: OnOrder,
+    ) -> (impl IntoElement, impl IntoElement) {
         let state = self.state();
         let editable = state.editable();
         let host = self.host.read(cx).value();
@@ -432,7 +438,7 @@ impl ObsPanel {
                 .render(lang, state == State::Connected, self.reaching, on.clone()),
         )
         .icon(IconName::SlidersHorizontal);
-        // 同期の調整は畳んだカードにし、変更の確認の直後に置く（作った変更予定は「OBSの設定」に出る）。
+        // 同期の調整は畳んだカードにし、「OBSの設定」の隣（狭い窓ではその下）に置く（作った変更予定は「OBSの設定」に出る）。
         let timing = self.timing.render(
             lang,
             cx,
@@ -440,10 +446,10 @@ impl ObsPanel {
             self.changes.busy() || self.reaching,
             on,
         );
-        crate::part::stack()
-            .child(connection)
-            .child(changes)
-            .child(timing)
+        (
+            crate::part::stack().child(connection).child(changes),
+            timing,
+        )
     }
 
     fn render_reach(&self, lang: Lang, on: OnOrder) -> impl IntoElement {

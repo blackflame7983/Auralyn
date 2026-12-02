@@ -266,10 +266,38 @@ impl VstPage {
         .icon(IconName::SlidersHorizontal)
     }
 
-    pub fn render(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
+    /// VST のページの左：並びだけ（音が通る順）。
+    pub fn render(&self, lang: Lang, send: OnCommand) -> impl IntoElement {
+        crate::part::panel().map(|this| {
+            if self.rack.is_empty() {
+                this.child(
+                    Empty::new().header(
+                        EmptyHeader::new()
+                            .title(EmptyTitle::new().child(core(lang, keys::VST_EMPTY)))
+                            .description(
+                                EmptyDescription::new().child(core(lang, keys::VST_EMPTY_SCOPE)),
+                            ),
+                    ),
+                )
+            } else {
+                let look = Look {
+                    ops: VOICE,
+                    locked: false,
+                    lang,
+                };
+                this.child(list(&self.rack, &self.gains, look, send))
+            }
+        })
+    }
+
+    /// VST のページの右の「VSTを追加」：候補を探して足す・探し直す・読めていない VST を読み直す。
+    pub fn render_add(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
         let scanning = self.scanning == Some(true);
         let chosen = self.catalog.read(cx).selected_value().cloned();
-        crate::part::stack()
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap_3()
             .child(
                 div()
                     .flex()
@@ -277,7 +305,7 @@ impl VstPage {
                     .items_center()
                     .gap_2()
                     .child(
-                        div().flex_1().min_w(px(240.)).child(
+                        div().flex_1().min_w(color::width("flex-min")).child(
                             Select::new(&self.catalog)
                                 .placeholder(core(lang, keys::VST_SEARCH))
                                 .search_placeholder(core(lang, keys::VST_SEARCH))
@@ -288,7 +316,7 @@ impl VstPage {
                     .child({
                         let send = send.clone();
                         Button::new("vst-add")
-                            .label(core(lang, keys::VST_ADD))
+                            .label(core(lang, keys::POST_ADD))
                             .primary()
                             .disabled(chosen.is_none())
                             .on_click(move |_, _, cx| {
@@ -296,46 +324,28 @@ impl VstPage {
                                     send(Command::AddPlugin(candidate), cx);
                                 }
                             })
-                    })
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
                     .child({
                         let send = send.clone();
                         Button::new("vst-refresh")
                             .label(core(lang, keys::VST_REFRESH))
                             .outline()
+                            .small()
                             .loading(scanning)
                             .disabled(scanning)
                             .on_click(move |_, _, cx| send(Command::ScanPlugins, cx))
+                    })
+                    .when(scanning, |this| {
+                        this.child(note(core(lang, keys::VST_SCANNING)))
                     }),
             )
-            .when(scanning, |this| {
-                this.child(
-                    div()
-                        .text_sm()
-                        .text_color(color::muted())
-                        .child(core(lang, keys::VST_SCANNING)),
-                )
-            })
-            .child(crate::part::panel().map(|this| {
-                if self.rack.is_empty() {
-                    this.child(
-                        Empty::new().header(
-                            EmptyHeader::new()
-                                .title(EmptyTitle::new().child(core(lang, keys::VST_EMPTY)))
-                                .description(
-                                    EmptyDescription::new()
-                                        .child(core(lang, keys::VST_EMPTY_SCOPE)),
-                                ),
-                        ),
-                    )
-                } else {
-                    let look = Look {
-                        ops: VOICE,
-                        locked: false,
-                        lang,
-                    };
-                    this.child(list(&self.rack, &self.gains, look, send.clone()))
-                }
-            }))
             .when(self.rack.iter().any(|slot| !slot.loaded), |this| {
                 this.child(
                     div()
@@ -352,7 +362,8 @@ impl VstPage {
                         )
                         .child(note(core(lang, keys::VST_RELOAD_MISSING_HINT))),
                 )
-            })
+            });
+        card(core(lang, keys::VST_ADD), div(), body).icon(IconName::Plus)
     }
 }
 
