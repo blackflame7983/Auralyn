@@ -762,7 +762,7 @@ impl ConnectPage {
                 .px_3()
                 .py_2()
                 .border_1()
-                .border_color(color::border())
+                .border_color(color::control_border())
                 .hover(|style| style.bg(color::track()))
                 .focus_visible(|style| style.border_color(color::primary())),
             )

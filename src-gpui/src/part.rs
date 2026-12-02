@@ -265,7 +265,7 @@ impl RenderOnce for Card {
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
+            .p(color::space("inset"))
             .rounded(px(color::radius("card")))
             .border_1()
             .border_color(color::border())

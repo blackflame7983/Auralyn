@@ -42,12 +42,12 @@ fn paint_parts(kit: &mut ThemeColor) {
     kit.foreground = foreground();
     kit.border = border();
     kit.window_border = border();
-    // 部品は input を枠だけでなく欄の地（30%）にも使うので、枠の色を渡す。
-    kit.input = border();
+    // 部品は input を、入力欄・枠線のボタンの縁と、欄の地（30%）に使う。面の枠は薄いので、操作の縁の色を渡す。
+    kit.input = control_border();
     kit.ring = token("ring");
     kit.caret = primary;
     kit.selection = primary.opacity(opacity("selection"));
-    kit.popover = token("popover");
+    kit.popover = popover();
     kit.popover_foreground = token("popover-foreground");
     kit.group_box = card();
     kit.group_box_foreground = foreground();
@@ -141,11 +141,18 @@ fn token(name: &str) -> Hsla {
     rgb(u32::from_be_bytes([0, color.r, color.g, color.b])).into()
 }
 
+/// 面の段（DESIGN.md 5.1）：計器の溝 `well` ＜ 地 `background` ＜ カード `card` ＜ 浮く面 `popover`。
+pub fn well() -> Hsla {
+    token("well")
+}
 pub fn background() -> Hsla {
     token("background")
 }
 pub fn card() -> Hsla {
     token("card")
+}
+pub fn popover() -> Hsla {
+    token("popover")
 }
 pub fn foreground() -> Hsla {
     token("foreground")
@@ -153,8 +160,13 @@ pub fn foreground() -> Hsla {
 pub fn muted() -> Hsla {
     token("muted-foreground")
 }
+/// 面の薄い枠。輪郭は面の明るさの差で出す。
 pub fn border() -> Hsla {
     token("border")
+}
+/// 押せる部品（入力欄・枠線のボタン・押せる行）の縁。面の枠より濃い。
+pub fn control_border() -> Hsla {
+    token("control-border")
 }
 pub fn track() -> Hsla {
     token("muted")
@@ -203,6 +215,13 @@ pub fn radius(name: &str) -> f32 {
         .unwrap_or_else(|| panic!("design/tokens.json に角丸 {name} がありません"))
 }
 
+/// 余白（px）。値は `tokens.json` の `space` から取る。
+pub fn space(name: &str) -> Pixels {
+    px(tokens()
+        .space(name)
+        .unwrap_or_else(|| panic!("tokens.json に余白 {name} がありません")))
+}
+
 /// 不透明度の段。値は `tokens.json` の `opacity` から取る。
 pub fn opacity(name: &str) -> f32 {
     tokens()
@@ -231,11 +250,14 @@ mod tests {
 
     fn every_color_is_in_the_tokens() {
         for color in [
+            super::well,
             super::background,
             super::card,
+            super::popover,
             super::foreground,
             super::muted,
             super::border,
+            super::control_border,
             super::track,
             super::destructive_text,
             super::destructive_soft,
@@ -252,8 +274,18 @@ mod tests {
         assert!(super::radius("card") > 0.0);
         super::paint_parts(&mut gpui_kit::component::ThemeColor::default());
         assert!(super::radius("control") > 0.0 && super::radius("lg") > 0.0);
-        for name in ["content", "column", "flex-min", "field"] {
+        for name in [
+            "content",
+            "column",
+            "column-max",
+            "flex-min",
+            "field",
+            "clock",
+        ] {
             assert!(super::width(name) > gpui_kit::px(0.));
+        }
+        for name in ["page", "section", "inset", "item"] {
+            assert!(super::space(name) > gpui_kit::px(0.));
         }
         for name in [
             "wash",
