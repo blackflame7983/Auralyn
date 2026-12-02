@@ -775,8 +775,10 @@ pub mod keys {
     pub const EFFECT_STOPPED: &str = "gpuiShell.effectStopped";
     pub const GUARD_ACTIVE: &str = "gpuiShell.guardActive";
     pub const GUARD_WAITING: &str = "gpuiShell.guardWaiting";
+    pub const VOICE_WAVE: &str = "gpuiShell.voiceWave";
     #[cfg(test)]
-    pub const ALL: [&str; 763] = [
+    pub const ALL: [&str; 764] = [
+        VOICE_WAVE,
         EFFECT_TITLE,
         EFFECT_HINT,
         EFFECT_STOPPED,

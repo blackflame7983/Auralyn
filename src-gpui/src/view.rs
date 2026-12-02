@@ -757,6 +757,7 @@ impl MainView {
             }
             Notice::ProfileFile(done) => self.presets.set_done(done),
             Notice::Recording(recording) => self.voice.set(recording),
+            Notice::Envelope(envelope) => self.voice.set_envelope(envelope),
             Notice::Listening(result) => {
                 self.voice.set_listening(result, window, cx);
                 // 開くのを待つ間に画面を離れた・窓を隠したなら、開いたものをすぐ閉じる。

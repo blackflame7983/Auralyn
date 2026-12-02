@@ -90,6 +90,24 @@ pub(super) fn on_event(
                 duration_ms: ms("duration_ms"),
             })
         }
+        // 録り終えたあとに1度だけ届く。形が違えば描かない（録った音は保存・試聴できる）。
+        "voice-check-envelope" => {
+            let peaks = |key: &str| -> Option<Vec<f32>> {
+                payload
+                    .get(key)?
+                    .as_array()?
+                    .iter()
+                    .map(|peak| peak.as_f64().map(|peak| peak as f32))
+                    .collect()
+            };
+            match peaks("raw_peaks")
+                .zip(peaks("processed_peaks"))
+                .and_then(|(raw, processed)| Envelope::new(raw, processed))
+            {
+                Some(envelope) => Notice::Envelope(envelope),
+                None => return,
+            }
+        }
         "global-mute-changed" => Notice::Muted(payload.as_bool().unwrap_or(true)),
         "global-bypass-changed" => Notice::Bypassed(payload.as_bool().unwrap_or(false)),
         _ => return,
@@ -211,6 +229,31 @@ mod tests {
             exit.suspect().map(|s| s.class_id),
             Some(Some("X".to_owned()))
         );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn voice_check_envelope_becomes_a_notice_and_a_malformed_one_is_dropped() {
+        let levels = Mutex::new(LevelSlot::default());
+        let (tx, rx) = flume::unbounded();
+        on_event(
+            "voice-check-envelope",
+            serde_json::json!({"raw_peaks": [0.5, 0.25], "processed_peaks": [0.25, 0.125]}),
+            &levels,
+            &tx,
+        );
+        let Ok(Notice::Envelope(envelope)) = rx.try_recv() else {
+            panic!("録った音の包絡が届かない");
+        };
+        let after: Vec<f32> = envelope.samples().map(|sample| sample.after).collect();
+        assert_eq!(after, [0.25, 0.125]);
+        for payload in [
+            serde_json::json!({"raw_peaks": [0.5], "processed_peaks": [0.25, 0.125]}),
+            serde_json::json!({"raw_peaks": [0.5, "x"], "processed_peaks": [0.25, 0.125]}),
+            serde_json::json!({"raw_peaks": [0.5]}),
+        ] {
+            on_event("voice-check-envelope", payload, &levels, &tx);
+        }
         assert!(rx.try_recv().is_err());
     }
 

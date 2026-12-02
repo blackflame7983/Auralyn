@@ -750,6 +750,7 @@
   "gpuiShell.shortcutPreset": "Switch to “{name}”",
   "gpuiShell.setupImportInvalid": "This file could not be read as a preset.",
   "gpuiShell.voiceNeedsAudio": "Start audio first to record.",
+  "gpuiShell.voiceWave": "Recorded voice, level before and after processing",
   "gpuiShell.effectTitle": "Effect now",
   "gpuiShell.effectHint": "How much this stage is lowering the sound right now. The number is the largest reduction in the last 0.8 s.",
   "gpuiShell.effectStopped": "Shown once audio starts",

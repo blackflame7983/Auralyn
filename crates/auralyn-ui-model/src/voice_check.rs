@@ -1,9 +1,12 @@
 //! ボイスチェックの録音：録る・止める・加工前／加工後を WAV で保存する。
 //!
 //! 状態は音声エンジンの `voice-check-state` の通知で受ける。録音は音声が流れているときだけできる。
+//! 録った音の波形は、録り終えたあとに届く `voice-check-envelope`（[`Envelope`]）で描く。
 //!
 //! 試聴は、配信の送り先とは別の出力先（ヘッドホンなど）で鳴らす。
 //! 出力先が配信・通話に取り込まれていないと利用者が確かめるまで、再生させない。
+
+use crate::flow::Sample;
 
 /// 1回に録る長さの上限（10 秒）。
 pub const MAX_MS: u32 = 10_000;
@@ -145,6 +148,47 @@ impl Listening {
     pub fn polls(&self) -> bool {
         matches!(self.playback, Playback::Playing | Playback::Stopping)
     }
+
+    /// 波形に引く再生位置（0〜1）。鳴らしている間だけ。読み直した位置をそのまま使い、間を補わない。
+    pub fn cursor(&self) -> Option<f32> {
+        (self.can_stop() && self.duration_ms > 0)
+            .then(|| (self.position_ms as f32 / self.duration_ms as f32).clamp(0.0, 1.0))
+    }
+}
+
+/// 録った音の包絡。加工前と加工後の、時間の区切りごとのピーク（振幅）。録り終えたあとにエンジンが1度だけ送る。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Envelope {
+    raw: Vec<f32>,
+    processed: Vec<f32>,
+}
+
+impl Envelope {
+    /// 区切りの数がそろわない・空の包絡は、どこが同じ時刻か分からないので `None`。
+    /// 測れない値（NaN・負）は 0 にする。
+    pub fn new(raw: Vec<f32>, processed: Vec<f32>) -> Option<Self> {
+        if raw.is_empty() || raw.len() != processed.len() {
+            return None;
+        }
+        let clean = |peaks: Vec<f32>| -> Vec<f32> {
+            peaks
+                .into_iter()
+                .map(|peak| if peak.is_finite() { peak.max(0.0) } else { 0.0 })
+                .collect()
+        };
+        Some(Self {
+            raw: clean(raw),
+            processed: clean(processed),
+        })
+    }
+
+    /// 描くサンプル（古い順）。加工前が `before`、加工後が `after`。
+    pub fn samples(&self) -> impl ExactSizeIterator<Item = Sample> + '_ {
+        self.raw
+            .iter()
+            .zip(&self.processed)
+            .map(|(&before, &after)| Sample { before, after })
+    }
 }
 
 /// 時間の表示（「3.4s」。0.1 秒未満は切り捨て）。
@@ -226,6 +270,51 @@ mod tests {
         };
         assert!(!empty.can_play(true, true));
         assert_eq!(Playback::parse("odd"), Playback::Failed);
+    }
+
+    #[test]
+    fn the_cursor_follows_the_read_position_only_while_playing() {
+        let playing = Listening {
+            position_ms: 1000,
+            ..listening(Playback::Playing)
+        };
+        assert_eq!(playing.cursor(), Some(0.25));
+        let past_the_end = Listening {
+            position_ms: 5000,
+            ..playing.clone()
+        };
+        assert_eq!(past_the_end.cursor(), Some(1.0));
+        assert_eq!(listening(Playback::Stopped).cursor(), None);
+        let empty = Listening {
+            duration_ms: 0,
+            ..playing
+        };
+        assert_eq!(empty.cursor(), None);
+    }
+
+    #[test]
+    fn an_envelope_pairs_raw_and_processed_peaks() {
+        let envelope = Envelope::new(vec![0.5, f32::NAN, -1.0], vec![0.25, 0.1, 0.2]).unwrap();
+        let samples: Vec<Sample> = envelope.samples().collect();
+        assert_eq!(
+            samples,
+            [
+                Sample {
+                    before: 0.5,
+                    after: 0.25
+                },
+                Sample {
+                    before: 0.0,
+                    after: 0.1
+                },
+                Sample {
+                    before: 0.0,
+                    after: 0.2
+                },
+            ]
+        );
+        assert_eq!(Envelope::new(vec![0.5], vec![0.5, 0.5]), None);
+        assert_eq!(Envelope::new(Vec::new(), Vec::new()), None);
     }
 
     #[test]

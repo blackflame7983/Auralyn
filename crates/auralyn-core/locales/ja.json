@@ -750,6 +750,7 @@
   "gpuiShell.shortcutPreset": "「{name}」に切り替え",
   "gpuiShell.setupImportInvalid": "プリセットのファイルとして読めませんでした。",
   "gpuiShell.voiceNeedsAudio": "録音するには、先に音声を開始してください。",
+  "gpuiShell.voiceWave": "録った声の、加工前と加工後の音量",
   "gpuiShell.effectTitle": "いまの効き",
   "gpuiShell.effectHint": "この処理がいま下げている音の量です。数は、直前の 0.8 秒で一番大きく下げた量です。",
   "gpuiShell.effectStopped": "音声を開始すると表示します",

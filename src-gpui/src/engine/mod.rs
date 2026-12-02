@@ -19,7 +19,7 @@ use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::Hold;
 use auralyn_ui_model::sound::{Change, DeEsser, NoiseMode, Preset, Reverb, Singing, Sound};
 use auralyn_ui_model::voice_check::{
-    Device as ListenDevice, Listening, Playback, Recording, Source as VoiceSource,
+    Device as ListenDevice, Envelope, Listening, Playback, Recording, Source as VoiceSource,
     State as VoiceState, MAX_MS,
 };
 use vst_host_lib::audio::{ActiveAudioConfig, AudioHost};
@@ -359,6 +359,8 @@ pub enum Notice {
     Profiles(Vec<ProfileEntry>),
     /// ボイスチェックの録音の状態。
     Recording(Recording),
+    /// 録り終えた音の包絡（加工前・加工後）。
+    Envelope(Envelope),
     RecordingSaved,
     /// 試聴の様子。失敗したときは理由。
     Listening(Result<Listening, String>),
