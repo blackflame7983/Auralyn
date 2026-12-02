@@ -87,7 +87,7 @@ pub struct MainView {
     desktop: Desktop,
     lang: Lang,
     page: Page,
-    /// 画面を開いた回数。変わるたびに中身を下からふわっと出す。
+    /// 画面を開いた回数。変わるたびに中身を下からふわっと出し、送り位置を先頭へ戻す（`turn_page`）。
     page_epoch: u64,
     /// 中央の列と右の列の送り位置（続きの印に使う）。
     page_scroll: ScrollHandle,
@@ -1035,7 +1035,7 @@ impl MainView {
             self.leave_sound();
         }
         if self.page != page {
-            self.page_epoch += 1;
+            self.turn_page();
             self.page_opened += 1;
         }
         self.page = page;
@@ -1095,7 +1095,7 @@ impl MainView {
             Page::Sound => {
                 if let Some(&part) = self.sound_parts().get(index) {
                     if part != self.shown_part() {
-                        self.page_epoch += 1;
+                        self.turn_page();
                         self.leave_sound();
                     }
                     self.sound_part = part;
@@ -1223,10 +1223,17 @@ impl MainView {
         }
     }
 
+    /// 中央に出す画面（行き先・音づくりの子・設定の区切り）が替わった。中身を出し直し、送り位置を先頭へ戻す
+    /// （送り位置は画面どうしで共有しているので、戻さないと替えた先の上のカードが送った先に隠れる）。
+    fn turn_page(&mut self) {
+        self.page_epoch += 1;
+        self.page_scroll.set_offset(Point::default());
+    }
+
     /// 設定の区切りを移るとき。システムは、開いた時点の統計と VST のリセットの結果を読み直す。
     fn open_section(&mut self, section: Section) {
         if section != self.settings_section {
-            self.page_epoch += 1;
+            self.turn_page();
         }
         self.settings_section = section;
         if section == Section::System {
