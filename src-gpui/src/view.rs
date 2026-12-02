@@ -1960,6 +1960,9 @@ fn message_banner(message: Message, lang: Lang, entity: &Entity<MainView>) -> im
             div()
                 .id("message")
                 .role(Role::Alert)
+                // GPUI は重なった要素の下にもクリックを届けるので、面の下に隠れた操作を押させない。
+                // 送り（ホイール）は下のページへ通す。止めるのは面だけで、横の空いた所は下を押せる。
+                .block_mouse_except_scroll()
                 .max_w(color::width("column-max"))
                 .flex()
                 .items_center()
