@@ -198,6 +198,31 @@ pub fn fade<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> imp
     )
 }
 
+/// 録っている印の脈が描き直す回数の上限（1秒あたり）。1.6 秒のゆっくりした脈に毎フレームは要らない。
+const PULSE_FPS: f32 = 30.;
+
+/// 録っている印の脈の不透明度。`delta` は1周の中の位置（0〜1）で、始まりは 1、半周で `opacity.half` まで下がる。
+/// 動きを減らす設定では、gpui-pre が繰り返す動きを始まり（0）で止めて描くので、始まりを 1 の山にずらしておく。
+fn breath(delta: f32) -> f32 {
+    pulsating_between(color::opacity("half"), 1.)(delta + 0.25)
+}
+
+/// 録っている間の印（REC）だけを、`motion.pulse` の周期でゆっくり脈打たせる。本番中に動くのはこれだけで、
+/// 実行中の点と緊急ミュートには付けない（DESIGN 5.6）。動きを減らす設定では不透明度 1 で止まる。
+pub fn pulse<E: IntoElement + Styled + 'static>(
+    id: impl Into<ElementId>,
+    element: E,
+) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(color::motion("pulse"))
+            .repeat()
+            .with_easing(breath)
+            .with_max_fps(PULSE_FPS),
+        |this, opacity| this.opacity(opacity),
+    )
+}
+
 /// 画面の中で切り替わった部分を、控えめにふわっと出す（`motion.shift`）。`id` に今の選択を含めると、選び直すたびに動く。
 pub fn shift<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
     element.with_animation(
@@ -1362,6 +1387,7 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
 
 #[cfg(test)]
 mod tests {
+    use crate::color;
     use gpui_kit::{px, SharedString};
 
     #[test]
@@ -1382,6 +1408,18 @@ mod tests {
             Some("2件")
         );
         assert_eq!(super::fold_description(None, None), None);
+    }
+
+    #[test]
+    fn the_rec_pulse_rests_fully_visible_and_dips_to_half() {
+        // 動きを減らす設定では、繰り返す動きは始まり（0）で止まる。止まった REC を薄く見せない。
+        assert!((super::breath(0.) - 1.).abs() < 1e-4);
+        assert!((super::breath(1.) - 1.).abs() < 1e-4);
+        let low = (0..=100)
+            .map(|step| super::breath(step as f32 / 100.))
+            .fold(f32::MAX, f32::min);
+        assert!((low - color::opacity("half")).abs() < 1e-4, "{low}");
+        assert!((super::breath(0.5) - low).abs() < 1e-4);
     }
 
     #[test]

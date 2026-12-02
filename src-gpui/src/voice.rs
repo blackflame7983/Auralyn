@@ -21,7 +21,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::{Command, Listen};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, paragraphs, save_as, shift, with_hint, OnCommand};
+use crate::part::{card, note, paragraphs, pulse, save_as, shift, with_hint, OnCommand};
 
 type Names = SelectState<Vec<SharedString>>;
 
@@ -213,12 +213,20 @@ impl VoicePanel {
                         .gap_3()
                         .child(record)
                         .when(recording.can_stop(), |this| {
-                            this.child(div().text_sm().child(format!(
-                                "REC {} {}{}",
-                                voice_check::seconds(recording.position_ms),
-                                core(lang, keys::VOICE_REMAINING),
-                                voice_check::seconds(recording.remaining_ms()),
-                            )))
+                            // 脈打つのは「REC」の語だけ。時間の数字は読めるよう止めておく。
+                            this.child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .text_sm()
+                                    .child(pulse("voice-rec", div().child("REC")))
+                                    .child(format!(
+                                        "{} {}{}",
+                                        voice_check::seconds(recording.position_ms),
+                                        core(lang, keys::VOICE_REMAINING),
+                                        voice_check::seconds(recording.remaining_ms()),
+                                    )),
+                            )
                         }),
                 )
                 // 録った音の波形。保存・試聴できる間だけ出し、何も録っていなければ描かない。
