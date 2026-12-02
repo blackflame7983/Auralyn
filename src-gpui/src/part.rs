@@ -7,9 +7,7 @@ use std::rc::Rc;
 
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{
-    transition, transition_with_status, MotionReveal, MotionStatus, Presence, Transition,
-};
+use gpui_kit::base::{transition, transition_with_status, MotionStatus, Presence, Transition};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::popover::Popover;
@@ -111,10 +109,12 @@ pub fn disclosure(
 }
 
 /// 畳む区画の中身。開くときは `motion.open`、閉じるときは `motion.close` で、中身の高さを測って切り取りながら
-/// 伸び縮みさせる（gpui-base の `MotionReveal`。DESIGN 5.6 の「高さを動かさない」の、この部品だけの例外）。
+/// 伸び縮みさせる（DESIGN 5.6 の「高さを動かさない」の、この部品だけの例外）。
 /// 閉じている途中に開き直すと、今の高さから折り返す（`transition` が残りの時間を縮める）。
+/// 中身の自然な高さは、開き終えて止まっている間も描くたびに測って覚え、閉じ始めの1枚目からその高さで切り取る。
 /// 動いている間だけ切り取り、開き終えたら中身をそのまま置く（中身の高さが変わってもすぐ追う）。閉じ終えたら描かない。
-/// 見出しとの間 `gap` は中身の上に含め、閉じ終える前に間だけが残らないようにする。動きを減らす設定では、すぐ開く・閉じる。
+/// 見出しとの間 `gap` は中身の上に含め、閉じ終える前に間だけが残らないようにする。動きを減らす設定では、
+/// `transition_with_status` がすぐ行き先を返すので、すぐ開く・閉じる。
 #[derive(IntoElement)]
 pub struct Unfold {
     id: ElementId,
@@ -145,16 +145,25 @@ impl RenderOnce for Unfold {
             window,
             cx,
         );
-        let settled = matches!(shown.status, MotionStatus::Idle | MotionStatus::Finished);
-        let body = div().pt(self.gap).child(self.body);
-        // 動いている間と開き終えた後で、中身の要素の ID の道筋（`self.id` の下）をそろえ、中の状態を保つ。
-        match (self.open, settled) {
-            (false, true) => Empty.into_any_element(),
-            (true, true) => div().id(self.id).child(body).into_any_element(),
-            _ => {
-                MotionReveal::new(self.id, shown.value, body.into_any_element()).into_any_element()
-            }
+        let moving = matches!(shown.status, MotionStatus::Delayed | MotionStatus::Running);
+        if !self.open && !moving {
+            return Empty.into_any_element();
         }
+        // gpui-base の `MotionReveal` は自分の要素の状態にしか高さを持たず、止まっている間の普通の `div` では
+        // 測った高さが次の描画へ残らない（閉じ始めの1枚目が高さ 0 になった）。中身の高さは自分で測る。
+        let natural = window.use_keyed_state((self.id.clone(), "height"), cx, |_, _| px(0.));
+        let height = *natural.read(cx);
+        // 入れ物は block なので、切り取っている間も中身は自然な高さのまま並ぶ。
+        div()
+            .on_children_prepainted(move |bounds, _, cx| {
+                if let Some(body) = bounds.first() {
+                    natural.update(cx, |natural, _| *natural = body.size.height);
+                }
+            })
+            .id(self.id)
+            .when(moving, |this| this.h(height * shown.value).overflow_hidden())
+            .child(div().pt(self.gap).child(self.body))
+            .into_any_element()
     }
 }
 
