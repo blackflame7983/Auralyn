@@ -7,14 +7,17 @@ use std::rc::Rc;
 
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{transition_with_status, MotionReveal, MotionStatus, Presence, Transition};
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::base::{
+    transition, transition_with_status, MotionReveal, MotionStatus, Presence, Transition,
+};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Colorize as _};
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -705,29 +708,136 @@ pub fn segment_of<T: Copy + PartialEq + 'static>(
 }
 
 /// `segment_of` の、選べない選択肢を含む形。3つ目が `false` の選択肢は押せない（理由は横に `why` で出す）。
+/// 押した処理は子のボタンに付ける（`ButtonGroup` の `on_click` は Enter・Space では呼ばれない）。
 pub fn segment_when<T: Copy + PartialEq + 'static>(
     id: impl Into<SharedString>,
     options: impl IntoIterator<Item = (T, SharedString, bool)>,
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let id: SharedString = id.into();
     let on_pick = Rc::new(on_pick);
-    ButtonGroup::new(id)
-        .outline()
-        .children(
-            options
-                .into_iter()
-                .enumerate()
-                .map(|(index, (value, label, enabled))| {
-                    let on_pick = on_pick.clone();
-                    Button::new(index)
-                        .label(label)
-                        .selected(current == Some(value))
-                        .disabled(!enabled)
-                        .on_click(move |_, window, cx| on_pick(value, window, cx))
-                }),
-        )
+    let mut selected = None;
+    let buttons = options
+        .into_iter()
+        .enumerate()
+        .map(|(index, (value, label, enabled))| {
+            let chosen = current == Some(value);
+            if chosen {
+                selected = Some(index);
+            }
+            let on_pick = on_pick.clone();
+            Button::new(index)
+                .label(label)
+                .outline()
+                .selected(chosen)
+                .toggled(chosen)
+                .disabled(!enabled)
+                .on_click(move |_, window, cx| on_pick(value, window, cx))
+        })
+        .collect();
+    Segment {
+        id: id.into(),
+        buttons,
+        selected,
+    }
+}
+
+/// つながった切り替えの列。選んだ印は、選んだボタンの位置へ `motion.slide` で滑らせる。
+/// 印の位置はボタンを描いたあとに測り（左端のボタンからの相対）、次の描画で置く。測る前（初めの1枚）は、
+/// ボタン自身の選んだ地で描く。動きを減らす設定では、印はすぐ移る。
+#[derive(IntoElement)]
+struct Segment {
+    id: SharedString,
+    buttons: Vec<Button>,
+    selected: Option<usize>,
+}
+
+impl RenderOnce for Segment {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let measured = window.use_keyed_state(
+            SharedString::from(format!("{}-bounds", self.id)),
+            cx,
+            |_, _| Vec::<Bounds<Pixels>>::new(),
+        );
+        let count = self.buttons.len();
+        let last = count.saturating_sub(1);
+        let spots = measured.read(cx).clone();
+        let ready = count > 0 && spots.len() == count;
+        let mark = self.selected.filter(|_| ready).map(|index| {
+            let policy = Transition::new(color::motion("slide")).ease(ease_out_quint());
+            let spot = transition(
+                (self.id.clone(), "segment-mark"),
+                spots[index],
+                policy,
+                window,
+                cx,
+            );
+            (index, spot)
+        });
+        let theme = cx.theme();
+        let radius = theme.radius;
+        // 部品の枠線のボタンの地（gpui-component 0.11.0 の outline の Normal・Active）と同じ色。
+        let track = theme.input_background();
+        let chosen = theme.input.mix_oklab(theme.transparent, 0.7);
+        div()
+            .on_children_prepainted(move |bounds, window, cx| {
+                // 下の層の後ろにあるボタンだけを、左端のボタンからの相対で覚える。変わったら描き直して印を合わせる。
+                let buttons = &bounds[bounds.len().saturating_sub(count)..];
+                let origin = buttons.first().map(|b| b.origin).unwrap_or_default();
+                let spots: Vec<_> = buttons
+                    .iter()
+                    .map(|b| Bounds::new(b.origin - origin, b.size))
+                    .collect();
+                if *measured.read(cx) != spots {
+                    measured.update(cx, |measured, _| *measured = spots);
+                    window.request_animation_frame();
+                }
+            })
+            .id(self.id)
+            .relative()
+            .flex()
+            .items_center()
+            .when(ready, |this| {
+                let (first, end) = (spots[0], spots[last]);
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(first.origin.x)
+                        .w(end.right() - first.origin.x)
+                        .rounded(radius)
+                        .bg(track),
+                )
+            })
+            .when_some(mark, |this, (index, spot)| {
+                // 角は行き先のボタンの形（端だけ丸める）にそろえる。
+                let mark = div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(spot.origin.x)
+                    .w(spot.size.width)
+                    .bg(chosen);
+                this.child(match index {
+                    _ if count == 1 => mark.rounded(radius),
+                    0 => mark.rounded_l(radius),
+                    _ if index == last => mark.rounded_r(radius),
+                    _ => mark,
+                })
+            })
+            .children(self.buttons.into_iter().enumerate().map(|(index, button)| {
+                // 1本の枠につなげる：内側の角を丸めず、隣と重なる左の線を消す。
+                let button = match index {
+                    _ if count == 1 => button,
+                    0 => button.rounded_r_none(),
+                    _ if index == last => button.rounded_l_none().border_l_0(),
+                    _ => button.rounded_none().border_l_0(),
+                };
+                // 測れたら、地と選んだ印は下の層が描く。
+                button.when(ready, |this| this.bg(transparent_black()))
+            }))
+    }
 }
 
 /// 押すと音を戻す・原因を開く、注意の札（出力のミュート・VST のミュート）。キーでも押せる。
