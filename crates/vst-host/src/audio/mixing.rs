@@ -312,6 +312,7 @@ impl AudioHost {
                     .ok_or_else(|| anyhow!("ミックス設定の世代を更新できません"))?;
             }
             Request::Levels { levels, .. } => {
+                self.mixing.unchanged()?;
                 let mut next = self.send_mixing_levels(&levels)?;
                 next.config.levels = levels;
                 if let Err(error) = self.mixing.persist(Some(&next.config)) {
@@ -365,7 +366,7 @@ impl AudioHost {
         })
     }
     /// スライダーを動かしている間の音量。照合・守り・検証は `Request::Levels` と同じで、Engineへ送るだけ。
-    /// 保存も世代の更新もしない（離したときの `Request::Levels` が行う）。
+    /// 保存も世代の更新も、保存したファイルの読み直しもしない（離したときの `Request::Levels` が行う）。
     pub fn preview_mixing_levels(
         &mut self,
         expected_epoch: &str,
@@ -382,10 +383,10 @@ impl AudioHost {
         );
         self.guard_mode_vst()
     }
-    /// 音量をEngineへ送り、適用中の選択を返す。保存と世代の更新は呼び出し側が行う。
+    /// 音量をEngineへ送り、適用中の選択を返す。保存の書き換えの確認・保存・世代の更新は呼び出し側が行う。
+    /// Engineの世代を読むのは、Engineが自分の世代を付けた頼みしか受けないため。
     fn send_mixing_levels(&mut self, levels: &model::Levels) -> Result<Start> {
         levels.validate().map_err(anyhow::Error::msg)?;
-        self.mixing.unchanged()?;
         let selected = self
             .mixing
             .selected
@@ -552,6 +553,19 @@ mod tests {
         // 確定で世代が進んだので、古い世代を付けた試しは断り、Engineへ送らない。
         assert!(host.preview_mixing_levels(&epoch, "0", &levels).is_err());
         assert_eq!(sent_gains(), [0.5, 0.8, 0.8]);
+        // 試しは保存したファイルを読まない。外で書き換えても試しは届き、確定だけが断る。
+        std::fs::write(f.dir.join("mixing.json"), b"null").unwrap();
+        levels.voice.gain = 0.3;
+        host.preview_mixing_levels(&epoch, "1", &levels).unwrap();
+        assert!(host
+            .mixing(Request::Levels {
+                expected_epoch: epoch,
+                expected_revision: "1".into(),
+                levels,
+            })
+            .is_err());
+        assert_eq!(sent_gains(), [0.5, 0.8, 0.8, 0.3]);
+        assert_eq!(std::fs::read(f.dir.join("mixing.json")).unwrap(), b"null");
     }
     #[test]
     fn saved_mixing_never_starts_from_a_name_and_external_edits_require_explicit_reload() {
