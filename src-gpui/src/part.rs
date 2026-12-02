@@ -688,9 +688,14 @@ impl Level {
     /// エンジンや保存から読んだ値にする。動かしている間は動かさない（離したときの値が送られる）。
     pub fn sync(&self, value: f32, window: &mut Window, cx: &mut App) {
         if !self.held(cx) {
-            self.state
-                .update(cx, |state, cx| state.set_value(value, window, cx));
+            self.set(value, window, cx);
         }
+    }
+
+    /// 利用者が選んだ値にする（ショートカットなど）。動かしている間でも入れる。
+    pub fn set(&self, value: f32, window: &mut Window, cx: &mut App) {
+        self.state
+            .update(cx, |state, cx| state.set_value(value, window, cx));
     }
 
     /// 既定の値へ戻す。離したときと同じく Change と Release を出すので、送り方は使う側の購読がそのまま決める。

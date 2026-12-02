@@ -1355,7 +1355,8 @@ impl MainView {
             A::GainUp | A::GainDown => {
                 let current = self.output_gain.value(cx) / 100.0;
                 let next = shortcuts::gain_step(current, action == A::GainUp);
-                self.output_gain.sync(next * 100.0, window, cx);
+                // 押した操作なので、動かしている間でもつまみを動かす（次の押下はこの値から数える）。
+                self.output_gain.set(next * 100.0, window, cx);
                 self.engine.send(Command::SetOutputGain(next));
             }
             A::NoiseToggle => self.engine.send(Command::ToggleNoise),
