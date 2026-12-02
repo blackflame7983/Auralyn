@@ -530,7 +530,7 @@ Auralyn は作業の道具なので、動きは状態の変化を伝えるため
 | 押せる注意の札 | `part::alert_pill` | 出力のミュート・VST のミュート。押すと音を戻すか原因を開く |
 | 状態の札 | `src-gpui/src/shell.rs` の `status_chip` | 6章 |
 | 確認の窓 | `window.open_alert_dialog` | 戻せない操作と、配信に音が出る操作（OBS への到達確認のテスト音） |
-| お知らせ | `src-gpui/src/view.rs` の `message_banner` | ページの上端に浮く面（`color::notice`）として重ね、ページを押し下げない。面の下の操作は押せない（`block_mouse_except_scroll`、ホイールは下へ通す）。× と Esc で閉じる |
+| お知らせ | `src-gpui/src/view.rs` の `message_banner` | ページの上端に浮く面（`color::notice`）として重ね、ページを押し下げない。面の下の操作はマウスでは押せない（`block_mouse_except_scroll`、ホイールは下へ通す）。キーボードは止めず、Tab のフォーカスは面の下の部品にも移って Enter・Space で押せる（フォーカスを面へ移す・閉じ込めることはしない）。× と Esc で閉じる |
 | 行き先 | `shell::rail`、`shell::subnav` | `Sidebar` を使わず `Button` で組む |
 | メーター | `src-gpui/src/view/safety.rs` の `meter_bar`、`src-gpui/src/home.rs` の `sound_flow` | 計測値をそのまま描く |
 
