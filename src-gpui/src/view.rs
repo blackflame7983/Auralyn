@@ -1841,9 +1841,9 @@ impl Render for MainView {
                                     lang,
                                 )),
                                 Page::Vst => this.child(crate::part::columns(
-                                    self.vst.render(lang, send.clone()),
+                                    self.vst.render(lang, cx, send.clone()),
                                     crate::part::stack()
-                                        .child(self.vst.render_add(lang, cx, send.clone()))
+                                        .child(self.vst.render_scan(lang, send.clone()))
                                         .child(self.scan_folders.render(
                                             lang,
                                             self.vst.scanning(),

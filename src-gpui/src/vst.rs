@@ -266,38 +266,12 @@ impl VstPage {
         .icon(IconName::SlidersHorizontal)
     }
 
-    /// VST のページの左：並びだけ（音が通る順）。
-    pub fn render(&self, lang: Lang, send: OnCommand) -> impl IntoElement {
-        crate::part::panel().map(|this| {
-            if self.rack.is_empty() {
-                this.child(
-                    Empty::new().header(
-                        EmptyHeader::new()
-                            .title(EmptyTitle::new().child(core(lang, keys::VST_EMPTY)))
-                            .description(
-                                EmptyDescription::new().child(core(lang, keys::VST_EMPTY_SCOPE)),
-                            ),
-                    ),
-                )
-            } else {
-                let look = Look {
-                    ops: VOICE,
-                    locked: false,
-                    lang,
-                };
-                this.child(list(&self.rack, &self.gains, look, send))
-            }
-        })
-    }
-
-    /// VST のページの右の「VSTを追加」：候補を探して足す・探し直す・読めていない VST を読み直す。
-    pub fn render_add(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
+    /// VST のページの左：上に候補の検索と追加、下に並び（音が通る順）。
+    /// 狭い窓で1列に折り返しても、足す操作が並びより先に（Tab でも先に）来るよう、並びのカードの先頭に置く。
+    pub fn render(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
         let scanning = self.scanning == Some(true);
         let chosen = self.catalog.read(cx).selected_value().cloned();
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap_3()
+        crate::part::panel()
             .child(
                 div()
                     .flex()
@@ -316,7 +290,7 @@ impl VstPage {
                     .child({
                         let send = send.clone();
                         Button::new("vst-add")
-                            .label(core(lang, keys::POST_ADD))
+                            .label(core(lang, keys::VST_ADD))
                             .primary()
                             .disabled(chosen.is_none())
                             .on_click(move |_, _, cx| {
@@ -326,6 +300,33 @@ impl VstPage {
                             })
                     }),
             )
+            .map(|this| {
+                if self.rack.is_empty() {
+                    this.child(
+                        Empty::new().header(
+                            EmptyHeader::new()
+                                .title(EmptyTitle::new().child(core(lang, keys::VST_EMPTY)))
+                                .description(
+                                    EmptyDescription::new()
+                                        .child(core(lang, keys::VST_EMPTY_SCOPE)),
+                                ),
+                        ),
+                    )
+                } else {
+                    let look = Look {
+                        ops: VOICE,
+                        locked: false,
+                        lang,
+                    };
+                    this.child(list(&self.rack, &self.gains, look, send))
+                }
+            })
+    }
+
+    /// VST のページの右の先頭：候補を探し直す・その様子・読めていない VST を読み直す。
+    pub fn render_scan(&self, lang: Lang, send: OnCommand) -> impl IntoElement {
+        let scanning = self.scanning == Some(true);
+        crate::part::panel()
             .child(
                 div()
                     .flex()
@@ -362,8 +363,7 @@ impl VstPage {
                         )
                         .child(note(core(lang, keys::VST_RELOAD_MISSING_HINT))),
                 )
-            });
-        card(core(lang, keys::VST_ADD), div(), body).icon(IconName::Plus)
+            })
     }
 }
 
