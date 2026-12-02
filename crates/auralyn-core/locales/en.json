@@ -753,6 +753,7 @@
   "gpuiShell.voiceWave": "Recorded voice, level before and after processing",
   "gpuiShell.effectTitle": "Effect now",
   "gpuiShell.effectHint": "How much this stage is lowering the sound right now. The number is the largest reduction in the last 0.8 s.",
+  "gpuiShell.effectTruePeakHint": "For Limit the broadcast peak level, the number is the current reduction, read every 500 ms.",
   "gpuiShell.effectStopped": "Shown once audio starts",
   "gpuiShell.guardActive": "Protecting voice",
   "gpuiShell.guardWaiting": "Protect voice: standby",

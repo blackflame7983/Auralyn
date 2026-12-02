@@ -753,6 +753,7 @@
   "gpuiShell.voiceWave": "録った声の、加工前と加工後の音量",
   "gpuiShell.effectTitle": "いまの効き",
   "gpuiShell.effectHint": "この処理がいま下げている音の量です。数は、直前の 0.8 秒で一番大きく下げた量です。",
+  "gpuiShell.effectTruePeakHint": "配信の最大音量を抑えるの数は、500ms ごとに読み直した、いま抑えている量です。",
   "gpuiShell.effectStopped": "音声を開始すると表示します",
   "gpuiShell.guardActive": "声を守っています",
   "gpuiShell.guardWaiting": "声を守る：待機中",

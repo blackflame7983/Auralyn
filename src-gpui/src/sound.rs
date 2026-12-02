@@ -136,10 +136,13 @@ impl SoundPage {
             .label(core(lang, label))
     }
 
-    /// ノイズ低減・声を整える・大きな音を抑えるの ON/OFF。まだ読めていなければ `None`。
-    pub fn stages_on(&self) -> Option<[bool; 3]> {
-        self.current
-            .map(|sound| [sound.noise_on, sound.effects_on, self.peak.enabled()])
+    /// ノイズ低減・声を整える・大きな音を抑えるの ON/OFF。まだ読めていない段は `None`（OFF と見せずに「—」）。
+    pub fn stages_on(&self) -> [Option<bool>; 3] {
+        [
+            self.current.map(|sound| sound.noise_on),
+            self.current.map(|sound| sound.effects_on),
+            self.peak.enabled(),
+        ]
     }
 
     /// ノイズ低減と声を守るが ON か（エンジンが話している間に抑制を弱める条件の設定の側、`chain::guard`）。
@@ -433,16 +436,14 @@ impl SoundPage {
         reductions: &Reductions,
         now: Instant,
     ) -> impl IntoElement {
-        // 読めていない段は、声の通り道と同じく「—」にする。
-        let [noise_on, effects_on, peak_on] = match self.stages_on() {
-            Some(on) => on.map(Some),
-            None => [None; 3],
-        };
+        // 読めていない段は、声の通り道と同じく「—」にする。ゲージは ON と確かめた段だけに描く。
+        let [noise_on, effects_on, peak_on] = self.stages_on();
         let row = |id: &'static str, key: &'static str, on: Option<bool>, stage: chain::Stage| {
             let value = on.map_or("\u{2014}".into(), |on| {
                 crate::home::value(chain::shown(on, stage.held(now)), lang)
             });
-            effect_row(id, core(lang, key), value, stage.gauge())
+            let gauge = (on == Some(true)).then(|| stage.gauge());
+            effect_row(id, core(lang, key), value, gauge, None)
         };
         let body = div().flex().flex_col().gap_3().map(|this| {
             if !running {
@@ -480,33 +481,47 @@ impl SoundPage {
                             "effect-true-peak",
                             core(lang, keys::TRUE_PEAK_TITLE),
                             crate::home::value(chain::shown(true, Some(db)), lang),
-                            db,
+                            Some(db),
+                            Some(core(lang, keys::EFFECT_TRUE_PEAK_HINT)),
                         )
                     })),
                 Part::Modes | Part::Check => this,
             }
         });
+        // 配信の最大音量を抑えるの数は 0.8 秒の保持でなく 500ms ごとの読みなので、説明を分ける。
+        let hint: &[&'static str] = match part {
+            Part::Peak => &[keys::EFFECT_HINT, keys::EFFECT_TRUE_PEAK_HINT],
+            _ => &[keys::EFFECT_HINT],
+        };
         Card::new(core(lang, keys::EFFECT_TITLE), body)
             .icon(IconName::AudioLines)
-            .hint(lang, core(lang, keys::EFFECT_HINT))
+            .hint(lang, paragraphs(lang, hint))
     }
 }
 
 /// 「いまの効き」の1行：処理の名前と値、その下にゲージ。読み上げではメーターとして値を伝える。
+/// `amount_db` は ON と確かめた段だけに渡し、無ければゲージを描かず（高さは取る）、数の値も渡さない。
+/// 読み上げの数はゲージと同じ 0〜20 dB に収め、見える値（`value`）は本当の量のままにする。
 fn effect_row(
     id: &'static str,
     name: &'static str,
     value: SharedString,
-    amount_db: f32,
+    amount_db: Option<f32>,
+    description: Option<&'static str>,
 ) -> impl IntoElement {
     div()
         .id(id)
         .role(Role::Meter)
         .aria_label(name)
         .aria_value(value.clone())
-        .aria_min_numeric_value(0.0)
-        .aria_max_numeric_value(f64::from(chain::GAUGE_RANGE_DB))
-        .aria_numeric_value(f64::from(amount_db))
+        .when_some(amount_db, |this, db| {
+            this.aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(f64::from(chain::GAUGE_RANGE_DB))
+                .aria_numeric_value(f64::from(chain::gauge_position(db) * chain::GAUGE_RANGE_DB))
+        })
+        .when_some(description, |this, description| {
+            this.aria_description(description)
+        })
         .flex()
         .flex_col()
         .gap_1()

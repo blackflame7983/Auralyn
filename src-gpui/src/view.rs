@@ -931,6 +931,7 @@ impl MainView {
     }
 
     /// ピーク保護・測定・歌と雑談のモードは開始・停止で変わるので、音づくりの画面を見ていれば読み直す。
+    /// ホームでは、声の通り道の「大きな音を抑える」の ON/OFF を読む（読めるまでは「—」）。
     fn reread_peak(&self) {
         if self.page == Page::Sound {
             for limit in Limit::ALL {
@@ -938,6 +939,9 @@ impl MainView {
             }
             self.engine
                 .send(Command::Measure(measurement::Action::Read));
+        }
+        if self.page == Page::Home {
+            self.engine.send(Command::ReadPeak(Limit::Sample));
         }
         // 操作ロックは、ほかの画面の操作が断られた理由を出すのに使うので、どの画面でも読み直す。
         self.engine.send(Command::Modes(ModeAction::Read));
@@ -1047,6 +1051,7 @@ impl MainView {
             self.engine.send(Command::Mix(MixAction::Read));
             self.engine.send(Command::PostMix(PostAction::Read, None));
             self.engine.send(Command::ReadSound);
+            self.engine.send(Command::ReadPeak(Limit::Sample));
         }
         if page == Page::Sound {
             self.engine.send(Command::ReadSound);
@@ -1111,10 +1116,7 @@ impl MainView {
         let now = Instant::now();
         let held = |stage: chain::Stage| stage.held(now).filter(|_| running);
         // まだ読めていない段は、OFF と見せずに「—」にする。
-        let [noise_on, effects_on, peak_on] = match self.sound.stages_on() {
-            Some(on) => on.map(Some),
-            None => [None; 3],
-        };
+        let [noise_on, effects_on, peak_on] = self.sound.stages_on();
         let (passing, total) = self.vst.counts();
         let stage = |id, icon, key, on: Option<bool>, reading: chain::Stage, part| home::Stage {
             id,

@@ -21,7 +21,8 @@ pub struct LimiterPanel {
     /// `None` は読めていない。
     peak: Option<Peak>,
     /// 最後に読めた ON/OFF。止まっていて読めない間も、スイッチはこれを示す（次の開始で付け直される）。
-    enabled: bool,
+    /// 一度も読めていない間は `None`（OFF と見せない）。
+    enabled: Option<bool>,
 }
 
 impl LimiterPanel {
@@ -31,7 +32,7 @@ impl LimiterPanel {
             ceiling: Level::new(cx, peak::CEILING_DB, peak::DEFAULT_CEILING_DB),
             release: Level::new(cx, peak::RELEASE_MS, peak::DEFAULT_RELEASE_MS),
             peak: None,
-            enabled: false,
+            enabled: None,
         }
     }
 
@@ -46,7 +47,7 @@ impl LimiterPanel {
             self.release.sync(peak.release_ms, window, cx);
         }
         if let Some(peak) = peak {
-            self.enabled = peak.enabled;
+            self.enabled = Some(peak.enabled);
         }
         self.peak = peak;
     }
@@ -78,8 +79,8 @@ impl LimiterPanel {
         )
     }
 
-    /// 最後に読めた ON/OFF。
-    pub fn enabled(&self) -> bool {
+    /// 最後に読めた ON/OFF。一度も読めていなければ `None`。
+    pub fn enabled(&self) -> Option<bool> {
         self.enabled
     }
 
@@ -123,7 +124,7 @@ impl LimiterPanel {
         card(
             core(lang, title),
             Switch::new(if true_peak { "true-peak-on" } else { "peak-on" })
-                .checked(self.enabled)
+                .checked(self.enabled == Some(true))
                 .disabled(disabled)
                 .accessibility_label(core(lang, title))
                 .on_click(move |on, _, cx| send(Command::SetPeak(limit, *on), cx)),

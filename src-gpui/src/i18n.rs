@@ -772,15 +772,17 @@ pub mod keys {
     pub const FLOW_COMFORT: &str = "home.levelOk";
     pub const EFFECT_TITLE: &str = "gpuiShell.effectTitle";
     pub const EFFECT_HINT: &str = "gpuiShell.effectHint";
+    pub const EFFECT_TRUE_PEAK_HINT: &str = "gpuiShell.effectTruePeakHint";
     pub const EFFECT_STOPPED: &str = "gpuiShell.effectStopped";
     pub const GUARD_ACTIVE: &str = "gpuiShell.guardActive";
     pub const GUARD_WAITING: &str = "gpuiShell.guardWaiting";
     pub const VOICE_WAVE: &str = "gpuiShell.voiceWave";
     #[cfg(test)]
-    pub const ALL: [&str; 764] = [
+    pub const ALL: [&str; 765] = [
         VOICE_WAVE,
         EFFECT_TITLE,
         EFFECT_HINT,
+        EFFECT_TRUE_PEAK_HINT,
         EFFECT_STOPPED,
         GUARD_ACTIVE,
         GUARD_WAITING,

@@ -498,7 +498,11 @@ const MINI_GAUGE_HEIGHT: f32 = 2.;
 
 /// 処理が下げた量のゲージ（DESIGN.md 10.6）。計器の溝（`well`）に、左端の 0 dB から右端の 20 dB までを
 /// 青緑（`aurora-teal`）で塗り、6・12 dB に目盛りの切れ目を入れる。量の読み（平滑化・保持）は `chain::Stage`。
-pub fn gauge(amount_db: f32) -> Div {
+/// `None`（OFF・読めていない段）は溝も描かず、同じ高さだけ取る（行の高さを変えない）。
+pub fn gauge(amount_db: Option<f32>) -> Div {
+    let Some(amount_db) = amount_db else {
+        return div().w_full().h(px(GAUGE_HEIGHT));
+    };
     gauge_bar(amount_db, px(GAUGE_HEIGHT)).children(chain::GAUGE_TICKS_DB.map(|db| {
         div()
             .absolute()
