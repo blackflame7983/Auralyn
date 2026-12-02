@@ -127,8 +127,7 @@ fn main() {
                 }
             });
             color::set_theme(theme, cx);
-            // 動きを減らす設定なら、画面の切り替え・区画の開閉のふわっとした動きを止める。
-            cx.set_reduce_motion(desktop::reduce_motion());
+            // 動きを減らす設定は gpui-base が init で読み（`apply_system_reduce_motion`）、起動中の変更は view の tick が読み直す。
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,

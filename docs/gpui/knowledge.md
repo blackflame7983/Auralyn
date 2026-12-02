@@ -24,7 +24,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 | トレイとホットキー | `tray-icon` と `global-hotkey` は GPUI の主スレッドで作り、周期の中で `poll` する。登録の失敗は画面とログに出す | `desktop.rs` |
 | 窓をトレイへ隠す | GPUI に窓を隠す手段が無い（`App::hide` は Windows では何もしない）。`window.on_window_should_close` で false を返して閉じるのを止め、`window.window_handle()`（`raw-window-handle`）の HWND に Win32 の `ShowWindow(SW_HIDE)`。出すときは `SW_SHOW` のあと `activate_window` | `desktop.rs` の `set_shown`、`view.rs` の `new` |
 | 自前の描画 | `canvas(prepaint, paint)` の paint で `PathBuilder::fill()`／`stroke(px(..))` に `add_polygon` で点を渡し、`window.paint_path`。はみ出しは `with_content_mask` で切る。塗りには `linear_gradient` の `Background` も渡せ、グラデーションはパスの外接矩形に掛かる（2色まで） | `home.rs` の `paint_wave` |
-| 動きを減らす設定 | `cx.reduce_motion()`（`App`）を渡し、時間の流れの描画を止めて今の値だけにする。Windows の設定は、起動時に1回読んで渡す（下の落とし穴） | `view.rs` の `tick`、`auralyn-ui-model` の `flow` |
+| 動きを減らす設定 | `cx.reduce_motion()`（`App`）を渡し、時間の流れの描画を止めて今の値だけにする。Windows の設定は gpui-base が起動時に読み、tick が1秒ごとに `apply_system_reduce_motion` で読み直す（下の落とし穴） | `view.rs` の `tick`、`auralyn-ui-model` の `flow` |
 | 領域の幅で余白を変える | `container_query` のコールバックが、割り当てられた大きさを受けて中身を作る。中身は配置のあとに別の根として組まれ、入れ物の大きさに影響しないので、縦に送る領域ごと中に入れる。窓の幅は読まない | `part::page` |
 | 日本語入力 | GPUI Kit の `Input` / `InputState` を使う。自前の文字入力は作らない | `view.rs` |
 
@@ -45,7 +45,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 - **`gpui-component` の部品の既定はライト（`ThemeMode::Light`）。** 画面の地を暗く塗っても、ボタン・入力欄はライトの色のまま描かれる。`ghost` のボタンは暗い地に暗い文字になり、マウスを当てるまで見えなかった（2026-11-25）。`gpui_kit::init` の直後に `Theme::change(ThemeMode::Dark, None, cx)` を呼ぶ。地の色とテーマのモードは同じものから決める。
 - **`ghost` のボタンは枠も地もなく、暗い地では文字だけに見える。** マウスを当てるまでボタンと分からなかった（2026-11-25）。押せることを見せたい操作は `outline` 以上にする。
 - **`gpui_kit::assets::Assets` には Lucide の一部しか入っていない（0.11.0）。** `IconName` には全部の名前があるが、既定の組（`default-icons.txt`）に無いアイコン（`House`・`Cable` など）は、`Assets` だけでは何も描かれない。`icon_assets!` で使うものだけを足し、`Assets` と合わせた `AssetSource` を渡す（`src-gpui/src/assets.rs`）。全部入りの `AllAssets` は実行ファイルが大きくなる。
-- **動きを減らす設定は、アプリが `cx.set_reduce_motion` で渡す。** gpui-pre 0.3.14 は OS の設定を読まない。渡せば `with_animation` は1回きりの動きを最後の状態で描き、`.loading()` の回る印も止まる。Windows は `SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION)`（`desktop::reduce_motion`、起動時に1回）。
+- **動きを減らす設定は gpui-base が読むが、Windows では変更を追わない（gpui-base 0.11.0）。** `gpui_kit::init` から `gpui_base::init` が `apply_system_reduce_motion` を呼び、`SPI_GETCLIENTAREAANIMATION` を `cx.set_reduce_motion` に渡す（gpui-pre 0.3.14 は自分では読まない）。Windows と macOS の `follow` は何もしないので、起動中の変更は自分で呼び直す（`view.rs` の tick、1秒ごと。値が変わったときだけ窓を描き直す）。アプリが `cx.set_reduce_motion` を直接呼ぶと、gpui-base は自分が書いた値と違う値をアプリの選択とみなし、以後追わない。印が立つと `with_animation` は描くたびにそれを読み、1回きりの動きは最後の状態、繰り返す動きは始まりの状態で描く（`part::pulse` は始まりを不透明度 1 にずらす）。gpui-base の `transition`・`Presence`・`MotionReveal` は行き先へ飛び、`.loading()` の回る印も止まる（2026-12-03、#989）。
 - **タイトルバーの明暗は、GPUI が OS の明暗で塗る。** 窓を作るときと、Windows の明暗が変わったとき（`WM_SETTINGCHANGE` の `ImmersiveColorSet`、外観の知らせを呼んだ**あと**）に `DWMWA_USE_IMMERSIVE_DARK_MODE` を書く。テーマに合わせるには `MainView::new`・テーマの変更・`observe_window_appearance` の `on_next_frame` で書き直す（知らせの中で書いても上書きされる）。
 - **出し入れする部品で行の高さが変わる。** 条件で出すボタン（`xsmall` は 20px）は文字の行（`text_xs` は約 16px）より高く、出たときだけ行が伸びて下がずれる。行の高さを `h_5()` などで固定するか、同じ大きさの場所を常に取る（2026-11-28、右列の 100% 戻し）。
 - **行全体を押せる枠や札は、`div` に `id`・`role(Role::Button)`・`focusable()`・`tab_stop(true)`・`on_click` を付ける。** gpui-pre 0.3.14 は、フォーカスした要素で Enter・Space を離すとクリックにする（`div.rs` の `KeyboardClickEvent`）。中に `Button` を入れると押す所が二重になるので、印は `Icon` にする。`aria_label` を付けると中の文は読まれないので、見えている値は `aria_description` に入れる（2026-11-28、「音質・遅延」の行と `part::alert_pill`）。

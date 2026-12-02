@@ -500,7 +500,7 @@ Auralyn は作業の道具なので、動きは状態の変化を伝えるため
 
 **動きを減らす設定**
 
-- Windows の「アニメーションを表示する」を起動時に読み、`cx.set_reduce_motion` に渡す（`src-gpui/src/desktop.rs` の `reduce_motion`）〔一部 #989：起動中の変更に追従しない〕。
+- Windows の「アニメーション効果」は、起動時に gpui-base が読んで `cx.set_reduce_motion` に渡し、起動中は1秒ごとに読み直す（`view.rs` の tick が `apply_system_reduce_motion` を呼ぶ）。動きの途中で切り替わったら、次の描画で行き先の状態になる。
 - この設定では `with_animation` の動きを最後の状態で描き（繰り返す動きは始まりの状態。REC の脈は不透明度 1 で止まる）、Switch のつまみと読み込み中の回る印を止める。色の変化は残す。
 - 読み込み中は、止まった印と文言（「音声を開始中…」など）で示す。
 

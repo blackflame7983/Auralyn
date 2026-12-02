@@ -71,6 +71,8 @@ const FRAME: Duration = Duration::from_millis(16);
 const PEAK_POLL: Duration = Duration::from_millis(500);
 /// 配信用の出力の状態を読み直す間隔。
 const LIVE_POLL: Duration = Duration::from_secs(1);
+/// Windows の「アニメーション効果」を読み直す間隔。gpui-base は Windows では変更を知らせない。
+const MOTION_POLL: Duration = Duration::from_secs(1);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
 const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
@@ -118,6 +120,8 @@ pub struct MainView {
     modes_polled: Instant,
     /// 配信用の出力を最後に読み直した時刻。
     live_polled: Instant,
+    /// 動きを減らす設定を最後に読み直した時刻。
+    motion_polled: Instant,
     /// 接続の画面で、動いている ASIO の入力の信号を見ている（エンジンに監視を頼んでいる）。
     channel_scan: bool,
     channel_signal: Signal,
@@ -465,6 +469,7 @@ impl MainView {
             peak_polled: now,
             modes_polled: now,
             live_polled: now,
+            motion_polled: now,
             channel_scan: false,
             channel_signal: Signal::default(),
             channel_heard: Vec::new(),
@@ -558,6 +563,12 @@ impl MainView {
         {
             self.live_polled = Instant::now();
             self.engine.send(Command::LiveOutput(None));
+        }
+        // 起動中に Windows の「アニメーション効果」を切り替えても追う（DESIGN 5.6）。値が変わったときだけ
+        // gpui-pre が窓を描き直し、途中の動きは最後の状態へ飛ぶ。
+        if self.motion_polled.elapsed() >= MOTION_POLL {
+            self.motion_polled = Instant::now();
+            gpui_kit::base::apply_system_reduce_motion(cx);
         }
         // 歌・雑談と操作ロックは上の帯に出すので、窓が見えている間は  500ms ごとに読み直す
         // （手で音を変えていまの調整になったときや、ショートカットでの切り替えも追う）。登録が無ければ読まない。
