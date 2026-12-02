@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{transition_with_status, MotionReveal, MotionStatus, Transition};
+use gpui_kit::base::{transition_with_status, MotionReveal, MotionStatus, Presence, Transition};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::popover::Popover;
@@ -153,6 +153,33 @@ impl RenderOnce for Unfold {
             }
         }
     }
+}
+
+/// 浮く面（お知らせ）が出るときに、上から降りる量。
+const ARRIVE_DROP: f32 = 6.;
+
+/// 出ると消えるを対にした浮く面（お知らせ）の進み具合。`present` になると `motion.enter` で出し、外れると `motion.exit` で
+/// 消す。消え終えるまで `Some`（0〜1）を返すので、使う側は直前の中身を描き続ける。出る途中で外れると今の進み具合から戻り、
+/// 消える途中で戻ると出し直す。動きを減らす設定では、すぐ出る・消える。描くのは `arrive`。
+pub fn arrival(
+    id: impl Into<ElementId>,
+    present: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<f32> {
+    let policy = Transition::new(color::motion(if present { "enter" } else { "exit" }))
+        .ease(ease_out_quint());
+    let sample = Presence::new(id.into(), present)
+        .transition(policy)
+        .sample(window, cx);
+    sample.should_render().then_some(sample.progress)
+}
+
+/// `arrival` の進み具合で、浮く面を上から `ARRIVE_DROP` 降ろしながら出す。`top` は止まる位置。位置と不透明度だけを動かす。
+pub fn arrive(surface: Div, top: Pixels, progress: f32) -> Div {
+    surface
+        .top(top - px(ARRIVE_DROP * (1. - progress)))
+        .opacity(progress)
 }
 
 /// 画面の中で切り替わる部分（入力の種類・開いた欄）が下から上がる量。
@@ -467,7 +494,7 @@ pub fn page(
     scroll: &ScrollHandle,
     label: &'static str,
     content: impl IntoElement,
-    overlay: Option<impl FnOnce(Pixels) -> AnyElement + 'static>,
+    overlay: impl FnOnce(Pixels) -> AnyElement + 'static,
 ) -> impl IntoElement {
     let scroll = scroll.clone();
     let content = content.into_any_element();
@@ -484,7 +511,7 @@ pub fn page(
             color::background(),
         )
         .size_full()
-        .children(overlay.map(|overlay| overlay(inset)))
+        .child(overlay(inset))
     })
     .min_w_0()
     .flex_1()

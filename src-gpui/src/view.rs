@@ -1607,10 +1607,19 @@ impl Render for MainView {
                 })
             })
         };
-        let banner = self.message.clone().map(|message| {
+        let banner = {
+            let message = self.message.clone();
             let entity = entity.clone();
-            move |inset| message_banner(message, lang, &entity, inset).into_any_element()
-        });
+            move |inset| {
+                Banner {
+                    message,
+                    lang,
+                    entity,
+                    inset,
+                }
+                .into_any_element()
+            }
+        };
         let root = div()
             .size_full()
             .flex()
@@ -1999,21 +2008,49 @@ impl Render for MainView {
     }
 }
 
+/// 上のお知らせの出入り。出ると消えるを対にし（`part::arrival`）、消えている間は閉じる直前のお知らせを描く。
+/// 直前のお知らせは、この部品の状態（窓の要素の状態）に1つだけ持つ。
+#[derive(IntoElement)]
+struct Banner {
+    message: Option<Message>,
+    lang: Lang,
+    entity: Entity<MainView>,
+    inset: Pixels,
+}
+
+impl RenderOnce for Banner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let last = window.use_keyed_state("message-last", cx, |_, _| None::<Message>);
+        if let Some(message) = &self.message {
+            last.update(cx, |last, _| *last = Some(message.clone()));
+        }
+        let progress = crate::part::arrival("message", self.message.is_some(), window, cx);
+        match (progress, self.message.or_else(|| last.read(cx).clone())) {
+            (Some(progress), Some(message)) => {
+                message_banner(message, self.lang, &self.entity, self.inset, progress)
+                    .into_any_element()
+            }
+            _ => Empty.into_any_element(),
+        }
+    }
+}
+
 /// 上のお知らせ。ページの上端に浮く面（`popover` に注意の色を薄く重ねた `color::notice`）として重ね、× か Esc で閉じる。
 /// GPUI Kit の Alert の閉じる印はキーで届かないので、自前の面に読み上げの名前を付けた閉じるボタンを置く。
-/// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。
+/// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。`progress` は出入りの進み具合。
 fn message_banner(
     message: Message,
     lang: Lang,
     entity: &Entity<MainView>,
     inset: Pixels,
+    progress: f32,
 ) -> impl IntoElement {
     let close = entity.clone();
     div()
         .absolute()
-        .top(color::space("item"))
         .left(inset)
         .right(inset)
+        .map(|this| crate::part::arrive(this, color::space("item"), progress))
         .child(
             div()
                 .id("message")
