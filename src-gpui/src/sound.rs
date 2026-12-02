@@ -142,6 +142,12 @@ impl SoundPage {
             .map(|sound| [sound.noise_on, sound.effects_on, self.peak.enabled()])
     }
 
+    /// ノイズ低減と声を守るが ON か（エンジンが話している間に抑制を弱める条件の設定の側、`chain::guard`）。
+    pub fn guards_voice(&self) -> bool {
+        self.current
+            .is_some_and(|sound| sound.noise_on && sound.voice_guard)
+    }
+
     pub fn limiter(&mut self, limit: Limit) -> &mut LimiterPanel {
         match limit {
             Limit::Sample => &mut self.peak,

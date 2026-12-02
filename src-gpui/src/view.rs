@@ -630,8 +630,12 @@ impl MainView {
                 self.processed
                     .receive(slot.processed.unwrap_or(slot.output), at);
                 let r = slot.reductions;
-                self.reductions
-                    .receive([r.noise, r.voice, r.peak], slot.speech, at);
+                self.reductions.receive(
+                    [r.noise, r.voice, r.peak],
+                    slot.speech,
+                    self.sound.guards_voice(),
+                    at,
+                );
             }
             let now = Instant::now();
             changed |= self.input.tick(now);

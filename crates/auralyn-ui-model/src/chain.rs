@@ -129,7 +129,7 @@ pub struct Reductions {
     pub peak: Stage,
     running: bool,
     received_at: Option<Instant>,
-    /// 最後に「話している」と届いた時刻。
+    /// 声を守る条件の間に、最後に「話している」と届いた時刻。
     speech_at: Option<Instant>,
     drawn: Drawn,
 }
@@ -147,16 +147,26 @@ impl Reductions {
     }
 
     /// `gains` は各段が掛けたゲイン（dB、段の順）。`speech` はノイズ低減の前の音の発声の判定で、
-    /// 声向けの処理を通していないあいだは `None`。
-    pub fn receive(&mut self, gains: [Option<f32>; 3], speech: Option<bool>, now: Instant) {
+    /// 声向けの処理を通していないあいだは `None`。`guarding` は、いまノイズ低減と声を守るが ON か
+    /// （エンジンが抑制を弱める条件の設定の側、[`guard`]）。発声は `guarding` の間に届いたものだけを
+    /// 灯りの保持に数え、条件が外れた・`None` のときは保持を捨てる（ON にした直後に OFF の間の発声で灯さない）。
+    pub fn receive(
+        &mut self,
+        gains: [Option<f32>; 3],
+        speech: Option<bool>,
+        guarding: bool,
+        now: Instant,
+    ) {
         if !self.running {
             return;
         }
         for (stage, gain) in self.stages().into_iter().zip(gains) {
             stage.receive(gain, now);
         }
-        if speech == Some(true) {
-            self.speech_at = Some(now);
+        match speech.filter(|_| guarding) {
+            Some(true) => self.speech_at = Some(now),
+            Some(false) => {}
+            None => self.speech_at = None,
         }
         self.received_at = Some(now);
     }
@@ -185,7 +195,7 @@ impl Reductions {
         std::mem::replace(&mut self.drawn, drawn) != drawn
     }
 
-    /// いま話している（最後の発声の判定から [`GUARD_HOLD`] の内）。
+    /// いま話している（声を守る条件の間の最後の発声から [`GUARD_HOLD`] の内）。
     pub fn speaking(&self, now: Instant) -> bool {
         self.speech_at
             .is_some_and(|at| now.saturating_duration_since(at) < GUARD_HOLD)
@@ -203,7 +213,8 @@ pub enum Guard {
     Hidden,
     /// 声を守るは ON だが、いま話していない。
     Waiting,
-    /// 話していて、ノイズ低減の抑制を弱めている。エンジン（`noise_control` の `begin_block`）と同じ条件。
+    /// 話していて、ノイズ低減の抑制を弱めている。エンジン（`noise_control` の `begin_block`）と同じ条件で
+    /// 届いた発声から [`GUARD_HOLD`] 点けておく表示の保持なので、エンジンが弱めるのをやめても少し残る。
     Protecting,
 }
 
@@ -243,15 +254,15 @@ mod tests {
     #[test]
     fn hold_keeps_the_strongest_until_it_expires() {
         let (mut r, start) = running();
-        r.receive(noise(Some(-6.0)), None, start);
+        r.receive(noise(Some(-6.0)), None, true, start);
         let at = start + Duration::from_millis(100);
-        r.receive(noise(Some(-2.0)), None, at);
+        r.receive(noise(Some(-2.0)), None, true, at);
         assert_eq!(r.noise.held(at), Some(6.0));
         let at = start + Duration::from_millis(200);
-        r.receive(noise(Some(-9.0)), None, at);
+        r.receive(noise(Some(-9.0)), None, true, at);
         assert_eq!(r.noise.held(at), Some(9.0));
         let at = start + Duration::from_millis(200) + HOLD;
-        r.receive(noise(Some(-2.0)), None, at);
+        r.receive(noise(Some(-2.0)), None, true, at);
         assert_eq!(r.noise.held(at), Some(2.0));
     }
 
@@ -260,10 +271,10 @@ mod tests {
     fn hold_keeps_a_middle_peak_after_a_stronger_one_expires() {
         let (mut r, start) = running();
         let ms = |ms| start + Duration::from_millis(ms);
-        r.receive(noise(Some(-12.0)), None, start);
-        r.receive(noise(Some(-8.0)), None, ms(400));
+        r.receive(noise(Some(-12.0)), None, true, start);
+        r.receive(noise(Some(-8.0)), None, true, ms(400));
         assert_eq!(r.noise.held(ms(400)), Some(12.0));
-        r.receive(noise(Some(-2.0)), None, ms(800));
+        r.receive(noise(Some(-2.0)), None, true, ms(800));
         assert_eq!(
             r.noise.held(ms(800)),
             Some(8.0),
@@ -277,11 +288,11 @@ mod tests {
     #[test]
     fn hold_reads_a_gain_above_zero_as_no_reduction_and_drops_a_stopped_stage() {
         let (mut r, start) = running();
-        r.receive(noise(Some(3.0)), None, start);
+        r.receive(noise(Some(3.0)), None, true, start);
         assert_eq!(r.noise.held(start), Some(0.0));
-        r.receive(noise(Some(f32::NAN)), None, start + HOLD);
+        r.receive(noise(Some(f32::NAN)), None, true, start + HOLD);
         assert_eq!(r.noise.held(start + HOLD), None);
-        r.receive(noise(None), None, start + HOLD * 2);
+        r.receive(noise(None), None, true, start + HOLD * 2);
         assert_eq!(r.noise.held(start + HOLD * 2), None);
     }
 
@@ -289,7 +300,7 @@ mod tests {
     #[test]
     fn a_held_amount_expires_when_no_more_levels_arrive() {
         let (mut r, start) = running();
-        r.receive(noise(Some(-6.0)), None, start);
+        r.receive(noise(Some(-6.0)), None, true, start);
         assert_eq!(r.noise.held(start + Duration::from_millis(100)), Some(6.0));
         assert_eq!(r.noise.held(start + HOLD), None);
     }
@@ -297,23 +308,23 @@ mod tests {
     #[test]
     fn a_missing_stage_waits_for_the_hold_before_clearing() {
         let (mut r, start) = running();
-        r.receive(noise(Some(-4.0)), None, start);
+        r.receive(noise(Some(-4.0)), None, true, start);
         let at = start + Duration::from_millis(100);
-        r.receive(noise(None), None, at);
+        r.receive(noise(None), None, true, at);
         assert_eq!(r.noise.held(at), Some(4.0));
-        r.receive(noise(None), None, start + HOLD);
+        r.receive(noise(None), None, true, start + HOLD);
         assert_eq!(r.noise.held(start + HOLD), None);
     }
 
     #[test]
     fn the_gauge_moves_toward_the_amount_with_the_meter_rates() {
         let (mut r, start) = running();
-        r.receive([Some(-10.0), Some(-5.0), None], None, start);
+        r.receive([Some(-10.0), Some(-5.0), None], None, true, start);
         assert!(r.tick(start));
         assert!((r.noise.gauge() - 8.0).abs() < 1e-4, "強まるときは 0.8");
         assert!((r.voice.gauge() - 4.0).abs() < 1e-4);
         assert_eq!(r.peak.gauge(), 0.0);
-        r.receive([Some(0.0), Some(-5.0), None], None, start + FRAME);
+        r.receive([Some(0.0), Some(-5.0), None], None, true, start + FRAME);
         r.tick(start + FRAME);
         assert!((r.noise.gauge() - 4.8).abs() < 1e-4, "弱まるときは 0.4");
     }
@@ -321,7 +332,7 @@ mod tests {
     #[test]
     fn the_gauge_settles_and_stops_asking_for_redraws() {
         let (mut r, start) = running();
-        r.receive(noise(Some(-10.0)), None, start);
+        r.receive(noise(Some(-10.0)), None, true, start);
         let mut at = start;
         for _ in 0..20 {
             r.tick(at);
@@ -330,7 +341,7 @@ mod tests {
         assert_eq!(r.noise.gauge(), 10.0);
         // 保つ時間が過ぎても、届き続けていれば文字は変わらない。
         let later = start + HOLD * 2;
-        r.receive(noise(Some(-10.0)), None, later);
+        r.receive(noise(Some(-10.0)), None, true, later);
         r.tick(later);
         assert!(!r.tick(later + FRAME));
     }
@@ -338,7 +349,7 @@ mod tests {
     #[test]
     fn levels_that_stop_arriving_fall_to_zero_after_a_second() {
         let (mut r, start) = running();
-        r.receive(noise(Some(-10.0)), None, start);
+        r.receive(noise(Some(-10.0)), None, true, start);
         let mut at = start;
         while at < start + meter::TIMEOUT - FRAME {
             r.tick(at);
@@ -358,10 +369,10 @@ mod tests {
     #[test]
     fn stopping_clears_and_ignores_late_levels() {
         let (mut r, start) = running();
-        r.receive(noise(Some(-10.0)), Some(true), start);
+        r.receive(noise(Some(-10.0)), Some(true), true, start);
         r.tick(start);
         r.stop();
-        r.receive(noise(Some(-10.0)), Some(true), start + FRAME);
+        r.receive(noise(Some(-10.0)), Some(true), true, start + FRAME);
         r.tick(start + FRAME);
         assert_eq!(r.noise.gauge(), 0.0);
         assert_eq!(r.noise.held(start + FRAME), None);
@@ -371,17 +382,43 @@ mod tests {
     #[test]
     fn speech_keeps_the_lamp_on_for_a_short_hold() {
         let (mut r, start) = running();
-        r.receive(noise(None), Some(true), start);
+        r.receive(noise(None), Some(true), true, start);
         assert!(r.tick(start), "点いたら描き直す");
         // 音節の切れ目（話していない判定）では消さない。
         let gap = start + Duration::from_millis(100);
-        r.receive(noise(None), Some(false), gap);
+        r.receive(noise(None), Some(false), true, gap);
         assert!(r.speaking(gap + Duration::from_millis(100)));
         r.tick(gap);
         assert!(!r.speaking(start + GUARD_HOLD));
         assert!(r.tick(start + GUARD_HOLD), "消えたら描き直す");
-        r.receive(noise(None), None, start + GUARD_HOLD);
+        r.receive(noise(None), None, true, start + GUARD_HOLD);
         assert!(!r.speaking(start + GUARD_HOLD));
+    }
+
+    /// 声を守る条件（ノイズ低減と声を守るが ON）の外で届いた発声は数えない。発声をやめてすぐ ON にしても、
+    /// 抑制を弱めていない間の発声で灯さない。条件が外れたら、戻しても前の発声で灯さない。
+    #[test]
+    fn speech_counts_only_while_the_guard_condition_holds() {
+        let (mut r, start) = running();
+        r.receive(noise(None), Some(true), false, start);
+        assert!(!r.speaking(start));
+        let on = start + Duration::from_millis(100);
+        r.receive(noise(None), Some(false), true, on);
+        assert!(!r.speaking(on), "OFF の間の発声で灯さない");
+        r.receive(noise(None), Some(true), true, on);
+        assert!(r.speaking(on));
+        let off = on + FRAME;
+        r.receive(noise(None), Some(false), false, off);
+        r.receive(noise(None), Some(false), true, off + FRAME);
+        assert!(!r.speaking(off + FRAME), "OFF にしたら保持を捨てる");
+    }
+
+    #[test]
+    fn leaving_the_voice_path_drops_the_lamp_hold() {
+        let (mut r, start) = running();
+        r.receive(noise(None), Some(true), true, start);
+        r.receive(noise(None), None, true, start + FRAME);
+        assert!(!r.speaking(start + FRAME));
     }
 
     #[test]
