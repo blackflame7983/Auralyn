@@ -125,13 +125,17 @@ impl Control {
         let _ = self.notices.send(Notice::Mix(notice));
     }
 
-    /// 取り込み口を変える（音量は今の値を引き継ぐ）。
+    /// 取り込み口を変える（音量は確定した値を引き継ぐ）。
     fn configure(
         &mut self,
         source: EngineSource,
         candidate_id: Option<String>,
     ) -> anyhow::Result<MixSnapshot> {
-        let levels = self.mix_engine_levels().unwrap_or_default();
+        let levels = self
+            .mixed
+            .as_ref()
+            .and_then(committed_levels)
+            .unwrap_or_default();
         self.mix_request(|epoch, revision| MixRequest::Configure {
             expected_epoch: epoch,
             expected_revision: revision,
@@ -153,19 +157,22 @@ impl Control {
         })
     }
 
-    /// 最後に読んだ音量に重ねて送るだけ。最後に読んだ世代を付ける（試しでは世代が進まないので、離したときの `Levels` も通る）。
+    /// 確定した音量に重ねて送るだけ。最後に読んだ世代を付ける（試しでは世代が進まないので、離したときの `Levels` も通る）。
     fn preview_levels(&mut self, change: MixChange) -> anyhow::Result<()> {
         let levels = self.next_levels(Some(change))?;
         let (epoch, revision) = self.mix_witness()?;
         self.host.preview_mixing_levels(&epoch, &revision, &levels)
     }
 
-    /// 音量・ミュート・返し・時間差を変えた後の値。時間差を変えたら今の機材の組み合わせで記録を置き換え、
-    /// 変えなければ前の記録を保つ。`None` は何も変えずに、今の機材で記録し直す（確認済みにする）。
+    /// 確定した音量（`committed_levels`）に、音量・ミュート・返し・時間差の変更を重ねた値。
+    /// 時間差を変えたら今の機材の組み合わせで記録を置き換え、変えなければ前の記録を保つ。
+    /// `None` は何も変えずに、今の機材で記録し直す（確認済みにする）。
     fn next_levels(&mut self, change: Option<MixChange>) -> anyhow::Result<EngineLevels> {
         let confirm = change.is_none();
         let previous = self
-            .mix_engine_levels()
+            .mixed
+            .as_ref()
+            .and_then(committed_levels)
             .ok_or_else(|| anyhow::anyhow!("mixing is not active"))?;
         let source = self
             .mixed
@@ -248,17 +255,16 @@ impl Control {
             .map(|s| (s.engine.epoch.clone(), s.engine.revision.clone()));
         Ok(last.unwrap_or_default())
     }
+}
 
-    /// 適用中、無ければ保存のエンジン側の音量（オフセットを保つため、画面の値でなくこちらに重ねる）。
-    fn mix_engine_levels(&self) -> Option<EngineLevels> {
-        let snapshot = self.mixed.as_ref()?;
-        snapshot
-            .engine
-            .config
-            .as_ref()
-            .or(snapshot.saved_config.as_ref())
-            .map(|config| config.levels.clone())
-    }
+/// 確定と試しが重ねる、ホストが確定した音量（保存した設定。時間差の記録を保つため、画面の値でなくこちらに重ねる）。
+/// 適用中のエンジンの音量は使わない。動かしている間の試しが入っていて、読み直すとそれを取り込み、
+/// 別の確定（ミュートなど）に混ぜて保存してしまう。
+fn committed_levels(snapshot: &MixSnapshot) -> Option<EngineLevels> {
+    snapshot
+        .saved_config
+        .as_ref()
+        .map(|config| config.levels.clone())
 }
 
 fn with(levels: EngineLevels, change: MixChange) -> EngineLevels {
@@ -356,5 +362,57 @@ fn view(snapshot: &MixSnapshot, current: Option<&OffsetContext>) -> Mix {
         running: snapshot.engine.running,
         failed: snapshot.engine.failed,
         error: snapshot.error.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// オケのゲインを試している（エンジンの音量はオケ 30%）間に読み直し、声だけミュートする。
+    /// 確定はホストが確定した音量に重ねるので、保存されるオケは 100% のまま、時間差の記録も保つ。
+    #[test]
+    fn muting_the_voice_after_rereading_a_music_preview_keeps_the_saved_music_gain() {
+        let saved: MixConfig = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "source": {"kind": "device", "config": {"host": "WASAPI", "inputId": "wasapi:music", "inputChannels": [0, 1]}},
+            "levels": {
+                "voice": {"gain": 1.0, "muted": false},
+                "accompaniment": {"gain": 1.0, "muted": false},
+                "monitorAccompaniment": true,
+                "offsetMs": 120,
+                "offsetContext": {"voiceInputId": "mic", "voiceChannels": [0, 1], "accompaniment": "music", "outputId": "out", "broadcastId": "cast"}
+            }
+        }))
+        .unwrap();
+        let mut previewed = saved.clone();
+        previewed.levels.accompaniment.gain = 0.3;
+        let reread = MixSnapshot {
+            engine: vst_host_lib::audio_engine::mixing::Snapshot {
+                epoch: "e".into(),
+                revision: "0".into(),
+                config: Some(previewed),
+                running: true,
+                accompaniment: None,
+                voice_peak: [0.0; 2],
+                accompaniment_peak: [0.0; 2],
+                mix_peak: [0.0; 2],
+                known_voice_processing_frames: None,
+                pending: false,
+                failed: false,
+                primary_clock: None,
+            },
+            saved_config: Some(saved.clone()),
+            error: None,
+        };
+
+        let committed = with(
+            committed_levels(&reread).unwrap(),
+            MixChange::VoiceMuted(true),
+        );
+
+        assert_eq!(committed.accompaniment, saved.levels.accompaniment);
+        assert!(committed.voice.muted);
+        assert_eq!(committed.offset_context, saved.levels.offset_context);
     }
 }
