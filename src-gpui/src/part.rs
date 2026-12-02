@@ -261,15 +261,7 @@ impl RenderOnce for Card {
                     })
                     .children(self.trailing.map(own)),
             );
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p(color::space("inset"))
-            .rounded(px(color::radius("card")))
-            .border_1()
-            .border_color(color::border())
-            .bg(color::card())
+        panel()
             .map(|this| match (&self.fold, open) {
                 (Some(fold), Some(open)) => this.child(
                     disclosure(
@@ -295,6 +287,21 @@ impl RenderOnce for Card {
                 (None, _) => this.child(self.body),
             })
     }
+}
+
+/// カードの面：地より明るい面・薄い枠・角丸・内側 `space.inset`（DESIGN 5.1）。見出しのある区画は `Card`、
+/// 見出しを持たない区画（音の流れ・声の通り道・VST の並び・接続）もこの面に載せ、枠の有無を混ぜない。
+/// 中の要素の間は 12px（使う側が `gap_*` で替えてよい）。
+pub fn panel() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p(color::space("inset"))
+        .rounded(px(color::radius("card")))
+        .border_1()
+        .border_color(color::border())
+        .bg(color::card())
 }
 
 /// 補足の説明。文を画面に並べず、ⓘ を押す（Enter・Space でも）と小さな窓に出す。

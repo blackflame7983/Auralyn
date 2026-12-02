@@ -46,17 +46,11 @@ pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoEleme
         },
     );
     Some(
-        div()
+        crate::part::panel()
             .id("sound-flow")
             .role(Role::Region)
             .aria_label(title)
-            .flex()
-            .flex_col()
             .gap_1()
-            .px_4()
-            .py_2()
-            .rounded(px(color::radius("card")))
-            .bg(color::card())
             .child(
                 div()
                     .flex()
@@ -270,17 +264,13 @@ pub fn voice_path(
             .text_color(color::muted())
             .flex_shrink_0()
     };
-    div()
+    crate::part::panel()
         .id("voice-path")
         .role(Role::Group)
         .aria_label(core(lang, keys::VOICE_PATH))
-        .flex()
+        .flex_row()
         .items_center()
         .gap_1()
-        .px_2()
-        .py_2()
-        .rounded(px(color::radius("card")))
-        .bg(color::card())
         .child(
             Icon::new(IconName::MicVocal)
                 .text_color(color::muted())

@@ -558,10 +558,8 @@ impl ConnectPage {
             connect::restart_blocker(unchanged, locked)
         });
         let empty = crate::setup::device_placeholder(lang, &self.devices);
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        // 見出しはページの題名（接続）なので、区画はカードの面だけにする。
+        crate::part::panel()
             .child(field(core(lang, keys::PURPOSE), Select::new(&self.purpose)))
             .when_some(self.other_usage(cx), |this, other| {
                 let input = other

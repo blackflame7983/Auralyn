@@ -58,8 +58,6 @@ pub struct Ops {
     pub gain: fn(String, f32) -> Command,
     /// 動かしている間の音量（送るだけ）。`None` は離したときだけ送る。
     pub preview_gain: Option<fn(String, f32) -> Command>,
-    /// カードの中に並べる。枠を重ねず、地の色の面で1つずつ区切る（DESIGN 5.1）。
-    pub inset: bool,
 }
 
 /// 声用の並び。
@@ -72,7 +70,6 @@ const VOICE: Ops = Ops {
     mute: |id, muted| Command::SetPluginMuted { id, muted },
     gain: |id, gain| Command::SetPluginGain { id, gain },
     preview_gain: Some(|id, gain| Command::PreviewPluginGain { id, gain }),
-    inset: false,
 };
 
 /// 並びの描き方：どの並びか、追加・削除・並べ替えを止めるか（ミックス後の VST は音声を止めてから）、表示言語。
@@ -318,7 +315,7 @@ impl VstPage {
                         .child(core(lang, keys::VST_SCANNING)),
                 )
             })
-            .map(|this| {
+            .child(crate::part::panel().map(|this| {
                 if self.rack.is_empty() {
                     this.child(
                         Empty::new().header(
@@ -338,7 +335,7 @@ impl VstPage {
                     };
                     this.child(list(&self.rack, &self.gains, look, send.clone()))
                 }
-            })
+            }))
             .when(self.rack.iter().any(|slot| !slot.loaded), |this| {
                 this.child(
                     div()
@@ -518,16 +515,11 @@ fn row(
         .px_3()
         .py_2()
         .rounded(px(crate::color::radius("sm")))
-        // 枠の線は、落とす先の目印（drag_over）にも使うので、カードの中でも幅を取っておく。
+        // 並びはカードの中に置くので、枠を重ねず地の色の面で1つずつ区切る（DESIGN 5.1）。
+        // 枠の線は落とす先の目印（drag_over）に使うので、幅を取っておき地の色で塗る。
         .border_1()
-        .map(|this| {
-            if ops.inset {
-                this.border_color(color::background())
-                    .bg(color::background())
-            } else {
-                this.border_color(color::border()).bg(color::card())
-            }
-        })
+        .border_color(color::background())
+        .bg(color::background())
         .child(top)
         .child(tools)
         .when(!locked, |this| {
