@@ -1240,7 +1240,8 @@ impl MainView {
         ) {
             self.prep.external();
         }
-        // ミックス後の VST を変える操作には、画面が見た世代を付ける（見た後に変わっていればホストが断る）。
+        // ミックス後の VST を変える操作には、画面が見た世代を付ける（見た後に変わっていればホストが断る。
+        // ただし値を決める操作は、この画面の操作だけで進んだ世代なら今の世代で頼む：engine/post_mix.rs の `Trail`）。
         let command = match command {
             Command::PostMix(action, None) => Command::PostMix(action, self.post.seen()),
             other => other,

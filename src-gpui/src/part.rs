@@ -634,6 +634,11 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
         .vertical_scrollbar(handle)
 }
 
+thread_local! {
+    /// 最後に動き始めた（`Change` を出した）スライダー。画面のスレッドだけが触る。
+    static MOVING: Cell<Option<EntityId>> = const { Cell::new(None) };
+}
+
 /// 量を変える1つ（音量・強さ・天井など）。スライダーの状態と、既定の値（溝の目印、ダブルクリックと ↶ で戻す値）を持つ。
 /// 送り方（動かしている間に送るか、離したときだけか、下書きか）は、使う側が `state` を購読して決める。
 /// 動かしている間（`held`）は、エンジンや保存から読んだ値でつまみを動かさない（`sync`）。
@@ -660,7 +665,13 @@ impl Level {
         // キー・数の入力・ダブルクリックは Change のすぐあとに Release が来るので、動かしている間にならない。
         cx.subscribe(&state, {
             let held = held.clone();
-            move |_, event: &SliderEvent, _| held.set(matches!(event, SliderEvent::Change(_)))
+            move |state, event: &SliderEvent, _| {
+                let moving = matches!(event, SliderEvent::Change(_));
+                if moving {
+                    MOVING.set(Some(state.entity_id()));
+                }
+                held.set(moving);
+            }
         })
         .detach();
         Self {
@@ -681,11 +692,12 @@ impl Level {
         self.state.read(cx).value().end()
     }
 
-    /// 動かしている間か：`Change` のあと `Release` がまだ来ず、ポインタのドラッグが続いている。
+    /// 動かしている間か：`Change` のあと `Release` がまだ来ず、ポインタのドラッグが続いていて、最後に動き始めたのがこのつまみ。
     /// `Release` はスライダーが描かれていて使える間しか届かない（画面を移る・行が消える・使えなくなると来ない）が、
     /// ドラッグは窓のどこで離しても終わる（gpui-pre の `dispatch_mouse_event`）。押しただけで動かしていない間はドラッグではない。
+    /// 途中で離れたつまみの印は、ほかのつまみを動かし始めた時点で効かなくする（どのスライダーのドラッグかは gpui-base が外に出さない）。
     pub fn held(&self, cx: &App) -> bool {
-        self.held.get() && cx.has_active_drag()
+        self.held.get() && cx.has_active_drag() && MOVING.get() == Some(self.state.entity_id())
     }
 
     /// エンジンや保存から読んだ値にする。動かしている間は動かさない（離したときの値が送られる）。
