@@ -789,7 +789,7 @@
   "gpuiShell.actionFailed": "操作を反映できませんでした。",
   "gpuiShell.resetTo100": "100% に戻す",
   "gpuiShell.resetNamed": "{name}を 100% に戻す",
-  "gpuiShell.typeValue": "{name}の値を入力",
+  "gpuiShell.typeValue": "{name}を数値で入力",
   "gpuiShell.appKeys": "画面の中のキー",
   "gpuiShell.hotkeyInUse": "ほかのアプリが使っています",
   "gpuiShell.hotkeyChange": "変更",
