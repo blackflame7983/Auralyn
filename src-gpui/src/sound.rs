@@ -169,6 +169,17 @@ impl SoundPage {
         })
     }
 
+    /// ON/OFF のある子（ノイズ低減・声を整える）だけの補足。操作と「いまの効き」の2列の上に置き、
+    /// 2列の上端をそろえる（操作の列の中に置くと、その分だけ操作の区画が効きの区画より下がる）。
+    pub fn render_lead(&self, lang: Lang, part: Part) -> Option<impl IntoElement> {
+        (self.current.is_some() && matches!(part, Part::Noise | Part::Voice)).then(|| {
+            div()
+                .text_sm()
+                .text_color(color::muted())
+                .child(core(lang, keys::OFF_UNTIL_ON))
+        })
+    }
+
     /// `locked` は操作ロック中（制限を変えさせない）。
     pub fn render(
         &self,
@@ -188,15 +199,6 @@ impl SoundPage {
             move |change: Change, cx: &mut App| send(Command::SetSound(change), cx)
         };
         crate::part::stack()
-            // ON/OFF のある区画（ノイズ低減・声を整える）だけの補足。
-            .when(matches!(part, Part::Noise | Part::Voice), |this| {
-                this.child(
-                    div()
-                        .text_sm()
-                        .text_color(color::muted())
-                        .child(core(lang, keys::OFF_UNTIL_ON)),
-                )
-            })
             .when(part == Part::Noise, |this| {
                 this.child(section(
                     lang,
