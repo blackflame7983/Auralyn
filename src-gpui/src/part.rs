@@ -280,6 +280,9 @@ pub fn shift<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> im
     )
 }
 
+/// 見出しの右の要約を同じ行に残す最小の幅。これより狭いと「…」だけになるので、右の部品ごと次の行へ回す。
+const SUMMARY_MIN: f32 = 48.;
+
 impl Card {
     pub fn new(title: &'static str, body: impl IntoElement) -> Self {
         Self {
@@ -356,15 +359,41 @@ impl RenderOnce for Card {
                 .into_any_element(),
             None => element,
         };
+        // 見出しと ⓘ は縮めない。要約は残りの幅で省略し、`SUMMARY_MIN` も残らないときは右の部品ごと次の行へ回す。
+        // GPUI は文を折り返さない幅で測るので、左を `min_w_0` で縮めると、見出しが ⓘ ごと右の要約へはみ出して重なる。
+        let right = (self.summary.is_some() || self.trailing.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_1()
+                .justify_end()
+                .items_center()
+                .gap_2()
+                .when_some(self.summary.clone(), |this, summary| {
+                    this.child(
+                        div()
+                            .flex_1()
+                            .w_0()
+                            .min_w(px(SUMMARY_MIN))
+                            .truncate()
+                            .text_right()
+                            .text_sm()
+                            .text_color(color::muted())
+                            .child(summary),
+                    )
+                })
+                .children(self.trailing.map(own))
+        });
         let header = div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap_3()
+            .gap_x_3()
+            .gap_y_1()
             .child(
                 div()
                     .flex()
-                    .min_w_0()
+                    .flex_none()
+                    .max_w_full()
                     .items_center()
                     .gap_2()
                     .when_some(self.icon, |this, icon| {
@@ -373,6 +402,7 @@ impl RenderOnce for Card {
                     .child(
                         div()
                             .id(SharedString::new_static(title))
+                            .min_w_0()
                             .role(Role::Heading)
                             .aria_level(2)
                             .aria_label(title)
@@ -386,24 +416,7 @@ impl RenderOnce for Card {
                             .into_any_element()))
                     }),
             )
-            .child(
-                div()
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap_2()
-                    .when_some(self.summary.clone(), |this, summary| {
-                        this.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .text_color(color::muted())
-                                .child(summary),
-                        )
-                    })
-                    .children(self.trailing.map(own)),
-            );
+            .children(right);
         let head = match (&self.fold, open) {
             (Some(fold), Some(open)) => disclosure(
                 SharedString::from(format!("{title}-fold")),
