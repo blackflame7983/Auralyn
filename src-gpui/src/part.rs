@@ -826,6 +826,22 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
     }
 }
 
+/// 選んだ印の下端の線の太さと、下の縁からの間（px）。
+const SEGMENT_BAR: f32 = 2.;
+const SEGMENT_BAR_INSET: f32 = 3.;
+
+/// つながった切り替えの溝・選んだ印の地・選んだ印の線の色。溝と地は部品の枠線のボタンの地
+/// （gpui-component 0.11.0 の outline の Normal・Active）と同じ色で、差は 1.5:1 ほどしかない。
+/// 選んだかは主色の線で見分け、線は溝と地のどちらとも 3:1 以上にする（WCAG 1.4.11、#1006、
+/// 試験 `color::tests::the_segment_mark_stands_off_in_every_theme`）。
+pub(crate) fn segment_colors(theme: &gpui_kit::component::Theme) -> [Hsla; 3] {
+    [
+        theme.input_background(),
+        theme.input.mix_oklab(theme.transparent, 0.7),
+        theme.primary,
+    ]
+}
+
 /// つながった切り替えの列。選んだ印は、選んだボタンの位置へ `motion.slide` で滑らせる。
 /// 印の位置はボタンを描いたあとに測り（左端のボタンからの相対）、次の描画で置く。測る前（初めの1枚）は、
 /// ボタン自身の選んだ地で描く。動きを減らす設定では、印はすぐ移る。
@@ -860,9 +876,7 @@ impl RenderOnce for Segment {
         });
         let theme = cx.theme();
         let radius = theme.radius;
-        // 部品の枠線のボタンの地（gpui-component 0.11.0 の outline の Normal・Active）と同じ色。
-        let track = theme.input_background();
-        let chosen = theme.input.mix_oklab(theme.transparent, 0.7);
+        let [track, chosen, bar] = segment_colors(theme);
         div()
             .on_children_prepainted(move |bounds, window, cx| {
                 // 下の層の後ろにあるボタンだけを、左端のボタンからの相対で覚える。変わったら描き直して印を合わせる。
@@ -895,14 +909,24 @@ impl RenderOnce for Segment {
                 )
             })
             .when_some(mark, |this, (index, spot)| {
-                // 角は行き先のボタンの形（端だけ丸める）にそろえる。
+                // 角は行き先のボタンの形（端だけ丸める）にそろえる。地の差は小さいので、下端に主色の線を引いて見分ける。
                 let mark = div()
                     .absolute()
                     .top_0()
                     .bottom_0()
                     .left(spot.origin.x)
                     .w(spot.size.width)
-                    .bg(chosen);
+                    .bg(chosen)
+                    .child(
+                        div()
+                            .absolute()
+                            .left(radius)
+                            .right(radius)
+                            .bottom(px(SEGMENT_BAR_INSET))
+                            .h(px(SEGMENT_BAR))
+                            .rounded_full()
+                            .bg(bar),
+                    );
                 this.child(match index {
                     _ if count == 1 => mark.rounded(radius),
                     0 => mark.rounded_l(radius),
