@@ -39,7 +39,8 @@ const WAVE_SPAN: f32 = 0.92;
 const STAGE_HEIGHT: f32 = 64.;
 /// 段の細いゲージの幅。段の幅いっぱいにすると区切りの線に見えるので、値の下に短く置く。
 const STAGE_GAUGE_WIDTH: f32 = 40.;
-/// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、狭い段では2行に折り返す。
+/// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、空白のある名前（英語）は狭い段では語の切れ目で2行に折り返す。
+/// 空白の無い名前（日本語）は字の間のどこでも切れてしまうので1行に保ち、その段は名前の幅より縮めない。
 /// 1行の名前も同じ高さを取り、段ごとに値の行の位置をずらさない。
 const STAGE_NAME_HEIGHT: f32 = 36.;
 
@@ -364,12 +365,14 @@ pub fn voice_path(
             } else {
                 color::muted()
             };
+            // 語の切れ目（空白）の無い名前は折り返さない（STAGE_NAME_HEIGHT）。
+            let wraps = stage.name.contains(' ');
             [
                 arrow().into_any_element(),
                 Button::new(stage.id)
                     .ghost()
                     .flex_1()
-                    .min_w_0()
+                    .when(wraps, |this| this.min_w_0())
                     .h(px(STAGE_HEIGHT))
                     .tooltip(label.clone())
                     .accessibility_label(label)
@@ -411,9 +414,8 @@ pub fn voice_path(
                                     .line_height(relative(1.5))
                                     .text_color(color::muted())
                                     .text_center()
-                                    // Button の中は折り返さない（whitespace_nowrap）ので、名前だけ折り返す。
-                                    .whitespace_normal()
-                                    .line_clamp(2)
+                                    // Button の中は折り返さない（whitespace_nowrap）ので、空白のある名前だけ折り返す。
+                                    .when(wraps, |this| this.whitespace_normal().line_clamp(2))
                                     .child(stage.name),
                             ),
                     )
