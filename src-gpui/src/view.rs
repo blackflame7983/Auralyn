@@ -1920,8 +1920,9 @@ impl Render for MainView {
                                         )),
                                 )),
                                 Page::Sound => this.child(match self.shown_part() {
+                                    // 1つの区画の子も、広い窓では2列と同じ幅まで広げる（中央の半分以上を空けない、DESIGN 10.8）。
                                     Part::Modes => {
-                                        div().max_w(color::width("content")).child(self.presets.render(
+                                        crate::part::across(self.presets.render(
                                             lang,
                                             self.modes.current(),
                                             self.modes.render_status(lang, send.clone()),
@@ -1929,7 +1930,7 @@ impl Render for MainView {
                                             send,
                                         ))
                                     }
-                                    Part::Check => div().max_w(color::width("content")).child(self.voice.render(
+                                    Part::Check => crate::part::across(self.voice.render(
                                         lang,
                                         self.phase == Phase::Running,
                                         cx,

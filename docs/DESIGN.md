@@ -451,7 +451,7 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 | :--- | :--- | :--- |
 | 窓 | 既定 1024×768、最小 900×600 | `src-gpui/src/main.rs` |
 | 外枠 | レールの幅 76px（1項目 56px）、子の列 168px（1項目 34px）、上の帯の高さ 48px、右の列 212px（内側と間 12px） | `src-gpui/src/shell.rs` の `RAIL_WIDTH`・`SUBNAV_WIDTH`・`BAND_HEIGHT`、`src-gpui/src/view.rs` の `SAFETY_COLUMN_WIDTH` |
-| 中身 | ページの外周 24px（`space.page`、2列が並ばない狭いページは 16px の `space.page-narrow`）、題名の下・カードの間・列の間 16px（`space.section`）、カードの内側 16px（`space.inset`）、カードの中の要素の間 8〜12px（`space.item`）。2列は各 320〜680px（`column`〜`column-max`）、1列の画面（音づくりのプリセット・ボイスチェック）は最大 560px（`content`）。ⓘ の窓は最大 320px | `crates/auralyn-core/tokens.json` の `space` と `width` を `color::space`・`color::width` で取る。`part::page`（ページの領域と外周）・`part::stack`（区画を縦に重ねる）・`part::columns`・`part::across`（2列の上に2列と同じ幅で置く）・`part::Card`・`part::panel`・`part::hint` |
+| 中身 | ページの外周 24px（`space.page`、2列が並ばない狭いページは 16px の `space.page-narrow`）、題名の下・カードの間・列の間 16px（`space.section`）、カードの内側 16px（`space.inset`）、カードの中の要素の間 8〜12px（`space.item`）。2列は各 320〜680px（`column`〜`column-max`）、区画が1つの画面（音づくりのプリセット・ボイスチェック）は2列と同じ幅まで（`part::across`）。ⓘ の窓は最大 320px | `crates/auralyn-core/tokens.json` の `space` と `width` を `color::space`・`color::width` で取る。`part::page`（ページの領域と外周）・`part::stack`（区画を縦に重ねる）・`part::columns`・`part::across`（2列の上に2列と同じ幅で置く）・`part::Card`・`part::panel`・`part::hint` |
 | 部品 | `Button` の Medium 高さ 32px、Small 24px、XSmall 20px（アイコンだけは同じ辺の正方形）。`Input`・`Select` の Medium 32px | gpui-component 0.11.0 の既定 |
 
 - 外周と2列は、窓でなくページの領域の幅（窓からレール 76px・右の列 212px、子の列のあるページはさらに 168px を除いた幅）で決まる。外周 24px の内側に2列の最小（320×2＋列の間 16＝656px）が入る 704px 以上で外周 24px、それより狭いと 16px にし、中身へ幅を譲る（`part::page_inset`。GPUI の `container_query` でページの領域を測る）。2列は外周の内側が 656px 以上で並ぶので、ページの領域で 688px 以上になる（688〜703px は外周 16px の2列）。例：1024 幅ではホーム・VST・接続（約 736px）が外周 24px の2列、音づくり・設定（約 568px）が外周 16px の1列。900 幅（約 612px・444px）はどのページも外周 16px の1列。
@@ -460,7 +460,7 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 - ホームの並びは 10.5、窓の大きさで出すものを変える規則は 10.8。
 - 最小の窓は、使い道によらず 900×600 の1つにしている〔未決 #976：配信・通話の 960×640 は無い〕。
 - 最小の窓で主な操作に届き、文字の切れ・重なり・1文字ずつの折り返しが起きない〔未確認〕。
-- 最大化したら一覧が広がり、空いた所を残して一覧だけを狭い所に閉じ込めない。2列のページは各列 680px まで広がる（10.8）〔一部 #976：音づくりのプリセット・ボイスチェックは1列 560px のまま〕。
+- 最大化したら一覧が広がり、空いた所を残して一覧だけを狭い所に閉じ込めない。2列のページは各列 680px まで、区画が1つの音づくりのプリセット・ボイスチェックは2列と同じ幅（1376px）まで広がる（10.8）。
 - 窓の大きさ・位置・最大化を覚え、表示領域と DPI に合わせて戻す〔未実装 #1019〕。
 - 上の帯は1行にし、折り返さない。音の経路は1行で出し、全文をツールチップに出す。
 - 経路が入りきらないときは先頭から隠して送り先を残し、それでも入らなければ送り先を短い形（OBS・通話・その他・自分の声）にする〔未実装 #1019：いまは機器名を末尾から切る〕。
