@@ -95,12 +95,13 @@ impl LimiterPanel {
     }
 
     /// `locked` は操作ロック中。エンジンが断るので、先に操作を止めて理由を出す。
-    /// `running` は音声が動いているか。「いまの効き」の列が出している間は「いま抑えている量」を出さない（`peak::reduction`）。
+    /// `reduction` は画面が1回だけ決めた「いま抑えている量」の出し先（`peak::reduction`）。カードに出すのは
+    /// `Card` のときだけで、「いまの効き」の列が出している間（`Effect`）は出さない。
     pub fn render(
         &self,
         lang: Lang,
         locked: bool,
-        running: bool,
+        reduction: Option<peak::Reduction>,
         send: OnCommand,
     ) -> impl IntoElement {
         let limit = self.limit;
@@ -128,7 +129,7 @@ impl LimiterPanel {
             })
             .collect();
         let lookahead = self.peak.and_then(|peak| peak.lookahead);
-        let reduction = match peak::reduction(self.peak, running) {
+        let reduction = match reduction {
             Some(peak::Reduction::Card(db)) => Some(db),
             _ => None,
         };

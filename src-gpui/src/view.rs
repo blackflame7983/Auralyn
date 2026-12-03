@@ -55,7 +55,7 @@ use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
-use auralyn_ui_model::peak::Limit;
+use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Exit};
@@ -1937,16 +1937,22 @@ impl Render for MainView {
                                         send,
                                     )),
                                     // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。補足は2列の上。
-                                    part => crate::part::stack().children(self.sound.render_lead(lang, part)).child(crate::part::beside(
-                                        self.sound.render(lang, part, self.modes.armed(), self.phase.running(), send),
-                                        self.sound.render_effect(
-                                            lang,
-                                            part,
-                                            self.phase.running(),
-                                            &self.reductions,
-                                            Instant::now(),
-                                        ),
-                                    )),
+                                    // 「いま抑えている量」を出す所はここで1回だけ決め、カードと「いまの効き」の両方へ渡す（DESIGN 6）。
+                                    part => {
+                                        let running = self.phase.running();
+                                        let reduction = peak::reduction(self.sound.true_peak.reading(), running);
+                                        crate::part::stack().children(self.sound.render_lead(lang, part)).child(crate::part::beside(
+                                            self.sound.render(lang, part, self.modes.armed(), reduction, send),
+                                            self.sound.render_effect(
+                                                lang,
+                                                part,
+                                                running,
+                                                reduction,
+                                                &self.reductions,
+                                                Instant::now(),
+                                            ),
+                                        ))
+                                    }
                                 }),
                                 Page::Connect => this.child(crate::part::columns(
                                     self.connect.render(

@@ -180,13 +180,13 @@ impl SoundPage {
         })
     }
 
-    /// `locked` は操作ロック中（制限を変えさせない）。`running` は `render_effect` に渡すものと同じ。
+    /// `locked` は操作ロック中（制限を変えさせない）。`reduction` は `render_effect` に渡すものと同じ（`peak::reduction`）。
     pub fn render(
         &self,
         lang: Lang,
         part: Part,
         locked: bool,
-        running: bool,
+        reduction: Option<peak::Reduction>,
         send: OnCommand,
     ) -> impl IntoElement {
         let Some(current) = self.current else {
@@ -424,18 +424,21 @@ impl SoundPage {
                 ))
             })
             .when(part == Part::Peak, |this| {
-                this.child(self.peak.render(lang, locked, running, send.clone()))
-                    .child(self.true_peak.render(lang, locked, running, send))
+                // 「いま抑えている量」は true-peak 制限だけが持つ。
+                this.child(self.peak.render(lang, locked, None, send.clone()))
+                    .child(self.true_peak.render(lang, locked, reduction, send))
             })
     }
 
     /// 右の列の「いまの効き」（DESIGN.md 10.9）。その子の処理がいま下げている量を、ゲージと数で出す。
     /// 測っていない処理（残響・歯擦音）は何も言わない。止まっている間は1行の案内だけにし、空のゲージを並べない。
+    /// `reduction` は `render` に渡すものと同じ（`peak::reduction`）。
     pub fn render_effect(
         &self,
         lang: Lang,
         part: Part,
         running: bool,
+        reduction: Option<peak::Reduction>,
         reductions: &Reductions,
         now: Instant,
     ) -> impl IntoElement {
@@ -478,7 +481,7 @@ impl SoundPage {
                     ))
                     // 配信の最大音量を抑えるは、ON で配信用の出力に効いている間だけ、500ms ごとの読みを出す。
                     // 出している間は、カードの「いま抑えている量」を出さない（`peak::reduction`）。
-                    .children(match peak::reduction(self.true_peak.reading(), running) {
+                    .children(match reduction {
                         Some(peak::Reduction::Effect(db)) => Some(effect_row(
                             "effect-true-peak",
                             core(lang, keys::TRUE_PEAK_TITLE),
