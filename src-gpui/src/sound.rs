@@ -439,14 +439,12 @@ impl SoundPage {
         reductions: &Reductions,
         now: Instant,
     ) -> impl IntoElement {
-        // 読めていない段は、声の通り道と同じく「—」にする。ゲージは ON と確かめた段だけに描く。
+        // 読めていない段は、声の通り道と同じく「—」にする（`effect_row`）。ゲージは ON と確かめた段だけに描く。
         let [noise_on, effects_on, peak_on] = self.stages_on();
         let row = |id: &'static str, key: &'static str, on: Option<bool>, stage: chain::Stage| {
-            let value = on.map_or("\u{2014}".into(), |on| {
-                crate::home::value(chain::shown(on, stage.held(now)), lang)
-            });
+            let value = on.map(|on| crate::home::value(chain::shown(on, stage.held(now)), lang));
             let gauge = (on == Some(true)).then(|| stage.gauge());
-            effect_row(id, core(lang, key), value, gauge, None)
+            effect_row(id, core(lang, key), value, gauge, None, lang)
         };
         let body = div().flex().flex_col().gap_3().map(|this| {
             if !running {
@@ -484,9 +482,10 @@ impl SoundPage {
                         Some(peak::Reduction::Effect(db)) => Some(effect_row(
                             "effect-true-peak",
                             core(lang, keys::TRUE_PEAK_TITLE),
-                            crate::home::value(chain::shown(true, Some(db)), lang),
+                            Some(crate::home::value(chain::shown(true, Some(db)), lang)),
                             Some(db),
                             Some(core(lang, keys::EFFECT_TRUE_PEAK_HINT)),
+                            lang,
                         )),
                         _ => None,
                     }),
@@ -505,20 +504,26 @@ impl SoundPage {
 }
 
 /// 「いまの効き」の1行：処理の名前と値、その下にゲージ。読み上げではメーターとして値を伝える。
+/// `value` が `None`（読めていない段）は「—」と見せ、読み上げは「確認中」にする（記号を読ませない）。
 /// `amount_db` は ON と確かめた段だけに渡し、無ければゲージを描かず（高さは取る）、数の値も渡さない。
 /// 読み上げの数はゲージと同じ 0〜20 dB に収め、見える値（`value`）は本当の量のままにする。
 fn effect_row(
     id: &'static str,
     name: &'static str,
-    value: SharedString,
+    value: Option<SharedString>,
     amount_db: Option<f32>,
     description: Option<&'static str>,
+    lang: Lang,
 ) -> impl IntoElement {
+    let (shown, spoken) = match value {
+        Some(value) => (value.clone(), value),
+        None => ("\u{2014}".into(), core(lang, keys::EFFECT_UNREAD).into()),
+    };
     div()
         .id(id)
         .role(Role::Meter)
         .aria_label(name)
-        .aria_value(value.clone())
+        .aria_value(spoken)
         .when_some(amount_db, |this, db| {
             this.aria_min_numeric_value(0.0)
                 .aria_max_numeric_value(f64::from(chain::GAUGE_RANGE_DB))
@@ -542,13 +547,14 @@ fn effect_row(
                     div()
                         .flex_none()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(value),
+                        .child(shown),
                 ),
         )
         .child(crate::part::gauge(amount_db))
 }
 
 /// 「声を守る」の灯り。色の点だけで伝えず、点の形（塗り・輪）と文でも分ける。行の高さは変えない。
+/// 子の文は読み上げの節を作らないので、同じ文を名前にした Label にする（`docs/gpui/knowledge.md`）。
 fn guard_lamp(guard: Guard, lang: Lang) -> Option<impl IntoElement> {
     let (lit, key) = match guard {
         Guard::Hidden => return None,
@@ -557,6 +563,9 @@ fn guard_lamp(guard: Guard, lang: Lang) -> Option<impl IntoElement> {
     };
     Some(
         div()
+            .id("voice-guard-lamp")
+            .role(Role::Label)
+            .aria_label(core(lang, key))
             .flex()
             .items_center()
             .gap_2()

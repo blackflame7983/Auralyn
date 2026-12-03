@@ -755,6 +755,7 @@
   "gpuiShell.effectHint": "How much this stage is lowering the level right now. The number is the largest reduction in the last 0.8 s.",
   "gpuiShell.effectTruePeakHint": "“Limit the broadcast peak level” shows the current reduction, updated every 500 ms.",
   "gpuiShell.effectStopped": "Start audio to see this",
+  "gpuiShell.effectUnread": "Checking",
   "gpuiShell.guardActive": "Protecting voice",
   "gpuiShell.guardWaiting": "Protect voice: standby",
   "gpuiShell.shortcutsUnreadable": "Could not read the saved shortcuts, so none are registered",
