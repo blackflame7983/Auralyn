@@ -481,11 +481,12 @@ impl SoundPage {
                     ))
                     // 配信の最大音量を抑えるは、ON で配信用の出力に効いている間だけ、500ms ごとの読みを出す。
                     // 出している間は、カードの「いま抑えている量」を出さない（`peak::reduction`）。
+                    // 1 dB 未満が多いので、カードと同じ 0.1 dB 刻みで出す（`chain::shown_tenths`）。
                     .children(match reduction {
                         Some(peak::Reduction::Effect(db)) => Some(effect_row(
                             "effect-true-peak",
                             core(lang, keys::TRUE_PEAK_TITLE),
-                            Some(crate::home::value(chain::shown(true, Some(db)), lang)),
+                            Some(crate::home::value(chain::shown_tenths(db), lang)),
                             Some(db),
                             Some(core(lang, keys::EFFECT_TRUE_PEAK_HINT)),
                             lang,

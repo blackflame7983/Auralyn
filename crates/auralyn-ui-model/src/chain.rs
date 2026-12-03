@@ -33,6 +33,20 @@ pub enum Shown {
     On,
     /// いま下げている量（dB、1 以上の整数）。
     Down(u32),
+    /// いま下げている量（0.1 dB を 1 とした数、1 以上）。配信の最大音量を抑えるの行だけ（[`shown_tenths`]）。
+    DownTenths(u32),
+}
+
+impl Shown {
+    /// 見せる文字。下げた量は「−6 dB」「−0.4 dB」と負号「−」で書く。OFF・ON は文言カタログの語を受け取る。
+    pub fn text(self, off: &str, on: &str) -> String {
+        match self {
+            Shown::Off => off.to_owned(),
+            Shown::On => on.to_owned(),
+            Shown::Down(db) => format!("\u{2212}{db} dB"),
+            Shown::DownTenths(tenths) => format!("\u{2212}{}.{} dB", tenths / 10, tenths % 10),
+        }
+    }
 }
 
 /// `held` は `Stage::held`（止まっている間は `None`）。四捨五入して 1 dB に届かない量は出さない。
@@ -42,6 +56,18 @@ pub fn shown(on: bool, held: Option<f32>) -> Shown {
     }
     match held.map(f32::round) {
         Some(db) if db >= 1.0 => Shown::Down(db as u32),
+        _ => Shown::On,
+    }
+}
+
+/// 配信の最大音量を抑える（true-peak 制限）の行の表示。行は ON で効いている間だけ出すので OFF は無い。
+/// 天井の近くでは 1 dB 未満しか抑えないことが多く、整数の dB では ON とだけ出て量が読めないので、
+/// カードの「いま抑えている量」と同じ 0.1 dB 刻みで出す。0.1 dB に届かない量は ON とだけ出す。
+pub fn shown_tenths(amount_db: f32) -> Shown {
+    // カードの書き方（`number::fixed(db, 1)`）と同じ桁にする。f32 の 10 倍は f64 で誤差なく表せるので、
+    // 偶数への丸めが書式の丸めと一致する。
+    match (f64::from(amount_db) * 10.0).round_ties_even() {
+        tenths if tenths >= 1.0 => Shown::DownTenths(tenths as u32),
         _ => Shown::On,
     }
 }
@@ -249,6 +275,28 @@ mod tests {
         assert_eq!(shown(true, Some(0.4)), Shown::On);
         assert_eq!(shown(true, Some(0.6)), Shown::Down(1));
         assert_eq!(shown(true, Some(6.4)), Shown::Down(6));
+    }
+
+    /// 配信の最大音量を抑えるは天井の近くで 1 dB 未満しか抑えないことが多いので、0.1 dB 刻みで読める。
+    #[test]
+    fn true_peak_amounts_read_to_a_tenth_of_a_db() {
+        let text = |db: f32| shown_tenths(db).text("OFF", "ON");
+        assert_eq!(text(0.4), "\u{2212}0.4 dB");
+        assert_eq!(text(1.36), "\u{2212}1.4 dB");
+        assert_eq!(text(12.0), "\u{2212}12.0 dB");
+        assert_eq!(text(0.04), "ON", "0.1 dB に届かない量");
+        assert_eq!(text(0.0), "ON");
+        assert_eq!(text(f32::NAN), "ON");
+        // カードの「いま抑えている量」と同じ桁に丸める（ちょうど半分の量も）。
+        for db in [0.25, 0.45, 0.95, 1.25, 2.65] {
+            assert_eq!(
+                text(db),
+                format!("\u{2212}{} dB", crate::number::fixed(db, 1))
+            );
+        }
+        // ほかの段は整数の dB のまま。
+        assert_eq!(shown(true, Some(1.36)).text("OFF", "ON"), "\u{2212}1 dB");
+        assert_eq!(shown(false, Some(1.36)).text("OFF", "ON"), "OFF");
     }
 
     #[test]

@@ -321,11 +321,9 @@ pub struct Stage {
 
 /// 段の値の文字。下げた量は数字の幅だけ変わる（数字は等幅、段の幅は固定）。
 pub fn value(shown: Shown, lang: Lang) -> SharedString {
-    match shown {
-        Shown::Off => core(lang, keys::POST_OFF).into(),
-        Shown::On => core(lang, keys::POST_ON).into(),
-        Shown::Down(db) => format!("\u{2212}{db} dB").into(),
-    }
+    shown
+        .text(core(lang, keys::POST_OFF), core(lang, keys::POST_ON))
+        .into()
 }
 
 /// 入力から出力まで、声が通る順に段を並べる。押すと段の画面へ（ON/OFF はここでは変えない）。
