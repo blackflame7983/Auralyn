@@ -755,7 +755,6 @@
   "gpuiShell.effectHint": "この処理がいま音量を下げている量です。数値は、直前0.8秒でいちばん大きく下げた量です。",
   "gpuiShell.effectTruePeakHint": "「配信の最大音量を抑える」の数値は、いま抑えている量です（500 ms ごとに更新）。",
   "gpuiShell.effectStopped": "音声を開始すると表示します",
-  "gpuiShell.effectUnread": "確認中",
   "gpuiShell.guardActive": "声を守っています",
   "gpuiShell.guardWaiting": "声を守る：待機中",
   "gpuiShell.shortcutsUnreadable": "保存したショートカットを読めないため、どれも登録していません",

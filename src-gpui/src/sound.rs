@@ -508,7 +508,8 @@ impl SoundPage {
 }
 
 /// 「いまの効き」の1行：処理の名前と値、その下にゲージ。読み上げではメーターとして値を伝える。
-/// `value` が `None`（読めていない段）は「—」と見せ、読み上げは「確認中」にする（記号を読ませない）。
+/// `value` が `None`（読めていない段）は、声の通り道と同じく「—」と見せて「状態を確認できていません」と読む
+/// （`home::unread_or`）。
 /// `amount_db` は ON と確かめた段だけに渡し、無ければゲージを描かず（高さは取る）、数の値も渡さない。
 /// 読み上げの数はゲージと同じ 0〜20 dB に収め、見える値（`value`）は本当の量のままにする。
 fn effect_row(
@@ -519,10 +520,7 @@ fn effect_row(
     description: Option<&'static str>,
     lang: Lang,
 ) -> impl IntoElement {
-    let (shown, spoken) = match value {
-        Some(value) => (value.clone(), value),
-        None => ("\u{2014}".into(), core(lang, keys::EFFECT_UNREAD).into()),
-    };
+    let (shown, spoken) = crate::home::unread_or(value, lang);
     div()
         .id(id)
         .role(Role::Meter)

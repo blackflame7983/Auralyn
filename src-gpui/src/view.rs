@@ -1128,7 +1128,7 @@ impl MainView {
         let running = self.phase.running();
         let now = Instant::now();
         let held = |stage: chain::Stage| stage.held(now).filter(|_| running);
-        // まだ読めていない段は、OFF と見せずに「—」にする。
+        // まだ読めていない段は、OFF と見せずに「—」にする（`home::unread_or`）。
         let [noise_on, effects_on, peak_on] = self.sound.stages_on();
         let (passing, total) = self.vst.counts();
         let stage = |id, icon, key, on: Option<bool>, reading: chain::Stage, part| home::Stage {
@@ -1136,9 +1136,7 @@ impl MainView {
             icon,
             name: core(lang, key),
             on: on.unwrap_or(false),
-            value: on.map_or("\u{2014}".into(), |on| {
-                home::value(chain::shown(on, held(reading)), lang)
-            }),
+            value: on.map(|on| home::value(chain::shown(on, held(reading)), lang)),
             gauge: (running && on == Some(true)).then(|| reading.gauge()),
             goto: home::Goto::Sound(part),
         };
@@ -1164,7 +1162,7 @@ impl MainView {
                 icon: IconName::Puzzle,
                 name: core(lang, keys::RAIL_VST),
                 on: passing > 0,
-                value: format!("{passing}/{total}").into(),
+                value: Some(format!("{passing}/{total}").into()),
                 gauge: None,
                 goto: home::Goto::Vst,
             },

@@ -307,14 +307,14 @@ pub enum Goto {
     Vst,
 }
 
-/// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数。
+/// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数で、`None` は読めていない段（[`unread_or`]）。
 /// `gauge` はゲージに描く下げた量（dB）。測る段が ON で音声が流れている間だけ。
 pub struct Stage {
     pub id: &'static str,
     pub icon: IconName,
     pub name: &'static str,
     pub on: bool,
-    pub value: SharedString,
+    pub value: Option<SharedString>,
     pub gauge: Option<f32>,
     pub goto: Goto,
 }
@@ -324,6 +324,15 @@ pub fn value(shown: Shown, lang: Lang) -> SharedString {
     shown
         .text(core(lang, keys::POST_OFF), core(lang, keys::POST_ON))
         .into()
+}
+
+/// 段の値の、見せる文字と読み上げる文字。`None`（読めていない段）は「—」と見せ、記号は読ませずに
+/// 大きな音を抑えるのカードと同じ「状態を確認できていません」と読む。声の通り道と音づくりの「いまの効き」が使う。
+pub fn unread_or(value: Option<SharedString>, lang: Lang) -> (SharedString, SharedString) {
+    match value {
+        Some(value) => (value.clone(), value),
+        None => ("\u{2014}".into(), core(lang, keys::PEAK_UNKNOWN).into()),
+    }
 }
 
 /// 入力から出力まで、声が通る順に段を並べる。押すと段の画面へ（ON/OFF はここでは変えない）。
@@ -353,10 +362,11 @@ pub fn voice_path(
         )
         .children(stages.into_iter().flat_map(|stage| {
             let on_open = on_open.clone();
+            let (value, spoken) = unread_or(stage.value, lang);
             let label = core_with(
                 lang,
                 keys::VOICE_PATH_STAGE,
-                &[("name", &stage.name), ("value", &stage.value)],
+                &[("name", &stage.name), ("value", &spoken)],
             );
             let tint = if stage.on {
                 color::primary()
@@ -393,7 +403,7 @@ pub fn voice_path(
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(tint)
-                                            .child(stage.value),
+                                            .child(value),
                                     ),
                             )
                             // ゲージの無い段も同じ高さを取り、名前の位置をそろえる。
@@ -426,4 +436,23 @@ pub fn voice_path(
                 .text_color(color::muted())
                 .flex_shrink_0(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込み、標準の `#[test]` を隠すので、使う物だけを入れる。
+    use super::unread_or;
+    use crate::i18n::{core, keys, Lang};
+
+    /// 読めていない段は記号を読ませず、大きな音を抑えるのカードと同じ文言で読む（「確認中」と言い続けない）。
+    #[test]
+    fn an_unread_stage_shows_a_dash_and_reads_as_not_confirmed() {
+        for lang in [Lang::Ja, Lang::En] {
+            let (shown, spoken) = unread_or(None, lang);
+            assert_eq!(shown, "\u{2014}");
+            assert_eq!(spoken, core(lang, keys::PEAK_UNKNOWN));
+            let (shown, spoken) = unread_or(Some("ON".into()), lang);
+            assert_eq!((shown.as_ref(), spoken.as_ref()), ("ON", "ON"));
+        }
+    }
 }
