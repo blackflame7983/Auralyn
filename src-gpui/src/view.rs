@@ -12,7 +12,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::select::{SearchableVec, SelectEvent};
-use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -132,8 +132,8 @@ pub struct MainView {
     elapsed_shown: Option<u64>,
     /// 窓をトレイへ隠している。隠れている間はメーターを計算しない（DESIGN.md 10.6）。
     hidden: Rc<Cell<bool>>,
-    input_gain: Entity<SliderState>,
-    output_gain: Entity<SliderState>,
+    input_gain: crate::part::Level,
+    output_gain: crate::part::Level,
     /// 表示言語を保存するフォルダ。
     config_dir: PathBuf,
     /// スキャンで見つかった VST（届いた順）。追加の候補は、最近足したものを先頭にして入れる。
@@ -192,26 +192,14 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Self {
         desktop::set_dark_title(window, color::theme() != Theme::Light);
-        let input_gain = cx.new(|_| {
-            SliderState::new()
-                .min(0.0)
-                .max(200.0)
-                .step(1.0)
-                .default_value(100.0)
-        });
-        let output_gain = cx.new(|_| {
-            SliderState::new()
-                .min(0.0)
-                .max(200.0)
-                .step(1.0)
-                .default_value(100.0)
-        });
-        cx.subscribe(&input_gain, |this, _, event: &SliderEvent, _| {
+        let input_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        let output_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             this.engine.send(Command::SetInputGain(value.end() / 100.0));
         })
         .detach();
-        cx.subscribe(&output_gain, |this, _, event: &SliderEvent, _| {
+        cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             this.engine
                 .send(Command::SetOutputGain(value.end() / 100.0));
@@ -266,16 +254,16 @@ impl MainView {
         })
         .detach();
         let sound = SoundPage::new(cx);
-        cx.subscribe(&sound.amount, |this, _, event: &SliderEvent, _| {
+        cx.subscribe(sound.amount.state(), |this, _, event: &SliderEvent, _| {
             this.send(sound_command(event, |v| Change::Amount(v / 100.0)));
         })
         .detach();
-        cx.subscribe(&sound.strength, |this, _, event: &SliderEvent, _| {
+        cx.subscribe(sound.strength.state(), |this, _, event: &SliderEvent, _| {
             this.send(sound_command(event, |v| Change::Strength(v / 100.0)));
         })
         .detach();
-        for (knob, slider) in Knob::ALL.into_iter().zip(&sound.knobs) {
-            cx.subscribe(slider, move |this, _, event: &SliderEvent, _| {
+        for (knob, level) in Knob::ALL.into_iter().zip(&sound.knobs) {
+            cx.subscribe(level.state(), move |this, _, event: &SliderEvent, _| {
                 this.send(sound_command(event, |v| knob.change(v)));
             })
             .detach();
@@ -284,8 +272,8 @@ impl MainView {
             (Limit::Sample, &sound.peak),
             (Limit::TruePeak, &sound.true_peak),
         ] {
-            for slider in [&panel.ceiling, &panel.release] {
-                cx.subscribe(slider, move |this, _, event: &SliderEvent, cx| {
+            for level in [&panel.ceiling, &panel.release] {
+                cx.subscribe(level.state(), move |this, _, event: &SliderEvent, cx| {
                     let panel = this.sound.limiter(limit);
                     let command = match event {
                         SliderEvent::Change(_) => panel.preview(cx),
@@ -1252,7 +1240,8 @@ impl MainView {
         ) {
             self.prep.external();
         }
-        // ミックス後の VST を変える操作には、画面が見た世代を付ける（見た後に変わっていればホストが断る）。
+        // ミックス後の VST を変える操作には、画面が見た世代を付ける（見た後に変わっていればホストが断る。
+        // ただし値を決める操作は、この画面の操作だけで進んだ世代なら今の世代で頼む：engine/post_mix.rs の `Trail`）。
         let command = match command {
             Command::PostMix(action, None) => Command::PostMix(action, self.post.seen()),
             other => other,
@@ -1365,10 +1354,10 @@ impl MainView {
                 }
             }
             A::GainUp | A::GainDown => {
-                let current = self.output_gain.read(cx).value().end() / 100.0;
+                let current = self.output_gain.value(cx) / 100.0;
                 let next = shortcuts::gain_step(current, action == A::GainUp);
-                self.output_gain
-                    .update(cx, |state, cx| state.set_value(next * 100.0, window, cx));
+                // 押した操作なので、動かしている間でもつまみを動かす（次の押下はこの値から数える）。
+                self.output_gain.set(next * 100.0, window, cx);
                 self.engine.send(Command::SetOutputGain(next));
             }
             A::NoiseToggle => self.engine.send(Command::ToggleNoise),
@@ -1961,7 +1950,6 @@ impl Render for MainView {
                                         lang,
                                         part,
                                         self.modes.armed(),
-                                        cx,
                                         send,
                                     )),
                                 }),

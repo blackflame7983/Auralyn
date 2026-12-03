@@ -18,7 +18,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 | メーターの値 | 届くたびに画面へ送らず、最新の値だけを置く。画面が周期で読む | `engine/events.rs`、`view.rs` の `tick`、`view/safety.rs` |
 | 色 | 値を書かず、`auralyn_core::design::tokens()` から名前で取り、`rgb(..)` で `Hsla` にする。使う名前は試験で確かめる | `color.rs` |
 | 振る舞いの規則 | 平滑化・保持・判定のような規則は GPUI に依存しないクレートに置き、時刻を引数で受けて試験する | `crates/auralyn-ui-model/` |
-| スライダー | `SliderState` を `cx.new` で持ち、`cx.subscribe` で `SliderEvent::Change` と `Release` を受ける | `view.rs` の `new` |
+| スライダー | `part::Level` で持ち、`cx.subscribe(level.state(), ..)` で `SliderEvent::Change` と `Release` を受ける。届いた値は `Level::sync` で入れる（動かしている間は入れない） | `part.rs` の `Level`、`view.rs` の `new` |
 | スライダーの塗り・目印 | 部品は左端から塗るだけ。`.bg(transparent)` で溝と塗りを消し（つまみの外周も消えるので `.text_color` でつまみを塗る）、同じ幅の層を下に敷いて溝・塗り・目印を描く。つまみの中心は値の割合の位置にある | `part::slider` |
 | 読み上げ | 操作する要素に `.id(..)` と `.role(Role::..)` を付ける。ナレーターでの合格は AccessKit（UIA）による | `view.rs` |
 | トレイとホットキー | `tray-icon` と `global-hotkey` は GPUI の主スレッドで作り、周期の中で `poll` する。登録の失敗は画面とログに出す | `desktop.rs` |
@@ -28,6 +28,10 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 | 日本語入力 | GPUI Kit の `Input` / `InputState` を使う。自前の文字入力は作らない | `view.rs` |
 
 ## 落とし穴
+
+- **`SliderState` は動かしている最中かを外に出さない（gpui-base 0.11.0）。** 動かしている間に `set_value` すると、つまみが届いた値へ飛ぶ。`Change` で立て `Release` で下ろす印を自分で持つ（`part::Level`）。`Release` はスライダーを描いていて使える間しか届かない（動かしている途中に画面を移る・行が消える・使えなくなると来ない）ので、ドラッグが続いているか（`cx.has_active_drag()`、窓のどこで離しても終わる）も合わせて見る。
+- **押せる行の中の `Button`・`Switch` を押すと、行のクリックも起きる（gpui-component 0.11.0、無効のときを除く）。** 中の部品を包む要素で `on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())` する（`part::Card` の見出し）。
+- **`.focusable()` の要素のフォーカスは、その要素を描いている間だけ残る（0.3.14）。** 描かない間に別の要素へ替えると消え、あとで戻しても別のフォーカスになる。替えたあとフォーカスを戻す要素は、自分で持つ `FocusHandle` を `track_focus` する（`part::Level` の値のボタン）。
 
 - **閉じるときの「ウィンドウ ハンドルが無効です」（0.3.14、Windows）。** `WindowsWindow` の `Drop` は `ShowWindowAsync(SW_HIDE)` のあと、`RevokeDragDrop` と `DestroyWindow` を executor で後から呼ぶ。窓がもう壊れているとこれらが失敗し、`log_err` がモジュール名の無い ERROR（0x80070578・0x80040102 = `DRAGDROP_E_INVALIDHWND`）を出す。終了そのものは正常で、アプリ側で消す手段は無い。
 

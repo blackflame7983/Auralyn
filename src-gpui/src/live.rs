@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{Disableable as _, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -19,7 +19,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::Command;
 use crate::i18n::{core, keys, Lang};
-use crate::part::{action, note, with_hint, Card, OnCommand};
+use crate::part::{action, note, percent, with_hint, Card, Level, OnCommand};
 
 type Names = SelectState<Vec<SharedString>>;
 
@@ -41,8 +41,9 @@ pub struct LivePanel {
     ids: Rc<RefCell<Vec<Option<String>>>>,
     /// 選べる出力（ID と表示名）。
     outputs: Vec<(String, String)>,
-    monitor_trim: Entity<SliderState>,
-    broadcast_trim: Entity<SliderState>,
+    /// 自分用と配信用の音量（0〜100%）。動かすと下書きだけを変える（保存で送る）。
+    monitor_trim: Level,
+    broadcast_trim: Level,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,9 +53,8 @@ impl LivePanel {
         let confirmed: Rc<Cell<bool>> = Rc::default();
         let ids: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
         let device = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
-        let trim = |cx: &mut Context<V>| cx.new(|_| SliderState::new().min(0.).max(100.).step(1.));
-        let monitor_trim = trim(cx);
-        let broadcast_trim = trim(cx);
+        let monitor_trim = Level::new(cx, (0., 100., 1.), 100.);
+        let broadcast_trim = Level::new(cx, (0., 100., 1.), 100.);
         let edit = {
             let draft = draft.clone();
             let confirmed = confirmed.clone();
@@ -80,7 +80,7 @@ impl LivePanel {
                     cx.notify();
                 }
             }),
-            cx.subscribe(&monitor_trim, {
+            cx.subscribe(monitor_trim.state(), {
                 let edit = edit.clone();
                 move |_, _, event: &SliderEvent, cx| {
                     let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
@@ -88,11 +88,14 @@ impl LivePanel {
                     cx.notify();
                 }
             }),
-            cx.subscribe(&broadcast_trim, move |_, _, event: &SliderEvent, cx| {
-                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                edit(Change::BroadcastTrim(value.end() / 100.));
-                cx.notify();
-            }),
+            cx.subscribe(
+                broadcast_trim.state(),
+                move |_, _, event: &SliderEvent, cx| {
+                    let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                    edit(Change::BroadcastTrim(value.end() / 100.));
+                    cx.notify();
+                },
+            ),
         ];
         Self {
             live: None,
@@ -172,12 +175,10 @@ impl LivePanel {
         let Some(saved) = self.live.as_ref().map(|l| l.saved.clone()) else {
             return;
         };
-        self.monitor_trim.update(cx, |s, cx| {
-            s.set_value(saved.monitor_trim * 100., window, cx)
-        });
-        self.broadcast_trim.update(cx, |s, cx| {
-            s.set_value(saved.broadcast_trim * 100., window, cx)
-        });
+        self.monitor_trim
+            .sync(saved.monitor_trim * 100., window, cx);
+        self.broadcast_trim
+            .sync(saved.broadcast_trim * 100., window, cx);
         self.draft.replace(Some(saved));
         self.confirmed.set(false);
         self.fill(lang, window, cx);
@@ -313,18 +314,16 @@ impl LivePanel {
                     .when(draft.split, |this| {
                         this.child(note(core(lang, keys::LIVE_SPLIT_SCOPE)))
                     })
-                    .child(trim_row(
+                    .child(trim(
                         lang,
                         keys::LIVE_MONITOR_TRIM,
                         &self.monitor_trim,
-                        draft.monitor_trim,
                         saving,
                     ))
-                    .child(trim_row(
+                    .child(trim(
                         lang,
                         keys::LIVE_BROADCAST_TRIM,
                         &self.broadcast_trim,
-                        draft.broadcast_trim,
                         saving,
                     ))
                     .child(
@@ -371,34 +370,10 @@ impl LivePanel {
     }
 }
 
-/// 名前・スライダー・値（%）の1行。値は下書きのもの。
-fn trim_row(
-    lang: Lang,
-    label: &'static str,
-    state: &Entity<SliderState>,
-    value: f32,
-    disabled: bool,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(div().flex_none().text_sm().child(core(lang, label)))
-        .child(div().flex_1().child(crate::part::slider(
-            state,
-            crate::part::Guide {
-                range: (0., 100.),
-                value,
-                mark: None,
-                disabled,
-                label: core(lang, label).into(),
-            },
-        )))
-        .child(
-            div()
-                .flex_none()
-                .w(px(48.))
-                .text_sm()
-                .child(format!("{:.0}%", value * 100.)),
-        )
+/// 名前・スライダー・値（%）の1行。スライダーは下書きと同じ値（動かすと下書きを変える）。
+fn trim(lang: Lang, label: &'static str, level: &Level, disabled: bool) -> impl IntoElement {
+    level
+        .row(lang, core(lang, label), percent)
+        .label(core(lang, label))
+        .disabled(disabled)
 }

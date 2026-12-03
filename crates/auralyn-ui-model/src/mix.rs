@@ -265,8 +265,10 @@ pub fn offset_status(
 }
 
 /// 入力した時間差（整数の ms、±2000 まで）。読めなければ `None`。
+/// 画面が負の数を「−」で出すので、全角と「−」の負号も受ける（`typed` と同じ）。
 pub fn parse_offset(text: &str) -> Option<i32> {
     text.trim()
+        .replace(['－', '−'], "-")
         .parse::<i32>()
         .ok()
         .filter(|ms| (-MAX_OFFSET_MS..=MAX_OFFSET_MS).contains(ms))
@@ -443,6 +445,8 @@ mod tests {
     #[test]
     fn offset_text_is_whole_milliseconds_in_range() {
         assert_eq!(parse_offset(" -120 "), Some(-120));
+        assert_eq!(parse_offset("−120"), Some(-120));
+        assert_eq!(parse_offset("－120"), Some(-120));
         assert_eq!(parse_offset("2001"), None);
         assert_eq!(parse_offset("1.5"), None);
         assert_eq!(parse_offset(""), None);

@@ -17,15 +17,13 @@ use vst_host_lib::vst_host::scanner::{SkippedScanRoot, SkippedScanRootReason};
 use crate::color;
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{note, OnCommand};
+use crate::part::{note, Card, Fold, OnCommand};
 
 #[derive(Default)]
 struct Folders {
     list: Vec<String>,
     /// 追加・外すのが断られた理由（文言の鍵）。
     error: Option<&'static str>,
-    /// 利用者が開閉を選んだ。`None` の間は、追加したフォルダーが使えなかったときだけ開く。
-    open: Option<bool>,
 }
 
 /// 一覧の状態と保存先。クリックと Enter の両方から使うので、まとめて渡す。
@@ -79,6 +77,8 @@ pub struct ScanFolders {
     store: Store,
     /// 前のスキャンで探さなかった追加のフォルダー。
     skipped: Vec<SkippedScanRoot>,
+    /// 開閉。利用者が選ぶまでは、追加したフォルダーが使えなかったときだけ開く。
+    fold: Fold,
 }
 
 impl ScanFolders {
@@ -93,6 +93,7 @@ impl ScanFolders {
                 draft: cx.new(|cx| InputState::new(window, cx)),
             },
             skipped: Vec::new(),
+            fold: Fold::default(),
         }
     }
 
@@ -125,41 +126,20 @@ impl ScanFolders {
     pub fn render(&self, lang: Lang, busy: bool, send: OnCommand) -> impl IntoElement {
         let folders = self.store.folders.borrow();
         let has_issue = folders.list.iter().any(|path| self.issue(path).is_some());
-        let open = folders.open.unwrap_or(has_issue);
         let count = STANDARD.len() + folders.list.len();
-        let toggle = {
-            let state = self.store.folders.clone();
-            move |_: &ClickEvent, window: &mut Window, _: &mut App| {
-                state.borrow_mut().open = Some(!open);
-                window.refresh();
-            }
-        };
-        crate::part::card(
+        Card::new(
             core(lang, keys::SCAN_FOLDERS),
-            Button::new("scan-folders-toggle")
-                .aria_expanded(open)
-                .label(core_with(
-                    lang,
-                    keys::SCAN_FOLDER_COUNT,
-                    &[("count", &count)],
-                ))
-                .icon(if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .outline()
-                .small()
-                .on_click(toggle),
-            div().when(open, |this| {
-                this.child(crate::part::reveal(
-                    "scan-folders-body".into(),
-                    div().child(self.render_body(lang, busy, &folders, send)),
-                ))
-            }),
+            self.render_body(lang, busy, &folders, send),
         )
         .icon(IconName::FolderSearch)
         .hint(lang, core(lang, keys::SCAN_FOLDERS_HINT))
+        .summary(core_with(
+            lang,
+            keys::SCAN_FOLDER_COUNT,
+            &[("count", &count)],
+        ))
+        .fold(&self.fold, false)
+        .open_by_default(has_issue)
     }
 
     fn render_body(

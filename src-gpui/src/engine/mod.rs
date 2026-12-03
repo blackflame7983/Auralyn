@@ -516,6 +516,7 @@ impl Engine {
                     applying: None,
                     order: Default::default(),
                     posted: None,
+                    trail: Default::default(),
                     scan: None,
                     devices_wanted: false,
                     sound: None,
@@ -617,6 +618,8 @@ struct Control {
     order: auralyn_ui_model::profile::Order,
     /// 最後に読んだミックス後の VST の状態（世代）。
     posted: Option<vst_host_lib::post_mix::Snapshot>,
+    /// この画面の操作だけで続けて進めたミックス後の VST の世代（`post_mix::Trail`）。
+    trail: post_mix::Trail,
     /// 走査中の機器の一覧。待つ間も命令は受け付ける。
     scan: Option<Scan>,
     /// 画面が一覧を待っている。子が替わって走査が途切れたら、次に始まったときに頼み直す。

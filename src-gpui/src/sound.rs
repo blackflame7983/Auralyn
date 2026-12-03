@@ -5,10 +5,8 @@
 use auralyn_ui_model::peak::Limit;
 use auralyn_ui_model::sound::{self, Change, Knob, NoiseMode, Preset, Sound};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Escape, Input};
-use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -17,7 +15,10 @@ use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::limiter::LimiterPanel;
 use crate::measure::MeasurePanel;
-use crate::part::{note, paragraphs, segment, shift, with_hint, Card, Fold, OnCommand};
+use crate::part::{
+    note, paragraphs, percent, segment, shift, tenth, whole, with_hint, Card, Fold, Level,
+    OnCommand,
+};
 
 const NOISE_MODES: [(NoiseMode, &str); 2] = [
     (NoiseMode::Low, keys::NOISE_LOW),
@@ -68,12 +69,12 @@ impl Part {
 pub struct SoundPage {
     /// エンジンから読んだ今の設定。まだ読めていなければ `None`（操作させない）。
     current: Option<Sound>,
-    /// 整え具合（0〜100）。離したときに送る（`MainView` が購読する）。
-    pub amount: Entity<SliderState>,
-    /// 抑制の強さ（25〜125）。離したときに送る。
-    pub strength: Entity<SliderState>,
-    /// 歌向け・残響・歯擦音のスライダー（`Knob::ALL` の順）。離したときに送る。
-    pub knobs: [Entity<SliderState>; 7],
+    /// 整え具合（0〜100）。動かしている間は送るだけ、離したら保存する（`MainView` が購読する）。
+    pub amount: Level,
+    /// 抑制の強さ（25〜125）。
+    pub strength: Level,
+    /// 歌向け・残響・歯擦音のスライダー（`Knob::ALL` の順）。
+    pub knobs: [Level; 7],
     /// 大きな音を抑える（ピーク保護）と、配信用 true-peak 制限。
     pub peak: LimiterPanel,
     pub true_peak: LimiterPanel,
@@ -88,9 +89,9 @@ impl SoundPage {
     pub fn new<V: 'static>(cx: &mut Context<V>) -> Self {
         Self {
             current: None,
-            amount: cx.new(|_| SliderState::new().min(0.).max(100.).step(1.)),
-            strength: cx.new(|_| SliderState::new().min(25.).max(125.).step(5.)),
-            knobs: Knob::ALL.map(|knob| range(cx, knob.range())),
+            amount: Level::new(cx, (0., 100., 1.), sound::DEFAULT_AMOUNT * 100.0),
+            strength: Level::new(cx, (25., 125., 5.), sound::DEFAULT_STRENGTH * 100.0),
+            knobs: Knob::ALL.map(|knob| Level::new(cx, knob.range(), knob.default_shown())),
             peak: LimiterPanel::new(Limit::Sample, cx),
             true_peak: LimiterPanel::new(Limit::TruePeak, cx),
             measure: MeasurePanel::default(),
@@ -101,21 +102,16 @@ impl SoundPage {
 
     pub fn set(&mut self, sound: Sound, window: &mut Window, cx: &mut App) {
         self.current = Some(sound);
-        self.amount.update(cx, |state, cx| {
-            state.set_value(sound::percent(sound.amount), window, cx)
-        });
-        self.strength.update(cx, |state, cx| {
-            state.set_value(sound::strength_percent(sound.strength), window, cx)
-        });
-        for (knob, slider) in Knob::ALL.iter().zip(&self.knobs) {
-            slider.update(cx, |state, cx| {
-                state.set_value(knob.shown(&sound), window, cx)
-            });
+        self.amount.sync(sound::percent(sound.amount), window, cx);
+        self.strength
+            .sync(sound::strength_percent(sound.strength), window, cx);
+        for (knob, level) in Knob::ALL.iter().zip(&self.knobs) {
+            level.sync(knob.shown(&sound), window, cx);
         }
     }
 
     /// つまみの1行。
-    fn knob(&self, knob: Knob, lang: Lang, cx: &App) -> impl IntoElement {
+    fn knob(&self, knob: Knob, lang: Lang) -> impl IntoElement {
         let (label, named, show): (&'static str, Option<&'static str>, fn(f32) -> String) =
             match knob {
                 Knob::LowCut => (keys::SINGING_LOW_CUT, None, whole),
@@ -131,18 +127,9 @@ impl SoundPage {
             None => core(lang, label).to_owned(),
         };
         // `knobs` は `Knob::ALL` の順（宣言の順と同じ）。
-        slider_row(
-            lang,
-            Row {
-                label,
-                named: name.into(),
-                state: &self.knobs[knob as usize],
-                default: knob.default_shown(),
-                show,
-                disabled: false,
-            },
-            cx,
-        )
+        self.knobs[knob as usize]
+            .row(lang, name, show)
+            .label(core(lang, label))
     }
 
     /// ノイズ低減・声を整える・大きな音を抑えるの ON/OFF。まだ読めていなければ `None`。
@@ -175,7 +162,6 @@ impl SoundPage {
         lang: Lang,
         part: Part,
         locked: bool,
-        cx: &App,
         send: OnCommand,
     ) -> impl IntoElement {
         let Some(current) = self.current else {
@@ -291,18 +277,12 @@ impl SoundPage {
                                         ))
                                     },
                                 )
-                                .child(slider_row(
-                                    lang,
-                                    Row {
-                                        label: keys::STRENGTH,
-                                        named: core(lang, keys::STRENGTH_NAMED).into(),
-                                        state: &self.strength,
-                                        default: sound::DEFAULT_STRENGTH * 100.0,
-                                        show: percent,
-                                        disabled: current.noise_mode.is_none(),
-                                    },
-                                    cx,
-                                ))
+                                .child(
+                                    self.strength
+                                        .row(lang, core(lang, keys::STRENGTH_NAMED), percent)
+                                        .label(core(lang, keys::STRENGTH))
+                                        .disabled(current.noise_mode.is_none()),
+                                )
                                 .child(
                                     div()
                                         .flex()
@@ -364,21 +344,18 @@ impl SoundPage {
                                     if singing {
                                         this.children(
                                             [Knob::LowCut, Knob::Dynamics, Knob::Brightness]
-                                                .map(|knob| self.knob(knob, lang, cx)),
+                                                .map(|knob| self.knob(knob, lang)),
                                         )
                                     } else {
-                                        this.child(slider_row(
-                                            lang,
-                                            Row {
-                                                label: keys::EFFECTS_AMOUNT,
-                                                named: core(lang, keys::EFFECTS_AMOUNT).into(),
-                                                state: &self.amount,
-                                                default: sound::DEFAULT_AMOUNT * 100.0,
-                                                show: percent,
-                                                disabled: false,
-                                            },
-                                            cx,
-                                        ))
+                                        this.child(
+                                            self.amount
+                                                .row(
+                                                    lang,
+                                                    core(lang, keys::EFFECTS_AMOUNT),
+                                                    percent,
+                                                )
+                                                .label(core(lang, keys::EFFECTS_AMOUNT)),
+                                        )
                                     }
                                 }),
                             )
@@ -408,7 +385,7 @@ impl SoundPage {
                         }),
                     div().flex().flex_col().gap_2().children(
                         [Knob::ReverbMix, Knob::ReverbDecay, Knob::ReverbDamping]
-                            .map(|knob| self.knob(knob, lang, cx)),
+                            .map(|knob| self.knob(knob, lang)),
                     ),
                 ))
             })
@@ -431,12 +408,12 @@ impl SoundPage {
                                 set(Change::DeEsserOn(*on), cx)
                             }
                         }),
-                    self.knob(Knob::DeEsser, lang, cx),
+                    self.knob(Knob::DeEsser, lang),
                 ))
             })
             .when(part == Part::Peak, |this| {
-                this.child(self.peak.render(lang, locked, cx, send.clone()))
-                    .child(self.true_peak.render(lang, locked, cx, send))
+                this.child(self.peak.render(lang, locked, send.clone()))
+                    .child(self.true_peak.render(lang, locked, send))
             })
     }
 }
@@ -456,136 +433,4 @@ fn section(
         .hint(lang, paragraphs(lang, lead))
         .trailing(switch)
         .when_some(fold, |card, fold| card.fold(fold, false))
-}
-
-/// 範囲と刻み（`peak` の定数の形）のスライダー。
-pub(crate) fn range<V: 'static>(
-    cx: &mut Context<V>,
-    (min, max, step): (f32, f32, f32),
-) -> Entity<SliderState> {
-    cx.new(|_| SliderState::new().min(min).max(max).step(step))
-}
-
-/// まだ読めていない値（スライダーは既定の 0 のままで、範囲の外）。
-pub(crate) fn unknown(_: f32) -> String {
-    "—".into()
-}
-
-fn percent(value: f32) -> String {
-    format!("{value:.0}%")
-}
-
-/// 単位は名前に書いてあるので、数だけ出す。
-fn whole(value: f32) -> String {
-    format!("{value:.0}")
-}
-
-fn tenth(value: f32) -> String {
-    format!("{value:.1}")
-}
-
-/// スライダーの1行の中身。`named` は読み上げの名前、`default` はダブルクリックで戻す値（画面の単位）。
-pub(crate) struct Row<'a> {
-    pub label: &'static str,
-    pub named: SharedString,
-    pub state: &'a Entity<SliderState>,
-    pub default: f32,
-    pub show: fn(f32) -> String,
-    pub disabled: bool,
-}
-
-/// 名前・スライダー・値の1行。値はスライダーのもので、動かしている間もついてくる。
-/// ダブルクリックで既定に戻す（離したときと同じく、送って保存する。#988）。
-pub(crate) fn slider_row(lang: Lang, row: Row, cx: &App) -> impl IntoElement {
-    let value = (row.show)(row.state.read(cx).value().end());
-    let state = row.state.clone();
-    let (default, disabled) = (row.default, row.disabled);
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(div().flex_none().text_sm().child(core(lang, row.label)))
-        .child(
-            div()
-                .flex_1()
-                .on_mouse_up(MouseButton::Left, move |event, window, cx| {
-                    if event.click_count == 2 && !disabled {
-                        state.update(cx, |state, cx| {
-                            state.set_value(default, window, cx);
-                            cx.emit(SliderEvent::Change(state.value()));
-                            cx.emit(SliderEvent::Release(state.value()));
-                        });
-                    }
-                })
-                .child(crate::part::slider(
-                    row.state,
-                    crate::part::Guide::of(
-                        row.state,
-                        Some(default),
-                        disabled,
-                        row.named.clone(),
-                        cx,
-                    ),
-                )),
-        )
-        // 値を押すと数を入れる欄になる。欄と値で幅と高さを同じにし、行をずらさない。
-        .child(
-            div()
-                .flex_none()
-                .w(px(64.))
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .text_sm()
-                .child(
-                    match crate::value_edit::editing(row.state, cx).filter(|_| !disabled) {
-                        // Input は Esc を受けても閉じない（伝えるだけ）ので、外側で受けて閉じる。
-                        Some(input) => div()
-                            .w_full()
-                            .on_action(|_: &Escape, window, cx| {
-                                crate::value_edit::close(window, cx)
-                            })
-                            .child(Input::new(&input).xsmall().aria_label(row.named))
-                            .into_any_element(),
-                        None => {
-                            let state = row.state.clone();
-                            let shown = value.clone();
-                            div()
-                                .id(ElementId::NamedInteger(
-                                    "slider-value".into(),
-                                    row.state.entity_id().as_u64(),
-                                ))
-                                .px_1()
-                                .rounded_sm()
-                                .when(!disabled, |this| {
-                                    this.role(Role::Button)
-                                        .aria_label(core_with(
-                                            lang,
-                                            keys::TYPE_VALUE,
-                                            &[("name", &row.named)],
-                                        ))
-                                        .focusable()
-                                        .tab_stop(true)
-                                        .cursor_pointer()
-                                        .hover(|style| {
-                                            style.bg(color::muted().opacity(color::opacity("tint")))
-                                        })
-                                        .focus_visible(|style| {
-                                            style.bg(color::muted().opacity(color::opacity("tint")))
-                                        })
-                                        .on_click(move |_, window, cx| {
-                                            crate::value_edit::open(
-                                                &state,
-                                                shown.clone(),
-                                                window,
-                                                cx,
-                                            )
-                                        })
-                                })
-                                .child(value)
-                                .into_any_element()
-                        }
-                    },
-                ),
-        )
 }

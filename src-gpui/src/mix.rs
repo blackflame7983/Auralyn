@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
-use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, IndexPath, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -20,7 +20,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::{Command, MixAction};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{action, card, note, with_hint, Fold, OnCommand};
+use crate::part::{action, card, note, percent, with_hint, Card, Fold, Level, Muting, OnCommand};
 use crate::prep::{Goto, OnGoto};
 
 type Names = SelectState<Vec<SharedString>>;
@@ -67,8 +67,9 @@ pub struct MixPanel {
     pair: Entity<Names>,
     /// 「二重再生や循環が起きないよう設定した」。入力元か2つ目の選択を選び直すと外れる。
     confirmed: Rc<Cell<bool>>,
-    voice_gain: Entity<SliderState>,
-    music_gain: Entity<SliderState>,
+    /// 声とオケの音量（0〜200%）。離したときに送る。
+    voice_gain: Level,
+    music_gain: Level,
     /// 時間差（ms）の入力欄と、最後に欄に入れた・送った値。届いた値がこれと同じなら、入力中の文字を消さない。
     offset: Entity<InputState>,
     shown_offset: Rc<Cell<Option<i32>>>,
@@ -89,13 +90,12 @@ impl MixPanel {
             |cx: &mut Context<V>| cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let source = select(cx);
         let pair = select(cx);
-        let gain = |cx: &mut Context<V>| cx.new(|_| SliderState::new().min(0.).max(200.).step(1.));
-        let voice_gain = gain(cx);
-        let music_gain = gain(cx);
+        let voice_gain = Level::new(cx, (0., 200., 1.), 100.);
+        let music_gain = Level::new(cx, (0., 200., 1.), 100.);
         let offset = cx.new(|cx| InputState::new(window, cx));
         let shown_offset: Rc<Cell<Option<i32>>> = Rc::default();
         let on_gain = |change: fn(f32) -> Change| {
-            move |this: &mut V, _: Entity<SliderState>, event: &SliderEvent, _: &mut Context<V>| {
+            move |this: &mut V, _, event: &SliderEvent, _: &mut Context<V>| {
                 if let SliderEvent::Release(value) = event {
                     send(
                         this,
@@ -114,8 +114,8 @@ impl MixPanel {
             }
         };
         let subscriptions = vec![
-            cx.subscribe(&voice_gain, on_gain(Change::VoiceGain)),
-            cx.subscribe(&music_gain, on_gain(Change::MusicGain)),
+            cx.subscribe(voice_gain.state(), on_gain(Change::VoiceGain)),
+            cx.subscribe(music_gain.state(), on_gain(Change::MusicGain)),
             cx.subscribe(&source, unconfirm(confirmed.clone())),
             cx.subscribe(&pair, unconfirm(confirmed.clone())),
             // 入力に合わせて「適用」を使えるかを描き直す。Enter でも適用する。
@@ -229,12 +229,9 @@ impl MixPanel {
             Ok(mix) => {
                 self.read_failed = None;
                 if let Some(levels) = mix.levels {
-                    self.voice_gain.update(cx, |s, cx| {
-                        s.set_value(levels.voice_gain * 100., window, cx)
-                    });
-                    self.music_gain.update(cx, |s, cx| {
-                        s.set_value(levels.music_gain * 100., window, cx)
-                    });
+                    // 動かしている間に読み直しても、つまみを戻さない。
+                    self.voice_gain.sync(levels.voice_gain * 100., window, cx);
+                    self.music_gain.sync(levels.music_gain * 100., window, cx);
                     if self.shown_offset.get() != Some(levels.offset_ms) {
                         self.shown_offset.set(Some(levels.offset_ms));
                         self.offset.update(cx, |s, cx| {
@@ -495,13 +492,8 @@ impl MixPanel {
             || mix.failed
             || output_ready == Some(false)
             || route_unmuted;
-        card(
+        Card::new(
             core(lang, keys::MIX_TITLE),
-            div()
-                .text_sm()
-                .text_color(color::muted())
-                .truncate()
-                .child(summary),
             div()
                 .flex()
                 .flex_col()
@@ -648,19 +640,23 @@ impl MixPanel {
                 .when_some(
                     mix.levels.filter(|_| mix.can_change_levels()),
                     |this, levels| {
-                        let toggle =
-                            |id: &'static str,
-                             label: &'static str,
-                             checked: bool,
-                             change: fn(bool) -> Change| {
-                                let send = send.clone();
-                                Switch::new(id)
-                                    .checked(checked)
-                                    .label(core(lang, label))
-                                    .on_click(move |checked, _, cx| {
-                                        send(Command::Mix(MixAction::Levels(change(*checked))), cx)
-                                    })
-                            };
+                        // 音量の行の右にミュートを置く（VST の枠と同じ形）。
+                        let gain = |level: &Level,
+                                    label: &'static str,
+                                    id: &'static str,
+                                    what: Muting,
+                                    muted: bool,
+                                    change: fn(bool) -> Change| {
+                            let send = send.clone();
+                            level
+                                .row(lang, core(lang, label), percent)
+                                .label(core(lang, label))
+                                .trailing(crate::part::mute(id, lang, muted, what).on_click(
+                                    move |_, _, cx| {
+                                        send(Command::Mix(MixAction::Levels(change(!muted))), cx)
+                                    },
+                                ))
+                        };
                         this.child(
                             div()
                                 .flex()
@@ -669,26 +665,36 @@ impl MixPanel {
                                 .pt_3()
                                 .border_t_1()
                                 .border_color(color::border())
-                                .child(gain_row(lang, keys::MIX_VOICE, &self.voice_gain, cx))
-                                .child(toggle(
+                                .child(gain(
+                                    &self.voice_gain,
+                                    keys::MIX_VOICE,
                                     "mix-voice-mute",
-                                    keys::MIX_VOICE_MUTE,
+                                    Muting::Voice,
                                     levels.voice_muted,
                                     Change::VoiceMuted,
                                 ))
-                                .child(gain_row(lang, keys::MIX_MUSIC, &self.music_gain, cx))
-                                .child(toggle(
+                                .child(gain(
+                                    &self.music_gain,
+                                    keys::MIX_MUSIC,
                                     "mix-music-mute",
-                                    keys::MIX_MUSIC_MUTE,
+                                    Muting::Music,
                                     levels.music_muted,
                                     Change::MusicMuted,
                                 ))
-                                .child(toggle(
-                                    "mix-monitor",
-                                    keys::MIX_MONITOR,
-                                    levels.monitor_music,
-                                    Change::MonitorMusic,
-                                ))
+                                .child({
+                                    let send = send.clone();
+                                    Switch::new("mix-monitor")
+                                        .checked(levels.monitor_music)
+                                        .label(core(lang, keys::MIX_MONITOR))
+                                        .on_click(move |checked, _, cx| {
+                                            send(
+                                                Command::Mix(MixAction::Levels(
+                                                    Change::MonitorMusic(*checked),
+                                                )),
+                                                cx,
+                                            )
+                                        })
+                                })
                                 .child(self.offset_row(lang, &mix.offset, cx, send.clone())),
                         )
                     },
@@ -696,6 +702,7 @@ impl MixPanel {
         )
         .icon(IconName::Music)
         .hint(lang, core(lang, keys::MIX_LEAD))
+        .summary(summary)
         .fold(&self.fold, attention)
         .into_any_element()
     }
@@ -838,32 +845,6 @@ fn row(lang: Lang, label: &'static str, value: String) -> impl IntoElement {
         .text_sm()
         .child(div().text_color(color::muted()).child(core(lang, label)))
         .child(div().min_w_0().child(value))
-}
-
-/// 名前・スライダー・値（%）の1行。値はスライダーのもので、動かしている間もついてくる。
-fn gain_row(
-    lang: Lang,
-    label: &'static str,
-    state: &Entity<SliderState>,
-    cx: &App,
-) -> impl IntoElement {
-    let value = state.read(cx).value().end();
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(div().flex_none().text_sm().child(core(lang, label)))
-        .child(div().flex_1().child(crate::part::slider(
-            state,
-            crate::part::Guide::of(state, Some(100.), false, core(lang, label).into(), cx),
-        )))
-        .child(
-            div()
-                .flex_none()
-                .w(px(48.))
-                .text_sm()
-                .child(format!("{value:.0}%")),
-        )
 }
 
 /// アプリの行の表記：`名前 (アプリ)`。

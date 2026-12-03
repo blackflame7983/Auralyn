@@ -1,5 +1,6 @@
 //! ミックス後の VST（配信音だけを仕上げる、声用とは別の並び）。`AudioHost::post_mix` を使い、保存も同じ。
 //! 変える操作には、画面が最後に見た世代（epoch・revision）を付ける。見た後に変わっていれば断られる（二度押しや古い行への操作を通さない）。
+//! ただし値を決める操作は、見た後にこの画面の操作だけで進んでいれば、今の世代で頼む（`Trail`）。
 //! どの操作のあとも読み直して画面へ送る。
 
 use super::*;
@@ -43,25 +44,73 @@ pub enum PostAction {
     Reset,
 }
 
+/// この画面の操作だけで続けて進めた世代（古い順、最後が最後に読んだ世代）。
+/// 画面は前の操作の結果を読む前に次を送ることがある（キーで続けて動かす、溝のダブルクリックで既定へ戻す）。
+/// 値を決める操作は繰り返しても同じ結果になるので、ここにある世代を見て送っていれば、今の世代で頼む。
+/// ほかで変わった世代はここに無いのでそのまま頼み、ホストが断る。足す・外す・並べ替えなどは、二度押しを通さないようそのまま頼む。
+#[derive(Default)]
+pub(super) struct Trail(Vec<Witness>);
+
+impl Trail {
+    /// 頼むときに付ける世代。
+    fn expected(&mut self, action: &PostAction, seen: Witness) -> Witness {
+        let Some(at) = self.0.iter().position(|witness| *witness == seen) else {
+            return seen;
+        };
+        // 画面が見る世代は届く順に新しくなり、命令も送った順に届くので、これより前の世代を見た命令はもう来ない。
+        self.0.drain(..at);
+        let sets_value = matches!(
+            action,
+            PostAction::Gain { .. }
+                | PostAction::Muted { .. }
+                | PostAction::Enabled { .. }
+                | PostAction::Enable(_)
+        );
+        match self.0.last() {
+            Some(now) if sets_value => now.clone(),
+            _ => seen,
+        }
+    }
+
+    /// 読んだ今の世代。`from` は、通ったこの画面の操作を頼んだ世代。
+    fn read(&mut self, from: Option<&Witness>, now: Witness) {
+        let start = from.unwrap_or(&now);
+        if self.0.last() != Some(start) {
+            self.0 = vec![start.clone()];
+        }
+        if self.0.last() != Some(&now) {
+            self.0.push(now);
+        }
+    }
+}
+
 impl Control {
     /// 読むだけなら状態を送る。変える操作なら、画面が見た世代を付けて頼み、その結果（`PostMixDone`）を送ってから、今の状態を送る。
     pub(super) fn post_mix(&mut self, action: PostAction, seen: Option<Witness>) {
+        let mut from = None;
         let request = match (action, seen) {
             (PostAction::Read, _) => None,
             (_, None) => Some(Err(anyhow::anyhow!("post-mix state has not been read yet"))),
-            (action, Some((epoch, revision))) => {
+            (action, Some(seen)) => {
+                let (epoch, revision) = self.trail.expected(&action, seen);
+                from = Some((epoch.clone(), revision.clone()));
                 request(action, epoch, revision, self.posted.as_ref()).map(Ok)
             }
         };
+        let mut advanced = None;
         if let Some(request) = request {
             let result = request.and_then(|request| self.host.post_mix(request));
             let done = result.as_ref().map(|_| ()).map_err(|e| e.to_string());
+            if done.is_ok() {
+                advanced = from;
+            }
             let _ = self.notices.send(Notice::PostMixDone(done));
         }
         let result = self.host.post_mix(PostRequest::Snapshot);
         let notice = match result {
             Ok(snapshot) => {
                 let view = view(&snapshot);
+                self.trail.read(advanced.as_ref(), view.0.seen.clone());
                 self.posted = Some(snapshot);
                 Ok(view)
             }
@@ -214,4 +263,55 @@ fn view(snapshot: &PostSnapshot) -> (PostMix, Vec<Slot>) {
         error: snapshot.error.clone(),
     };
     (post, slots)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(revision: u64) -> Witness {
+        ("epoch".into(), revision.to_string())
+    }
+
+    fn gain(gain: f32) -> PostAction {
+        PostAction::Gain {
+            id: "a".into(),
+            gain,
+        }
+    }
+
+    /// 溝のダブルクリックで既定へ戻すと、画面は同じ世代を見たまま音量を3回続けて送る（キーで続けて動かしても同じ）。
+    #[test]
+    fn value_changes_sent_before_their_own_results_arrive_are_applied_in_order() {
+        let mut trail = Trail::default();
+        trail.read(None, at(0));
+        let first = trail.expected(&gain(1.5), at(0));
+        assert_eq!(first, at(0));
+        trail.read(Some(&first), at(1));
+        let second = trail.expected(&gain(1.5), at(0));
+        assert_eq!(second, at(1));
+        trail.read(Some(&second), at(2));
+        assert_eq!(trail.expected(&gain(1.0), at(0)), at(2));
+        // 途中の結果を読んでから送っても、今の世代で頼む。
+        assert_eq!(trail.expected(&gain(1.0), at(1)), at(2));
+    }
+
+    #[test]
+    fn changes_made_elsewhere_and_repeated_removals_are_still_refused() {
+        let mut trail = Trail::default();
+        trail.read(None, at(0));
+        // 画面の操作でなく変わった。
+        trail.read(None, at(5));
+        assert_eq!(trail.expected(&gain(1.0), at(0)), at(0));
+
+        let mut trail = Trail::default();
+        trail.read(None, at(0));
+        let first = trail.expected(&PostAction::Remove("a".into()), at(0));
+        trail.read(Some(&first), at(1));
+        // 二度押し：見た世代のまま頼み、ホストに断らせる。
+        assert_eq!(
+            trail.expected(&PostAction::Remove("a".into()), at(0)),
+            at(0)
+        );
+    }
 }

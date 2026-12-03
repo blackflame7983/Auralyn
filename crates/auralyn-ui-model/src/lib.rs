@@ -13,6 +13,7 @@ pub mod measurement;
 pub mod meter;
 pub mod mix;
 pub mod music;
+pub mod number;
 pub mod obs;
 pub mod obs_timing;
 pub mod peak;

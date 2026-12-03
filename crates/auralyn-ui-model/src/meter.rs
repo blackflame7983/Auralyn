@@ -229,13 +229,13 @@ pub fn comfortable_band() -> (f32, f32) {
     (position(amplitude(QUIET_DB)), warning_position())
 }
 
-/// 画面に出すピークの数字。負号は U+2212 にそろえる（`formatPeakDbfs`）。
+/// 画面に出すピークの数字。負号は U+2212 にそろえる（`number::fixed`）。
 pub fn format_peak(level: f32) -> String {
     let db = to_dbfs(level);
     if !db.is_finite() {
         return "−∞".into();
     }
-    format!("{db:.1}").replacen('-', "−", 1)
+    crate::number::fixed(db, 1)
 }
 
 #[cfg(test)]

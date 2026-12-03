@@ -17,7 +17,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::{Command, PostAction, Slot, Witness};
 use crate::i18n::{core, keys, Lang};
-use crate::part::{card, note, Fold, OnCommand};
+use crate::part::{card, note, Card, Fold, OnCommand};
 use crate::vst::{self, Choices, Gains, Look, Ops};
 
 const OPS: Ops = Ops {
@@ -147,17 +147,8 @@ impl PostMixPanel {
         } else {
             post.saved.join(", ")
         };
-        card(
+        Card::new(
             core(lang, keys::POST_TITLE),
-            // 畳んでいても、掛けているかは見出しの横で分かる。
-            div().text_sm().text_color(color::muted()).child(core(
-                lang,
-                if post.enabled {
-                    keys::POST_ON
-                } else {
-                    keys::POST_OFF
-                },
-            )),
             div()
                 .flex()
                 .flex_col()
@@ -270,7 +261,7 @@ impl PostMixPanel {
                         locked: audio_running,
                         lang,
                     };
-                    this.child(vst::list(&self.rack, &self.gains, look, cx, send.clone()))
+                    this.child(vst::list(&self.rack, &self.gains, look, send.clone()))
                 })
                 .child(
                     div()
@@ -292,6 +283,15 @@ impl PostMixPanel {
         )
         .icon(IconName::SlidersHorizontal)
         .hint(lang, core(lang, keys::POST_SCOPE))
+        // 畳んでいても、掛けているかは見出しの横で分かる。
+        .summary(core(
+            lang,
+            if post.enabled {
+                keys::POST_ON
+            } else {
+                keys::POST_OFF
+            },
+        ))
         // 失敗の間は畳まない（見えないと気づけない）。
         .fold(
             &self.fold,

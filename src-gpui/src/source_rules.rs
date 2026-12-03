@@ -31,3 +31,110 @@ fn only_part_builds_button_groups() {
         "part::segment_when を使ってください: {offenders:?}"
     );
 }
+
+/// `part.rs` と、この試験のほかで `found` が真になるファイル（`src` からの相対の名前）。
+fn outside_part(found: impl Fn(&str) -> bool) -> Vec<String> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&src, &mut files);
+    files
+        .iter()
+        .filter(|path| !path.ends_with("part.rs") && !path.ends_with("source_rules.rs"))
+        .filter(|path| fs::read_to_string(path).is_ok_and(|text| found(&text)))
+        .map(|path| {
+            path.strip_prefix(&src)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+        })
+        .collect()
+}
+
+/// 量を変える操作は `part::Level` だけが作る。数を打つ欄・ダブルクリックで既定へ戻す・
+/// 動かしている間はエンジンの値でつまみを動かさない、を画面ごとに作り分けない（G4、#1014）。
+#[test]
+fn only_part_builds_sliders() {
+    let offenders =
+        outside_part(|text| text.contains("Slider::new") || text.contains("SliderState::new"));
+    assert!(
+        offenders.is_empty(),
+        "part::Level を使ってください: {offenders:?}"
+    );
+}
+
+/// 開閉の山形（∨/∧）は `part` の開閉の行だけが出す。畳む操作の形を画面ごとに作らない（G5、#1014）。
+/// `part::scroll_y` の続きの印も `part.rs` にある。
+#[test]
+fn only_part_draws_fold_chevrons() {
+    let offenders = outside_part(|text| {
+        text.contains("IconName::ChevronDown") || text.contains("IconName::ChevronUp")
+    });
+    assert!(
+        offenders.is_empty(),
+        "part::Card::fold か part::disclosure を使ってください: {offenders:?}"
+    );
+}
+
+/// ミュートの切り替えは `part::mute` だけが作る（G5、#1014）。
+/// 字句で見る：`Switch`・`Checkbox`・`Button` を作る所から、最初の `.on_click(`・`;` か 15 行までに
+/// `mute` の語（ID・文言の鍵・状態）があれば、ミュートの切り替えとみなす。
+/// 状態や ID を変数で渡すと見逃すので、ミュートを作るときは `part::mute` を呼ぶ。
+/// 例外：保存と組になる印（5.2、自分用の「自分だけ聴かない」）と、OBS の設定を変える提案のボタン（切り替えではない）。
+#[test]
+fn only_part_builds_mute_toggles() {
+    const ALLOWED: [&str; 2] = ["\"live-monitor-muted\"", "\"obs-mute-{i}\""];
+    let mutes = |text: &str| {
+        ["Switch::new(", "Checkbox::new(", "Button::new("]
+            .iter()
+            .flat_map(|start| text.match_indices(start).map(|(at, _)| at))
+            .map(|at| {
+                let rest = &text[at..];
+                let end = [rest.find(".on_click("), rest.find(';')]
+                    .into_iter()
+                    .flatten()
+                    .chain(rest.match_indices('\n').nth(14).map(|(at, _)| at))
+                    .min()
+                    .unwrap_or(rest.len());
+                rest[..end].to_owned()
+            })
+            .filter(|built| built.to_lowercase().contains("mute"))
+            .filter(|built| !ALLOWED.iter().any(|allowed| built.contains(allowed)))
+            .count()
+    };
+    let offenders = outside_part(|text| mutes(text) > 0);
+    assert!(
+        offenders.is_empty(),
+        "part::mute を使ってください: {offenders:?}"
+    );
+}
+
+/// ミュートの切り替えの文言（「ミュート」と、何を消すかの読み上げの名前）は `part::mute` だけが読む（`part::Muting`）。
+/// ID・文言・状態を変数で渡して別に作っても、この鍵を読めば見つかる（上の字句の試験の穴を埋める）。
+/// 例外：VST の右クリックのメニューの印つきの項目（DESIGN 5.8）。
+#[test]
+fn only_part_names_mute_toggles() {
+    const NAMES: [&str; 4] = [
+        "VST_MUTE",
+        "VST_MUTE_NAMED",
+        "MIX_VOICE_MUTE",
+        "MIX_MUSIC_MUTE",
+    ];
+    const ALLOWED: &str = "item(keys::VST_MUTE,";
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mentions = |text: &str, name: &str| {
+        text.match_indices(name).any(|(at, _)| {
+            !text[..at].ends_with(ident) && !text[at + name.len()..].starts_with(ident)
+        })
+    };
+    let offenders: Vec<_> = outside_part(|text| {
+        let text = text.replace(ALLOWED, "");
+        NAMES.iter().any(|name| mentions(&text, name))
+    })
+    .into_iter()
+    .filter(|file| file != "i18n.rs")
+    .collect();
+    assert!(
+        offenders.is_empty(),
+        "part::mute に何を消すか（part::Muting）を渡してください: {offenders:?}"
+    );
+}

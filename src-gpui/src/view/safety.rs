@@ -62,7 +62,7 @@ impl MainView {
             })
     }
 
-    fn render_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_input(&self) -> impl IntoElement {
         let lang = self.lang;
         section()
             .child(heading(core(
@@ -77,8 +77,8 @@ impl MainView {
                 this.child(device(name))
             })
             .child(meter_bar("input-meter", &self.input, lang))
-            .child(slider_row(
-                "input-gain",
+            .child(volume(
+                &self.input_gain,
                 core(
                     lang,
                     if self.music {
@@ -87,16 +87,14 @@ impl MainView {
                         keys::MIC_VOLUME
                     },
                 ),
-                &self.input_gain,
                 lang,
-                cx,
             ))
     }
 
     fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let stopped = self.output.state() == MeterState::Stopped;
-        let volume_zero = self.output_gain.read(cx).value().end() == 0.0;
+        let volume_zero = self.output_gain.value(cx) == 0.0;
         let tag = meter::output_tag(self.muted, volume_zero, &self.output);
         let hint = core(
             lang,
@@ -126,7 +124,7 @@ impl MainView {
                                         this.toggle_mute();
                                     }
                                     if volume_zero {
-                                        reset_to_100(&this.output_gain, window, cx);
+                                        this.output_gain.reset(window, cx);
                                     }
                                     cx.notify();
                                 }))
@@ -182,12 +180,10 @@ impl MainView {
                         format!("{} dBFS", meter::format_peak(self.output.peak()))
                     })),
             )
-            .child(slider_row(
-                "output-gain",
-                core(lang, keys::OUTPUT_VOLUME),
+            .child(volume(
                 &self.output_gain,
+                core(lang, keys::OUTPUT_VOLUME),
                 lang,
-                cx,
             ))
     }
 
@@ -242,7 +238,7 @@ impl MainView {
             .gap_3()
             .p_3()
             .child(self.render_mute(cx))
-            .child(self.render_input(cx))
+            .child(self.render_input())
             .child(self.render_output(cx))
             .child(self.render_compare(cx))
             .children(self.modes.render_lock(lang, {
@@ -377,83 +373,13 @@ fn meter_bar(id: &'static str, reading: &Meter, lang: Lang) -> impl IntoElement 
         })
 }
 
-/// 音量を 100% に戻す。`SliderEvent::Change` を出すので、エンジンへは動かしたときと同じ購読から送られる。
-fn reset_to_100(state: &Entity<SliderState>, window: &mut Window, cx: &mut App) {
-    state.update(cx, |state, cx| {
-        state.set_value(100.0, window, cx);
-        cx.emit(SliderEvent::Change(state.value()));
-    });
-}
-
-/// 音量のスライダー。上の行に名前と今の値（%）、100% でないときは 100% に戻すボタン。下の行にスライダーを幅いっぱいに置く。
-/// スライダーのダブルクリックでも 100% に戻す。
-fn slider_row(
-    id: &'static str,
-    label: &'static str,
-    state: &Entity<SliderState>,
-    lang: Lang,
-    cx: &mut Context<MainView>,
-) -> impl IntoElement {
-    let percent = state.read(cx).value().end().round();
-    let reset = state.clone();
-    div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                // 戻すボタン（xsmall = 20px）が出ても消えても行の高さを変えない。
-                .h_5()
-                .text_xs()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(color::muted())
-                        .child(label),
-                )
-                .when(percent != 100.0, |this| {
-                    this.child(
-                        Button::new(SharedString::from(format!("{id}-reset")))
-                            .icon(IconName::Undo2)
-                            .ghost()
-                            .xsmall()
-                            .tooltip(core(lang, keys::RESET_TO_100))
-                            .accessibility_label(core_with(
-                                lang,
-                                keys::RESET_NAMED,
-                                &[("name", &label)],
-                            ))
-                            .on_click(move |_, window, cx| reset_to_100(&reset, window, cx)),
-                    )
-                })
-                .child(
-                    div()
-                        .flex_none()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format!("{percent}%")),
-                ),
-        )
-        .child(
-            div()
-                .on_mouse_up(MouseButton::Left, {
-                    let state = state.clone();
-                    move |event, window, cx| {
-                        if event.click_count == 2 {
-                            reset_to_100(&state, window, cx);
-                        }
-                    }
-                })
-                .child(crate::part::slider(
-                    state,
-                    crate::part::Guide::of(state, Some(100.), false, label.into(), cx),
-                )),
-        )
+/// 音量の行（右の列の形）。上の行に名前・100% に戻す ↶・値（押すと数を入れる）、下の行にスライダー。
+/// ダブルクリックでも 100% に戻す。動かしている間も離したときも送る（`MainView::new` の購読）。
+fn volume(level: &crate::part::Level, label: &'static str, lang: Lang) -> impl IntoElement {
+    level
+        .row(lang, label, crate::part::percent)
+        .label(label)
+        .stacked()
 }
 
 /// 比較のボタンの下の文（`text_xs` の1行）の高さ。
