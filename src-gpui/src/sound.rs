@@ -180,12 +180,13 @@ impl SoundPage {
         })
     }
 
-    /// `locked` は操作ロック中（制限を変えさせない）。
+    /// `locked` は操作ロック中（制限を変えさせない）。`running` は `render_effect` に渡すものと同じ。
     pub fn render(
         &self,
         lang: Lang,
         part: Part,
         locked: bool,
+        running: bool,
         send: OnCommand,
     ) -> impl IntoElement {
         let Some(current) = self.current else {
@@ -423,8 +424,8 @@ impl SoundPage {
                 ))
             })
             .when(part == Part::Peak, |this| {
-                this.child(self.peak.render(lang, locked, send.clone()))
-                    .child(self.true_peak.render(lang, locked, send))
+                this.child(self.peak.render(lang, locked, running, send.clone()))
+                    .child(self.true_peak.render(lang, locked, running, send))
             })
     }
 
@@ -478,15 +479,17 @@ impl SoundPage {
                         reductions.peak,
                     ))
                     // 配信の最大音量を抑えるは、ON で配信用の出力に効いている間だけ、500ms ごとの読みを出す。
-                    .children(peak::acting_reduction(self.true_peak.reading()).map(|db| {
-                        effect_row(
+                    // 出している間は、カードの「いま抑えている量」を出さない（`peak::reduction`）。
+                    .children(match peak::reduction(self.true_peak.reading(), running) {
+                        Some(peak::Reduction::Effect(db)) => Some(effect_row(
                             "effect-true-peak",
                             core(lang, keys::TRUE_PEAK_TITLE),
                             crate::home::value(chain::shown(true, Some(db)), lang),
                             Some(db),
                             Some(core(lang, keys::EFFECT_TRUE_PEAK_HINT)),
-                        )
-                    })),
+                        )),
+                        _ => None,
+                    }),
                 Part::Modes | Part::Check => this,
             }
         });

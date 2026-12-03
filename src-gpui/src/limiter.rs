@@ -95,7 +95,14 @@ impl LimiterPanel {
     }
 
     /// `locked` は操作ロック中。エンジンが断るので、先に操作を止めて理由を出す。
-    pub fn render(&self, lang: Lang, locked: bool, send: OnCommand) -> impl IntoElement {
+    /// `running` は音声が動いているか。「いまの効き」の列が出している間は「いま抑えている量」を出さない（`peak::reduction`）。
+    pub fn render(
+        &self,
+        lang: Lang,
+        locked: bool,
+        running: bool,
+        send: OnCommand,
+    ) -> impl IntoElement {
         let limit = self.limit;
         let true_peak = limit == Limit::TruePeak;
         let unread = self.peak.is_none();
@@ -121,6 +128,10 @@ impl LimiterPanel {
             })
             .collect();
         let lookahead = self.peak.and_then(|peak| peak.lookahead);
+        let reduction = match peak::reduction(self.peak, running) {
+            Some(peak::Reduction::Card(db)) => Some(db),
+            _ => None,
+        };
         card(
             core(lang, title),
             Switch::new(if true_peak { "true-peak-on" } else { "peak-on" })
@@ -144,10 +155,12 @@ impl LimiterPanel {
                         keys::TRUE_PEAK_LATENCY,
                         &[("samples", &lookahead.samples)],
                     )))
-                    .child(div().text_sm().child(core_with(
+                })
+                .when_some(reduction, |this, db| {
+                    this.child(div().text_sm().child(core_with(
                         lang,
                         keys::TRUE_PEAK_REDUCTION,
-                        &[("db", &tenth(lookahead.reduction_db))],
+                        &[("db", &tenth(db))],
                     )))
                 })
                 .child(

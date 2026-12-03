@@ -125,7 +125,7 @@
   "truePeak.title": "Limit the broadcast peak level",
   "truePeak.lead": "Turns down only sudden loud peaks in the sound sent to the stream, so those peaks are softer.",
   "truePeak.scope": "Off by default. It runs only as the last stage of a split broadcast output. Monitor and single-output delay stay unchanged. The guarantee is the estimated peak level, including peaks between samples, of the sound delivered to the broadcast device. Processing inside OBS and sample-rate conversion in the device are outside this scope.",
-  "truePeak.reduction": "Reduced now: {db} dB",
+  "truePeak.reduction": "Current reduction: {db} dB",
   "truePeak.latency": "Broadcast-only delay: {samples} samples. The monitor path adds 0 samples.",
   "truePeak.notApplied": "This applies only to a split broadcast output (not applied now).",
   "truePeak.limits": "The broadcast-only delay is about 1.2 ms at 48 kHz. The length follows the sample rate and the delay of the filter that looks between samples. Switching on or off fades briefly, clears the delay line, and fades back in, so that interval is silent. Changing the upper limit does not fade; it only ramps. The upper limit and release are separate from “Reduce loud peaks”. Settings stay in the current app and are copied when the engine is recreated. Restarting the app turns this off. Presets do not store it. Control lock blocks changes.",
