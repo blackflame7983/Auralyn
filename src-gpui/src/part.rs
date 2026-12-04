@@ -1,20 +1,21 @@
 //! 画面どうしで同じ形の部品：見出しつきの区画と、補足の文、ファイルの窓。画面からエンジンへの命令の送り口。
 //! 量（`Level`）・ミュート（`mute`）・開閉の行（`disclosure`）は、役割ごとにここの1つだけを使う（`source_rules` の試験）。
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::base::{transition, transition_with_status, MotionStatus, Presence, Transition};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Colorize as _};
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -47,14 +48,22 @@ pub struct Card {
 
 /// 区画を畳んでいるか。区画を持つ画面が覚え、見出しの行を押して切り替える。
 /// 利用者が選ぶまで（`chosen` が `None`）は、画面が決めた既定（`Card::open_by_default`、無ければ畳む）に従う。
-/// `opened` は開いた回数で、開くたびに中身をふわっと出すのに使う。
+/// 開閉の動きは `Unfold` が、この状態だけから決める。見出しの行のフォーカス（`head`）もここに持ち、
+/// 閉じていく中身にあったフォーカスを `Unfold` がそこへ戻す。
 #[derive(Clone, Default)]
 pub struct Fold {
     chosen: Rc<Cell<Option<bool>>>,
-    opened: Rc<Cell<u64>>,
+    head: Rc<OnceCell<FocusHandle>>,
 }
 
 impl Fold {
+    /// 見出しの行（`disclosure`）のフォーカス。初めて描くときに作る。
+    fn head(&self, cx: &App) -> FocusHandle {
+        self.head
+            .get_or_init(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
     /// 既定で畳む区画が、いま開いているか。
     pub fn is_open(&self) -> bool {
         self.open_or(false)
@@ -65,9 +74,6 @@ impl Fold {
     }
 
     pub fn set(&self, open: bool) {
-        if open && !self.is_open() {
-            self.opened.set(self.opened.get() + 1);
-        }
         self.chosen.set(Some(open));
     }
 }
@@ -81,15 +87,16 @@ pub fn disclosure(
     open: bool,
     label: impl Into<SharedString>,
     content: impl IntoElement,
+    cx: &App,
 ) -> Stateful<Div> {
+    let head = fold.head(cx);
     let fold = fold.clone();
     div()
         .id(id)
         .role(Role::Button)
         .aria_label(label)
         .aria_expanded(open)
-        .focusable()
-        .tab_stop(true)
+        .track_focus(&head)
         .cursor_pointer()
         .flex()
         .items_center()
@@ -111,37 +118,163 @@ pub fn disclosure(
         )
 }
 
-/// 開いた区画の中身が出てくる時間と、下から上がる量。画面を開いたときも同じ動きにする。
-pub const REVEAL: Duration = Duration::from_millis(220);
-pub const REVEAL_RISE: f32 = 8.;
+/// 畳む区画の中身。開くときは `motion.open`、閉じるときは `motion.close` で、中身の高さを測って切り取りながら
+/// 伸び縮みさせる（DESIGN 5.6 の「高さを動かさない」の、この部品だけの例外）。
+/// 閉じている途中に開き直すと、今の高さから折り返す（`transition` が残りの時間を縮める）。
+/// 中身の自然な高さは、開き終えて止まっている間も描くたびに測って覚え、閉じ始めの1枚目からその高さで切り取る。
+/// 動いている間だけ切り取り、開き終えたら中身をそのまま置く（中身の高さが変わってもすぐ追う）。閉じ終えたら描かない。
+/// 見出しとの間 `gap` は中身の上に含め、閉じ終える前に間だけが残らないようにする。動きを減らす設定では、
+/// `transition_with_status` がすぐ行き先を返すので、すぐ開く・閉じる。
+#[derive(IntoElement)]
+pub struct Unfold {
+    id: ElementId,
+    fold: Fold,
+    open: bool,
+    gap: Rems,
+    body: AnyElement,
+}
 
-/// 画面の中で切り替わる部分（入力の種類・開いた欄）の動き。画面を開くときより短く、小さくする。
-const SHIFT: Duration = Duration::from_millis(160);
+impl Unfold {
+    pub fn new(
+        id: impl Into<ElementId>,
+        fold: &Fold,
+        open: bool,
+        gap: Rems,
+        body: impl IntoElement,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            fold: fold.clone(),
+            open,
+            gap,
+            body: body.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for Unfold {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let policy = Transition::new(color::motion(if self.open { "open" } else { "close" }))
+            .ease(ease_out_quint());
+        let shown = transition_with_status(
+            (self.id.clone(), "unfold"),
+            if self.open { 1. } else { 0. },
+            policy,
+            window,
+            cx,
+        );
+        let moving = matches!(shown.status, MotionStatus::Delayed | MotionStatus::Running);
+        // 閉じていく中身は描き続けるので、Tab の順からは外れない（gpui-pre は描いた部品の tab stop を外す口を持たない）。
+        // 閉じる間だけ中身の入れ物にフォーカスを追わせ（Tab では止まらない）、前の1枚で中にフォーカスがあれば見出しへ戻す。
+        // 止まっている間は追わせない（空いた所を押すと入れ物にフォーカスが移り、読み上げに名前の無い部品が増える）ので、
+        // 閉じ始めは2枚目で戻し、動きを減らす設定ですぐ閉じたときは戻せない。
+        let inside = window
+            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        if !self.open && inside.contains_focused(window, cx) {
+            self.fold.head(cx).focus(window, cx);
+            // 描いている間の focus は描き直しを頼まないので、見出しのフォーカスの印を次の1枚で描く。
+            window.request_animation_frame();
+        }
+        if !self.open && !moving {
+            return Empty.into_any_element();
+        }
+        // gpui-base の `MotionReveal` は自分の要素の状態にしか高さを持たず、止まっている間の普通の `div` では
+        // 測った高さが次の描画へ残らない（閉じ始めの1枚目が高さ 0 になった）。中身の高さは自分で測る。
+        let natural = window.use_keyed_state((self.id.clone(), "height"), cx, |_, _| px(0.));
+        let height = *natural.read(cx);
+        // 入れ物は block なので、切り取っている間も中身は自然な高さのまま並ぶ。
+        div()
+            .on_children_prepainted(move |bounds, _, cx| {
+                if let Some(body) = bounds.first() {
+                    natural.update(cx, |natural, _| *natural = body.size.height);
+                }
+            })
+            .id(self.id)
+            .when(moving, |this| {
+                this.h(height * shown.value).overflow_hidden()
+            })
+            .when(!self.open, |this| this.track_focus(&inside))
+            .child(div().pt(self.gap).child(self.body))
+            .into_any_element()
+    }
+}
+
+/// 浮く面（お知らせ）が出るときに、上から降りる量。
+const ARRIVE_DROP: f32 = 6.;
+
+/// 出ると消えるを対にした浮く面（お知らせ）の進み具合。`present` になると `motion.enter` で出し、外れると `motion.exit` で
+/// 消す。消え終えるまで `Some`（0〜1）を返すので、使う側は直前の中身を描き続ける。出る途中で外れると今の進み具合から戻り、
+/// 消える途中で戻ると出し直す。動きを減らす設定では、すぐ出る・消える。描くのは `arrive`。
+pub fn arrival(
+    id: impl Into<ElementId>,
+    present: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<f32> {
+    let policy = Transition::new(color::motion(if present { "enter" } else { "exit" }))
+        .ease(ease_out_quint());
+    let sample = Presence::new(id.into(), present)
+        .transition(policy)
+        .sample(window, cx);
+    sample.should_render().then_some(sample.progress)
+}
+
+/// `arrival` の進み具合で、浮く面を上から `ARRIVE_DROP` 降ろしながら出す。`top` は止まる位置。位置と不透明度だけを動かす。
+pub fn arrive(surface: Div, top: Pixels, progress: f32) -> Div {
+    surface
+        .top(top - px(ARRIVE_DROP * (1. - progress)))
+        .opacity(progress)
+}
+
+/// 画面の中で切り替わる部分（入力の種類・開いた欄）が下から上がる量。
 const SHIFT_RISE: f32 = 4.;
 
-/// 中身を下からふわっと出す。`id` が変わるたびに動き直す。
-pub fn reveal<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
-    rise(id, element, REVEAL, REVEAL_RISE)
+/// ページ・子の列を開いたとき、中身を不透明度だけで短く出す（`motion.page`）。動かさないので、切り替えの速さを損なわない。
+/// `id` が変わるたびに動き直す。
+pub fn fade<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(color::motion("page")).with_easing(ease_out_quint()),
+        |this, delta| this.opacity(delta),
+    )
 }
 
-/// 画面の中で切り替わった部分を、控えめにふわっと出す。`id` に今の選択を含めると、選び直すたびに動く。
-pub fn shift<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
-    rise(id, element, SHIFT, SHIFT_RISE)
+/// 録っている印の脈が描き直す回数の上限（1秒あたり）。1.6 秒のゆっくりした脈に毎フレームは要らない。
+const PULSE_FPS: f32 = 30.;
+
+/// 録っている印の脈の不透明度。`delta` は1周の中の位置（0〜1）で、始まりは 1、半周で `opacity.half` まで下がる。
+/// 動きを減らす設定では、gpui-pre が繰り返す動きを始まり（0）で止めて描くので、始まりを 1 の山にずらしておく。
+fn breath(delta: f32) -> f32 {
+    pulsating_between(color::opacity("half"), 1.)(delta + 0.25)
 }
 
-fn rise<E: IntoElement + Styled + 'static>(
-    id: ElementId,
+/// 録っている間の印（REC）だけを、`motion.pulse` の周期でゆっくり脈打たせる。本番中に動くのはこれだけで、
+/// 実行中の点と緊急ミュートには付けない（DESIGN 5.6）。動きを減らす設定では不透明度 1 で止まる。
+pub fn pulse<E: IntoElement + Styled + 'static>(
+    id: impl Into<ElementId>,
     element: E,
-    duration: Duration,
-    distance: f32,
 ) -> impl IntoElement {
     element.with_animation(
         id,
-        Animation::new(duration).with_easing(ease_out_quint()),
-        move |this, delta| {
+        Animation::new(color::motion("pulse"))
+            .repeat()
+            .with_easing(breath)
+            .with_max_fps(PULSE_FPS),
+        |this, opacity| this.opacity(opacity),
+    )
+}
+
+/// 画面の中で切り替わった部分を、控えめにふわっと出す（`motion.shift`）。`id` に今の選択を含めると、選び直すたびに動く。
+pub fn shift<E: IntoElement + Styled + 'static>(id: ElementId, element: E) -> impl IntoElement {
+    element.with_animation(
+        id,
+        Animation::new(color::motion("shift")).with_easing(ease_out_quint()),
+        |this, delta| {
             this.opacity(delta)
                 .relative()
-                .top(px(distance * (1. - delta)))
+                .top(px(SHIFT_RISE * (1. - delta)))
         },
     )
 }
@@ -206,7 +339,7 @@ impl Card {
 }
 
 impl RenderOnce for Card {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let title = self.title;
         let open = self
             .fold
@@ -277,6 +410,7 @@ impl RenderOnce for Card {
                 open,
                 title,
                 header,
+                cx,
             )
             .when_some(
                 fold_description(
@@ -302,15 +436,15 @@ impl RenderOnce for Card {
             // 結果は開閉の行の外に置き（押しても畳まない）、畳んでいる間も見出しの下に出す。
             .child(div().flex().flex_col().gap_1().child(head).children(result))
             .map(|this| match (&self.fold, open) {
-                (Some(fold), Some(true)) => this.child(reveal(
-                    ElementId::NamedInteger(
-                        SharedString::from(format!("{title}-body")),
-                        fold.opened.get(),
-                    ),
-                    div().child(self.body),
+                // 見出しとの間は `Unfold` が中身の上に持つ（面の間 `gap_3` と同じ 0.75rem）。
+                (Some(fold), Some(open)) => this.gap_0().child(Unfold::new(
+                    SharedString::from(format!("{title}-body")),
+                    fold,
+                    open,
+                    rems(0.75),
+                    self.body,
                 )),
-                (Some(_), _) => this,
-                (None, _) => this.child(self.body),
+                _ => this.child(self.body),
             })
     }
 }
@@ -433,7 +567,7 @@ pub fn page(
     scroll: &ScrollHandle,
     label: &'static str,
     content: impl IntoElement,
-    overlay: Option<impl FnOnce(Pixels) -> AnyElement + 'static>,
+    overlay: impl FnOnce(Pixels) -> AnyElement + 'static,
 ) -> impl IntoElement {
     let scroll = scroll.clone();
     let content = content.into_any_element();
@@ -450,7 +584,7 @@ pub fn page(
             color::background(),
         )
         .size_full()
-        .children(overlay.map(|overlay| overlay(inset)))
+        .child(overlay(inset))
     })
     .min_w_0()
     .flex_1()
@@ -644,29 +778,136 @@ pub fn segment_of<T: Copy + PartialEq + 'static>(
 }
 
 /// `segment_of` の、選べない選択肢を含む形。3つ目が `false` の選択肢は押せない（理由は横に `why` で出す）。
+/// 押した処理は子のボタンに付ける（`ButtonGroup` の `on_click` は Enter・Space では呼ばれない）。
 pub fn segment_when<T: Copy + PartialEq + 'static>(
     id: impl Into<SharedString>,
     options: impl IntoIterator<Item = (T, SharedString, bool)>,
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let id: SharedString = id.into();
     let on_pick = Rc::new(on_pick);
-    ButtonGroup::new(id)
-        .outline()
-        .children(
-            options
-                .into_iter()
-                .enumerate()
-                .map(|(index, (value, label, enabled))| {
-                    let on_pick = on_pick.clone();
-                    Button::new(index)
-                        .label(label)
-                        .selected(current == Some(value))
-                        .disabled(!enabled)
-                        .on_click(move |_, window, cx| on_pick(value, window, cx))
-                }),
-        )
+    let mut selected = None;
+    let buttons = options
+        .into_iter()
+        .enumerate()
+        .map(|(index, (value, label, enabled))| {
+            let chosen = current == Some(value);
+            if chosen {
+                selected = Some(index);
+            }
+            let on_pick = on_pick.clone();
+            Button::new(index)
+                .label(label)
+                .outline()
+                .selected(chosen)
+                .toggled(chosen)
+                .disabled(!enabled)
+                .on_click(move |_, window, cx| on_pick(value, window, cx))
+        })
+        .collect();
+    Segment {
+        id: id.into(),
+        buttons,
+        selected,
+    }
+}
+
+/// つながった切り替えの列。選んだ印は、選んだボタンの位置へ `motion.slide` で滑らせる。
+/// 印の位置はボタンを描いたあとに測り（左端のボタンからの相対）、次の描画で置く。測る前（初めの1枚）は、
+/// ボタン自身の選んだ地で描く。動きを減らす設定では、印はすぐ移る。
+#[derive(IntoElement)]
+struct Segment {
+    id: SharedString,
+    buttons: Vec<Button>,
+    selected: Option<usize>,
+}
+
+impl RenderOnce for Segment {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let measured = window.use_keyed_state(
+            SharedString::from(format!("{}-bounds", self.id)),
+            cx,
+            |_, _| Vec::<Bounds<Pixels>>::new(),
+        );
+        let count = self.buttons.len();
+        let last = count.saturating_sub(1);
+        let spots = measured.read(cx).clone();
+        let ready = count > 0 && spots.len() == count;
+        let mark = self.selected.filter(|_| ready).map(|index| {
+            let policy = Transition::new(color::motion("slide")).ease(ease_out_quint());
+            let spot = transition(
+                (self.id.clone(), "segment-mark"),
+                spots[index],
+                policy,
+                window,
+                cx,
+            );
+            (index, spot)
+        });
+        let theme = cx.theme();
+        let radius = theme.radius;
+        // 部品の枠線のボタンの地（gpui-component 0.11.0 の outline の Normal・Active）と同じ色。
+        let track = theme.input_background();
+        let chosen = theme.input.mix_oklab(theme.transparent, 0.7);
+        div()
+            .on_children_prepainted(move |bounds, window, cx| {
+                // 下の層の後ろにあるボタンだけを、左端のボタンからの相対で覚える。変わったら描き直して印を合わせる。
+                let buttons = &bounds[bounds.len().saturating_sub(count)..];
+                let origin = buttons.first().map(|b| b.origin).unwrap_or_default();
+                let spots: Vec<_> = buttons
+                    .iter()
+                    .map(|b| Bounds::new(b.origin - origin, b.size))
+                    .collect();
+                if *measured.read(cx) != spots {
+                    measured.update(cx, |measured, _| *measured = spots);
+                    window.request_animation_frame();
+                }
+            })
+            .id(self.id)
+            .relative()
+            .flex()
+            .items_center()
+            .when(ready, |this| {
+                let (first, end) = (spots[0], spots[last]);
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(first.origin.x)
+                        .w(end.right() - first.origin.x)
+                        .rounded(radius)
+                        .bg(track),
+                )
+            })
+            .when_some(mark, |this, (index, spot)| {
+                // 角は行き先のボタンの形（端だけ丸める）にそろえる。
+                let mark = div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(spot.origin.x)
+                    .w(spot.size.width)
+                    .bg(chosen);
+                this.child(match index {
+                    _ if count == 1 => mark.rounded(radius),
+                    0 => mark.rounded_l(radius),
+                    _ if index == last => mark.rounded_r(radius),
+                    _ => mark,
+                })
+            })
+            .children(self.buttons.into_iter().enumerate().map(|(index, button)| {
+                // 1本の枠につなげる：内側の角を丸めず、隣と重なる左の線を消す。
+                let button = match index {
+                    _ if count == 1 => button,
+                    0 => button.rounded_r_none(),
+                    _ if index == last => button.rounded_l_none().border_l_0(),
+                    _ => button.rounded_none().border_l_0(),
+                };
+                // 測れたら、地と選んだ印は下の層が描く。
+                button.when(ready, |this| this.bg(transparent_black()))
+            }))
+    }
 }
 
 /// 押すと音を戻す・原因を開く、注意の札（出力のミュート・VST のミュート）。キーでも押せる。
@@ -1191,6 +1432,7 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
 
 #[cfg(test)]
 mod tests {
+    use crate::color;
     use gpui_kit::{px, SharedString};
 
     #[test]
@@ -1211,6 +1453,18 @@ mod tests {
             Some("2件")
         );
         assert_eq!(super::fold_description(None, None), None);
+    }
+
+    #[test]
+    fn the_rec_pulse_rests_fully_visible_and_dips_to_half() {
+        // 動きを減らす設定では、繰り返す動きは始まり（0）で止まる。止まった REC を薄く見せない。
+        assert!((super::breath(0.) - 1.).abs() < 1e-4);
+        assert!((super::breath(1.) - 1.).abs() < 1e-4);
+        let low = (0..=100)
+            .map(|step| super::breath(step as f32 / 100.))
+            .fold(f32::MAX, f32::min);
+        assert!((low - color::opacity("half")).abs() < 1e-4, "{low}");
+        assert!((super::breath(0.5) - low).abs() < 1e-4);
     }
 
     #[test]

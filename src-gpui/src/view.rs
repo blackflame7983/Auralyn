@@ -71,6 +71,8 @@ const FRAME: Duration = Duration::from_millis(16);
 const PEAK_POLL: Duration = Duration::from_millis(500);
 /// 配信用の出力の状態を読み直す間隔。
 const LIVE_POLL: Duration = Duration::from_secs(1);
+/// Windows の「アニメーション効果」を読み直す間隔。gpui-base は Windows では変更を知らせない。
+const MOTION_POLL: Duration = Duration::from_secs(1);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
 const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
@@ -87,7 +89,7 @@ pub struct MainView {
     desktop: Desktop,
     lang: Lang,
     page: Page,
-    /// 画面を開いた回数。変わるたびに中身を下からふわっと出し、送り位置を先頭へ戻す（`turn_page`）。
+    /// 画面を開いた回数。変わるたびに中身を不透明度だけで短く出し（`part::fade`）、送り位置を先頭へ戻す（`turn_page`）。
     page_epoch: u64,
     /// 中央の列と右の列の送り位置（続きの印に使う）。
     page_scroll: ScrollHandle,
@@ -118,6 +120,8 @@ pub struct MainView {
     modes_polled: Instant,
     /// 配信用の出力を最後に読み直した時刻。
     live_polled: Instant,
+    /// 動きを減らす設定を最後に読み直した時刻。
+    motion_polled: Instant,
     /// 接続の画面で、動いている ASIO の入力の信号を見ている（エンジンに監視を頼んでいる）。
     channel_scan: bool,
     channel_signal: Signal,
@@ -465,6 +469,7 @@ impl MainView {
             peak_polled: now,
             modes_polled: now,
             live_polled: now,
+            motion_polled: now,
             channel_scan: false,
             channel_signal: Signal::default(),
             channel_heard: Vec::new(),
@@ -558,6 +563,12 @@ impl MainView {
         {
             self.live_polled = Instant::now();
             self.engine.send(Command::LiveOutput(None));
+        }
+        // 起動中に Windows の「アニメーション効果」を切り替えても追う（DESIGN 5.6）。値が変わったときだけ
+        // gpui-pre が窓を描き直し、途中の動きは最後の状態へ飛ぶ。
+        if self.motion_polled.elapsed() >= MOTION_POLL {
+            self.motion_polled = Instant::now();
+            gpui_kit::base::apply_system_reduce_motion(cx);
         }
         // 歌・雑談と操作ロックは上の帯に出すので、窓が見えている間は  500ms ごとに読み直す
         // （手で音を変えていまの調整になったときや、ショートカットでの切り替えも追う）。登録が無ければ読まない。
@@ -1607,10 +1618,19 @@ impl Render for MainView {
                 })
             })
         };
-        let banner = self.message.clone().map(|message| {
+        let banner = {
+            let message = self.message.clone();
             let entity = entity.clone();
-            move |inset| message_banner(message, lang, &entity, inset).into_any_element()
-        });
+            move |inset| {
+                Banner {
+                    message,
+                    lang,
+                    entity,
+                    inset,
+                }
+                .into_any_element()
+            }
+        };
         let root = div()
             .size_full()
             .flex()
@@ -1627,7 +1647,7 @@ impl Render for MainView {
                     .child(band)
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::reveal(
+                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::fade(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
                                     crate::part::stack().when(self.page != Page::Home, |this| {
                                         this.child(crate::part::page_title(self.page.name(lang)))
@@ -1999,28 +2019,63 @@ impl Render for MainView {
     }
 }
 
+/// 上のお知らせの出入り。出ると消えるを対にし（`part::arrival`）、消えている間は閉じる直前のお知らせを描く。
+/// 直前のお知らせは、この部品の状態（窓の要素の状態）に1つだけ持つ。
+#[derive(IntoElement)]
+struct Banner {
+    message: Option<Message>,
+    lang: Lang,
+    entity: Entity<MainView>,
+    inset: Pixels,
+}
+
+impl RenderOnce for Banner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let last = window.use_keyed_state("message-last", cx, |_, _| None::<Message>);
+        if let Some(message) = &self.message {
+            last.update(cx, |last, _| *last = Some(message.clone()));
+        }
+        let live = self.message.is_some();
+        let progress = crate::part::arrival("message", live, window, cx);
+        match (progress, self.message.or_else(|| last.read(cx).clone())) {
+            (Some(progress), Some(message)) => {
+                message_banner(message, self.lang, &self.entity, self.inset, progress, live)
+                    .into_any_element()
+            }
+            _ => Empty.into_any_element(),
+        }
+    }
+}
+
 /// 上のお知らせ。ページの上端に浮く面（`popover` に注意の色を薄く重ねた `color::notice`）として重ね、× か Esc で閉じる。
 /// GPUI Kit の Alert の閉じる印はキーで届かないので、自前の面に読み上げの名前を付けた閉じるボタンを置く。
-/// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。
+/// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。`progress` は出入りの進み具合。
+/// 閉じて消えていく間（`live` が偽）は見た目だけを残す：下を押させ、ⓘ・ボタンを描かず、Alert として読ませない。
 fn message_banner(
     message: Message,
     lang: Lang,
     entity: &Entity<MainView>,
     inset: Pixels,
+    progress: f32,
+    live: bool,
 ) -> impl IntoElement {
     let close = entity.clone();
     div()
         .absolute()
-        .top(color::space("item"))
         .left(inset)
         .right(inset)
+        .map(|this| crate::part::arrive(this, color::space("item"), progress))
         .child(
             div()
                 .id("message")
-                .role(Role::Alert)
                 // GPUI は重なった要素の下にもクリックを届けるので、面の下に隠れた操作を押させない。
                 // 送り（ホイール）は下のページへ通す。止めるのは面だけで、横の空いた所は下を押せる。
-                .block_mouse_except_scroll()
+                // 本文の文字列は読み上げの節にならないので、Alert の名前にする。
+                .when(live, |this| {
+                    this.role(Role::Alert)
+                        .aria_label(message.text.clone())
+                        .block_mouse_except_scroll()
+                })
                 .max_w(color::width("column-max"))
                 .flex()
                 .items_center()
@@ -2043,10 +2098,10 @@ fn message_banner(
                         .items_center()
                         .gap_2()
                         .child(div().text_sm().child(message.text))
-                        .when_some(message.detail, |this, detail| {
+                        .when_some(message.detail.filter(|_| live), |this, detail| {
                             this.child(crate::part::hint("message-detail", lang, detail))
                         })
-                        .when(message.connect, |this| {
+                        .when(message.connect && live, |this| {
                             let entity = entity.clone();
                             this.child(
                                 Button::new("message-connect")
@@ -2064,20 +2119,22 @@ fn message_banner(
                             )
                         }),
                 )
-                .child(
-                    Button::new("message-close")
-                        .icon(IconName::Close)
-                        .ghost()
-                        .small()
-                        .tooltip(core(lang, keys::CLOSE))
-                        .accessibility_label(core(lang, keys::CLOSE))
-                        .on_click(move |_, _, cx| {
-                            close.update(cx, |this, cx| {
-                                this.message = None;
-                                cx.notify();
-                            })
-                        }),
-                ),
+                .when(live, |this| {
+                    this.child(
+                        Button::new("message-close")
+                            .icon(IconName::Close)
+                            .ghost()
+                            .small()
+                            .tooltip(core(lang, keys::CLOSE))
+                            .accessibility_label(core(lang, keys::CLOSE))
+                            .on_click(move |_, _, cx| {
+                                close.update(cx, |this, cx| {
+                                    this.message = None;
+                                    cx.notify();
+                                })
+                            }),
+                    )
+                }),
         )
 }
 

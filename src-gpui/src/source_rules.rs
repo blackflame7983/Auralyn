@@ -139,6 +139,36 @@ fn only_part_names_mute_toggles() {
     );
 }
 
+/// 動きは `part` だけが作り、時間はトークン（`color::motion`）から取る。本番中に目を引く動き（実行中の点・緊急ミュートの脈）を
+/// 画面ごとに足させない（DESIGN 5.6、ui-ux-100 の原則5）。gpui の `with_animation` に加え、`part` が使う gpui-base の
+/// 動き（`transition`・`Presence`・`MotionReveal`・`pulsating_between`）も字句で見る。繰り返す脈（`part::pulse`）は
+/// 声の確認の「REC」（`voice.rs`）だけが使う。
+#[test]
+fn only_part_animates() {
+    const MOTION: [&str; 7] = [
+        "with_animation(",
+        "Animation::new(",
+        "transition(",
+        "transition_with_status(",
+        "MotionReveal",
+        "Presence",
+        "pulsating_between",
+    ];
+    let offenders = outside_part(|text| MOTION.iter().any(|api| text.contains(api)));
+    assert!(
+        offenders.is_empty(),
+        "part::fade・part::shift など part の動きを使ってください: {offenders:?}"
+    );
+    let pulses: Vec<_> = outside_part(|text| text.contains("pulse("))
+        .into_iter()
+        .filter(|file| file != "voice.rs")
+        .collect();
+    assert!(
+        pulses.is_empty(),
+        "part::pulse は声の確認の REC だけに使います（DESIGN 5.6）: {pulses:?}"
+    );
+}
+
 /// ページの幅の上限は、トークンの名前（`color::width`）から `part` が決める。画面に px の最大幅を書かない（G3、監査 S3）。
 #[test]
 fn only_part_sets_max_widths_in_px() {

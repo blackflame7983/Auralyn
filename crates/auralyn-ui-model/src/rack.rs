@@ -66,6 +66,20 @@ pub fn place<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
     true
 }
 
+/// ドラッグで `from` の項目を `to` の枠へ落とすと、その枠の下に入るか（[`place`] の結果）。
+/// 下へ動かすと落とした枠の下に、上へ動かすと上に入る。差し込む線はこの側の縁に引く。
+pub fn lands_below(from: usize, to: usize) -> bool {
+    from < to
+}
+
+/// ドラッグ中の `dragged` を、今の並び `items` の `to` の枠へ落とすと、その枠の下に入るか（[`lands_below`]）。
+/// 持ち上げたあとに並びが変わっても、落としたときにエンジンが ID から引き直す今の位置で決める。
+/// 並びに無い・自分の枠なら `None`（落とせない）。
+pub fn drops_below<T: PartialEq>(items: &[T], dragged: &T, to: usize) -> Option<bool> {
+    let from = items.iter().position(|item| item == dragged)?;
+    (from != to && to < items.len()).then(|| lands_below(from, to))
+}
+
 /// 動かしたあとに子へ送る順。`items` は（ID, 子に読めているか）で、読めていない項目は並びには残すが、子へ送る順には入れない。
 /// 動かせないなら `None`。
 pub fn reordered<T: Clone>(items: &[(T, bool)], from: usize, to: usize) -> Option<Vec<T>> {
@@ -213,6 +227,38 @@ mod tests {
         assert!(!place(&mut items, 4, 0));
         assert!(!place(&mut items, 0, 4));
         assert_eq!(items, ["d", "b", "c", "a"]);
+    }
+
+    #[test]
+    fn the_insertion_line_is_on_the_side_where_the_item_lands() {
+        let items = ["a", "b", "c", "d"];
+        for from in 0..items.len() {
+            for to in (0..items.len()).filter(|to| *to != from) {
+                let mut moved = items.to_vec();
+                assert!(place(&mut moved, from, to));
+                // 落とした枠は、動かした項目の線の側の隣に残る。
+                let beside = if lands_below(from, to) {
+                    moved[to - 1]
+                } else {
+                    moved[to + 1]
+                };
+                assert_eq!(beside, items[to], "{from} → {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_insertion_line_follows_the_list_when_it_changes_mid_drag() {
+        // B を持ち上げたあとに、並びが [A, B, C] から [B, A, C] に変わった。持ち上げた位置（1）で決めると
+        // A の上に線を引くが、エンジンは今の位置（0）から動かすので、B は A の下に入る。
+        let now = ["b", "a", "c"];
+        assert_eq!(drops_below(&now, &"b", 1), Some(true));
+        let mut moved = now.to_vec();
+        assert!(place(&mut moved, 0, 1));
+        assert_eq!(moved, ["a", "b", "c"]);
+        // 自分の枠と、並びから消えた項目は落とせない。
+        assert_eq!(drops_below(&now, &"b", 0), None);
+        assert_eq!(drops_below(&now, &"d", 1), None);
     }
 
     #[test]

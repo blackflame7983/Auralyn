@@ -3,6 +3,7 @@
 //! 並びと VST の中の設定は、エンジンが変わるたびに保存する（`engine/slots.rs`）。プリセットは音づくりの `presets`。テンプレートは、まだこの画面に無い。
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use auralyn_ui_model::rack::{self, Candidate};
 use gpui_kit::assets::IconName;
@@ -145,6 +146,8 @@ pub fn fill_catalog(
 /// 並びの一覧。
 pub fn list(rack: &[Slot], gains: &Gains, look: Look, send: OnCommand) -> impl IntoElement {
     let last = rack.len().saturating_sub(1);
+    // 今の並びの ID。ドラッグ中に並びが変わっても、差し込む線を落としたときの位置で引く。
+    let order: Rc<[String]> = rack.iter().map(|slot| slot.id.clone()).collect();
     div()
         .id(SharedString::from(format!("{}-rack", look.ops.prefix)))
         .role(Role::List)
@@ -158,6 +161,7 @@ pub fn list(rack: &[Slot], gains: &Gains, look: Look, send: OnCommand) -> impl I
                 index,
                 index == last,
                 look,
+                order.clone(),
                 send.clone(),
             )
         }))
@@ -375,6 +379,7 @@ fn row(
     index: usize,
     last: bool,
     look: Look,
+    order: Rc<[String]>,
     send: OnCommand,
 ) -> impl IntoElement {
     let Look { ops, locked, lang } = look;
@@ -525,35 +530,55 @@ fn row(
         .gap_2()
         .px_3()
         .py_2()
+        .relative()
         .rounded(px(crate::color::radius("sm")))
         // 並びはカードの中に置くので、枠を重ねず地の色の面で1つずつ区切る（DESIGN 5.1）。
-        // 枠の線は落とす先の目印（drag_over）に使うので、幅を取っておき地の色で塗る。
-        .border_1()
-        .border_color(color::background())
         .bg(color::background())
         .child(top)
         .child(tools)
-        .when(!locked, |this| {
-            let send = send.clone();
-            let id = slot.id.clone();
-            this.can_drop(move |dragged, _, _| {
-                dragged
-                    .downcast_ref::<Dragged>()
-                    .is_some_and(|dragged| dragged.prefix == prefix && dragged.id != id)
-            })
-            .drag_over::<Dragged>(|style, _, _, _| style.border_color(color::primary()))
-            .on_drop(move |dragged: &Dragged, _, cx| {
-                send((ops.place)(dragged.id.clone(), index), cx)
-            })
-        })
         .when_some(gain, |this, gain| {
             this.child(volume(slot, gain, look, send.clone()))
+        })
+        .when(!locked, |this| {
+            this.child(drop_target(index, order, ops, send.clone()))
         })
         .context_menu(move |popup, _, _| menu.build(popup, look, send.clone()))
 }
 
 /// つまみ（16px）・間（8px）・番号（20px）・間（8px）。2段目と音量を名前にそろえる字下げ。
 const INDENT: f32 = 52.;
+
+/// 落とす先が枠の上下へ広がる幅。並びの間（`gap_2` の 8px）の半分で、隣の枠の落とす先と重ならない。
+const REACH: f32 = 4.;
+
+/// 枠に重ねる落とす先（枠と、上下の間の半分）。ほかの枠のつまみを持って重ねると、落とせば入る側の縁
+/// （`rack::drops_below`）に、主の色の 2px の線を引く。線は並びの間に出るので、枠の中身を動かさない。
+/// 側は今の並び `order` での位置で決める（エンジンも落としたときに ID から今の位置を引き直す）。
+/// 当たりの箱は下の操作を塞がない（gpui-pre の `HitboxBehavior::Normal`）。
+fn drop_target(index: usize, order: Rc<[String]>, ops: Ops, send: OnCommand) -> impl IntoElement {
+    let prefix = ops.prefix;
+    let over = order.clone();
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(-REACH))
+        .bottom(px(-REACH))
+        .can_drop(move |dragged, _, _| {
+            dragged.downcast_ref::<Dragged>().is_some_and(|dragged| {
+                dragged.prefix == prefix && rack::drops_below(&order, &dragged.id, index).is_some()
+            })
+        })
+        .drag_over::<Dragged>(move |style, dragged, _, _| {
+            let style = if rack::drops_below(&over, &dragged.id, index) == Some(true) {
+                style.border_b_2()
+            } else {
+                style.border_t_2()
+            };
+            style.border_color(color::primary())
+        })
+        .on_drop(move |dragged: &Dragged, _, cx| send((ops.place)(dragged.id.clone(), index), cx))
+}
 
 /// ドラッグ中の枠：どの並びの、どの VST か。並びの外へは落とせない。
 #[derive(Clone)]

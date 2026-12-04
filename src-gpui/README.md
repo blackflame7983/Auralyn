@@ -26,7 +26,7 @@ Auralyn の画面（GPUI Kit）。窓の外枠（左のレール・先頭の帯�
 | `src/assets.rs` | アイコン。GPUI Kit の既定の組に無いものだけを `icon_assets!` で足す |
 | `src/home.rs` | ホームの区画。今は音の流れの帯（加工前の包絡線と、加工後＝`processed` の塗り）。出す条件は DESIGN.md 10.5 |
 | `src/color.rs` | 色。`crates/auralyn-core/tokens.json` から名前で取る |
-| `src/part.rs` | 画面どうしで同じ形の部品（見出しつきの区画・補足の文） |
+| `src/part.rs` | 画面どうしで同じ形の部品（見出しつきの区画・補足の文）と、動きのすべて（`fade`・`shift`・`Unfold`・`arrival`/`arrive`・`segment` の滑る印・`pulse`。時間は `tokens.json` の `motion`、DESIGN 5.6） |
 | `src/store.rs` | 設定のファイルを、一時ファイルに書いてから置き換える |
 | `src/desktop.rs` | トレイ（tray-icon）と、`shortcuts.json` のグローバルショートカット（global-hotkey。無ければ Alt+M・Alt+P。歌・雑談の切り替えも登録する。設定の画面で替えると保存して登録し直し、キーの取得中は登録を外す）と、窓の × でトレイへ隠す（Win32 の ShowWindow）。Windows だけ |
 | `src/i18n.rs` | 日英の文言（正本は `crates/auralyn-core/locales/` の JSON。キーは `keys` の定数で渡す） |

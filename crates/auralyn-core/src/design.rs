@@ -87,6 +87,9 @@ pub struct Tokens {
     pub space: BTreeMap<String, f32>,
     /// 不透明度の段：`wash` 薄い地、`tint` 選んだ・乗せた地、`selection` 文字の選択、`edge` 縁、`half` 押せない・OFF、`press` 押している、`hover` 乗せている。
     pub opacity: BTreeMap<String, f32>,
+    /// 動きの時間（ms）：`page` ページと子の列の切り替え、`shift` 画面の中で切り替わる欄、`open`・`close` 畳む区画の開閉、
+    /// `enter`・`exit` お知らせの出入り、`slide` 切り替えの選んだ印、`pulse` 録音中の印の脈の周期（DESIGN 5.6）。
+    pub motion: BTreeMap<String, f32>,
 }
 
 impl Tokens {
@@ -112,6 +115,10 @@ impl Tokens {
 
     pub fn opacity(&self, name: &str) -> Option<f32> {
         self.opacity.get(name).copied()
+    }
+
+    pub fn motion(&self, name: &str) -> Option<f32> {
+        self.motion.get(name).copied()
     }
 }
 
@@ -143,6 +150,20 @@ mod tests {
         assert_eq!(tokens.width("content"), Some(560.0));
         assert!(tokens.space.values().all(|v| *v > 0.0));
         assert!(tokens.opacity.values().all(|v| (0.0..1.0).contains(v)));
+    }
+
+    /// 動きは 300ms 以内（繰り返す脈の周期を除く）、消える・閉じる方を出る・開く方より短くする（DESIGN 5.6）。
+    #[test]
+    fn motion_is_short_and_leaving_is_shorter() {
+        let tokens = tokens();
+        let ms = |name| tokens.motion(name).expect(name);
+        for (name, value) in &tokens.motion {
+            if name != "pulse" {
+                assert!(*value > 0.0 && *value <= 300.0, "{name} {value}");
+            }
+        }
+        assert!(ms("exit") < ms("enter"));
+        assert!(ms("close") < ms("open"));
     }
 
     /// WCAG の相対輝度。
