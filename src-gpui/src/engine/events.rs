@@ -48,9 +48,10 @@ pub(super) fn on_event(
                 .get("reduction_db")
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
                 .unwrap_or_default();
+            let speech = payload.get("speech").and_then(|value| value.as_bool());
             let mut slot = levels.lock().unwrap_or_else(|e| e.into_inner());
             slot.seq += 1;
-            slot.reductions = reductions;
+            slot.add(reductions, speech);
             slot.input = input;
             slot.output = output;
             slot.processed = processed;
@@ -87,6 +88,24 @@ pub(super) fn on_event(
                 position_ms: ms("position_ms"),
                 duration_ms: ms("duration_ms"),
             })
+        }
+        // 録り終えたあとに1度だけ届く。形が違えば描かない（録った音は保存・試聴できる）。
+        "voice-check-envelope" => {
+            let peaks = |key: &str| -> Option<Vec<f32>> {
+                payload
+                    .get(key)?
+                    .as_array()?
+                    .iter()
+                    .map(|peak| peak.as_f64().map(|peak| peak as f32))
+                    .collect()
+            };
+            match peaks("raw_peaks")
+                .zip(peaks("processed_peaks"))
+                .and_then(|(raw, processed)| Envelope::new(raw, processed))
+            {
+                Some(envelope) => Notice::Envelope(envelope),
+                None => return,
+            }
         }
         "global-mute-changed" => Notice::Muted(payload.as_bool().unwrap_or(true)),
         "global-bypass-changed" => Notice::Bypassed(payload.as_bool().unwrap_or(false)),
@@ -131,6 +150,7 @@ mod tests {
         assert_eq!(levels.lock().unwrap().processed, Some([0.5, 0.4]));
         assert_eq!(levels.lock().unwrap().reductions.noise, Some(-12.0));
         assert_eq!(levels.lock().unwrap().reductions.voice, None);
+        assert_eq!(levels.lock().unwrap().speech, Some(true));
 
         on_event(
             "audio-level",
@@ -139,6 +159,38 @@ mod tests {
             &tx,
         );
         assert!(levels.lock().unwrap().processed.unwrap()[0].is_nan());
+        assert_eq!(
+            levels.lock().unwrap().speech,
+            None,
+            "声向けの処理を通していない"
+        );
+    }
+
+    /// 画面が読む前に通知が続いても、下げた量は一番強い値、発声は1度でも話したかを残す。
+    #[test]
+    fn levels_between_reads_keep_the_strongest_reduction_and_any_speech() {
+        let levels = Mutex::new(LevelSlot::default());
+        let (tx, _rx) = flume::unbounded();
+        let level = |noise: f32, speech: bool| {
+            on_event(
+                "audio-level",
+                serde_json::json!({"input": [0.1, 0.1], "output": [0.1, 0.1],
+                    "reduction_db": {"noise": noise}, "speech": speech}),
+                &levels,
+                &tx,
+            )
+        };
+        level(-12.0, true);
+        level(-2.0, false);
+        let slot = levels.lock().unwrap().take();
+        assert_eq!(slot.seq, 2);
+        assert_eq!(slot.reductions.noise, Some(-12.0));
+        assert_eq!(slot.speech, Some(true));
+        // 読んだあとは重ね直す。
+        level(-2.0, false);
+        let slot = levels.lock().unwrap().take();
+        assert_eq!(slot.reductions.noise, Some(-2.0));
+        assert_eq!(slot.speech, Some(false));
     }
 
     #[test]
@@ -203,6 +255,31 @@ mod tests {
             exit.suspect().map(|s| s.class_id),
             Some(Some("X".to_owned()))
         );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn voice_check_envelope_becomes_a_notice_and_a_malformed_one_is_dropped() {
+        let levels = Mutex::new(LevelSlot::default());
+        let (tx, rx) = flume::unbounded();
+        on_event(
+            "voice-check-envelope",
+            serde_json::json!({"raw_peaks": [0.5, 0.25], "processed_peaks": [0.25, 0.125]}),
+            &levels,
+            &tx,
+        );
+        let Ok(Notice::Envelope(envelope)) = rx.try_recv() else {
+            panic!("録った音の包絡が届かない");
+        };
+        let after: Vec<f32> = envelope.samples().map(|sample| sample.after).collect();
+        assert_eq!(after, [0.25, 0.125]);
+        for payload in [
+            serde_json::json!({"raw_peaks": [0.5], "processed_peaks": [0.25, 0.125]}),
+            serde_json::json!({"raw_peaks": [0.5, "x"], "processed_peaks": [0.25, 0.125]}),
+            serde_json::json!({"raw_peaks": [0.5]}),
+        ] {
+            on_event("voice-check-envelope", payload, &levels, &tx);
+        }
         assert!(rx.try_recv().is_err());
     }
 

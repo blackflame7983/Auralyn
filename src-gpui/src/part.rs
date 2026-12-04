@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use auralyn_ui_model::number;
+use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, Input};
@@ -459,20 +459,83 @@ pub fn page(
 /// 広い窓では2列、狭くなると1列に折り返す（各列は `column`〜`column-max`）。左に主な情報、右に補助を置く。
 /// 窓の幅は読まない（DESIGN 10.8）。
 pub fn columns(left: impl IntoElement, right: impl IntoElement) -> impl IntoElement {
-    let column = |content: AnyElement| {
-        div()
-            .flex_1()
-            .min_w(color::width("column"))
-            .max_w(color::width("column-max"))
-            .child(content)
-    };
     div()
         .flex()
         .flex_wrap()
         .items_start()
         .gap(color::space("section"))
-        .child(column(left.into_any_element()))
-        .child(column(right.into_any_element()))
+        .child(column(left))
+        .child(column(right))
+}
+
+/// 操作の隣に置く補助（音づくりの「いまの効き」）。2列では右に、1列に折り返すと操作の上に出し、どの幅でも操作の隣に置く。
+/// 並びは `main`・`aside` のままにし（Tab と読み上げは操作が先）、`flex-wrap: wrap-reverse` で折り返した行を上へ積む。
+/// 窓の幅は読まない（DESIGN 10.8）。
+pub fn beside(main: impl IntoElement, aside: impl IntoElement) -> impl IntoElement {
+    let mut row = div()
+        .flex()
+        .flex_wrap_reverse()
+        .gap(color::space("section"))
+        .child(column(main))
+        .child(column(aside));
+    // 折り返しを逆にすると flex-start は行の下端になる。論理の上端（Start）でそろえる。
+    row.style().align_items = Some(AlignItems::Start);
+    row
+}
+
+/// 2列の1列（`column`〜`column-max`）。
+fn column(content: impl IntoElement) -> Div {
+    div()
+        .flex_1()
+        .min_w(color::width("column"))
+        .max_w(color::width("column-max"))
+        .child(content)
+}
+
+/// 処理が下げた量のゲージの太さ。音づくりの「いまの効き」と、声の通り道の段の値の下。
+const GAUGE_HEIGHT: f32 = 6.;
+const MINI_GAUGE_HEIGHT: f32 = 2.;
+
+/// 処理が下げた量のゲージ（DESIGN.md 10.6）。計器の溝（`well`）に、左端の 0 dB から右端の 20 dB までを
+/// 青緑（`aurora-teal`）で塗り、6・12 dB に目盛りの切れ目を入れる。量の読み（平滑化・保持）は `chain::Stage`。
+/// `None`（OFF・読めていない段）は溝も描かず、同じ高さだけ取る（行の高さを変えない）。
+pub fn gauge(amount_db: Option<f32>) -> Div {
+    let Some(amount_db) = amount_db else {
+        return div().w_full().h(px(GAUGE_HEIGHT));
+    };
+    gauge_bar(amount_db, px(GAUGE_HEIGHT)).children(chain::GAUGE_TICKS_DB.map(|db| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(chain::gauge_position(db)))
+            .w(px(1.))
+            .bg(color::card())
+    }))
+}
+
+/// 声の通り道の段の値の下に置く細いゲージ。目盛りは引かない。
+pub fn mini_gauge(amount_db: f32) -> Div {
+    gauge_bar(amount_db, px(MINI_GAUGE_HEIGHT))
+}
+
+fn gauge_bar(amount_db: f32, height: Pixels) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .h(height)
+        .rounded_full()
+        .overflow_hidden()
+        .bg(color::well())
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(relative(chain::gauge_position(amount_db)))
+                .bg(color::aurora_teal()),
+        )
 }
 
 /// 補足の文（小さく、薄い色）。

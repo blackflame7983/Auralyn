@@ -1,4 +1,4 @@
-//! ホームの区画（DESIGN.md 10.5）。音の流れの帯と、声の通り道。
+//! ホームの区画（DESIGN.md 10.5）。音の流れの帯と、声の通り道。波形の描き方はボイスチェックも使う。
 
 use std::rc::Rc;
 
@@ -35,8 +35,10 @@ const SCALE_LINE: f32 = 12.;
 const LABELED_DB: [f32; 3] = [0., -30., -60.];
 /// 波形の片側の高さの上限（段の半分に対する割合）。
 const WAVE_SPAN: f32 = 0.92;
-/// 声の通り道の段の高さ。値の1行と、名前の2行分。
-const STAGE_HEIGHT: f32 = 60.;
+/// 声の通り道の段の高さ。値の1行と、下げた量の細いゲージと、名前の2行分。
+const STAGE_HEIGHT: f32 = 64.;
+/// 段の細いゲージの幅。段の幅いっぱいにすると区切りの線に見えるので、値の下に短く置く。
+const STAGE_GAUGE_WIDTH: f32 = 40.;
 /// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、狭い段では2行に折り返す。
 /// 1行の名前も同じ高さを取り、段ごとに値の行の位置をずらさない。
 const STAGE_NAME_HEIGHT: f32 = 36.;
@@ -72,30 +74,44 @@ pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoEleme
                     .child(Icon::new(IconName::AudioWaveform).text_color(color::muted()))
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title)),
             )
-            .child(
-                div().flex().gap_1().child(scale()).child(
-                    div()
-                        .id("sound-flow-graph")
-                        .role(Role::Image)
-                        .aria_label(core(lang, keys::FLOW_GRAPH))
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(WAVE_HEIGHT))
-                        // 計器は地より沈める（DESIGN 5.1）。
-                        .rounded(px(color::radius("xs")))
-                        .bg(color::well())
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, _| {
-                                    paint_wave(bounds, &samples, mode, !music, window)
-                                },
-                            )
-                            .size_full(),
-                        ),
-                ),
-            )
+            .child(wave(
+                "sound-flow-graph",
+                core(lang, keys::FLOW_GRAPH),
+                samples,
+                (mode == Mode::Flowing).then_some(1.),
+                !music,
+            ))
             .child(legend(lang, !music)),
+    )
+}
+
+/// 加工前と加工後の波形と、左の dB の数字。音の流れの帯とボイスチェックの録った音が同じ描き方を使う。
+/// `cursor` は縦の位置の線（0〜1、音の流れは右端の今、ボイスチェックは再生位置）。`band` は話し声の適正の帯。
+pub fn wave(
+    id: &'static str,
+    label: &'static str,
+    samples: Vec<Sample>,
+    cursor: Option<f32>,
+    band: bool,
+) -> impl IntoElement {
+    div().flex().gap_1().child(scale()).child(
+        div()
+            .id(id)
+            .role(Role::Image)
+            .aria_label(label)
+            .flex_1()
+            .min_w_0()
+            .h(px(WAVE_HEIGHT))
+            // 計器は地より沈める（DESIGN 5.1）。
+            .rounded(px(color::radius("xs")))
+            .bg(color::well())
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| paint_wave(bounds, &samples, cursor, band, window),
+                )
+                .size_full(),
+            ),
     )
 }
 
@@ -121,7 +137,8 @@ fn scale() -> impl IntoElement {
         }))
 }
 
-fn legend(lang: Lang, band: bool) -> impl IntoElement {
+/// 波形の凡例（加工前の線・加工後の塗り・声では適正の帯）。
+pub fn legend(lang: Lang, band: bool) -> impl IntoElement {
     div()
         .flex()
         .items_center()
@@ -179,7 +196,7 @@ fn legend(lang: Lang, band: bool) -> impl IntoElement {
 fn paint_wave(
     bounds: Bounds<Pixels>,
     samples: &[Sample],
-    mode: Mode,
+    cursor: Option<f32>,
     band: bool,
     window: &mut Window,
 ) {
@@ -262,18 +279,18 @@ fn paint_wave(
                 window.paint_path(path, color::foreground().opacity(BEFORE_LINE_ALPHA));
             }
         }
-        if mode == Mode::Flowing {
-            window.paint_quad(fill_quad(bounds));
+        if let Some(at) = cursor {
+            window.paint_quad(cursor_quad(bounds, at));
         }
     });
 }
 
-/// 右端の今の位置の線。
-fn fill_quad(bounds: Bounds<Pixels>) -> PaintQuad {
+/// 縦の位置の線（1px）。`at` が 1 なら右端に収める。
+fn cursor_quad(bounds: Bounds<Pixels>, at: f32) -> PaintQuad {
     fill(
         Bounds::new(
             point(
-                bounds.origin.x + bounds.size.width - px(1.),
+                bounds.origin.x + (bounds.size.width - px(1.)) * at.clamp(0., 1.),
                 bounds.origin.y,
             ),
             size(px(1.), bounds.size.height),
@@ -290,12 +307,14 @@ pub enum Goto {
 }
 
 /// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数。
+/// `gauge` はゲージに描く下げた量（dB）。測る段が ON で音声が流れている間だけ。
 pub struct Stage {
     pub id: &'static str,
     pub icon: IconName,
     pub name: &'static str,
     pub on: bool,
     pub value: SharedString,
+    pub gauge: Option<f32>,
     pub goto: Goto,
 }
 
@@ -375,6 +394,14 @@ pub fn voice_path(
                                             .text_color(tint)
                                             .child(stage.value),
                                     ),
+                            )
+                            // ゲージの無い段も同じ高さを取り、名前の位置をそろえる。
+                            .child(
+                                div()
+                                    .w(px(STAGE_GAUGE_WIDTH))
+                                    .my_0p5()
+                                    .h(px(2.))
+                                    .children(stage.gauge.map(crate::part::mini_gauge)),
                             )
                             .child(
                                 div()

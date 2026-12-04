@@ -1,8 +1,12 @@
 //! 音づくりの画面：ノイズ低減（ON/OFF・弱／強・抑制の強さ・声を守る）と「声を整える」（ON/OFF・種類・整え具合、歌向けは3つの値）と残響と歯擦音の抑制。
 //! 値の読み方は `auralyn-ui-model` の `sound`。変えるたびにエンジンへ送り、エンジンが受け付けた結果で描き直す。
 //! 「大きな音を抑える」と「配信用 true-peak 制限」は `limiter`。周囲の音の測定は `measure`。
+//! 操作の右の列（1列に折り返すと上、`part::beside`）に、その処理がいま下げている量（いまの効き）を出す。読みは `auralyn-ui-model` の `chain`。
 
-use auralyn_ui_model::peak::Limit;
+use std::time::Instant;
+
+use auralyn_ui_model::chain::{self, Guard, Reductions};
+use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::sound::{self, Change, Knob, NoiseMode, Preset, Sound};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::switch::Switch;
@@ -132,10 +136,19 @@ impl SoundPage {
             .label(core(lang, label))
     }
 
-    /// ノイズ低減・声を整える・大きな音を抑えるの ON/OFF。まだ読めていなければ `None`。
-    pub fn stages_on(&self) -> Option<[bool; 3]> {
+    /// ノイズ低減・声を整える・大きな音を抑えるの ON/OFF。まだ読めていない段は `None`（OFF と見せずに「—」）。
+    pub fn stages_on(&self) -> [Option<bool>; 3] {
+        [
+            self.current.map(|sound| sound.noise_on),
+            self.current.map(|sound| sound.effects_on),
+            self.peak.enabled(),
+        ]
+    }
+
+    /// ノイズ低減と声を守るが ON か（エンジンが話している間に抑制を弱める条件の設定の側、`chain::guard`）。
+    pub fn guards_voice(&self) -> bool {
         self.current
-            .map(|sound| [sound.noise_on, sound.effects_on, self.peak.enabled()])
+            .is_some_and(|sound| sound.noise_on && sound.voice_guard)
     }
 
     pub fn limiter(&mut self, limit: Limit) -> &mut LimiterPanel {
@@ -175,7 +188,6 @@ impl SoundPage {
             move |change: Change, cx: &mut App| send(Command::SetSound(change), cx)
         };
         crate::part::stack()
-            .max_w(color::width("content"))
             // ON/OFF のある区画（ノイズ低減・声を整える）だけの補足。
             .when(matches!(part, Part::Noise | Part::Voice), |this| {
                 this.child(
@@ -413,6 +425,151 @@ impl SoundPage {
                     .child(self.true_peak.render(lang, locked, send))
             })
     }
+
+    /// 右の列の「いまの効き」（DESIGN.md 10.9）。その子の処理がいま下げている量を、ゲージと数で出す。
+    /// 測っていない処理（残響・歯擦音）は何も言わない。止まっている間は1行の案内だけにし、空のゲージを並べない。
+    pub fn render_effect(
+        &self,
+        lang: Lang,
+        part: Part,
+        running: bool,
+        reductions: &Reductions,
+        now: Instant,
+    ) -> impl IntoElement {
+        // 読めていない段は、声の通り道と同じく「—」にする。ゲージは ON と確かめた段だけに描く。
+        let [noise_on, effects_on, peak_on] = self.stages_on();
+        let row = |id: &'static str, key: &'static str, on: Option<bool>, stage: chain::Stage| {
+            let value = on.map_or("\u{2014}".into(), |on| {
+                crate::home::value(chain::shown(on, stage.held(now)), lang)
+            });
+            let gauge = (on == Some(true)).then(|| stage.gauge());
+            effect_row(id, core(lang, key), value, gauge, None)
+        };
+        let body = div().flex().flex_col().gap_3().map(|this| {
+            if !running {
+                return this.child(note(core(lang, keys::EFFECT_STOPPED)));
+            }
+            match part {
+                Part::Noise => this
+                    .child(row("effect-noise", keys::NOISE, noise_on, reductions.noise))
+                    .children(guard_lamp(
+                        self.current.map_or(Guard::Hidden, |sound| {
+                            chain::guard(
+                                sound.noise_on,
+                                sound.voice_guard,
+                                reductions.speaking(now),
+                            )
+                        }),
+                        lang,
+                    )),
+                Part::Voice => this.child(row(
+                    "effect-voice",
+                    keys::EFFECTS,
+                    effects_on,
+                    reductions.voice,
+                )),
+                Part::Peak => this
+                    .child(row(
+                        "effect-peak",
+                        keys::PEAK_TITLE,
+                        peak_on,
+                        reductions.peak,
+                    ))
+                    // 配信の最大音量を抑えるは、ON で配信用の出力に効いている間だけ、500ms ごとの読みを出す。
+                    .children(peak::acting_reduction(self.true_peak.reading()).map(|db| {
+                        effect_row(
+                            "effect-true-peak",
+                            core(lang, keys::TRUE_PEAK_TITLE),
+                            crate::home::value(chain::shown(true, Some(db)), lang),
+                            Some(db),
+                            Some(core(lang, keys::EFFECT_TRUE_PEAK_HINT)),
+                        )
+                    })),
+                Part::Modes | Part::Check => this,
+            }
+        });
+        // 配信の最大音量を抑えるの数は 0.8 秒の保持でなく 500ms ごとの読みなので、説明を分ける。
+        let hint: &[&'static str] = match part {
+            Part::Peak => &[keys::EFFECT_HINT, keys::EFFECT_TRUE_PEAK_HINT],
+            _ => &[keys::EFFECT_HINT],
+        };
+        Card::new(core(lang, keys::EFFECT_TITLE), body)
+            .icon(IconName::AudioLines)
+            .hint(lang, paragraphs(lang, hint))
+    }
+}
+
+/// 「いまの効き」の1行：処理の名前と値、その下にゲージ。読み上げではメーターとして値を伝える。
+/// `amount_db` は ON と確かめた段だけに渡し、無ければゲージを描かず（高さは取る）、数の値も渡さない。
+/// 読み上げの数はゲージと同じ 0〜20 dB に収め、見える値（`value`）は本当の量のままにする。
+fn effect_row(
+    id: &'static str,
+    name: &'static str,
+    value: SharedString,
+    amount_db: Option<f32>,
+    description: Option<&'static str>,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Meter)
+        .aria_label(name)
+        .aria_value(value.clone())
+        .when_some(amount_db, |this, db| {
+            this.aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(f64::from(chain::GAUGE_RANGE_DB))
+                .aria_numeric_value(f64::from(chain::gauge_position(db) * chain::GAUGE_RANGE_DB))
+        })
+        .when_some(description, |this, description| {
+            this.aria_description(description)
+        })
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .text_sm()
+                .child(div().min_w_0().child(name))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(value),
+                ),
+        )
+        .child(crate::part::gauge(amount_db))
+}
+
+/// 「声を守る」の灯り。色の点だけで伝えず、点の形（塗り・輪）と文でも分ける。行の高さは変えない。
+fn guard_lamp(guard: Guard, lang: Lang) -> Option<impl IntoElement> {
+    let (lit, key) = match guard {
+        Guard::Hidden => return None,
+        Guard::Waiting => (false, keys::GUARD_WAITING),
+        Guard::Protecting => (true, keys::GUARD_ACTIVE),
+    };
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .text_color(if lit {
+                color::foreground()
+            } else {
+                color::muted()
+            })
+            .child(div().flex_none().size_2().rounded_full().map(|dot| {
+                if lit {
+                    dot.bg(color::success())
+                } else {
+                    dot.border_1().border_color(color::muted())
+                }
+            }))
+            .child(core(lang, key)),
+    )
 }
 
 /// 見出し（と右の ON/OFF）・中身の区画。説明は見出しの ⓘ に出す。

@@ -1,10 +1,14 @@
 //! ボイスチェック：声を最大 10 秒録り、加工前・加工後を WAV で保存し、配信に乗らない別の出力先で聴き比べる。
-//! 音づくりの画面の下に出す。状態とボタンの規則は `auralyn-ui-model` の `voice_check`。波形・解析・候補の比較は、まだ無い。
+//! 音づくりの画面の下に出す。状態とボタンの規則は `auralyn-ui-model` の `voice_check`。
+//! 録り終えたら、録った音の加工前（線）と加工後（オーロラの塗り）をホームの音の流れと同じ描き方で出し、試聴中は再生位置の線を引く。
+//! 解析・候補の比較は、まだ無い。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use auralyn_ui_model::voice_check::{self, Listening, Playback, Recording, Source, State};
+use auralyn_ui_model::voice_check::{
+    self, Envelope, Listening, Playback, Recording, Source, State, Wave,
+};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -23,6 +27,8 @@ type Names = SelectState<Vec<SharedString>>;
 
 pub struct VoicePanel {
     recording: Recording,
+    /// 録った音の波形。この音声の間に録り始めた録音の包絡だけを受け、録り直す・音声が止まると消す。
+    wave: Wave,
     /// 今の録音を WAV で保存できた。録り直したら消す。
     saved: bool,
     /// 試聴のいまの様子。`None` は試聴を開いていない。
@@ -44,6 +50,7 @@ impl VoicePanel {
     pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             recording: Recording::default(),
+            wave: Wave::default(),
             saved: false,
             listening: None,
             listen_failed: None,
@@ -60,8 +67,13 @@ impl VoicePanel {
         if recording.state == State::Recording {
             self.saved = false;
             self.listen_failed = None;
+            self.wave.recording();
         }
         self.recording = recording;
+    }
+
+    pub fn set_envelope(&mut self, envelope: Envelope) {
+        self.wave.receive(envelope);
     }
 
     /// 試聴を開く命令（音づくりの画面を出しているときに毎回聞く）。録り終えていて、まだ開いておらず、
@@ -121,6 +133,8 @@ impl VoicePanel {
         self.listening = None;
         self.listen_failed = None;
         self.opening = false;
+        // 子が作り直されると録った音も無くなる。同じ子で再開しても、止める前の録音の包絡は受けない。
+        self.wave.close();
     }
 
     pub fn saved(&mut self) {
@@ -206,6 +220,27 @@ impl VoicePanel {
                                 voice_check::seconds(recording.remaining_ms()),
                             )))
                         }),
+                )
+                // 録った音の波形。保存・試聴できる間だけ出し、何も録っていなければ描かない。
+                .when_some(
+                    self.wave.envelope().filter(|_| recording.can_save(running)),
+                    |this, envelope| {
+                        let cursor = self.listening.as_ref().and_then(Listening::cursor);
+                        this.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(crate::home::wave(
+                                    "voice-wave",
+                                    core(lang, keys::VOICE_WAVE),
+                                    envelope.samples().collect(),
+                                    cursor,
+                                    true,
+                                ))
+                                .child(crate::home::legend(lang, true)),
+                        )
+                    },
                 )
                 .when(recording.can_save(running), |this| {
                     this.child(shift(

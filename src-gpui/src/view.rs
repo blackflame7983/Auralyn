@@ -26,6 +26,7 @@ use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith,
 };
+use crate::frame_stats::FrameStats;
 use crate::home;
 use crate::hotkeys::{self, Hotkeys};
 use crate::i18n::{core, core_with, keys, Lang};
@@ -86,7 +87,7 @@ pub struct MainView {
     desktop: Desktop,
     lang: Lang,
     page: Page,
-    /// 画面を開いた回数。変わるたびに中身を下からふわっと出す。
+    /// 画面を開いた回数。変わるたびに中身を下からふわっと出し、送り位置を先頭へ戻す（`turn_page`）。
     page_epoch: u64,
     /// 中央の列と右の列の送り位置（続きの印に使う）。
     page_scroll: ScrollHandle,
@@ -181,6 +182,8 @@ pub struct MainView {
     /// 上のお知らせを Esc で閉じる。
     _notice_esc: Subscription,
     _ticker: Task<()>,
+    /// `AURALYN_FRAME_STATS=1` のときだけ、描画の回数と時間を数える（`frame_stats`）。
+    frame_stats: Option<FrameStats>,
 }
 
 impl MainView {
@@ -505,6 +508,7 @@ impl MainView {
             _hotkeys_away: hotkeys_away,
             _notice_esc: notice_esc,
             _ticker: ticker,
+            frame_stats: FrameStats::from_env(now),
         }
     }
 
@@ -608,9 +612,15 @@ impl MainView {
                 self.engine.send(command);
             }
         }
-        // 隠れている間は読まない。出し直したら、最新の値と経った時間から続ける。
+        // 隠れている間は描かない。出し直したら、最新の値と経った時間から続ける。下げた量と発声は読むたびに
+        // 重ね直すので、隠れている間も読み捨てる（出し直したときに、隠れていた間の量を出さない）。
+        let slot = self
+            .engine
+            .levels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if !self.hidden.get() {
-            let slot = *self.engine.levels.lock().unwrap_or_else(|e| e.into_inner());
             if slot.seq != self.level_seq {
                 self.level_seq = slot.seq;
                 let at = slot.received_at.unwrap_or_else(Instant::now);
@@ -620,12 +630,18 @@ impl MainView {
                 self.processed
                     .receive(slot.processed.unwrap_or(slot.output), at);
                 let r = slot.reductions;
-                self.reductions.receive([r.noise, r.voice, r.peak], at);
+                self.reductions.receive(
+                    [r.noise, r.voice, r.peak],
+                    slot.speech,
+                    self.sound.guards_voice(),
+                    at,
+                );
             }
             let now = Instant::now();
             changed |= self.input.tick(now);
             changed |= self.output.tick(now);
             changed |= self.processed.tick(now);
+            changed |= self.reductions.tick(now);
         }
         let quiet = self.source_hint.update(
             self.phase.running(),
@@ -644,6 +660,16 @@ impl MainView {
             );
             // shortcut: メーターのために窓全体（レール・帯・画面）を 16ms ごとに組み直す。重くなったらメーターの部分を別の Entity に分け、そこだけ notify する。
             cx.notify();
+            if let Some(stats) = &mut self.frame_stats {
+                stats.notified();
+            }
+        }
+        if let Some(line) = self
+            .frame_stats
+            .as_mut()
+            .and_then(|stats| stats.take(Instant::now()))
+        {
+            log::info!(target: "frame", "{line}");
         }
     }
 
@@ -755,6 +781,7 @@ impl MainView {
             }
             Notice::ProfileFile(done) => self.presets.set_done(done),
             Notice::Recording(recording) => self.voice.set(recording),
+            Notice::Envelope(envelope) => self.voice.set_envelope(envelope),
             Notice::Listening(result) => {
                 self.voice.set_listening(result, window, cx);
                 // 開くのを待つ間に画面を離れた・窓を隠したなら、開いたものをすぐ閉じる。
@@ -851,12 +878,18 @@ impl MainView {
             Phase::Starting | Phase::Stopping => {}
         }
         match (was_running, self.phase.running()) {
-            (false, true) => [&mut self.input, &mut self.output, &mut self.processed]
-                .into_iter()
-                .for_each(Meter::start),
-            (true, false) => [&mut self.input, &mut self.output, &mut self.processed]
-                .into_iter()
-                .for_each(Meter::stop),
+            (false, true) => {
+                [&mut self.input, &mut self.output, &mut self.processed]
+                    .into_iter()
+                    .for_each(Meter::start);
+                self.reductions.start();
+            }
+            (true, false) => {
+                [&mut self.input, &mut self.output, &mut self.processed]
+                    .into_iter()
+                    .for_each(Meter::stop);
+                self.reductions.stop();
+            }
             _ => return,
         }
         // 音が流れ始めた・止まったら、見えている統計を読み直す（前の値を出し続けない）。
@@ -898,6 +931,7 @@ impl MainView {
     }
 
     /// ピーク保護・測定・歌と雑談のモードは開始・停止で変わるので、音づくりの画面を見ていれば読み直す。
+    /// ホームでは、声の通り道の「大きな音を抑える」の ON/OFF を読む（読めるまでは「—」）。
     fn reread_peak(&self) {
         if self.page == Page::Sound {
             for limit in Limit::ALL {
@@ -905,6 +939,9 @@ impl MainView {
             }
             self.engine
                 .send(Command::Measure(measurement::Action::Read));
+        }
+        if self.page == Page::Home {
+            self.engine.send(Command::ReadPeak(Limit::Sample));
         }
         // 操作ロックは、ほかの画面の操作が断られた理由を出すのに使うので、どの画面でも読み直す。
         self.engine.send(Command::Modes(ModeAction::Read));
@@ -998,7 +1035,7 @@ impl MainView {
             self.leave_sound();
         }
         if self.page != page {
-            self.page_epoch += 1;
+            self.turn_page();
             self.page_opened += 1;
         }
         self.page = page;
@@ -1014,6 +1051,7 @@ impl MainView {
             self.engine.send(Command::Mix(MixAction::Read));
             self.engine.send(Command::PostMix(PostAction::Read, None));
             self.engine.send(Command::ReadSound);
+            self.engine.send(Command::ReadPeak(Limit::Sample));
         }
         if page == Page::Sound {
             self.engine.send(Command::ReadSound);
@@ -1057,7 +1095,7 @@ impl MainView {
             Page::Sound => {
                 if let Some(&part) = self.sound_parts().get(index) {
                     if part != self.shown_part() {
-                        self.page_epoch += 1;
+                        self.turn_page();
                         self.leave_sound();
                     }
                     self.sound_part = part;
@@ -1075,21 +1113,20 @@ impl MainView {
     /// ホームの声の通り道（DESIGN.md 10.5）。下げた量は動いている間だけ出す。
     fn render_voice_path(&self, lang: Lang, entity: Entity<Self>) -> impl IntoElement {
         let running = self.phase.running();
-        let held = |hold: chain::Hold| hold.amount().filter(|_| running);
+        let now = Instant::now();
+        let held = |stage: chain::Stage| stage.held(now).filter(|_| running);
         // まだ読めていない段は、OFF と見せずに「—」にする。
-        let [noise_on, effects_on, peak_on] = match self.sound.stages_on() {
-            Some(on) => on.map(Some),
-            None => [None; 3],
-        };
+        let [noise_on, effects_on, peak_on] = self.sound.stages_on();
         let (passing, total) = self.vst.counts();
-        let stage = |id, icon, key, on: Option<bool>, held: Option<f32>, part| home::Stage {
+        let stage = |id, icon, key, on: Option<bool>, reading: chain::Stage, part| home::Stage {
             id,
             icon,
             name: core(lang, key),
             on: on.unwrap_or(false),
             value: on.map_or("\u{2014}".into(), |on| {
-                home::value(chain::shown(on, held), lang)
+                home::value(chain::shown(on, held(reading)), lang)
             }),
+            gauge: (running && on == Some(true)).then(|| reading.gauge()),
             goto: home::Goto::Sound(part),
         };
         let stages = vec![
@@ -1098,7 +1135,7 @@ impl MainView {
                 IconName::Wind,
                 keys::NOISE,
                 noise_on,
-                held(self.reductions.noise),
+                self.reductions.noise,
                 Part::Noise,
             ),
             stage(
@@ -1106,7 +1143,7 @@ impl MainView {
                 IconName::WandSparkles,
                 keys::EFFECTS,
                 effects_on,
-                held(self.reductions.voice),
+                self.reductions.voice,
                 Part::Voice,
             ),
             home::Stage {
@@ -1115,6 +1152,7 @@ impl MainView {
                 name: core(lang, keys::RAIL_VST),
                 on: passing > 0,
                 value: format!("{passing}/{total}").into(),
+                gauge: None,
                 goto: home::Goto::Vst,
             },
             stage(
@@ -1122,7 +1160,7 @@ impl MainView {
                 IconName::Shield,
                 keys::PEAK_TITLE,
                 peak_on,
-                held(self.reductions.peak),
+                self.reductions.peak,
                 Part::Peak,
             ),
         ];
@@ -1185,10 +1223,17 @@ impl MainView {
         }
     }
 
+    /// 中央に出す画面（行き先・音づくりの子・設定の区切り）が替わった。中身を出し直し、送り位置を先頭へ戻す
+    /// （送り位置は画面どうしで共有しているので、戻さないと替えた先の上のカードが送った先に隠れる）。
+    fn turn_page(&mut self) {
+        self.page_epoch += 1;
+        self.page_scroll.set_offset(Point::default());
+    }
+
     /// 設定の区切りを移るとき。システムは、開いた時点の統計と VST のリセットの結果を読み直す。
     fn open_section(&mut self, section: Section) {
         if section != self.settings_section {
-            self.page_epoch += 1;
+            self.turn_page();
         }
         self.settings_section = section;
         if section == Section::System {
@@ -1415,6 +1460,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let started = self.frame_stats.is_some().then(Instant::now);
         let lang = self.lang;
         let entity = cx.entity();
         let help = self.page == Page::Settings && self.settings_section == Section::Help;
@@ -1565,7 +1611,7 @@ impl Render for MainView {
             let entity = entity.clone();
             move |inset| message_banner(message, lang, &entity, inset).into_any_element()
         });
-        div()
+        let root = div()
             .size_full()
             .flex()
             .bg(color::background())
@@ -1865,11 +1911,16 @@ impl Render for MainView {
                                         cx,
                                         send,
                                     )),
-                                    part => div().child(self.sound.render(
-                                        lang,
-                                        part,
-                                        self.modes.armed(),
-                                        send,
+                                    // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。
+                                    part => div().child(crate::part::beside(
+                                        self.sound.render(lang, part, self.modes.armed(), send),
+                                        self.sound.render_effect(
+                                            lang,
+                                            part,
+                                            self.phase.running(),
+                                            &self.reductions,
+                                            Instant::now(),
+                                        ),
                                     )),
                                 }),
                                 Page::Connect => this.child(crate::part::columns(
@@ -1940,7 +1991,11 @@ impl Render for MainView {
                         ),
                     ),
             )
-            .child(self.render_safety_column(cx))
+            .child(self.render_safety_column(cx));
+        if let (Some(stats), Some(started)) = (&mut self.frame_stats, started) {
+            stats.rendered(started.elapsed());
+        }
+        root
     }
 }
 

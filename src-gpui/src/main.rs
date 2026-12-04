@@ -10,6 +10,7 @@ mod color;
 mod connect;
 mod desktop;
 mod engine;
+mod frame_stats;
 mod home;
 mod hotkeys;
 mod i18n;

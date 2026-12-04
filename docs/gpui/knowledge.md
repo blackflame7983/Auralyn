@@ -15,7 +15,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 | :--- | :--- | :--- |
 | 描画の周期 | 16ms の周期を1つだけ `cx.spawn_in` で持ち、全メーターで共有する。変化があったときだけ `cx.notify()` | `view.rs` の `tick` |
 | 音声エンジン | `AudioHost` の命令は応答を待つので、画面のスレッドで呼ばない。専用のスレッドで受付順に実行し、続けて届いた音量は最後の値だけを送る | `engine/mod.rs` |
-| メーターの値 | 届くたびに画面へ送らず、最新の値だけを置く。画面が周期で読む | `engine/events.rs`、`view.rs` の `tick`、`view/safety.rs` |
+| メーターの値 | 届くたびに画面へ送らず、最新の値を置く。画面が周期で読む。短いピークを落とさない値（各段が下げた量・発声）は、画面が読む（`LevelSlot::take`）までのぶんを重ねる | `engine/events.rs`、`view.rs` の `tick`、`view/safety.rs` |
 | 色 | 値を書かず、`auralyn_core::design::tokens()` から名前で取り、`rgb(..)` で `Hsla` にする。使う名前は試験で確かめる | `color.rs` |
 | 振る舞いの規則 | 平滑化・保持・判定のような規則は GPUI に依存しないクレートに置き、時刻を引数で受けて試験する | `crates/auralyn-ui-model/` |
 | スライダー | `part::Level` で持ち、`cx.subscribe(level.state(), ..)` で `SliderEvent::Change` と `Release` を受ける。届いた値は `Level::sync` で入れる（動かしている間は入れない） | `part.rs` の `Level`、`view.rs` の `new` |
@@ -54,5 +54,6 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 - **ドラッグ中の見た目は、窓の根として別に描かれる（gpui-pre 0.3.14）。** `on_drag` が返す画面は `prepaint_as_root` で描かれ、gpui-component の `Root` が付ける文字色と書体を受け継がない（黒字・既定の書体になり、暗いテーマで読めない）。`text_color` と `font_family` を自分で付ける（`vst::Dragged`、2026-11-29、#987）。落とし先の `drag_over` の見た目と `on_drop` は、`can_drop` が偽なら効かない。
 - **`Button` の中の文字は折り返さない（gpui-component 0.11.0）。** 中身の行に `whitespace_nowrap` が付き、子に受け継がれる。段の名前のように折り返したい文は、その要素に `whitespace_normal()` と `line_clamp(n)` を付ける（`home::voice_path`、2026-12-03）。
 - **部品の `theme.input` は、入力欄・枠線のボタン・チェックボックスの縁と、暗いテーマの欄の地（30%）に使われる（gpui-component 0.11.0）。** 面の枠（`theme.border`）と同じ色を渡すと、枠を薄くしたときに押せる物の輪郭も消える。`color::control_border` を渡す（2026-12-03）。
+- **`flex_wrap_reverse()` では `items_start()` が行の下端になる（gpui-pre 0.3.14 の taffy 0.15.1）。** 折り返しを逆にすると交差軸の flex-start と flex-end が入れ替わる。上端でそろえるには、`style().align_items = Some(AlignItems::Start)`（論理の上端）を書く。並びを変えずに、折り返した2つ目を1つ目の上に積める（`part::beside`。taffy で幅ごとの位置を確かめた、2026-12-03）。
 - **重ねた要素の下にもマウスが届く（gpui-pre 0.3.14）。** `absolute` で上に重ねた面は、地を塗っても下の要素の当たり判定を隠さない（押すと下のボタンも押され、下にもホバーが付く）。重ねた面そのものに `block_mouse_except_scroll()` を付け、ホイールだけ下へ通す。止まるのはマウスだけで、Tab のフォーカスは下の部品へ移り、キーでは押せる。面を包む全幅の入れ物には付けない（横の空いた所まで下を押せなくなる）（`view::message_banner`、2026-12-03）。
 - **`SelectState` を `searchable(true)` にするなら、項目は `SearchableVec` に入れる（gpui-component 0.11.0）。** 絞り込み中の `selected_index` は絞り込んだ並びの位置なので、位置で値を引く欄には使わず、`selected_value`（名前）で引く欄だけにする（`connect::Devices`、#990）。
