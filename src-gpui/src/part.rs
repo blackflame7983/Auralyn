@@ -38,6 +38,7 @@ pub struct Card {
     title: &'static str,
     hint: Option<(Lang, SharedString)>,
     summary: Option<SharedString>,
+    result: Option<(SharedString, bool)>,
     trailing: Option<AnyElement>,
     fold: Option<Fold>,
     open_by_default: bool,
@@ -152,6 +153,7 @@ impl Card {
             title,
             hint: None,
             summary: None,
+            result: None,
             trailing: None,
             fold: None,
             open_by_default: false,
@@ -186,6 +188,13 @@ impl Card {
     /// 見出しの右に出す今の状態の短い文（薄い色）。畳める区画では、行の読み上げの説明にも入れる。
     pub fn summary(mut self, summary: impl Into<SharedString>) -> Self {
         self.summary = Some(summary.into()).filter(|summary| !summary.is_empty());
+        self
+    }
+
+    /// 操作の結果の文。見出しのすぐ下に折り返して全文を出し、出ている間だけ場所を取る（監査 S4）。
+    /// `warning`（断った理由・失敗）は注意の色にする。
+    pub fn result(mut self, text: impl Into<SharedString>, warning: bool) -> Self {
+        self.result = Some((text.into(), warning));
         self
     }
 
@@ -261,28 +270,37 @@ impl RenderOnce for Card {
                     })
                     .children(self.trailing.map(own)),
             );
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
-            .rounded(px(color::radius("card")))
-            .border_1()
-            .border_color(color::border())
-            .bg(color::card())
-            .map(|this| match (&self.fold, open) {
-                (Some(fold), Some(open)) => this.child(
-                    disclosure(
-                        SharedString::from(format!("{title}-fold")),
-                        fold,
-                        open,
-                        title,
-                        header,
-                    )
-                    .when_some(self.summary, |this, summary| this.aria_description(summary)),
+        let head = match (&self.fold, open) {
+            (Some(fold), Some(open)) => disclosure(
+                SharedString::from(format!("{title}-fold")),
+                fold,
+                open,
+                title,
+                header,
+            )
+            .when_some(
+                fold_description(
+                    self.summary.as_ref(),
+                    self.result.as_ref().map(|(text, _)| text),
                 ),
-                _ => this.child(header),
-            })
+                |this, description| this.aria_description(description),
+            )
+            .into_any_element(),
+            _ => header.into_any_element(),
+        };
+        let result = self.result.map(|(text, warning)| {
+            div()
+                .text_sm()
+                .text_color(if warning {
+                    color::warning()
+                } else {
+                    color::muted()
+                })
+                .child(text)
+        });
+        panel()
+            // 結果は開閉の行の外に置き（押しても畳まない）、畳んでいる間も見出しの下に出す。
+            .child(div().flex().flex_col().gap_1().child(head).children(result))
             .map(|this| match (&self.fold, open) {
                 (Some(fold), Some(true)) => this.child(reveal(
                     ElementId::NamedInteger(
@@ -295,6 +313,33 @@ impl RenderOnce for Card {
                 (None, _) => this.child(self.body),
             })
     }
+}
+
+/// 開閉の行の読み上げの説明。行に `aria_label` があると中の文は読まれないので、見出しの右の状態と、
+/// 行の外（見出しの下）に出す操作の結果の両方を入れ、Tab で行へ戻っても結果が聞こえるようにする。
+fn fold_description(
+    summary: Option<&SharedString>,
+    result: Option<&SharedString>,
+) -> Option<SharedString> {
+    match (summary, result) {
+        (Some(summary), Some(result)) => Some(format!("{summary} · {result}").into()),
+        (summary, result) => summary.or(result).cloned(),
+    }
+}
+
+/// カードの面：地より明るい面・薄い枠・角丸・内側 `space.inset`（DESIGN 5.1）。見出しのある区画は `Card`、
+/// 見出しを持たない区画（音の流れ・声の通り道・VST の並び・接続）もこの面に載せ、枠の有無を混ぜない。
+/// 中の要素の間は 12px（使う側が `gap_*` で替えてよい）。
+pub fn panel() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .p(color::space("inset"))
+        .rounded(px(color::radius("card")))
+        .border_1()
+        .border_color(color::border())
+        .bg(color::card())
 }
 
 /// 補足の説明。文を画面に並べず、ⓘ を押す（Enter・Space でも）と小さな窓に出す。
@@ -355,20 +400,77 @@ pub fn paragraphs(lang: Lang, keys: &[&'static str]) -> String {
 /// ⓘ の窓の幅の上限。長い説明も窓に収まるよう折り返す。
 const HINT_WIDTH: f32 = 320.;
 
-/// 広い窓では2列、狭くなると1列に折り返す（各列は 320〜560px）。左に主な情報、右に補助を置く。
+/// ページの区画（題名・カード・列）を縦に重ねる。間は `space.section` にし、画面ごとに選ばない（DESIGN 5.5）。
+pub fn stack() -> Div {
+    div().flex().flex_col().gap(color::space("section"))
+}
+
+/// 2列の上に、2列と同じ幅で置く（ホームの声の通り道、ホットキーの一覧）。1列に折り返したときは、その1列の幅になる。
+pub fn across(content: impl IntoElement) -> Div {
+    div().w_full().max_w(two_columns()).child(content)
+}
+
+/// 2列を並べたときの幅の上限：`column-max` の2列と、列の間。
+fn two_columns() -> Pixels {
+    color::width("column-max") * 2. + color::space("section")
+}
+
+/// ページの外周。外周 `space.page` の内側に2列（`column` の2列と列の間）が並ぶ幅からは `space.page`、
+/// それより狭いページ（1列に折り返す）では `space.page-narrow` にして、中身へ幅を譲る（DESIGN 5.5）。
+/// `width` はページの領域の幅（`page` の `container_query` が測る）で、窓の幅ではない。
+pub fn page_inset(width: Pixels) -> Pixels {
+    let wide = color::space("page");
+    if width - wide * 2. >= color::width("column") * 2. + color::space("section") {
+        wide
+    } else {
+        color::space("page-narrow")
+    }
+}
+
+/// ページの領域：縦に送り、外周を `page_inset` で決める。`overlay` は外周を受け、ページの上に重ねるもの（お知らせ）を返す。
+/// 外周はページの領域の幅で選び、窓の幅は読まない（DESIGN 10.8）。
+pub fn page(
+    scroll: &ScrollHandle,
+    label: &'static str,
+    content: impl IntoElement,
+    overlay: Option<impl FnOnce(Pixels) -> AnyElement + 'static>,
+) -> impl IntoElement {
+    let scroll = scroll.clone();
+    let content = content.into_any_element();
+    container_query(move |size, _, _| {
+        let inset = page_inset(size.width);
+        scroll_y(
+            &scroll,
+            div()
+                .id("page")
+                .role(Role::Main)
+                .aria_label(label)
+                .p(inset)
+                .child(content),
+            color::background(),
+        )
+        .size_full()
+        .children(overlay.map(|overlay| overlay(inset)))
+    })
+    .min_w_0()
+    .flex_1()
+}
+
+/// 広い窓では2列、狭くなると1列に折り返す（各列は `column`〜`column-max`）。左に主な情報、右に補助を置く。
+/// 窓の幅は読まない（DESIGN 10.8）。
 pub fn columns(left: impl IntoElement, right: impl IntoElement) -> impl IntoElement {
     let column = |content: AnyElement| {
         div()
             .flex_1()
             .min_w(color::width("column"))
-            .max_w(color::width("content"))
+            .max_w(color::width("column-max"))
             .child(content)
     };
     div()
         .flex()
         .flex_wrap()
         .items_start()
-        .gap_3()
+        .gap(color::space("section"))
         .child(column(left.into_any_element()))
         .child(column(right.into_any_element()))
 }
@@ -1022,4 +1124,47 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
                 .text_color(color::foreground())
                 .accessibility_label(label),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{px, SharedString};
+
+    #[test]
+    fn the_fold_row_reads_the_result_shown_below_the_heading() {
+        // 結果は開閉の行の外に描くので、行の説明に入れないと Tab で行へ戻ったときに聞こえない。
+        let summary = SharedString::from("2件");
+        let result = SharedString::from("割り当てました");
+        assert_eq!(
+            super::fold_description(None, Some(&result)).as_deref(),
+            Some("割り当てました")
+        );
+        assert_eq!(
+            super::fold_description(Some(&summary), Some(&result)).as_deref(),
+            Some("2件 · 割り当てました")
+        );
+        assert_eq!(
+            super::fold_description(Some(&summary), None).as_deref(),
+            Some("2件")
+        );
+        assert_eq!(super::fold_description(None, None), None);
+    }
+
+    #[test]
+    fn the_page_inset_is_wide_only_where_two_columns_fit_inside_it() {
+        // 外周 24px は2列（320 + 16 + 320 = 656px）が外周 24px の内側に並ぶページ（704px 以上）だけ。
+        // 1列に折り返すページは 16px にして中身へ幅を譲る（DESIGN 5.5）。期待は px で書き、トークンや式が
+        // 変わったら落ちるようにする（688px は 16px の外周なら2列が入る幅で、ここではまだ狭い）。
+        for (width, inset) in [
+            (320., 16.),
+            (687., 16.),
+            (688., 16.),
+            (703., 16.),
+            (704., 24.),
+            (705., 24.),
+            (1920., 24.),
+        ] {
+            assert_eq!(super::page_inset(px(width)), px(inset), "{width}px");
+        }
+    }
 }

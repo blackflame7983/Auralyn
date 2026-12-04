@@ -302,7 +302,7 @@ impl Hotkeys {
         });
     }
 
-    /// 操作ごとに1行（名前・いまのキー・変更・外す）と、結果の1行（場所は常に取る）。
+    /// 操作ごとに1行（名前・いまのキー・変更・外す）。結果と、キーを待っている間の案内は見出しの下に出す。
     /// `error` は保存を読めなかった理由（このときは1つも登録していない）。
     pub fn render(&self, lang: Lang, desktop: &Desktop, on: OnEdit) -> impl IntoElement {
         let error = desktop.shortcuts_error.as_deref();
@@ -336,81 +336,57 @@ impl Hotkeys {
                     .iter()
                     .find(|s| s.binding.action == *action);
                 self.row(lang, action.clone(), saved, on.clone())
-            }))
-            .child(div().h(px(20.)).truncate().text_sm().when_some(
-                status,
-                |this, (text, warning)| {
-                    this.text_color(if warning {
-                        color::warning()
-                    } else {
-                        color::muted()
-                    })
-                    .child(text)
-                },
-            ));
-        card(core(lang, keys::SETTINGS_SHORTCUTS), div(), body).icon(IconName::Keyboard)
+            }));
+        card(core(lang, keys::SETTINGS_SHORTCUTS), div(), body)
+            .icon(IconName::Keyboard)
+            .when_some(status, |this, (text, warning)| this.result(text, warning))
     }
 
     /// 一覧から選ぶ（操作・修飾キー・キー）。押して取れないキーの代わり。普段は畳む。
     pub fn render_list(&self, lang: Lang, on: OnEdit) -> impl IntoElement {
         let status = self.message.as_ref().filter(|m| m.list);
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().w(px(220.)).child(
-                            Select::new(&self.pick_action)
-                                .small()
-                                .accessibility_label(core(lang, keys::HOTKEY_LIST_ACTION)),
-                        ),
-                    )
-                    .child(
-                        div().w(px(170.)).child(
-                            Select::new(&self.pick_modifiers)
-                                .small()
-                                .accessibility_label(core(lang, keys::HOTKEY_LIST_MODIFIERS)),
-                        ),
-                    )
-                    .child(
-                        div().w(px(110.)).child(
-                            Select::new(&self.pick_key)
-                                .small()
-                                .accessibility_label(core(lang, keys::HOTKEY_LIST_KEY)),
-                        ),
-                    )
-                    .child(
-                        Button::new("hotkey-pick")
+        let body = div().flex().flex_col().gap_2().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div().w(px(220.)).child(
+                        Select::new(&self.pick_action)
                             .small()
-                            .outline()
-                            .label(core(lang, keys::HOTKEY_ASSIGN))
-                            .on_click(move |_, window, cx| on(Edit::Pick, window, cx)),
+                            .accessibility_label(core(lang, keys::HOTKEY_LIST_ACTION)),
                     ),
-            )
-            .child(
-                div()
-                    .h(px(20.))
-                    .truncate()
-                    .text_sm()
-                    .when_some(status, |this, message| {
-                        this.text_color(if message.warning {
-                            color::warning()
-                        } else {
-                            color::muted()
-                        })
-                        .child(message.text.clone())
-                    }),
-            );
+                )
+                .child(
+                    div().w(px(170.)).child(
+                        Select::new(&self.pick_modifiers)
+                            .small()
+                            .accessibility_label(core(lang, keys::HOTKEY_LIST_MODIFIERS)),
+                    ),
+                )
+                .child(
+                    div().w(px(110.)).child(
+                        Select::new(&self.pick_key)
+                            .small()
+                            .accessibility_label(core(lang, keys::HOTKEY_LIST_KEY)),
+                    ),
+                )
+                .child(
+                    Button::new("hotkey-pick")
+                        .small()
+                        .outline()
+                        .label(core(lang, keys::HOTKEY_ASSIGN))
+                        .on_click(move |_, window, cx| on(Edit::Pick, window, cx)),
+                ),
+        );
         card(core(lang, keys::HOTKEY_LIST), div(), body)
             .icon(IconName::Keyboard)
             .hint(lang, core(lang, keys::HOTKEY_LIST_HINT))
             .fold(&self.list, false)
+            .when_some(status, |this, message| {
+                this.result(message.text.clone(), message.warning)
+            })
     }
 
     fn row(

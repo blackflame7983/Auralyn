@@ -81,8 +81,10 @@ pub struct Tokens {
     pub colors: BTreeMap<String, ThemedColor>,
     /// 角丸（px）。
     pub radius: BTreeMap<String, f32>,
-    /// 幅（px）：`content` は1列の中身の最大幅、`column` は2列の最小幅、`flex-min` は伸びる欄の最小幅、`field` は短い欄の幅。
+    /// 幅（px）：`content` は1列の中身の最大幅、`column` と `column-max` は2列の各列の最小幅と最大幅、`flex-min` は伸びる欄の最小幅、`field` は短い欄の幅。
     pub width: BTreeMap<String, f32>,
+    /// 余白（px）：`page` ページの外周、`page-narrow` 2列が並ばない狭いページの外周、`section` 題名の下・カードの間・列の間、`inset` カードの内側、`item` カードの中の要素の間。
+    pub space: BTreeMap<String, f32>,
     /// 不透明度の段：`wash` 薄い地、`tint` 選んだ・乗せた地、`selection` 文字の選択、`edge` 縁、`half` 押せない・OFF、`press` 押している、`hover` 乗せている。
     pub opacity: BTreeMap<String, f32>,
 }
@@ -102,6 +104,10 @@ impl Tokens {
 
     pub fn width(&self, name: &str) -> Option<f32> {
         self.width.get(name).copied()
+    }
+
+    pub fn space(&self, name: &str) -> Option<f32> {
+        self.space.get(name).copied()
     }
 
     pub fn opacity(&self, name: &str) -> Option<f32> {
@@ -135,6 +141,7 @@ mod tests {
         }
         assert_eq!(tokens.radius("card"), Some(12.0));
         assert_eq!(tokens.width("content"), Some(560.0));
+        assert!(tokens.space.values().all(|v| *v > 0.0));
         assert!(tokens.opacity.values().all(|v| (0.0..1.0).contains(v)));
     }
 
@@ -151,13 +158,37 @@ mod tests {
         0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
     }
 
+    fn ratio(a: &str, b: &str, theme: Theme) -> f64 {
+        let [a, b] = [a, b].map(|name| luminance(tokens().color(name, theme).unwrap()));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
     #[test]
-    fn card_borders_stand_out_in_every_theme() {
-        // カードの輪郭が暗い画面で沈まないよう、枠とカードの比を 2:1 以上に保つ（再監査 r4）。
+    fn cards_stand_above_the_background_in_every_theme() {
+        // 区画は面の明るさで分ける（2026-12-03 本人が選んだ）。カードは地より明るく、計器の溝は地より沈める。
         for theme in Theme::ALL {
-            let [a, b] =
-                ["border", "card"].map(|name| luminance(tokens().color(name, theme).unwrap()));
-            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            let [well, background, card] = ["well", "background", "card"]
+                .map(|name| luminance(tokens().color(name, theme).unwrap()));
+            assert!(well < background && background < card, "{theme:?}");
+            let ratio = ratio("card", "background", theme);
+            assert!(ratio >= 1.1, "{theme:?}: {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn card_borders_are_faint_in_every_theme() {
+        // 枠は見えるが罫線にならない薄さにする（11-29 の「枠とカード 2:1 以上」を 2026-12-03 に置き換えた）。
+        for theme in Theme::ALL {
+            let ratio = ratio("border", "card", theme);
+            assert!((1.15..=1.6).contains(&ratio), "{theme:?}: {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn control_edges_stand_out_in_every_theme() {
+        // 面の枠を薄くしても、入力欄・枠線のボタン・押せる行の縁はカードと 2:1 以上に保つ。
+        for theme in Theme::ALL {
+            let ratio = ratio("control-border", "card", theme);
             assert!(ratio >= 2.0, "{theme:?}: {ratio:.2}");
         }
     }

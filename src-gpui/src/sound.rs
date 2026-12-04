@@ -174,10 +174,7 @@ impl SoundPage {
             let send = send.clone();
             move |change: Change, cx: &mut App| send(Command::SetSound(change), cx)
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
+        crate::part::stack()
             .max_w(color::width("content"))
             // ON/OFF のある区画（ノイズ低減・声を整える）だけの補足。
             .when(matches!(part, Part::Noise | Part::Voice), |this| {

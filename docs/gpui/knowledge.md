@@ -25,6 +25,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 | 窓をトレイへ隠す | GPUI に窓を隠す手段が無い（`App::hide` は Windows では何もしない）。`window.on_window_should_close` で false を返して閉じるのを止め、`window.window_handle()`（`raw-window-handle`）の HWND に Win32 の `ShowWindow(SW_HIDE)`。出すときは `SW_SHOW` のあと `activate_window` | `desktop.rs` の `set_shown`、`view.rs` の `new` |
 | 自前の描画 | `canvas(prepaint, paint)` の paint で `PathBuilder::fill()`／`stroke(px(..))` に `add_polygon` で点を渡し、`window.paint_path`。はみ出しは `with_content_mask` で切る。塗りには `linear_gradient` の `Background` も渡せ、グラデーションはパスの外接矩形に掛かる（2色まで） | `home.rs` の `paint_wave` |
 | 動きを減らす設定 | `cx.reduce_motion()`（`App`）を渡し、時間の流れの描画を止めて今の値だけにする。Windows の設定は、起動時に1回読んで渡す（下の落とし穴） | `view.rs` の `tick`、`auralyn-ui-model` の `flow` |
+| 領域の幅で余白を変える | `container_query` のコールバックが、割り当てられた大きさを受けて中身を作る。中身は配置のあとに別の根として組まれ、入れ物の大きさに影響しないので、縦に送る領域ごと中に入れる。窓の幅は読まない | `part::page` |
 | 日本語入力 | GPUI Kit の `Input` / `InputState` を使う。自前の文字入力は作らない | `view.rs` |
 
 ## 落とし穴
@@ -51,4 +52,7 @@ GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始め�
 - **`overflow_y_scrollbar()` の送り位置は外から読めない（gpui-component 0.11.0）。** `Scrollable` は `ScrollHandle` を自分の id の keyed state に持つ。続きの印のように位置で描き分けるときは、画面が `ScrollHandle` を持ち、`track_scroll` した領域と同じ親に `vertical_scrollbar(&handle)` を付ける（`part::scroll_y`）。ホイールとつまみのドラッグでは gpui-pre が今の画面へ `notify` する。窓の大きさや中身だけが変わったときは知らせが来ないので、`canvas` の prepaint で配置後の値と比べ、食い違えば `on_next_frame` で `refresh` する。`overflow_y_scroll` だけでは横のスワイプが縦の送りになるので `restrict_scroll_to_axis` を付ける（2026-11-29、#1001）。
 - **フォーカスが無いとき、キーは窓の根（gpui-component の `Root`）にしか届かない（gpui-pre 0.3.14）。** `focus_node_id_in_rendered_frame` はフォーカスが無い・消えた部品にあるとき根の節を使うので、画面の `key_context`・`on_action` は経路に入らない。画面全体のキーは範囲 `None` で結び、`cx.on_action` でアプリ全体に受ける（`shell::bind_keys`・`MainView::handle_keys`、2026-11-29、#985）。ただし範囲 `None` の割り当ては深さが最大の扱いで、部品の範囲つきの割り当て（Input・Select・Popover・Dialog の Esc）より先に試され、受け手が伝播を止めるので部品のキーを奪う（`keymap.rs` の `binding_enabled`）。部品が使うキーは範囲 `None` で結ばない。
 - **ドラッグ中の見た目は、窓の根として別に描かれる（gpui-pre 0.3.14）。** `on_drag` が返す画面は `prepaint_as_root` で描かれ、gpui-component の `Root` が付ける文字色と書体を受け継がない（黒字・既定の書体になり、暗いテーマで読めない）。`text_color` と `font_family` を自分で付ける（`vst::Dragged`、2026-11-29、#987）。落とし先の `drag_over` の見た目と `on_drop` は、`can_drop` が偽なら効かない。
+- **`Button` の中の文字は折り返さない（gpui-component 0.11.0）。** 中身の行に `whitespace_nowrap` が付き、子に受け継がれる。段の名前のように折り返したい文は、その要素に `whitespace_normal()` と `line_clamp(n)` を付ける（`home::voice_path`、2026-12-03）。
+- **部品の `theme.input` は、入力欄・枠線のボタン・チェックボックスの縁と、暗いテーマの欄の地（30%）に使われる（gpui-component 0.11.0）。** 面の枠（`theme.border`）と同じ色を渡すと、枠を薄くしたときに押せる物の輪郭も消える。`color::control_border` を渡す（2026-12-03）。
+- **重ねた要素の下にもマウスが届く（gpui-pre 0.3.14）。** `absolute` で上に重ねた面は、地を塗っても下の要素の当たり判定を隠さない（押すと下のボタンも押され、下にもホバーが付く）。重ねた面そのものに `block_mouse_except_scroll()` を付け、ホイールだけ下へ通す。止まるのはマウスだけで、Tab のフォーカスは下の部品へ移り、キーでは押せる。面を包む全幅の入れ物には付けない（横の空いた所まで下を押せなくなる）（`view::message_banner`、2026-12-03）。
 - **`SelectState` を `searchable(true)` にするなら、項目は `SearchableVec` に入れる（gpui-component 0.11.0）。** 絞り込み中の `selected_index` は絞り込んだ並びの位置なので、位置で値を引く欄には使わず、`selected_value`（名前）で引く欄だけにする（`connect::Devices`、#990）。

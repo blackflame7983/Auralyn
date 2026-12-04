@@ -138,3 +138,13 @@ fn only_part_names_mute_toggles() {
         "part::mute に何を消すか（part::Muting）を渡してください: {offenders:?}"
     );
 }
+
+/// ページの幅の上限は、トークンの名前（`color::width`）から `part` が決める。画面に px の最大幅を書かない（G3、監査 S3）。
+#[test]
+fn only_part_sets_max_widths_in_px() {
+    let offenders = outside_part(|text| text.contains("max_w(px("));
+    assert!(
+        offenders.is_empty(),
+        "color::width の名前か part::columns を使ってください: {offenders:?}"
+    );
+}

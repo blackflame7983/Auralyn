@@ -42,12 +42,12 @@ fn paint_parts(kit: &mut ThemeColor) {
     kit.foreground = foreground();
     kit.border = border();
     kit.window_border = border();
-    // 部品は input を枠だけでなく欄の地（30%）にも使うので、枠の色を渡す。
-    kit.input = border();
+    // 部品は input を、入力欄・枠線のボタンの縁と、欄の地（30%）に使う。面の枠は薄いので、操作の縁の色を渡す。
+    kit.input = control_border();
     kit.ring = token("ring");
     kit.caret = primary;
     kit.selection = primary.opacity(opacity("selection"));
-    kit.popover = token("popover");
+    kit.popover = popover();
     kit.popover_foreground = token("popover-foreground");
     kit.group_box = card();
     kit.group_box_foreground = foreground();
@@ -135,17 +135,36 @@ fn paint_parts(kit: &mut ThemeColor) {
 }
 
 fn token(name: &str) -> Hsla {
+    token_in(name, theme())
+}
+
+fn token_in(name: &str, theme: Theme) -> Hsla {
     let color = tokens()
-        .color(name, theme())
+        .color(name, theme)
         .unwrap_or_else(|| panic!("design/tokens.json に色 {name} がありません"));
     rgb(u32::from_be_bytes([0, color.r, color.g, color.b])).into()
 }
 
+/// 面の段（DESIGN.md 5.1）：計器の溝 `well` ＜ 地 `background` ＜ カード `card` ＜ 浮く面 `popover`。
+pub fn well() -> Hsla {
+    token("well")
+}
 pub fn background() -> Hsla {
     token("background")
 }
 pub fn card() -> Hsla {
     token("card")
+}
+pub fn popover() -> Hsla {
+    token("popover")
+}
+/// お知らせの浮く面：`popover` に注意の色を `tint` だけ重ねる。ライトでは `popover` とカードが同じ白なので、
+/// 面の色でも下のカードと地から見分ける（試験 `the_notice_stands_off_the_page_in_every_theme`）。
+pub fn notice() -> Hsla {
+    notice_in(theme())
+}
+fn notice_in(theme: Theme) -> Hsla {
+    token_in("popover", theme).blend(token_in("warning", theme).opacity(opacity("tint")))
 }
 pub fn foreground() -> Hsla {
     token("foreground")
@@ -153,8 +172,13 @@ pub fn foreground() -> Hsla {
 pub fn muted() -> Hsla {
     token("muted-foreground")
 }
+/// 面の薄い枠。輪郭は面の明るさの差で出す。
 pub fn border() -> Hsla {
     token("border")
+}
+/// 押せる部品（入力欄・枠線のボタン・押せる行）の縁。面の枠より濃い。
+pub fn control_border() -> Hsla {
+    token("control-border")
 }
 pub fn track() -> Hsla {
     token("muted")
@@ -184,6 +208,10 @@ pub fn aurora_green() -> Hsla {
 pub fn aurora_teal() -> Hsla {
     token("aurora-teal")
 }
+/// オーロラの上端の淡い赤紫。音の表示の先端にだけ使う（BRANDING.md）。
+pub fn aurora_rose() -> Hsla {
+    token("aurora-rose")
+}
 pub fn primary() -> Hsla {
     token("primary")
 }
@@ -203,6 +231,13 @@ pub fn radius(name: &str) -> f32 {
         .unwrap_or_else(|| panic!("design/tokens.json に角丸 {name} がありません"))
 }
 
+/// 余白（px）。値は `tokens.json` の `space` から取る。
+pub fn space(name: &str) -> Pixels {
+    px(tokens()
+        .space(name)
+        .unwrap_or_else(|| panic!("tokens.json に余白 {name} がありません")))
+}
+
 /// 不透明度の段。値は `tokens.json` の `opacity` から取る。
 pub fn opacity(name: &str) -> f32 {
     tokens()
@@ -219,6 +254,44 @@ pub fn width(name: &str) -> Pixels {
 
 #[cfg(test)]
 mod tests {
+    use auralyn_core::design::Theme;
+    use gpui_kit::{Hsla, Rgba};
+
+    /// WCAG のコントラスト比。
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let luminance = |color: Hsla| {
+            let Rgba { r, g, b, .. } = color.into();
+            let lin = |v: f32| {
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        };
+        let [a, b] = [luminance(a), luminance(b)];
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn the_notice_stands_off_the_page_in_every_theme() {
+        // お知らせはカードと地の上に浮くので、どちらとも面の段（1.1:1）以上離し、文字と注意の印は読める比に保つ。
+        for theme in Theme::ALL {
+            let notice = super::notice_in(theme);
+            for (name, least) in [
+                ("card", 1.1),
+                ("background", 1.1),
+                ("foreground", 4.5),
+                ("muted-foreground", 4.5),
+                ("warning", 3.0),
+            ] {
+                let ratio = contrast(notice, super::token_in(name, theme));
+                assert!(ratio >= least, "{theme:?} {name}: {ratio:.2}");
+            }
+        }
+    }
+
     #[test]
     fn every_color_is_in_the_tokens_of_every_theme() {
         for theme in auralyn_core::design::Theme::ALL {
@@ -231,11 +304,15 @@ mod tests {
 
     fn every_color_is_in_the_tokens() {
         for color in [
+            super::well,
             super::background,
             super::card,
+            super::popover,
+            super::notice,
             super::foreground,
             super::muted,
             super::border,
+            super::control_border,
             super::track,
             super::destructive_text,
             super::destructive_soft,
@@ -245,6 +322,7 @@ mod tests {
             super::success,
             super::aurora_green,
             super::aurora_teal,
+            super::aurora_rose,
             super::primary,
         ] {
             assert!(color().a > 0.0);
@@ -252,8 +330,18 @@ mod tests {
         assert!(super::radius("card") > 0.0);
         super::paint_parts(&mut gpui_kit::component::ThemeColor::default());
         assert!(super::radius("control") > 0.0 && super::radius("lg") > 0.0);
-        for name in ["content", "column", "flex-min", "field"] {
+        for name in [
+            "content",
+            "column",
+            "column-max",
+            "flex-min",
+            "field",
+            "clock",
+        ] {
             assert!(super::width(name) > gpui_kit::px(0.));
+        }
+        for name in ["page", "page-narrow", "section", "inset", "item"] {
+            assert!(super::space(name) > gpui_kit::px(0.));
         }
         for name in [
             "wash",

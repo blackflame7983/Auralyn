@@ -1561,6 +1561,10 @@ impl Render for MainView {
                 })
             })
         };
+        let banner = self.message.clone().map(|message| {
+            let entity = entity.clone();
+            move |inset| message_banner(message, lang, &entity, inset).into_any_element()
+        });
         div()
             .size_full()
             .flex()
@@ -1575,82 +1579,11 @@ impl Render for MainView {
                     .flex()
                     .flex_col()
                     .child(band)
-                    .when_some(self.message.clone(), |this, message| {
-                        // GPUI Kit の Alert の閉じる印はキーで届かないので、自前の帯に読み上げの名前を付けた閉じるボタンを置く。
-                        let entity = entity.clone();
-                        this.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .id("message")
-                                .role(Role::Alert)
-                                .gap_2()
-                                .pl_4()
-                                .py_1()
-                                .border_b_1()
-                                .border_color(color::warning().opacity(color::opacity("edge")))
-                                .bg(color::warning().opacity(color::opacity("wash")))
-                                .child(
-                                    Icon::new(IconName::TriangleAlert)
-                                        .text_color(color::warning()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(div().text_sm().child(message.text))
-                                        .when_some(message.detail, |this, detail| {
-                                            this.child(crate::part::hint("message-detail", lang, detail))
-                                        })
-                                        .when(message.connect, |this| {
-                                            let entity = entity.clone();
-                                            this.child(
-                                                Button::new("message-connect")
-                                                    .label(core(lang, keys::OPEN_CONNECT))
-                                                    .icon(IconName::ChevronRight)
-                                                    .outline()
-                                                    .xsmall()
-                                                    .on_click(move |_, _, cx| {
-                                                        entity.update(cx, |this, cx| {
-                                                            this.message = None;
-                                                            this.open(Page::Connect);
-                                                            cx.notify();
-                                                        })
-                                                    }),
-                                            )
-                                        }),
-                                )
-                                .child(
-                                    Button::new("message-close")
-                                        .icon(IconName::Close)
-                                        .ghost()
-                                        .small()
-                                        .mr_2()
-                                        .tooltip(core(lang, keys::CLOSE))
-                                        .accessibility_label(core(lang, keys::CLOSE))
-                                        .on_click(move |_, _, cx| {
-                                            entity.update(cx, |this, cx| {
-                                                this.message = None;
-                                                cx.notify();
-                                            })
-                                        }),
-                                ),
-                        )
-                    })
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::scroll_y(&self.page_scroll, div()
-                                .id("page")
-                                .role(Role::Main)
-                                .aria_label(self.page.label(lang))
-                                .p_4()
-                                .child(crate::part::reveal(
+                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::reveal(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
-                                    div().flex().flex_col().gap_3().when(self.page != Page::Home, |this| {
+                                    crate::part::stack().when(self.page != Page::Home, |this| {
                                         this.child(crate::part::page_title(self.page.name(lang)))
                                     }).map(|this| {
                                         match self.page {
@@ -1727,18 +1660,21 @@ impl Render for MainView {
                                         )))
                                     })
                                     // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
+                                    // 声の通り道は2列の上に全幅で置き、各段の名前と値を省かずに出す（監査 S2）。
+                                    .when(!self.first_run && !self.music, |this| {
+                                        this.child(crate::part::across(
+                                            self.render_voice_path(lang, entity.clone()),
+                                        ))
+                                    })
                                     .when(!self.first_run, |this| this.child(crate::part::columns(
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_3()
+                                        crate::part::stack()
                                             .children(home::sound_flow(&self.flow, self.music, lang))
                                             .when(self.music && self.show_source_hint, |this| {
                                                 let playback = self.input_name.as_deref().and_then(
                                                     auralyn_ui_model::music::cable_playback_name,
                                                 );
                                                 this.child(
-                                                    div().max_w(color::width("content")).child(note(
+                                                    note(
                                                         match playback {
                                                             Some(name) => core_with(
                                                                 lang,
@@ -1751,26 +1687,15 @@ impl Render for MainView {
                                                             )
                                                             .to_string(),
                                                         },
-                                                    )),
+                                                    ),
                                                 )
                                             })
                                             .when(self.music, |this| {
-                                                this.children(
-                                                    self.presets
-                                                        .render_music(lang, cx, send.clone())
-                                                        .map(|card| {
-                                                            div().max_w(color::width("content")).child(card)
-                                                        }),
-                                                )
-                                            })
-                                            .when(!self.music, |this| {
-                                                this.child(div().max_w(color::width("content")).child(
-                                                    self.render_voice_path(lang, entity.clone()),
-                                                ))
+                                                this.children(self.presets.render_music(lang, cx, send.clone()))
                                             })
                                             // 接続の確認は声の送り先（OBS・通話）を確かめるので、音楽を聴くときは出さない。
                                             .when(!self.music, |this| {
-                                                this.child(div().max_w(color::width("content")).child(self.prep.render(
+                                                this.child(self.prep.render(
                                                     lang,
                                                     {
                                                         let entity = entity.clone();
@@ -1786,26 +1711,21 @@ impl Render for MainView {
                                                         })
                                                     },
                                                     goto(&entity),
-                                                )))
+                                                ))
                                             }),
-                                        div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_3()
+                                        crate::part::stack()
                                             // 右の列の先頭に VST の短い一覧（今どの VST を通しているかをホームで見て切り替える）。
                                             .child({
                                                 let entity = entity.clone();
-                                                div().max_w(color::width("content")).child(
-                                                    self.vst.render_quick(lang, send.clone(), move |_, cx| {
-                                                        entity.update(cx, |this, cx| {
-                                                            this.open(Page::Vst);
-                                                            cx.notify();
-                                                        })
-                                                    }),
-                                                )
+                                                self.vst.render_quick(lang, send.clone(), move |_, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.open(Page::Vst);
+                                                        cx.notify();
+                                                    })
+                                                })
                                             })
                                             .when(!self.music || self.mix.in_use(), |this| {
-                                                this.child(div().max_w(color::width("content")).child(
+                                                this.child(
                                                     self.mix.render(
                                                         lang,
                                                         self.live.ready(),
@@ -1813,8 +1733,8 @@ impl Render for MainView {
                                                         send.clone(),
                                                         goto(&entity),
                                                     ),
-                                                ))
-                                                .child(div().max_w(color::width("content")).child(
+                                                )
+                                                .child(
                                                     self.post.render(
                                                         lang,
                                                         self.mix.active(),
@@ -1823,16 +1743,13 @@ impl Render for MainView {
                                                         cx,
                                                         send,
                                                     ),
-                                                ))
+                                                )
                                             }),
                                     ))),
                                 Page::Settings => this.child(settings::render(
                                     match self.settings_section {
-                                        Section::Appearance => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
-                                            .child(settings::language(lang, {
+                                        Section::Appearance => crate::part::columns(
+                                            settings::language(lang, {
                                                 let entity = entity.clone();
                                                 move |lang, window, cx| {
                                                     entity.update(cx, |this, cx| {
@@ -1840,8 +1757,8 @@ impl Render for MainView {
                                                         cx.notify();
                                                     })
                                                 }
-                                            }))
-                                            .child(settings::appearance(lang, color::theme(), {
+                                            }),
+                                            settings::appearance(lang, color::theme(), {
                                                 let entity = entity.clone();
                                                 move |theme, window, cx| {
                                                     entity.update(cx, |this, cx| {
@@ -1849,81 +1766,83 @@ impl Render for MainView {
                                                         cx.notify();
                                                     })
                                                 }
-                                            }))
-                                            .into_any_element(),
-                                        Section::Obs => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
-                                            .child(self.obs.render(lang, cx, on_order))
-                                            .child(self.scenes.render(lang, {
-                                                let entity = entity.clone();
-                                                Rc::new(move |edit, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.scenes.edit(edit, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                })
-                                            }))
-                                            .into_any_element(),
-                                        Section::Shortcuts => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
-                                            .map(|this| {
-                                                let on: hotkeys::OnEdit = {
+                                            }),
+                                        )
+                                        .into_any_element(),
+                                        // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
+                                        Section::Obs => {
+                                            let (connection, timing) = self.obs.render(lang, cx, on_order);
+                                            crate::part::columns(
+                                                connection,
+                                                crate::part::stack().child(timing).child(self.scenes.render(lang, {
                                                     let entity = entity.clone();
                                                     Rc::new(move |edit, window, cx| {
                                                         entity.update(cx, |this, cx| {
-                                                            this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
+                                                            this.scenes.edit(edit, window, cx);
                                                             cx.notify();
                                                         })
                                                     })
-                                                };
-                                                this.child(self.hotkeys.render(lang, &self.desktop, on.clone()))
-                                                    .child(self.hotkeys.render_list(lang, on))
-                                            })
-                                            .child(settings::app_keys(lang))
-                                            .into_any_element(),
-                                        Section::System => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
-                                            .child(settings::desktop(
-                                                lang,
-                                                self.desktop.tray_error.as_deref(),
-                                            ))
-                                            .child(settings::diagnostics(
-                                                lang,
-                                                self.stats.as_ref(),
-                                                send.clone(),
-                                            ))
-                                            .child(settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold))
-                                            .child(settings::plugins(
-                                                lang,
-                                                self.cleared.as_ref(),
-                                                send,
-                                            ))
-                                            .into_any_element(),
-                                        Section::Help => div()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_6()
-                                            .child(settings::trouble(
+                                                })),
+                                            )
+                                            .into_any_element()
+                                        }
+                                        Section::Shortcuts => {
+                                            let on: hotkeys::OnEdit = {
+                                                let entity = entity.clone();
+                                                Rc::new(move |edit, window, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
+                                                        cx.notify();
+                                                    })
+                                                })
+                                            };
+                                            // ホットキーの行は名前のほかに約 334px を使うので、2列の1列には収まらない。
+                                            // 一覧は2列の上に全幅で置き、一覧から選ぶ・アプリのキーをその下の2列に振り分ける。
+                                            crate::part::stack()
+                                                .child(crate::part::across(
+                                                    self.hotkeys.render(lang, &self.desktop, on.clone()),
+                                                ))
+                                                .child(crate::part::columns(
+                                                    self.hotkeys.render_list(lang, on),
+                                                    settings::app_keys(lang),
+                                                ))
+                                                .into_any_element()
+                                        }
+                                        Section::System => crate::part::columns(
+                                            crate::part::stack()
+                                                .child(settings::desktop(
+                                                    lang,
+                                                    self.desktop.tray_error.as_deref(),
+                                                ))
+                                                .child(settings::diagnostics(
+                                                    lang,
+                                                    self.stats.as_ref(),
+                                                    send.clone(),
+                                                )),
+                                            crate::part::stack()
+                                                .child(settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold))
+                                                .child(settings::plugins(
+                                                    lang,
+                                                    self.cleared.as_ref(),
+                                                    send,
+                                                )),
+                                        )
+                                        .into_any_element(),
+                                        Section::Help => crate::part::columns(
+                                            settings::trouble(
                                                 lang,
                                                 self.desktop.tray_error.is_none(),
-                                            ))
-                                            .child(settings::glossary(lang))
-                                            .into_any_element(),
+                                            ),
+                                            settings::glossary(lang),
+                                        )
+                                        .into_any_element(),
                                     },
                                     lang,
                                 )),
                                 Page::Vst => this.child(crate::part::columns(
                                     self.vst.render(lang, cx, send.clone()),
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_3()
+                                    crate::part::stack()
+                                        .child(self.vst.render_scan(lang, send.clone()))
                                         .child(self.scan_folders.render(
                                             lang,
                                             self.vst.scanning(),
@@ -2014,15 +1933,97 @@ impl Render for MainView {
                                 )),
                             }
                                     }),
-                                )), color::background())
-                                .h_full()
-                                .min_w_0()
-                                .flex_1(),
+                                ),
+                                // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
+                                banner,
+                            ),
                         ),
                     ),
             )
             .child(self.render_safety_column(cx))
     }
+}
+
+/// 上のお知らせ。ページの上端に浮く面（`popover` に注意の色を薄く重ねた `color::notice`）として重ね、× か Esc で閉じる。
+/// GPUI Kit の Alert の閉じる印はキーで届かないので、自前の面に読み上げの名前を付けた閉じるボタンを置く。
+/// `inset` はページの外周（`part::page_inset`）で、左右をページの中身にそろえる。
+fn message_banner(
+    message: Message,
+    lang: Lang,
+    entity: &Entity<MainView>,
+    inset: Pixels,
+) -> impl IntoElement {
+    let close = entity.clone();
+    div()
+        .absolute()
+        .top(color::space("item"))
+        .left(inset)
+        .right(inset)
+        .child(
+            div()
+                .id("message")
+                .role(Role::Alert)
+                // GPUI は重なった要素の下にもクリックを届けるので、面の下に隠れた操作を押させない。
+                // 送り（ホイール）は下のページへ通す。止めるのは面だけで、横の空いた所は下を押せる。
+                .block_mouse_except_scroll()
+                .max_w(color::width("column-max"))
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .rounded(px(color::radius("card")))
+                .border_1()
+                .border_color(color::warning().opacity(color::opacity("edge")))
+                .bg(color::notice())
+                .shadow_md()
+                .child(Icon::new(IconName::TriangleAlert).text_color(color::warning()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_sm().child(message.text))
+                        .when_some(message.detail, |this, detail| {
+                            this.child(crate::part::hint("message-detail", lang, detail))
+                        })
+                        .when(message.connect, |this| {
+                            let entity = entity.clone();
+                            this.child(
+                                Button::new("message-connect")
+                                    .label(core(lang, keys::OPEN_CONNECT))
+                                    .icon(IconName::ChevronRight)
+                                    .outline()
+                                    .xsmall()
+                                    .on_click(move |_, _, cx| {
+                                        entity.update(cx, |this, cx| {
+                                            this.message = None;
+                                            this.open(Page::Connect);
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                        }),
+                )
+                .child(
+                    Button::new("message-close")
+                        .icon(IconName::Close)
+                        .ghost()
+                        .small()
+                        .tooltip(core(lang, keys::CLOSE))
+                        .accessibility_label(core(lang, keys::CLOSE))
+                        .on_click(move |_, _, cx| {
+                            close.update(cx, |this, cx| {
+                                this.message = None;
+                                cx.notify();
+                            })
+                        }),
+                ),
+        )
 }
 
 /// 並びの中の位置（無ければ先頭）。

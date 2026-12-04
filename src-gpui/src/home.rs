@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use auralyn_ui_model::chain::Shown;
 use auralyn_ui_model::flow::{Flow, Mode, Sample};
-use auralyn_ui_model::meter;
+use auralyn_ui_model::{meter, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable as _};
@@ -24,10 +24,22 @@ const BEFORE_LINE_ALPHA: f32 = 0.7;
 const AFTER_ALPHA: f32 = 0.95;
 /// 話し声のちょうど良い大きさの帯の不透明度。波形より目立たせない。
 const BAND_ALPHA: f32 = 0.12;
+/// 加工後の上端に差す赤紫の線（BRANDING：オーロラの先端にだけ淡い赤紫）。
+const TIP_LINE_WIDTH: f32 = 1.;
+const TIP_ALPHA: f32 = 0.9;
+/// 目盛りの数字の欄の幅と、数字の行の高さ（12px の字を目盛りの線の高さに中央でそろえる）。
+const SCALE_WIDTH: f32 = 24.;
+const SCALE_LINE: f32 = 12.;
+/// 数字を付ける目盛り（dBFS）。−6 の線は 0 の線と 2.4px しか離れず数字が重なるので、
+/// 線と適正の帯の上端で示し、数字は付けない。
+const LABELED_DB: [f32; 3] = [0., -30., -60.];
 /// 波形の片側の高さの上限（段の半分に対する割合）。
 const WAVE_SPAN: f32 = 0.92;
-/// 声の通り道の段の高さ。値と名前の2行。
-const STAGE_HEIGHT: f32 = 44.;
+/// 声の通り道の段の高さ。値の1行と、名前の2行分。
+const STAGE_HEIGHT: f32 = 60.;
+/// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、狭い段では2行に折り返す。
+/// 1行の名前も同じ高さを取り、段ごとに値の行の位置をずらさない。
+const STAGE_NAME_HEIGHT: f32 = 36.;
 
 /// 音の流れの帯。停止中と、まだ値が届いていないあいだは区画ごと出さない。
 /// `music` のときは声と呼ばず、話し声の大きさの帯も敷かない（音楽の大きさの目安ではない）。
@@ -46,17 +58,11 @@ pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoEleme
         },
     );
     Some(
-        div()
+        crate::part::panel()
             .id("sound-flow")
             .role(Role::Region)
             .aria_label(title)
-            .flex()
-            .flex_col()
             .gap_1()
-            .px_4()
-            .py_2()
-            .rounded(px(color::radius("card")))
-            .bg(color::card())
             .child(
                 div()
                     .flex()
@@ -67,27 +73,52 @@ pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoEleme
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title)),
             )
             .child(
-                div()
-                    .id("sound-flow-graph")
-                    .role(Role::Image)
-                    .aria_label(core(lang, keys::FLOW_GRAPH))
-                    .w_full()
-                    .h(px(WAVE_HEIGHT))
-                    // 計器は地の色に沈める（DESIGN 5.1）。
-                    .rounded(px(color::radius("xs")))
-                    .bg(color::background())
-                    .child(
-                        canvas(
-                            |_, _, _| {},
-                            move |bounds, _, window, _| {
-                                paint_wave(bounds, &samples, mode, !music, window)
-                            },
-                        )
-                        .size_full(),
-                    ),
+                div().flex().gap_1().child(scale()).child(
+                    div()
+                        .id("sound-flow-graph")
+                        .role(Role::Image)
+                        .aria_label(core(lang, keys::FLOW_GRAPH))
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(WAVE_HEIGHT))
+                        // 計器は地より沈める（DESIGN 5.1）。
+                        .rounded(px(color::radius("xs")))
+                        .bg(color::well())
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, _| {
+                                    paint_wave(bounds, &samples, mode, !music, window)
+                                },
+                            )
+                            .size_full(),
+                        ),
+                ),
             )
             .child(legend(lang, !music)),
     )
+}
+
+/// 波形の左の dB の数字。上半分の目盛りの線の高さに置く（下半分は同じ目盛りの鏡）。
+fn scale() -> impl IntoElement {
+    let mid = WAVE_HEIGHT / 2.;
+    div()
+        .flex_none()
+        .relative()
+        .w(px(SCALE_WIDTH))
+        .h(px(WAVE_HEIGHT))
+        .text_xs()
+        .line_height(px(SCALE_LINE))
+        .text_color(color::muted())
+        .children(LABELED_DB.map(|db| {
+            let y = mid - mid * meter::db_position(db) * WAVE_SPAN;
+            div()
+                .absolute()
+                .right_0()
+                // 線の高さに中央でそろえる。0 の数字は上へ少しはみ出す（切らない）。
+                .top(px(y - SCALE_LINE / 2.))
+                .child(number::fixed(db, 0))
+        }))
 }
 
 fn legend(lang: Lang, band: bool) -> impl IntoElement {
@@ -135,7 +166,7 @@ fn legend(lang: Lang, band: bool) -> impl IntoElement {
                         div()
                             .w(px(16.))
                             .h(px(8.))
-                            .bg(color::primary().opacity(BAND_ALPHA)),
+                            .bg(color::aurora_green().opacity(BAND_ALPHA)),
                     )
                     .child(core(lang, keys::FLOW_COMFORT)),
             )
@@ -183,6 +214,19 @@ fn paint_wave(
     let after = |s: &Sample| s.after;
     let before = |s: &Sample| s.before;
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        // dB の目盛りの線（メーターと同じ目盛り）。上下は同じ目盛りの鏡、下端の −60 は中央の1本。
+        for db in meter::SCALE_DB {
+            let at = meter::db_position(db) * WAVE_SPAN;
+            for sign in [-1., 1.] {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(bounds.origin.x, center + mid * (sign * at)),
+                        size(width, px(1.)),
+                    ),
+                    color::border(),
+                ));
+            }
+        }
         if band {
             let (low, high) = meter::comfortable_band();
             for sign in [-1., 1.] {
@@ -193,7 +237,8 @@ fn paint_wave(
                         point(bounds.origin.x, top),
                         size(width, (edges[0] - edges[1]).abs()),
                     ),
-                    color::primary().opacity(BAND_ALPHA),
+                    // 主色ではなくオーロラの緑の薄い塗り（ゲーミングで蛍光の赤紫にしない）。
+                    color::aurora_green().opacity(BAND_ALPHA),
                 ));
             }
         }
@@ -203,6 +248,12 @@ fn paint_wave(
         fill.add_polygon(&outline, true);
         if let Ok(path) = fill.build() {
             window.paint_path(path, color::aurora_fill(AFTER_ALPHA));
+        }
+        // 加工後の上端（先端）にだけ、淡い赤紫を細く差す。
+        let mut tip = PathBuilder::stroke(px(TIP_LINE_WIDTH));
+        tip.add_polygon(&points(after, -1.), false);
+        if let Ok(path) = tip.build() {
+            window.paint_path(path, color::aurora_rose().opacity(TIP_ALPHA));
         }
         for sign in [-1., 1.] {
             let mut line = PathBuilder::stroke(px(BEFORE_LINE_WIDTH));
@@ -270,17 +321,13 @@ pub fn voice_path(
             .text_color(color::muted())
             .flex_shrink_0()
     };
-    div()
+    crate::part::panel()
         .id("voice-path")
         .role(Role::Group)
         .aria_label(core(lang, keys::VOICE_PATH))
-        .flex()
+        .flex_row()
         .items_center()
         .gap_1()
-        .px_2()
-        .py_2()
-        .rounded(px(color::radius("card")))
-        .bg(color::card())
         .child(
             Icon::new(IconName::MicVocal)
                 .text_color(color::muted())
@@ -332,10 +379,14 @@ pub fn voice_path(
                             .child(
                                 div()
                                     .w_full()
+                                    .h(px(STAGE_NAME_HEIGHT))
                                     .text_xs()
+                                    .line_height(relative(1.5))
                                     .text_color(color::muted())
                                     .text_center()
-                                    .truncate()
+                                    // Button の中は折り返さない（whitespace_nowrap）ので、名前だけ折り返す。
+                                    .whitespace_normal()
+                                    .line_clamp(2)
                                     .child(stage.name),
                             ),
                     )

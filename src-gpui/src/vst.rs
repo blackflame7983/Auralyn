@@ -58,8 +58,6 @@ pub struct Ops {
     pub gain: fn(String, f32) -> Command,
     /// 動かしている間の音量（送るだけ）。`None` は離したときだけ送る。
     pub preview_gain: Option<fn(String, f32) -> Command>,
-    /// カードの中に並べる。枠を重ねず、地の色の面で1つずつ区切る（DESIGN 5.1）。
-    pub inset: bool,
 }
 
 /// 声用の並び。
@@ -72,7 +70,6 @@ const VOICE: Ops = Ops {
     mute: |id, muted| Command::SetPluginMuted { id, muted },
     gain: |id, gain| Command::SetPluginGain { id, gain },
     preview_gain: Some(|id, gain| Command::PreviewPluginGain { id, gain }),
-    inset: false,
 };
 
 /// 並びの描き方：どの並びか、追加・削除・並べ替えを止めるか（ミックス後の VST は音声を止めてから）、表示言語。
@@ -269,14 +266,12 @@ impl VstPage {
         .icon(IconName::SlidersHorizontal)
     }
 
+    /// VST のページの左：上に候補の検索と追加、下に並び（音が通る順）。
+    /// 狭い窓で1列に折り返しても、足す操作が並びより先に（Tab でも先に）来るよう、並びのカードの先頭に置く。
     pub fn render(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
         let scanning = self.scanning == Some(true);
         let chosen = self.catalog.read(cx).selected_value().cloned();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .max_w(px(640.))
+        crate::part::panel()
             .child(
                 div()
                     .flex()
@@ -284,7 +279,7 @@ impl VstPage {
                     .items_center()
                     .gap_2()
                     .child(
-                        div().flex_1().min_w(px(240.)).child(
+                        div().flex_1().min_w(color::width("flex-min")).child(
                             Select::new(&self.catalog)
                                 .placeholder(core(lang, keys::VST_SEARCH))
                                 .search_placeholder(core(lang, keys::VST_SEARCH))
@@ -303,25 +298,8 @@ impl VstPage {
                                     send(Command::AddPlugin(candidate), cx);
                                 }
                             })
-                    })
-                    .child({
-                        let send = send.clone();
-                        Button::new("vst-refresh")
-                            .label(core(lang, keys::VST_REFRESH))
-                            .outline()
-                            .loading(scanning)
-                            .disabled(scanning)
-                            .on_click(move |_, _, cx| send(Command::ScanPlugins, cx))
                     }),
             )
-            .when(scanning, |this| {
-                this.child(
-                    div()
-                        .text_sm()
-                        .text_color(color::muted())
-                        .child(core(lang, keys::VST_SCANNING)),
-                )
-            })
             .map(|this| {
                 if self.rack.is_empty() {
                     this.child(
@@ -340,9 +318,35 @@ impl VstPage {
                         locked: false,
                         lang,
                     };
-                    this.child(list(&self.rack, &self.gains, look, send.clone()))
+                    this.child(list(&self.rack, &self.gains, look, send))
                 }
             })
+    }
+
+    /// VST のページの右の先頭：候補を探し直す・その様子・読めていない VST を読み直す。
+    pub fn render_scan(&self, lang: Lang, send: OnCommand) -> impl IntoElement {
+        let scanning = self.scanning == Some(true);
+        crate::part::panel()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child({
+                        let send = send.clone();
+                        Button::new("vst-refresh")
+                            .label(core(lang, keys::VST_REFRESH))
+                            .outline()
+                            .small()
+                            .loading(scanning)
+                            .disabled(scanning)
+                            .on_click(move |_, _, cx| send(Command::ScanPlugins, cx))
+                    })
+                    .when(scanning, |this| {
+                        this.child(note(core(lang, keys::VST_SCANNING)))
+                    }),
+            )
             .when(self.rack.iter().any(|slot| !slot.loaded), |this| {
                 this.child(
                     div()
@@ -522,16 +526,11 @@ fn row(
         .px_3()
         .py_2()
         .rounded(px(crate::color::radius("sm")))
-        // 枠の線は、落とす先の目印（drag_over）にも使うので、カードの中でも幅を取っておく。
+        // 並びはカードの中に置くので、枠を重ねず地の色の面で1つずつ区切る（DESIGN 5.1）。
+        // 枠の線は落とす先の目印（drag_over）に使うので、幅を取っておき地の色で塗る。
         .border_1()
-        .map(|this| {
-            if ops.inset {
-                this.border_color(color::background())
-                    .bg(color::background())
-            } else {
-                this.border_color(color::border()).bg(color::card())
-            }
-        })
+        .border_color(color::background())
+        .bg(color::background())
         .child(top)
         .child(tools)
         .when(!locked, |this| {

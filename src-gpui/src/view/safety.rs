@@ -322,7 +322,8 @@ fn meter_bar(id: &'static str, reading: &Meter, lang: Lang) -> impl IntoElement 
         .h(px(16.))
         .rounded(px(color::radius("xs")))
         .overflow_hidden()
-        .bg(color::track())
+        // 計器の溝は地より沈める（DESIGN 5.1）。
+        .bg(color::well())
         .child(
             div()
                 .absolute()
