@@ -67,7 +67,7 @@ pub struct MixPanel {
     pair: Entity<Names>,
     /// 「二重再生や循環が起きないよう設定した」。入力元か2つ目の選択を選び直すと外れる。
     confirmed: Rc<Cell<bool>>,
-    /// 声とオケの音量（0〜200%）。離したときに送る。
+    /// 声とオケの音量（0〜200%）。動かしている間は送るだけ、離したときに保存する。
     voice_gain: Level,
     music_gain: Level,
     /// 時間差（ms）の入力欄と、最後に欄に入れた・送った値。届いた値がこれと同じなら、入力中の文字を消さない。
@@ -79,7 +79,7 @@ pub struct MixPanel {
 }
 
 impl MixPanel {
-    /// `send` はスライダーを離したときの送り先。
+    /// `send` はスライダーの音量と時間差の欄の送り先。
     pub fn new<V: 'static>(
         window: &mut Window,
         cx: &mut Context<V>,
@@ -96,12 +96,11 @@ impl MixPanel {
         let shown_offset: Rc<Cell<Option<i32>>> = Rc::default();
         let on_gain = |change: fn(f32) -> Change| {
             move |this: &mut V, _, event: &SliderEvent, _: &mut Context<V>| {
-                if let SliderEvent::Release(value) = event {
-                    send(
-                        this,
-                        Command::Mix(MixAction::Levels(change(value.end() / 100.))),
-                    );
-                }
+                let action = match event {
+                    SliderEvent::Change(value) => MixAction::Preview(change(value.end() / 100.)),
+                    SliderEvent::Release(value) => MixAction::Levels(change(value.end() / 100.)),
+                };
+                send(this, Command::Mix(action));
             }
         };
         let unconfirm = |confirmed: Rc<Cell<bool>>| {

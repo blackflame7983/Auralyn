@@ -1,10 +1,11 @@
 //! 画面どうしで同じ形の部品：見出しつきの区画と、補足の文、ファイルの窓。画面からエンジンへの命令の送り口。
 //! 量（`Level`）・ミュート（`mute`）・開閉の行（`disclosure`）は、役割ごとにここの1つだけを使う（`source_rules` の試験）。
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use auralyn_ui_model::slider::Gesture;
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{transition, transition_with_status, MotionStatus, Presence, Transition};
@@ -1041,8 +1042,38 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
 }
 
 thread_local! {
-    /// 最後に動き始めた（`Change` を出した）スライダー。画面のスレッドだけが触る。
-    static MOVING: Cell<Option<EntityId>> = const { Cell::new(None) };
+    /// 動かしている途中のつまみと、それを最後の描画で使える状態で描いたか。画面のスレッドだけが触る。
+    static GESTURE: RefCell<Gesture<WeakEntity<SliderState>>> = const { RefCell::new(Gesture::new()) };
+}
+
+/// 描画の始め（`MainView::render`）に呼ぶ。前の描画で、動かしている途中のつまみを描かなかったら
+/// （区画を畳む・画面を移る・表示が替わる・使えなくなる）、今の値で離したことにする（`finish`）。
+pub fn begin_pass(window: &mut Window, cx: &mut App) {
+    finish(GESTURE.with_borrow_mut(Gesture::begin_pass), window, cx);
+}
+
+/// 描画の合間（`MainView::tick`）に呼ぶ。描き直しが来なくても、描かれなくなったつまみを待たせない。
+pub fn finish_unseen(window: &mut Window, cx: &mut App) {
+    finish(GESTURE.with_borrow_mut(Gesture::lost), window, cx);
+}
+
+/// 窓をトレイへ隠すとき（隠れている間は描かない）と、配信 VST の保存のように今の値をまとめて扱う操作の前に呼ぶ。
+/// 描いていても離したことにする。`Release` は今の処理のあとで購読へ届くので、確定より後に送るものは `defer` する。
+pub fn finish_moving(window: &mut Window, cx: &mut App) {
+    finish(GESTURE.with_borrow_mut(Gesture::take), window, cx);
+}
+
+/// 描かれなくなったつまみを今の値で離したことにし（`Release` を出すので、使う側が確定する）、ポインタのドラッグも終える。
+/// 描かれていないスライダーには離したことが届かず、試しの値がエンジンに残って、あとの別の確定に混ざって保存されるため。
+/// `handle_release` は押されている印が立っているときだけ出して印を下ろすので、あとでマウスを離しても2回目は出ない。
+/// ドラッグを終えないと、押したまま戻ったときに同じドラッグの `on_drag_move` でまた動き出し、離して2回目の確定が走る。
+/// つまみが消えていれば（VST の行を消したなど）持ち主を下ろすだけで、ドラッグには触れない（そのあと始めた別のドラッグかもしれない）。
+fn finish(lost: Option<WeakEntity<SliderState>>, window: &mut Window, cx: &mut App) {
+    let Some(state) = lost.and_then(|slider| slider.upgrade()) else {
+        return;
+    };
+    state.update(cx, |state, cx| state.handle_release(cx));
+    cx.stop_active_drag(window);
 }
 
 /// 量を変える1つ（音量・強さ・天井など）。スライダーの状態と、既定の値（溝の目印、ダブルクリックと ↶ で戻す値）を持つ。
@@ -1052,7 +1083,6 @@ thread_local! {
 pub struct Level {
     state: Entity<SliderState>,
     default: f32,
-    held: Rc<Cell<bool>>,
     /// 値のボタンのフォーカス。数の欄を出している間（ボタンを描かない間）も残し、Enter・Esc で閉じたら戻す。
     focus: FocusHandle,
 }
@@ -1067,23 +1097,18 @@ impl Level {
                 .step(step)
                 .default_value(default)
         });
-        let held: Rc<Cell<bool>> = Rc::default();
-        // キー・数の入力・ダブルクリックは Change のすぐあとに Release が来るので、動かしている間にならない。
-        cx.subscribe(&state, {
-            let held = held.clone();
-            move |state, event: &SliderEvent, _| {
-                let moving = matches!(event, SliderEvent::Change(_));
-                if moving {
-                    MOVING.set(Some(state.entity_id()));
-                }
-                held.set(moving);
-            }
+        // キー・数の入力・ダブルクリックは Change のすぐあとに Release が来るので、動かしている途中にならず、
+        // ほかのつまみを動かしている途中に来ても持ち主を替えない（`Gesture::changed`）。
+        cx.subscribe(&state, |state, event: &SliderEvent, _| {
+            GESTURE.with_borrow_mut(|gesture| match event {
+                SliderEvent::Change(_) => gesture.changed(state.downgrade()),
+                SliderEvent::Release(_) => gesture.released(&state),
+            })
         })
         .detach();
         Self {
             state,
             default,
-            held,
             focus: cx.focus_handle().tab_stop(true),
         }
     }
@@ -1098,12 +1123,10 @@ impl Level {
         self.state.read(cx).value().end()
     }
 
-    /// 動かしている間か：`Change` のあと `Release` がまだ来ず、ポインタのドラッグが続いていて、最後に動き始めたのがこのつまみ。
-    /// `Release` はスライダーが描かれていて使える間しか届かない（画面を移る・行が消える・使えなくなると来ない）が、
-    /// ドラッグは窓のどこで離しても終わる（gpui-pre の `dispatch_mouse_event`）。押しただけで動かしていない間はドラッグではない。
-    /// 途中で離れたつまみの印は、ほかのつまみを動かし始めた時点で効かなくする（どのスライダーのドラッグかは gpui-base が外に出さない）。
+    /// 動かしている間か：このつまみが動かしている途中（`Change` のあと `Release` がまだ来ない）で、ポインタのドラッグが続いている。
+    /// 押しただけで動かしていない間はドラッグではない。描かれなくなったら `begin_pass` などが離したことにする。
     pub fn held(&self, cx: &App) -> bool {
-        self.held.get() && cx.has_active_drag() && MOVING.get() == Some(self.state.entity_id())
+        cx.has_active_drag() && GESTURE.with_borrow(|gesture| gesture.owns(&self.state))
     }
 
     /// エンジンや保存から読んだ値にする。動かしている間は動かさない（離したときの値が送られる）。
@@ -1372,6 +1395,10 @@ pub fn mute(id: impl Into<ElementId>, lang: Lang, muted: bool, what: Muting) -> 
 /// 目盛りは均等（部品の Linear）とする。
 fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl IntoElement {
     use auralyn_ui_model::slider::{fill, fraction};
+    // 使える状態で描いたつまみだけが、離したことを受ける（使えないと Slider はマウスを離したことを聞かない）。
+    if !disabled {
+        GESTURE.with_borrow_mut(|gesture| gesture.drawn(&level.state));
+    }
     let state = level.state.read(cx);
     let (min, max, value) = (state.min_value(), state.max_value(), state.value().end());
     let mark = level.default;

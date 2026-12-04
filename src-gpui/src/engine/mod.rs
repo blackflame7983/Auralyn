@@ -269,6 +269,12 @@ impl Command {
                 Command::PostMix(PostAction::Gain { id, .. }, _),
                 Command::PostMix(PostAction::Gain { id: other, .. }, _)
             ) if id == other
+        ) || matches!(
+            (self, earlier),
+            (
+                Command::PostMix(PostAction::Gain { id, .. } | PostAction::PreviewGain { id, .. }, _),
+                Command::PostMix(PostAction::PreviewGain { id: other, .. }, _)
+            ) if id == other
         ) || {
             use auralyn_ui_model::mix::Change::{MusicGain, VoiceGain};
             matches!(
@@ -281,7 +287,13 @@ impl Command {
                     Command::Mix(MixAction::Levels(MusicGain(_)))
                 )
             )
-        }
+        } || matches!(
+            (self, earlier),
+            (
+                Command::Mix(MixAction::Levels(change) | MixAction::Preview(change)),
+                Command::Mix(MixAction::Preview(other))
+            ) if std::mem::discriminant(change) == std::mem::discriminant(other)
+        )
     }
 }
 
@@ -1415,6 +1427,69 @@ mod tests {
         assert!(!preview(Change::Amount(0.6)).supersedes(&preview(Change::Strength(0.5))));
         assert!(!preview(Change::Amount(0.6)).supersedes(&Command::SetSound(Change::Amount(0.5))));
         assert!(!Command::SetSound(Change::Amount(0.6)).supersedes(&preview(Change::Amount(0.5))));
+    }
+
+    /// 配信ミックスの音量を動かしている間に溜まった命令：同じつまみの前の試しだけを飛ばし、離したときの確定は残す。
+    #[test]
+    fn mix_previews_collapse_per_slider_and_never_drop_the_saving_change() {
+        use auralyn_ui_model::mix::Change::{MusicGain, VoiceGain};
+        let preview = |change| Command::Mix(MixAction::Preview(change));
+        let commit = |change| Command::Mix(MixAction::Levels(change));
+        let pending = [
+            preview(VoiceGain(0.5)),
+            preview(MusicGain(0.4)),
+            preview(VoiceGain(0.6)),
+            commit(VoiceGain(0.7)),
+            preview(VoiceGain(0.8)),
+        ];
+        let order: Vec<String> = order(&pending).iter().map(|c| format!("{c:?}")).collect();
+        assert_eq!(
+            order,
+            [
+                "Mix(Preview(MusicGain(0.4)))",
+                "Mix(Levels(VoiceGain(0.7)))",
+                "Mix(Preview(VoiceGain(0.8)))"
+            ]
+        );
+    }
+
+    /// 配信音を仕上げる VST の音量も同じ：VST ごとに前の試しだけを飛ばし、確定（版を進める `Gain`）は残す。
+    #[test]
+    fn post_mix_gain_previews_collapse_per_plugin_and_never_drop_the_committing_gain() {
+        let preview = |id: &str, gain| {
+            Command::PostMix(
+                PostAction::PreviewGain {
+                    id: id.into(),
+                    gain,
+                },
+                None,
+            )
+        };
+        let commit = |id: &str, gain| {
+            Command::PostMix(
+                PostAction::Gain {
+                    id: id.into(),
+                    gain,
+                },
+                None,
+            )
+        };
+        let pending = [
+            preview("a", 0.5),
+            preview("b", 0.4),
+            preview("a", 0.6),
+            commit("a", 0.7),
+            preview("a", 0.8),
+        ];
+        let order: Vec<String> = order(&pending).iter().map(|c| format!("{c:?}")).collect();
+        assert_eq!(
+            order,
+            [
+                r#"PostMix(PreviewGain { id: "b", gain: 0.4 }, None)"#,
+                r#"PostMix(Gain { id: "a", gain: 0.7 }, None)"#,
+                r#"PostMix(PreviewGain { id: "a", gain: 0.8 }, None)"#
+            ]
+        );
     }
 
     #[test]

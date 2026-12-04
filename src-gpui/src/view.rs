@@ -386,7 +386,8 @@ impl MainView {
         let hidden = Rc::new(Cell::new(false));
         if desktop.tray_error.is_none() {
             let hidden = hidden.clone();
-            window.on_window_should_close(cx, move |window, _| {
+            window.on_window_should_close(cx, move |window, cx| {
+                crate::part::finish_moving(window, cx);
                 desktop::set_shown(window, false);
                 hidden.set(true);
                 false
@@ -518,6 +519,7 @@ impl MainView {
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::part::finish_unseen(window, cx);
         let mut changed = false;
         for notice in self.engine.notices.try_iter().collect::<Vec<_>>() {
             self.apply(notice, window, cx);
@@ -1470,8 +1472,10 @@ impl MainView {
 }
 
 impl Render for MainView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let started = self.frame_stats.is_some().then(Instant::now);
+        // スライダー（`part::Level` の行）はどれも、この描画の中で描く（画面の Entity はこれだけで、使い回し（`cached`）もしない）。
+        crate::part::begin_pass(window, cx);
         let lang = self.lang;
         let entity = cx.entity();
         let help = self.page == Page::Settings && self.settings_section == Section::Help;
