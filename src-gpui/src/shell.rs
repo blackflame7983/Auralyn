@@ -150,7 +150,7 @@ pub fn rail(
         .flex()
         .flex_col()
         .py_2()
-        .px_1()
+        .px_0p5()
         .gap_1()
         .border_r_1()
         .border_color(color::border())
@@ -202,6 +202,9 @@ fn rail_item(
         .when_some(tip, |this, tip| this.tooltip(tip))
         .w_full()
         .h(px(RAIL_ITEM_HEIGHT))
+        // 名前は省かずに1行で出す。部品の左右の余白（10px）を外し、レールの中の 71px を名前に使う
+        // （英語の太字の「Connection」は 68px）。
+        .px_0()
         .child(
             div()
                 .flex()

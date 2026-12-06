@@ -20,7 +20,7 @@ impl Limit {
 pub struct Lookahead {
     /// 分離した配信用出力で、いま効いている。
     pub applied: bool,
-    /// いま抑えた量（dB）。
+    /// いま抑えている量（dB）。
     pub reduction_db: f32,
     /// 配信用に足した遅れ（サンプル）。
     pub samples: u32,
@@ -66,7 +66,7 @@ pub fn snap((min, max, step): (f32, f32, f32), value: f32) -> f32 {
 }
 
 /// 画面を見ている間、500ms ごとに読み直すか。反映待ちのあいだと、ON の true-peak 制限
-/// （「いま抑えた量」はホストが読むたびに戻すので読み続けないと古い値が残る）。
+/// （「いま抑えている量」はホストが読むたびに戻すので読み続けないと古い値が残る）。
 pub fn polls(peak: Option<Peak>) -> bool {
     peak.is_some_and(|peak| peak.pending || (peak.enabled && peak.lookahead.is_some()))
 }
@@ -81,11 +81,30 @@ pub fn moves_sliders(before: Option<Peak>, after: Peak, answered: bool, dragging
 
 /// true-peak 制限がいま下げている量（dB）。ON で、分けた配信用の出力に効いているときだけ。
 /// 500ms ごとに読み直した値をそのまま使う（`polls`）。
-pub fn acting_reduction(peak: Option<Peak>) -> Option<f32> {
+fn acting_reduction(peak: Option<Peak>) -> Option<f32> {
     peak.filter(|peak| peak.enabled)?
         .lookahead
         .filter(|lookahead| lookahead.applied)
         .map(|lookahead| lookahead.reduction_db)
+}
+
+/// true-peak 制限の「いま抑えている量」を出す所。同じ量は1か所だけに出す（DESIGN 6）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reduction {
+    /// 音づくりの「いまの効き」の列の行。
+    Effect(f32),
+    /// 制限のカードの1行。
+    Card(f32),
+}
+
+/// `running` は音声が動いているか（「いまの効き」の列は、止まっている間は量を出さない）。
+/// 動いていて ON で分けた配信用の出力に効いている間は列が出し、ほかの間（止まっている・OFF・分けていない）は
+/// 読めていればカードが出す。
+pub fn reduction(peak: Option<Peak>, running: bool) -> Option<Reduction> {
+    match acting_reduction(peak) {
+        Some(db) if running => Some(Reduction::Effect(db)),
+        _ => Some(Reduction::Card(peak?.lookahead?.reduction_db)),
+    }
 }
 
 /// `None` は状態を読めていない（音声が止まっているときも読めない）。
@@ -179,6 +198,44 @@ mod tests {
         assert_eq!(acting_reduction(true_peak(false, true)), None);
         assert_eq!(acting_reduction(peak(true, false)), None, "sample の制限");
         assert_eq!(acting_reduction(None), None);
+    }
+
+    #[test]
+    fn true_peak_reduction_is_shown_in_one_place() {
+        let true_peak = |enabled, applied| {
+            Some(Peak {
+                enabled,
+                lookahead: Some(Lookahead {
+                    applied,
+                    reduction_db: 3.5,
+                    samples: 64,
+                }),
+                ..peak(true, false).unwrap()
+            })
+        };
+        // 動いていて効いている間は「いまの効き」の列だけ。
+        assert_eq!(
+            reduction(true_peak(true, true), true),
+            Some(Reduction::Effect(3.5))
+        );
+        // 列が量を出さない間は、カードが出す。
+        assert_eq!(
+            reduction(true_peak(true, true), false),
+            Some(Reduction::Card(3.5)),
+            "止まっている"
+        );
+        assert_eq!(
+            reduction(true_peak(false, true), true),
+            Some(Reduction::Card(3.5)),
+            "OFF"
+        );
+        assert_eq!(
+            reduction(true_peak(true, false), true),
+            Some(Reduction::Card(3.5)),
+            "分けていない"
+        );
+        assert_eq!(reduction(peak(true, false), true), None, "sample の制限");
+        assert_eq!(reduction(None, true), None);
     }
 
     #[test]

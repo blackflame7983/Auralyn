@@ -55,7 +55,7 @@ use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
-use auralyn_ui_model::peak::Limit;
+use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Exit};
@@ -1128,7 +1128,7 @@ impl MainView {
         let running = self.phase.running();
         let now = Instant::now();
         let held = |stage: chain::Stage| stage.held(now).filter(|_| running);
-        // まだ読めていない段は、OFF と見せずに「—」にする。
+        // まだ読めていない段は、OFF と見せずに「—」にする（`home::unread_or`）。
         let [noise_on, effects_on, peak_on] = self.sound.stages_on();
         let (passing, total) = self.vst.counts();
         let stage = |id, icon, key, on: Option<bool>, reading: chain::Stage, part| home::Stage {
@@ -1136,9 +1136,7 @@ impl MainView {
             icon,
             name: core(lang, key),
             on: on.unwrap_or(false),
-            value: on.map_or("\u{2014}".into(), |on| {
-                home::value(chain::shown(on, held(reading)), lang)
-            }),
+            value: on.map(|on| home::value(chain::shown(on, held(reading)), lang)),
             gauge: (running && on == Some(true)).then(|| reading.gauge()),
             goto: home::Goto::Sound(part),
         };
@@ -1164,7 +1162,7 @@ impl MainView {
                 icon: IconName::Puzzle,
                 name: core(lang, keys::RAIL_VST),
                 on: passing > 0,
-                value: format!("{passing}/{total}").into(),
+                value: Some(format!("{passing}/{total}").into()),
                 gauge: None,
                 goto: home::Goto::Vst,
             },
@@ -1920,8 +1918,9 @@ impl Render for MainView {
                                         )),
                                 )),
                                 Page::Sound => this.child(match self.shown_part() {
+                                    // 1つの区画の子も、広い窓では2列と同じ幅まで広げる（中央の半分以上を空けない、DESIGN 10.8）。
                                     Part::Modes => {
-                                        div().max_w(color::width("content")).child(self.presets.render(
+                                        crate::part::across(self.presets.render(
                                             lang,
                                             self.modes.current(),
                                             self.modes.render_status(lang, send.clone()),
@@ -1929,23 +1928,29 @@ impl Render for MainView {
                                             send,
                                         ))
                                     }
-                                    Part::Check => div().max_w(color::width("content")).child(self.voice.render(
+                                    Part::Check => crate::part::across(self.voice.render(
                                         lang,
                                         self.phase == Phase::Running,
                                         cx,
                                         send,
                                     )),
-                                    // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。
-                                    part => div().child(crate::part::beside(
-                                        self.sound.render(lang, part, self.modes.armed(), send),
-                                        self.sound.render_effect(
-                                            lang,
-                                            part,
-                                            self.phase.running(),
-                                            &self.reductions,
-                                            Instant::now(),
-                                        ),
-                                    )),
+                                    // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。補足は2列の上。
+                                    // 「いま抑えている量」を出す所はここで1回だけ決め、カードと「いまの効き」の両方へ渡す（DESIGN 6）。
+                                    part => {
+                                        let running = self.phase.running();
+                                        let reduction = peak::reduction(self.sound.true_peak.reading(), running);
+                                        crate::part::stack().children(self.sound.render_lead(lang, part)).child(crate::part::beside(
+                                            self.sound.render(lang, part, self.modes.armed(), reduction, send),
+                                            self.sound.render_effect(
+                                                lang,
+                                                part,
+                                                running,
+                                                reduction,
+                                                &self.reductions,
+                                                Instant::now(),
+                                            ),
+                                        ))
+                                    }
                                 }),
                                 Page::Connect => this.child(crate::part::columns(
                                     self.connect.render(

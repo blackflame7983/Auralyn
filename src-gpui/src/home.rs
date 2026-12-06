@@ -39,7 +39,8 @@ const WAVE_SPAN: f32 = 0.92;
 const STAGE_HEIGHT: f32 = 64.;
 /// 段の細いゲージの幅。段の幅いっぱいにすると区切りの線に見えるので、値の下に短く置く。
 const STAGE_GAUGE_WIDTH: f32 = 40.;
-/// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、狭い段では2行に折り返す。
+/// 段の名前の高さ（12px の2行、行の高さ 1.5）。名前は省かず、空白のある名前（英語）は狭い段では語の切れ目で2行に折り返す。
+/// 空白の無い名前（日本語）は字の間のどこでも切れてしまうので1行に保ち、その段は名前の幅より縮めない。
 /// 1行の名前も同じ高さを取り、段ごとに値の行の位置をずらさない。
 const STAGE_NAME_HEIGHT: f32 = 36.;
 
@@ -306,24 +307,31 @@ pub enum Goto {
     Vst,
 }
 
-/// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数。
+/// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数で、`None` は読めていない段（[`unread_or`]）。
 /// `gauge` はゲージに描く下げた量（dB）。測る段が ON で音声が流れている間だけ。
 pub struct Stage {
     pub id: &'static str,
     pub icon: IconName,
     pub name: &'static str,
     pub on: bool,
-    pub value: SharedString,
+    pub value: Option<SharedString>,
     pub gauge: Option<f32>,
     pub goto: Goto,
 }
 
 /// 段の値の文字。下げた量は数字の幅だけ変わる（数字は等幅、段の幅は固定）。
 pub fn value(shown: Shown, lang: Lang) -> SharedString {
-    match shown {
-        Shown::Off => core(lang, keys::POST_OFF).into(),
-        Shown::On => core(lang, keys::POST_ON).into(),
-        Shown::Down(db) => format!("\u{2212}{db} dB").into(),
+    shown
+        .text(core(lang, keys::POST_OFF), core(lang, keys::POST_ON))
+        .into()
+}
+
+/// 段の値の、見せる文字と読み上げる文字。`None`（読めていない段）は「—」と見せ、記号は読ませずに
+/// 大きな音を抑えるのカードと同じ「状態を確認できていません」と読む。声の通り道と音づくりの「いまの効き」が使う。
+pub fn unread_or(value: Option<SharedString>, lang: Lang) -> (SharedString, SharedString) {
+    match value {
+        Some(value) => (value.clone(), value),
+        None => ("\u{2014}".into(), core(lang, keys::PEAK_UNKNOWN).into()),
     }
 }
 
@@ -354,22 +362,25 @@ pub fn voice_path(
         )
         .children(stages.into_iter().flat_map(|stage| {
             let on_open = on_open.clone();
+            let (value, spoken) = unread_or(stage.value, lang);
             let label = core_with(
                 lang,
                 keys::VOICE_PATH_STAGE,
-                &[("name", &stage.name), ("value", &stage.value)],
+                &[("name", &stage.name), ("value", &spoken)],
             );
             let tint = if stage.on {
                 color::primary()
             } else {
                 color::muted()
             };
+            // 語の切れ目（空白）の無い名前は折り返さない（STAGE_NAME_HEIGHT）。
+            let wraps = stage.name.contains(' ');
             [
                 arrow().into_any_element(),
                 Button::new(stage.id)
                     .ghost()
                     .flex_1()
-                    .min_w_0()
+                    .when(wraps, |this| this.min_w_0())
                     .h(px(STAGE_HEIGHT))
                     .tooltip(label.clone())
                     .accessibility_label(label)
@@ -392,7 +403,7 @@ pub fn voice_path(
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(tint)
-                                            .child(stage.value),
+                                            .child(value),
                                     ),
                             )
                             // ゲージの無い段も同じ高さを取り、名前の位置をそろえる。
@@ -411,9 +422,8 @@ pub fn voice_path(
                                     .line_height(relative(1.5))
                                     .text_color(color::muted())
                                     .text_center()
-                                    // Button の中は折り返さない（whitespace_nowrap）ので、名前だけ折り返す。
-                                    .whitespace_normal()
-                                    .line_clamp(2)
+                                    // Button の中は折り返さない（whitespace_nowrap）ので、空白のある名前だけ折り返す。
+                                    .when(wraps, |this| this.whitespace_normal().line_clamp(2))
                                     .child(stage.name),
                             ),
                     )
@@ -426,4 +436,23 @@ pub fn voice_path(
                 .text_color(color::muted())
                 .flex_shrink_0(),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込み、標準の `#[test]` を隠すので、使う物だけを入れる。
+    use super::unread_or;
+    use crate::i18n::{core, keys, Lang};
+
+    /// 読めていない段は記号を読ませず、大きな音を抑えるのカードと同じ文言で読む（「確認中」と言い続けない）。
+    #[test]
+    fn an_unread_stage_shows_a_dash_and_reads_as_not_confirmed() {
+        for lang in [Lang::Ja, Lang::En] {
+            let (shown, spoken) = unread_or(None, lang);
+            assert_eq!(shown, "\u{2014}");
+            assert_eq!(spoken, core(lang, keys::PEAK_UNKNOWN));
+            let (shown, spoken) = unread_or(Some("ON".into()), lang);
+            assert_eq!((shown.as_ref(), spoken.as_ref()), ("ON", "ON"));
+        }
+    }
 }

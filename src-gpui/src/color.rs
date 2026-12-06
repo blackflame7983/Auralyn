@@ -22,38 +22,44 @@ fn store(theme: Theme) {
 /// テーマを替える。部品（gpui-kit）の明暗・色・角丸も合わせ、窓を描き直す（`Theme::update` が描き直す）。ゲーミングは暗い地。
 pub fn set_theme(theme: Theme, cx: &mut App) {
     store(theme);
-    let mode = match theme {
-        Theme::Light => gpui_kit::component::ThemeMode::Light,
-        Theme::Dark | Theme::Gaming => gpui_kit::component::ThemeMode::Dark,
-    };
-    gpui_kit::component::Theme::change(mode, None, cx);
+    gpui_kit::component::Theme::change(mode(theme), None, cx);
     gpui_kit::component::Theme::update(cx, |kit| {
-        paint_parts(&mut kit.colors);
+        paint_parts(&mut kit.colors, theme);
         kit.radius = px(radius("control"));
         kit.radius_lg = px(radius("lg"));
     });
 }
 
+/// 部品（gpui-kit）の明暗。ゲーミングは暗い地。
+fn mode(theme: Theme) -> gpui_kit::component::ThemeMode {
+    match theme {
+        Theme::Light => gpui_kit::component::ThemeMode::Light,
+        Theme::Dark | Theme::Gaming => gpui_kit::component::ThemeMode::Dark,
+    }
+}
+
 /// 部品（gpui-kit）の色も同じトークンから塗る。既定の灰色・青のままだと、選んだ印やスイッチにブランドの色が出ない。
-fn paint_parts(kit: &mut ThemeColor) {
-    let primary = primary();
+/// テーマを引数で受け、選んでいるテーマ（`THEME`）を読まずに塗る（試験はテーマごとに部品の色を作る）。
+fn paint_parts(kit: &mut ThemeColor, theme: Theme) {
+    let token = |name: &str| token_in(name, theme);
+    let primary = token("primary");
     let tint = primary.opacity(opacity("tint"));
     let destructive = token("destructive");
-    kit.background = background();
-    kit.foreground = foreground();
-    kit.border = border();
-    kit.window_border = border();
+    kit.background = token("background");
+    kit.foreground = token("foreground");
+    kit.border = token("border");
+    kit.window_border = token("border");
     // 部品は input を、入力欄・枠線のボタンの縁と、欄の地（30%）に使う。面の枠は薄いので、操作の縁の色を渡す。
-    kit.input = control_border();
+    kit.input = token("control-border");
     kit.ring = token("ring");
     kit.caret = primary;
     kit.selection = primary.opacity(opacity("selection"));
-    kit.popover = popover();
+    kit.popover = token("popover");
     kit.popover_foreground = token("popover-foreground");
-    kit.group_box = card();
-    kit.group_box_foreground = foreground();
-    kit.muted = track();
-    kit.muted_foreground = muted();
+    kit.group_box = token("card");
+    kit.group_box_foreground = token("foreground");
+    kit.muted = token("muted");
+    kit.muted_foreground = token("muted-foreground");
     kit.accent = token("accent");
     kit.accent_foreground = token("accent-foreground");
     kit.secondary = token("secondary");
@@ -69,7 +75,7 @@ fn paint_parts(kit: &mut ThemeColor) {
     kit.progress_bar = primary;
     kit.switch = token("input").opacity(opacity("half"));
     // 暗い地では、地と同じ色のつまみが OFF の溝に沈むので、文字の色にする。
-    kit.switch_thumb = foreground();
+    kit.switch_thumb = token("foreground");
     for (fill, text, hover, active, color, on) in [
         (
             &mut kit.primary,
@@ -108,7 +114,7 @@ fn paint_parts(kit: &mut ThemeColor) {
             &mut kit.warning_foreground,
             &mut kit.warning_hover,
             &mut kit.warning_active,
-            warning(),
+            token("warning"),
             token("warning-foreground"),
         ),
         (
@@ -116,7 +122,7 @@ fn paint_parts(kit: &mut ThemeColor) {
             &mut kit.success_foreground,
             &mut kit.success_hover,
             &mut kit.success_active,
-            success(),
+            token("success"),
             token("success-foreground"),
         ),
         (
@@ -155,9 +161,6 @@ pub fn background() -> Hsla {
 }
 pub fn card() -> Hsla {
     token("card")
-}
-pub fn popover() -> Hsla {
-    token("popover")
 }
 /// お知らせの浮く面：`popover` に注意の色を `tint` だけ重ねる。ライトでは `popover` とカードが同じ白なので、
 /// 面の色でも下のカードと地から見分ける（試験 `the_notice_stands_off_the_page_in_every_theme`）。
@@ -304,6 +307,24 @@ mod tests {
     }
 
     #[test]
+    fn the_segment_mark_stands_off_in_every_theme() {
+        // つながった切り替えはカードに載る。選んだ印の線は、溝と印の地のどちらとも 3:1 以上離す（WCAG 1.4.11、#1006）。
+        for theme in Theme::ALL {
+            let mut colors = gpui_kit::component::ThemeColor::default();
+            super::paint_parts(&mut colors, theme);
+            let mut kit = gpui_kit::component::Theme::from(&colors);
+            kit.mode = super::mode(theme);
+            let [track, chosen, bar] = crate::part::segment_colors(&kit);
+            let track = super::token_in("card", theme).blend(track);
+            let chosen = track.blend(chosen);
+            for (name, under) in [("track", track), ("chosen", chosen)] {
+                let ratio = contrast(bar, under);
+                assert!(ratio >= 3.0, "{theme:?} {name}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
     fn every_color_is_in_the_tokens_of_every_theme() {
         for theme in auralyn_core::design::Theme::ALL {
             super::store(theme);
@@ -318,7 +339,6 @@ mod tests {
             super::well,
             super::background,
             super::card,
-            super::popover,
             super::notice,
             super::foreground,
             super::muted,
@@ -339,7 +359,10 @@ mod tests {
             assert!(color().a > 0.0);
         }
         assert!(super::radius("card") > 0.0);
-        super::paint_parts(&mut gpui_kit::component::ThemeColor::default());
+        super::paint_parts(
+            &mut gpui_kit::component::ThemeColor::default(),
+            super::theme(),
+        );
         assert!(super::radius("control") > 0.0 && super::radius("lg") > 0.0);
         for name in [
             "content",

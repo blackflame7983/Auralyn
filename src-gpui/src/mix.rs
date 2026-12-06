@@ -639,7 +639,7 @@ impl MixPanel {
                 .when_some(
                     mix.levels.filter(|_| mix.can_change_levels()),
                     |this, levels| {
-                        // 音量の行の右にミュートを置く（VST の枠と同じ形）。
+                        // 音量の行の右にミュートを置く（VST の枠と同じ形）。読み上げの名前は VST と同じく「声の音量」。
                         let gain = |level: &Level,
                                     label: &'static str,
                                     id: &'static str,
@@ -647,9 +647,14 @@ impl MixPanel {
                                     muted: bool,
                                     change: fn(bool) -> Change| {
                             let send = send.clone();
+                            let label = core(lang, label);
                             level
-                                .row(lang, core(lang, label), percent)
-                                .label(core(lang, label))
+                                .row(
+                                    lang,
+                                    core_with(lang, keys::VST_GAIN_NAMED, &[("arg0", &label)]),
+                                    percent,
+                                )
+                                .label(label)
                                 .trailing(crate::part::mute(id, lang, muted, what).on_click(
                                     move |_, _, cx| {
                                         send(Command::Mix(MixAction::Levels(change(!muted))), cx)

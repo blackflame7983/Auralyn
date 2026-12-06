@@ -399,13 +399,12 @@ impl Hotkeys {
         let name = action_label(&action, lang);
         let waiting = self.capturing.as_ref() == Some(&action);
         let failed = saved.and_then(|s| s.error.clone());
-        div()
+        let controls = div()
             .flex()
+            .flex_none()
+            .ml_auto()
             .items_center()
             .gap_2()
-            .min_h(px(32.))
-            .text_sm()
-            .child(div().flex_1().min_w_0().child(name.clone()))
             // 登録できなかった印。出ないときも場所は取る。
             .child(
                 div()
@@ -487,7 +486,18 @@ impl Hotkeys {
                 .tooltip(label.clone())
                 .accessibility_label(label)
                 .on_click(move |_, window, cx| on(Edit::Clear(action.clone()), window, cx))
-            })
+            });
+        // 名前は短い欄の幅（`width.field`）より縮めない。右の組が並ばない幅では、組ごと次の行の右へ回す。
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_2()
+            .gap_y_1()
+            .min_h(px(32.))
+            .text_sm()
+            .child(div().flex_1().min_w(color::width("field")).child(name))
+            .child(controls)
     }
 }
 
