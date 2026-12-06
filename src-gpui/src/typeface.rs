@@ -22,7 +22,8 @@ pub fn install(cx: &mut App) {
 }
 
 /// 同梱の書体で1行に並べたときの幅（px）。字の送り幅を足す。太さは可変フォントの wght 軸で選ぶ
-/// （GPUI は DirectWrite で同じ太さの名前付きインスタンスを選ぶ）。カーニングは足さないので、実際より少し広めに出る。
+/// （GPUI は DirectWrite で同じ太さの名前付きインスタンスを選ぶ）。カーニングは足さない。同梱の書体には
+/// 字送りを詰める組も広げる組（`(j` など）もあるので、実際の描画より狭くも広くも出うる。境界に近い名前は実機で確かめる。
 #[cfg(test)]
 pub(crate) fn width(text: &str, size: f32, weight: gpui_kit::FontWeight) -> f32 {
     let mut face = ttf_parser::Face::parse(NOTO_SANS_JP, 0).expect("同梱の書体を読めません");
