@@ -39,7 +39,7 @@ Use the OBS test tone only when it cannot reach streams, recordings or calls.
 
 ## Audio keeps running after you close the window {#still-running}
 
-Closing the window hides Auralyn in the tray, and the audio keeps running. To stop it, press “Stop” on the top band (hovering shows “Stop Auralyn’s audio”). To quit the app, choose “Quit” from the notification area icon. To silence the sound while Auralyn keeps running, use “Emergency mute”.
+When the notification area icon is available, closing the window hides Auralyn in the tray, and the audio keeps running. To stop it, press “Stop” on the top band (hovering shows “Stop Auralyn’s audio”). To quit the app, choose “Quit” from the notification area icon. To silence the sound while Auralyn keeps running, use “Emergency mute”.
 
 ## Related pages {#related}
 

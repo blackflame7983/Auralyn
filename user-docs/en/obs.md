@@ -11,7 +11,7 @@ Use a virtual cable, or send the device's PC return through hardware loopback. L
 
 If you do not know whether your device supports loopback, use the virtual cable method, which works with any microphone.
 
-1. If no virtual cable is installed, prepare VB-CABLE as described in the existing OBS guide. A PC restart may be needed after installation.
+1. If no virtual cable is installed, prepare VB-CABLE or a similar virtual cable. A PC restart may be needed after installation.
 2. Set Auralyn's output to CABLE Input.
 3. Add an Audio Input Capture source in OBS and select CABLE Output as its device.
 4. Check mute in OBS, then speak and watch the meter.

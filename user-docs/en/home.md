@@ -5,7 +5,7 @@ order: 5
 uiLabels: ["Input purpose", "Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Muted / 0%", "Sound flow", "Playback source", "Choose a preset", "Switch", "Source volume"]
 ---
 
-This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see depends on “Input purpose” on the “Connection” page.
+This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see is decided when you choose “Input purpose” on the “Connection” page and start audio (or apply changes).
 
 When you start Auralyn for the first time (no saved connection yet), Home shows only “Setup”. See [First setup](./setup.md#first-steps).
 
@@ -17,7 +17,7 @@ Check the current status on the band at the top of the screen. From the left, th
 
 The audio path shows the microphone and output names joined by an arrow (microphone name → output name). When it does not fit, the end is left off. The full path appears when you hover. While audio is stopped, the band shows the path that the next start will use, dimmed.
 
-While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. Hovering over “Stop” shows “Stop Auralyn’s audio”. Stopping does not quit the app. Closing the window with × hides Auralyn in the notification area, and the audio keeps running. To quit, choose “Quit” from the notification area icon.
+While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. Hovering over “Stop” shows “Stop Auralyn’s audio”. Stopping does not quit the app. When the notification area icon is available, closing the window with × hides Auralyn there, and the audio keeps running. To quit, choose “Quit” from the notification area icon.
 
 The headphones button opens “Voice Check”. The preset chip shows the current preset's name, and pressing it opens the list to switch. The chip keeps the same width whatever the name. While controls are locked, the band shows a “Locked” chip. When a VST is muted, the band shows a “VST muted” chip. Press it to open that VST.
 
@@ -41,7 +41,7 @@ When sound is coming in, it draws the waveform and the legend. When the input is
 
 ### Sound adjustments (shape noise and voice) {#sound}
 
-Home does not change the sound. Press a stage in “Voice path”, or open “Sound” on the left, to adjust it. Sound is divided into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets” and “Voice Check”.
+Noise reduction and voice shaping are not changed on Home. Press a stage in “Voice path”, or open “Sound” on the left, to adjust it. Sound is divided into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets” and “Voice Check”.
 
 “Noise reduction” is for steady noise such as fans and air conditioning, and it does not fully remove conversations or background music. Adjust your voice with “Shape voice” or a VST, and listen in “Voice Check”. The steps are in [Adjusting sound](./sound.md#noise-reduction).
 
@@ -55,7 +55,7 @@ The “Check the connection” card records that you have checked the sound sett
 
 “Change devices” at the top of the card opens the Connection page. Only when something is wrong, “Set up microphone and output” or “Refresh status” appears to its right.
 
-Under “What will you use it for?”, choose “Stream with OBS”, “Calls (Discord, etc.)”, “Other apps” or “Hear my own voice”. After you choose, a button for the next thing to check appears (“Sound”, “Voice Check” or “Check at the destination”, or “Check the listening output” for “Hear my own voice”), with a checkbox to tick once you have checked it. “Check at the destination” opens “OBS” in “Settings” for OBS, and “Troubleshooting” for the other uses.
+Under “What will you use it for?”, choose “Stream with OBS”, “Calls (Discord, etc.)”, “Other apps” or “Hear my own voice”. After you choose, while audio is running and the output is neither muted nor at 0%, a button for the next thing to check appears (“Sound”, “Voice Check” or “Check at the destination”, or “Check the listening output” for “Hear my own voice”), with a checkbox to tick once you have checked it. “Check at the destination” opens “OBS” in “Settings” for OBS, and “Troubleshooting” for the other uses.
 
 After you choose a use, you can also choose “Location” and “Game audio and microphone input”. You can note the input or source name selected on the receiving side in “Destination input or source name” (“Target OBS source name” for OBS).
 
@@ -81,7 +81,7 @@ Press “Lock controls” to stop device and VST setup changes; the button then 
 
 Read the top band the same way as for streaming and calls. The audio path shows the playback source and output names joined by an arrow. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. The band has no Voice Check button, and “Voice path” does not appear.
 
-The middle of Home has two columns: “Sound flow” and, only when you have presets, “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column.
+The middle of Home has two columns: “Sound flow” and, only when you have presets, “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
 
 When no sound reaches the playback source for a while, a line under “Sound flow” tells you where to send your player's output (for example: Set your player's output to CABLE Input and sound will arrive.). The device name follows the playback source. It does not appear while sound is arriving, while audio is stopped, or when the playback source is application audio.
 
@@ -109,7 +109,7 @@ Home for listening to music does not show “Check the connection”. Check the 
 
 From the top, the column on the right of the screen shows “Emergency mute”, “Playback source” with “Source volume”, “Output” with “Output volume”, “Bypass VST” and “Lock controls”.
 
-While audio is stopped, “Bypass VST” cannot be pressed. It becomes available once you start audio.
+“Bypass VST” cannot be pressed while audio is stopped or while controls are locked.
 
 “Bypass VST” bypasses only VSTs.
 
