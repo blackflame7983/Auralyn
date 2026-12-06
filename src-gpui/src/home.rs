@@ -43,6 +43,16 @@ const STAGE_GAUGE_WIDTH: f32 = 40.;
 /// 空白の無い名前（日本語）は字の間のどこでも切れてしまうので1行に保ち、その段は名前の幅より縮めない。
 /// 1行の名前も同じ高さを取り、段ごとに値の行の位置をずらさない。
 const STAGE_NAME_HEIGHT: f32 = 36.;
+/// 声の通り道の並び（マイク・矢印・段・送り先）の間。
+const PATH_GAP: f32 = 4.;
+
+/// 声の通り道の段の名前のキー。入力から出力へ、声が通る順。
+pub const STAGE_KEYS: [&str; 4] = [keys::NOISE, keys::EFFECTS, keys::RAIL_VST, keys::PEAK_TITLE];
+
+/// 名前を語の切れ目で折り返すか。空白の無い名前（日本語）は折り返さない（STAGE_NAME_HEIGHT）。
+fn wraps(name: &str) -> bool {
+    name.contains(' ')
+}
 
 /// 音の流れの帯。停止中と、まだ値が届いていないあいだは区画ごと出さない。
 /// `music` のときは声と呼ばず、話し声の大きさの帯も敷かない（音楽の大きさの目安ではない）。
@@ -354,7 +364,7 @@ pub fn voice_path(
         .aria_label(core(lang, keys::VOICE_PATH))
         .flex_row()
         .items_center()
-        .gap_1()
+        .gap(px(PATH_GAP))
         .child(
             Icon::new(IconName::MicVocal)
                 .text_color(color::muted())
@@ -373,8 +383,7 @@ pub fn voice_path(
             } else {
                 color::muted()
             };
-            // 語の切れ目（空白）の無い名前は折り返さない（STAGE_NAME_HEIGHT）。
-            let wraps = stage.name.contains(' ');
+            let wraps = wraps(stage.name);
             [
                 arrow().into_any_element(),
                 Button::new(stage.id)
@@ -441,8 +450,10 @@ pub fn voice_path(
 #[cfg(test)]
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込み、標準の `#[test]` を隠すので、使う物だけを入れる。
-    use super::unread_or;
+    use super::{unread_or, wraps, PATH_GAP, STAGE_GAUGE_WIDTH, STAGE_KEYS};
     use crate::i18n::{core, keys, Lang};
+    use crate::{color, part, shell, typeface, view};
+    use gpui_kit::{px, FontWeight};
 
     /// 読めていない段は記号を読ませず、大きな音を抑えるのカードと同じ文言で読む（「確認中」と言い続けない）。
     #[test]
@@ -453,6 +464,57 @@ mod tests {
             assert_eq!(spoken, core(lang, keys::PEAK_UNKNOWN));
             let (shown, spoken) = unread_or(Some("ON".into()), lang);
             assert_eq!((shown.as_ref(), spoken.as_ref()), ("ON", "ON"));
+        }
+    }
+
+    /// 最小の窓で、ホームのページの領域に残る幅：左のレールと右の列を除く。
+    const HOME_PAGE_AT_MIN_WINDOW: f32 =
+        crate::MIN_WINDOW_WIDTH - shell::RAIL_WIDTH - view::SAFETY_COLUMN_WIDTH;
+    /// 区画（`part::panel`）の枠線。
+    const PANEL_BORDER: f32 = 1.;
+    /// 並びの両端のアイコン（マイク・送り先）。大きさを指定しないので字の大きさ（rem の 16px）になる。
+    const END_ICON: f32 = 16.;
+    /// 段の間の矢印（`Icon::xsmall` は gpui-component の `size_3`）。
+    const ARROW_ICON: f32 = 12.;
+    /// 段のボタン（ghost・既定の大きさ）の左右の余白（gpui-component の `px_2p5`）。
+    const STAGE_BUTTON_PADDING_X: f32 = 10.;
+    /// 名前の字の大きさ（`text_xs` は 0.75rem）。
+    const TEXT_XS: f32 = 12.;
+
+    /// 声の通り道の区画の中の幅：ページの外周と、区画の余白・枠線を除く。
+    fn voice_path_row_at_min_window() -> f32 {
+        let page = px(HOME_PAGE_AT_MIN_WINDOW);
+        let panel_edge = color::space("inset") + px(PANEL_BORDER);
+        (page - part::page_inset(page) * 2. - panel_edge * 2.).as_f32()
+    }
+
+    /// 段が縮められる下限。空白の無い名前の段は名前の幅より縮まない。どの段もゲージの幅は取る。
+    fn stage_floor(name: &str) -> f32 {
+        let content = if wraps(name) {
+            STAGE_GAUGE_WIDTH
+        } else {
+            typeface::width(name, TEXT_XS, FontWeight::NORMAL).max(STAGE_GAUGE_WIDTH)
+        };
+        content + 2. * STAGE_BUTTON_PADDING_X
+    }
+
+    /// 日本語の段の名前は1行に保つので、ほかの段を下限まで縮めて残る幅に収まらないと、並びが区画からはみ出す。
+    #[test]
+    fn unbroken_stage_names_fit_the_voice_path_row_at_the_min_window() {
+        let stages = STAGE_KEYS.len() as f32;
+        let icons_and_gaps =
+            2. * END_ICON + (stages + 1.) * ARROW_ICON + (2. * stages + 2.) * PATH_GAP;
+        let for_stages = voice_path_row_at_min_window() - icons_and_gaps;
+        for lang in [Lang::Ja, Lang::En] {
+            let floors = STAGE_KEYS.map(|key| {
+                let name = core(lang, key);
+                (name, stage_floor(name))
+            });
+            let needed: f32 = floors.iter().map(|(_, floor)| floor).sum();
+            assert!(
+                needed <= for_stages,
+                "{lang:?} の段は下限まで縮めても {needed:.1}px 要り、最小の窓の {for_stages:.1}px に収まりません: {floors:?}"
+            );
         }
     }
 }

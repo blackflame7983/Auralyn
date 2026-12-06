@@ -58,6 +58,10 @@ use gpui_kit::*;
 
 use crate::i18n::Lang;
 
+/// 最小の窓（DESIGN 5.5）。
+const MIN_WINDOW_WIDTH: f32 = 900.;
+const MIN_WINDOW_HEIGHT: f32 = 600.;
+
 struct Args {
     /// 引数で指定した言語。
     lang: Option<Lang>,
@@ -134,7 +138,7 @@ fn main() {
                     size(px(1024.), px(768.)),
                     cx,
                 ))),
-                window_min_size: Some(size(px(900.), px(600.))),
+                window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Auralyn".into()),
                     ..Default::default()

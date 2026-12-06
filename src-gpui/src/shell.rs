@@ -16,8 +16,11 @@ use gpui_kit::*;
 use crate::color;
 use crate::i18n::{core, core_with, keys, Lang};
 
-/// レールの幅（76px）。
-const RAIL_WIDTH: f32 = 76.;
+/// レールの幅（76px）。右の線と左右の余白を含む。
+pub(crate) const RAIL_WIDTH: f32 = 76.;
+/// レールの右の線の太さと、左右の余白。
+const RAIL_BORDER: f32 = 1.;
+const RAIL_INSET_X: f32 = 2.;
 /// レールの1項目の高さ（`h-14`）。
 const RAIL_ITEM_HEIGHT: f32 = 56.;
 /// 子の列の幅と、1項目の高さ。
@@ -150,9 +153,9 @@ pub fn rail(
         .flex()
         .flex_col()
         .py_2()
-        .px_0p5()
+        .px(px(RAIL_INSET_X))
         .gap_1()
-        .border_r_1()
+        .border_r(px(RAIL_BORDER))
         .border_color(color::border())
         // 面は3段（地・カード・ポップアップ）。レールは地の色にして、カードと明るさで分ける（DESIGN 5.1）。
         .bg(color::background())
@@ -202,8 +205,7 @@ fn rail_item(
         .when_some(tip, |this, tip| this.tooltip(tip))
         .w_full()
         .h(px(RAIL_ITEM_HEIGHT))
-        // 名前は省かずに1行で出す。部品の左右の余白（10px）を外し、レールの中の 71px を名前に使う
-        // （英語の太字の「Connection」は 68px）。
+        // 名前は省かずに1行で出す。部品の左右の余白（10px）を外し、レールの中の幅をすべて名前に使う（試験で確かめる）。
         .px_0()
         .child(
             div()
@@ -588,4 +590,36 @@ fn button_label(phase: Phase, lang: Lang) -> &'static str {
             Phase::Stopping => keys::STOPPING,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
+    use super::{Page, RAIL_BORDER, RAIL_INSET_X, RAIL_WIDTH};
+    use crate::i18n::{core, keys, Lang};
+    use crate::typeface;
+    use gpui_kit::FontWeight;
+
+    /// レールの1項目の中で名前に使える幅。項目のボタンは左右の余白を持たない（`px_0`）。
+    const RAIL_NAME_WIDTH: f32 = RAIL_WIDTH - RAIL_BORDER - 2. * RAIL_INSET_X;
+    /// 名前の字の大きさ（`text_xs` は 0.75rem、rem は部品の既定の 16px）。
+    const TEXT_XS: f32 = 12.;
+
+    /// 今の行き先は太字になる。どの行き先も今の行き先になりうるので、すべて太字で測る。
+    #[test]
+    fn every_rail_name_fits_the_rail_in_bold() {
+        for lang in [Lang::Ja, Lang::En] {
+            let names = Page::ALL
+                .map(|page| page.label(lang))
+                .into_iter()
+                .chain([core(lang, keys::RAIL_HELP)]);
+            for name in names {
+                let width = typeface::width(name, TEXT_XS, FontWeight::BOLD);
+                assert!(
+                    width <= RAIL_NAME_WIDTH,
+                    "{lang:?} のレールの名前「{name}」は太字で {width:.1}px あり、レールの {RAIL_NAME_WIDTH}px に収まりません"
+                );
+            }
+        }
+    }
 }

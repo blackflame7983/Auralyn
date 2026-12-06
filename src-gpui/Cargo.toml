@@ -36,5 +36,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 [build-dependencies]
 embed-resource = "3.0.6"
 
+# 試験だけで使う。同梱の書体から字の送り幅を測る（`typeface::width`）。
+[dev-dependencies]
+ttf-parser = "0.25.1"
+
 [lints.clippy]
 await_holding_lock = "deny"

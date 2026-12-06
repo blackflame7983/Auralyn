@@ -20,3 +20,38 @@ pub fn install(cx: &mut App) {
     }
     Theme::update(cx, |theme| theme.font_family = FAMILY.into());
 }
+
+/// 同梱の書体で1行に並べたときの幅（px）。字の送り幅を足す。太さは可変フォントの wght 軸で選ぶ
+/// （GPUI は DirectWrite で同じ太さの名前付きインスタンスを選ぶ）。カーニングは足さないので、実際より少し広めに出る。
+#[cfg(test)]
+pub(crate) fn width(text: &str, size: f32, weight: gpui_kit::FontWeight) -> f32 {
+    let mut face = ttf_parser::Face::parse(NOTO_SANS_JP, 0).expect("同梱の書体を読めません");
+    face.set_variation(ttf_parser::Tag::from_bytes(b"wght"), weight.0)
+        .expect("同梱の書体に wght 軸がありません");
+    let units: u32 = text
+        .chars()
+        .map(|c| {
+            let glyph = face
+                .glyph_index(c)
+                .unwrap_or_else(|| panic!("{FAMILY} に「{c}」の字がありません"));
+            u32::from(face.glyph_hor_advance(glyph).expect("送り幅がありません"))
+        })
+        .sum();
+    units as f32 * size / f32::from(face.units_per_em())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::width;
+    use gpui_kit::FontWeight;
+
+    /// 測り方の確かめ：全角の字は 1em、太字は細字より広い。
+    #[test]
+    fn a_full_width_character_is_one_em_and_bold_is_wider() {
+        assert_eq!(width("音", 12., FontWeight::NORMAL), 12.);
+        assert!(
+            width("Connection", 12., FontWeight::BOLD)
+                > width("Connection", 12., FontWeight::NORMAL)
+        );
+    }
+}

@@ -2,6 +2,11 @@
 
 2026-11-28 に Tauri 版の画面と配布を取り除いた。いまの依存は、直下の Cargo ワークスペース（`Cargo.lock` は1つ）と、検査だけに使う npm（依存なし）・Python（Ruff）である。下の npm・React・Tauri・Vite の節は当時の記録であり、いまの依存を表さない。
 
+## 2026-12-06 試験用の ttf-parser
+
+`auralyn-gpui` の開発依存に ttf-parser 0.25.1（MIT / Apache-2.0、調査日の crates.io の最新の安定版）を足した。同梱の Noto Sans JP の字の送り幅を wght 軸の太さで測り、レールと声の通り道の名前が決めた幅に収まるかを試験する。
+同じ版はすでに `Cargo.lock` にあり（GPUI の推移依存）、lockfile の差分は `auralyn-gpui` の依存の1行だけ。配布物には入らない。
+
 ## 2026-11-17 ガード・検証ツールの追加
 
 開発依存としてESLint 10.15.0、typescript-eslint 8.72.2、eslint-plugin-react-hooks 7.1.1、fast-check 4.10.2を固定版で追加した。Pythonの静的解析は`requirements-dev.txt`のRuff 0.17.5を使う。
