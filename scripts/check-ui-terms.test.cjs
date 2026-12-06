@@ -181,6 +181,18 @@ test('数と英字の単位がくっついた書き方を見つけ、空白の�
   );
 });
 
+test('全角の数字・先頭の小数点・全角空白や改行しない空白を挟んだ書き方も見つけ、年代の s は見ない', () => {
+  assert.deepEqual(
+    findUnitsWithoutSpace('５００ms、１.５s、遅延 .5ms、500\u3000ms、48\u00A0kHz、{ms}\u202Fms'),
+    ['５００ms', '１.５s', '.5ms', '500<U+3000>ms', '48<U+00A0>kHz', '{ms}<U+202F>ms'],
+  );
+  assert.deepEqual(
+    findUnitsWithoutSpace('the 1980s、in the 2020s、v1.5s、file.5ms'),
+    [],
+  );
+  assert.deepEqual(findUnitsWithoutSpace('1000ms、2020dB、10s'), ['1000ms', '2020dB', '10s']);
+});
+
 test('数と単位の間の空白は、文言と原稿の文を見て、原稿のコード・リンク先は見ない', () => {
   const messages = { ja: { 'a.key': '遅延は {ms}ms です' }, en: { 'a.key': 'Latency {ms} ms' } };
   const docs = {

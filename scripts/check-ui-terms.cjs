@@ -220,11 +220,15 @@ function findUseMismatches(terms, uses) {
 }
 
 // 数と英字の単位の間には半角空白を入れる（COPY_GUIDELINES「単位と選択欄の表記」）。
-// 数は文言の差し込み（{ms}）も含む。英字や数の続き（VST3・x64・v1.2）の中の数と、単位名だけの dBFS などは見ない。
-const UNIT_WITHOUT_SPACE = /(?<![A-Za-z0-9_.{])(\d+(?:[.,]\d+)*|\{[A-Za-z_][A-Za-z0-9_]*\})(ms|sec|s|dBFS|dBTP|dBu|dB|LUFS|LU|kHz|MHz|Hz|px|bits?|fps|[KMG]B)(?![A-Za-z0-9_])/g;
+// 数は全角の数字・先頭の小数点（.5）・文言の差し込み（{ms}）も含む。間の全角空白と改行しない空白も半角空白ではないので拾う。
+// 英字や数の続き（VST3・x64・v1.2）の中の数と、単位名だけの dBFS などは見ない。4桁の数に続く s は年代（1980s）とみなす。
+const UNIT_WITHOUT_SPACE = /(?<![A-Za-z0-9０-９_.{])(\.?[0-9０-９]+(?:[.,][0-9０-９]+)*|\{[A-Za-z_][A-Za-z0-9_]*\})([\u00A0\u202F\u3000]?)(ms|sec|s|dBFS|dBTP|dBu|dB|LUFS|LU|kHz|MHz|Hz|px|bits?|fps|[KMG]B)(?![A-Za-z0-9_])/g;
 
 function findUnitsWithoutSpace(text) {
-  return [...text.matchAll(UNIT_WITHOUT_SPACE)].map(match => match[0]);
+  return [...text.matchAll(UNIT_WITHOUT_SPACE)]
+    .filter(([, number, , unit]) => !(unit === 's' && /^\d{4}$/.test(number)))
+    // 見えない空白は、どの字かを書いて示す。
+    .map(([found]) => found.replace(/[\u00A0\u202F\u3000]/, space => `<U+${space.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`));
 }
 
 // 原稿のうち、利用者が読む文だけを残す。コードの塊・コードの書式・リンク先・HTML のコメントは文言ではない。
