@@ -2,12 +2,12 @@
 title: "Hotkeys"
 description: "Learn the available keyboard actions and assignment precautions."
 order: 9
-uiLabels: ["Help", "How to use", "Keyboard shortcuts", "Settings", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign"]
+uiLabels: ["Help", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign"]
 ---
 
 ## Open help {#help}
 
-Press F1, or use “Help” at the bottom of the left rail, to open “How to use”, including when an input field has focus. View current assignments in “Keyboard shortcuts”.
+Press F1, or use “Help” at the bottom of the left rail, to open “Troubleshooting” in “Settings”, including when an input field has focus. It has checks for each symptom and the “Glossary”. View current assignments in “Hotkeys” in “Settings”.
 
 ## Keys in the app {#app-keys}
 

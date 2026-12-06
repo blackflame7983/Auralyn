@@ -2,7 +2,7 @@
 title: "Use audio in calls"
 description: "Match the calling app input and check voice and background sound."
 order: 4
-uiLabels: ["Diagnose audio problems"]
+uiLabels: ["Check the connection", "Calls (Discord, etc.)"]
 ---
 
 ## Connect the input {#connect}
@@ -24,7 +24,7 @@ You do not need to turn everything off. Check input devices and overlapping proc
 
 ## If audio does not arrive {#verify}
 
-Use “Diagnose audio problems” to check input and output. Closing a guide does not confirm reception. Run diagnostic test tones outside calls.
+In “Check the connection” on Home, choose “Calls (Discord, etc.)” as the use and check each item in the order shown. Confirm that the other person can hear you with Discord's mic test or by asking them. A checkbox records that you checked; it does not mean the app confirmed that the sound arrived.
 
 ## Related pages {#related}
 

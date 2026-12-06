@@ -2,33 +2,34 @@
 title: "Settings reference"
 description: "Find the right page and understand when to change it."
 order: 8
-uiLabels: ["Settings", "Connection", "Connection and dropout settings", "Sound", "Basics", "Singing tuning", "Loudness protection", "Reduce loud peaks", "Scope of protection, and how long the setting lasts", "Limit the broadcast peak level", "Detailed settings", "Current effect", "Lock controls", "OBS", "Connect to OBS", "Open OBS guide", "Not connected", "Connected", "Appearance", "Gaming", "Hotkeys", "System", "Use", "Switch", "Align", "Open Connection", "Audio will briefly cut out", "No connection changes", "Noise reduction", "Shape voice", "Presets", "Voice Check", "Scene routing", "No routing", "Preset with the same name", "Choose per scene", "Choose preset"]
+uiLabels: ["Connection", "Input purpose", "Connection method", "Input source", "Output", "Quality and latency", "Separate monitor and broadcast outputs", "Voice (streaming, calls)", "Music listening", "Switch", "Start audio", "Apply changes", "No changes yet", "Unavailable while locked", "Application audio (WASAPI)", "Presets", "Sound", "Noise reduction", "Shape voice", "Reduce loud peaks", "Voice Check", "Reverb", "Sibilance (s sounds)", "Current effect", "Limit the broadcast peak level", "Detailed settings", "Lock controls", "Settings", "OBS", "Connect to OBS", "Not connected", "Connected", "Scene routing", "No routing", "Preset with the same name", "Choose per scene", "Choose preset", "Appearance", "Gaming", "Hotkeys", "System", "Windows integration", "Diagnostics", "Stream mix diagnostics", "Plugin management", "Refresh statistics", "Reset blocklist"]
 ---
 
 ## Connection {#audio}
 
-In “Connection” on the left rail, choose microphone, output, connection method, sample rate and dropout settings. Split listening and broadcast outputs, whether to show stream mixing on Home, saved connections, singing and monitoring settings are also here.
+In “Connection” on the left rail, choose “Input purpose”, “Connection method”, “Input source”, the microphone (the playback source when listening to music) and “Output”. Sample rate and buffer size are inside the folded “Quality and latency” row, which shows the current values even while folded. With ASIO, you also choose the input channels and how the output is returned. To separate your own monitor from the broadcast output, use “Separate monitor and broadcast outputs” on the same page.
 
-“Use” at the top of the page switches between streaming or calls and listening to music with “Switch”. The confirmation window shows the home layout, whether voice processing stays on, and the devices, then saves them together. While audio is running it says “Audio will briefly cut out”. While audio is stopped it only saves. Each use remembers its last devices. If your last Music listening setup used app audio, switching does not change the sound; pick the app again on the Connection page and save. If switching fails, Auralyn goes back to the previous connection. The first time you choose a use, setup asks for the devices. If the home layout and the input purpose already differ, “Align” drafts the input purpose to match the layout. “Appearance” explains that the switch is under “Use” on the Connection page, and keeps “Open Connection”.
+“Input purpose” is “Voice (streaming, calls)” or “Music listening”. If you have started audio before with the other purpose, that connection is shown, and “Switch” puts it into your selection. Switching alone does not change the sound; it takes effect when you start or apply.
 
-1. Check the devices and route you will change.
-2. Open “Connection and dropout settings” to adjust the connection or dropouts.
-3. When something has changed, review the changes before saving. “Audio will briefly cut out” appears only while audio is running and the connection has changed. When nothing has changed, only “No connection changes” is shown.
+When you have chosen, press “Start audio” while audio is stopped, or “Apply changes” while it is running. While running, Auralyn stops the audio and starts again with the chosen devices, so the sound cuts out briefly. When your choice is the same as the current one, “No changes yet” appears and the button cannot be pressed. While controls are locked, it says “Unavailable while locked”.
 
-The button at the bottom saves connection settings. Saving a change while audio is running restarts audio. While audio is stopped, it starts audio.
-Input/output presets save the connection settings you are editing. Loading a preset does not apply it to audio; review it and apply it using the button at the bottom. To save your voice and VST settings together, use “Presets” in “Sound”.
-Split-output routing is saved and applied independently in its own section. Discarding edits there only restores that section's unapplied values.
+Choosing “Application audio (WASAPI)” as the input source captures sound from a playing application. It is available only when the connection method is WASAPI.
+
+To save your voice and VST settings together, use “Presets” in “Sound”.
 
 ## Sound {#sound}
 
-“Sound” is split into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets”, and “Voice Check”. Make small changes following [Adjusting sound](./sound.md#noise-reduction).
+“Sound” is split into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets”, and “Voice Check”. When listening to music, it has only “Reduce loud peaks”. Make small changes following [Adjusting sound](./sound.md#noise-reduction).
 
-Noise reduction and voice adjustments in “Basics” apply as soon as you change the items that are on. These are the same values as the cards on Home. You can choose the strength, type, and amount while it stays off. The sound does not change until you turn it on. This note appears once, at the top of “Basics”. “Singing tuning” stays a draft until you preview it and apply it with the button at the bottom of the page.
-In “Loudness protection”, turn “Reduce loud peaks” and “Limit the broadcast peak level” on or off with the switch beside each heading. They ease sudden loud sound. Upper limit and release are under “Detailed settings” and do not take effect until you apply them there. Leaving for another page or section while those values are unapplied asks you to confirm. Adjustments already applied stay in place when you leave. While listening to music, “Limit the broadcast peak level” stays hidden while off. It appears only while on, and you can turn it off with the switch. While “Lock controls” is on, the switches, numbers, and apply control cannot be changed. Unlock to change them. The status line does not repeat on or off. It appears only when the status cannot be read, a change is still being applied, or the audio is stopped. The upper limit and release time are always shown. While audio is running and “Limit the broadcast peak level” is on and acting on a split broadcast output, how much it is reducing right now appears under “Current effect” on the same page. At other times (audio stopped, the limit off, or no split output), it appears on the “Limit the broadcast peak level” card when its status can be read. While listening to music, “Reduce loud peaks” explains that it limits the sound that reaches your ears. The section you can open is “Scope of protection, and how long the setting lasts”.
+In “Noise reduction” and “Shape voice”, items that are on apply as soon as you change them. You can choose the settings while it stays off. The sound does not change until you turn it on. This note appears once, at the top of each page. The “Shape voice” page also has the “Reverb” and “Sibilance (s sounds)” cards. Next to the controls, “Current effect” shows how much each stage is lowering the level right now.
+
+The “Reduce loud peaks” page has two cards: “Reduce loud peaks” and “Limit the broadcast peak level”. They ease sudden loud sound. Turn each on or off with the switch beside its heading. Upper limit and release are under “Detailed settings”. While “Lock controls” is on, the switches and numbers cannot be changed. Unlock to change them. When the status cannot be read, a change is still being applied, or the audio is stopped, the card says so. Restarting the app turns “Reduce loud peaks” off and restores its default upper limit and release.
+
+“Limit the broadcast peak level” acts only on the broadcast output when you separate the monitor and broadcast outputs. While audio is running and the limit is on and acting on a split broadcast output, how much it is reducing right now appears under “Current effect” on the same page. At other times (audio stopped, the limit off, or no split output), it appears on the “Limit the broadcast peak level” card when its status can be read.
 
 ## OBS {#obs}
 
-Use “Settings” → “OBS”. The first heading, “Connect to OBS”, is where you set the endpoint and credentials. Next to the heading, the current connection state (such as “Not connected” or “Connected”) is shown. If this is your first time, “Open OBS guide” beside it walks you through preparing OBS. A connection does not confirm audio reception. [Check in OBS](./obs.md#verify).
+Use “Settings” → “OBS”. The first heading, “Connect to OBS”, is where you set the endpoint and credentials. Next to the heading, the current connection state (such as “Not connected” or “Connected”) is shown. To prepare OBS, see [Send audio to OBS](./obs.md#connect). A connection does not confirm audio reception. [Check in OBS](./obs.md#verify).
 
 “Scene routing” decides which [preset](./sound.md#modes) to switch to when the OBS scene changes. Pick one of “No routing”, “Preset with the same name” and “Choose per scene”. “Preset with the same name” switches only when a preset has the same name as the scene. “Choose per scene” lets you type an OBS scene name on each row and pick the preset with “Choose preset”. Scenes without an assignment do not switch.
 
@@ -48,9 +49,7 @@ Assign keys in “Settings” → “Hotkeys”. Keys are saved and work as soon
 
 ## System {#system}
 
-“Settings” → “System” contains autostart, updates, audio processing settings, the control that opens diagnostics, and settings migration. Read warnings before changing settings. They do not guarantee better speed or stability.
-
-After registration, advanced processing settings apply on the audio processing restart. They are held in the current app session and are not retained after the app exits.
+“Settings” → “System” contains “Windows integration” (the notification area icon), “Diagnostics”, “Stream mix diagnostics” and “Plugin management”. In “Diagnostics”, check how many processing delays and dropouts happened, and use “Refresh statistics” to read them again. “Reset blocklist” in “Plugin management” clears the record of plugins that could not be read, so the next scan checks those files again.
 
 ## Related pages {#related}
 
