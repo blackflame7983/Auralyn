@@ -38,6 +38,8 @@ Rustは既存のCargo targetを再利用する。大容量領域の準備・終�
 - 例外の件数を変えずに、例外のある宣言の別の箇所を直したときだけ、指紋だけを更新してよい。そのときは `config/gardening-policy.json` の `approved` の末尾に、日付・ブランチ・理由を英文で足す。
 - 台帳を自動生成・更新するコマンドは提供しない。新しい例外は、人間が対象・理由・撤去条件を承認した場合だけ追加する。
 
+利用者向けの原稿の UI 名がカタログの値と一致しないものは `config/user-docs-labels-baseline.json` で原稿ごとに固定する（[USER_DOCS](USER_DOCS.md) 4章）。
+
 PythonはRuffの重大エラー・未定義名・裸のexcept・抑制を検査し、ASTで同じ隔離方式を使う。導入時のPython例外は0件である。
 Rustの既存`allow/expect`は`config/gardening-rust-baseline.json`でファイル指紋ごとに固定する。Rustの抑制検査は属性の字句的検出であり、完全なRust AST解析ではない。
 
