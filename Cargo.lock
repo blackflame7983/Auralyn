@@ -675,6 +675,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tray-icon",
+ "ttf-parser",
  "vst-host",
  "windows-sys 0.61.2",
 ]

@@ -28,7 +28,7 @@ export function policyFiles() {
     return [
         'package.json', 'ruff.toml', 'requirements-dev.txt',
         'Cargo.toml', 'crates/vst-host/Cargo.toml', 'crates/auralyn-core/Cargo.toml', 'crates/auralyn-ui-model/Cargo.toml', 'src-gpui/Cargo.toml', 'crates/vst-host/clippy.toml', 'config/gardening-python-baseline.json',
-        'config/gardening-rust-baseline.json',
+        'config/gardening-rust-baseline.json', 'config/user-docs-labels-baseline.json',
         '.github/workflows/frontend-quality.yml', '.github/workflows/rustsec-audit.yml', '.github/CODEOWNERS', '.claude/settings.json',
         'scripts/verify.mjs', ...fs.readdirSync(path.join(root, 'scripts/gardening')).filter(file => /\.(?:mjs|py)$/.test(file)).map(file => `scripts/gardening/${file}`),
     ];

@@ -219,12 +219,54 @@ function findUseMismatches(terms, uses) {
   return errors;
 }
 
-function checkUiTerms({ messagesJson, designSource, termsConfig }) {
+// 数と英字の単位の間には半角空白を入れる（COPY_GUIDELINES「単位と選択欄の表記」）。
+// 数は全角の数字・先頭の小数点（.5）・文言の差し込み（{ms}）も含む。間の全角空白と改行しない空白も半角空白ではないので拾う。
+// 英字や数の続き（VST3・x64・v1.2）の中の数と、単位名だけの dBFS などは見ない。4桁の数に続く s は年代（1980s）とみなす。
+const UNIT_WITHOUT_SPACE = /(?<![A-Za-z0-9０-９_.{])(\.?[0-9０-９]+(?:[.,][0-9０-９]+)*|\{[A-Za-z_][A-Za-z0-9_]*\})([\u00A0\u202F\u3000]?)(ms|sec|s|dBFS|dBTP|dBu|dB|LUFS|LU|kHz|MHz|Hz|px|bits?|fps|[KMG]B)(?![A-Za-z0-9_])/g;
+
+function findUnitsWithoutSpace(text) {
+  return [...text.matchAll(UNIT_WITHOUT_SPACE)]
+    .filter(([, number, , unit]) => !(unit === 's' && /^\d{4}$/.test(number)))
+    // 見えない空白は、どの字かを書いて示す。
+    .map(([found]) => found.replace(/[\u00A0\u202F\u3000]/, space => `<U+${space.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`));
+}
+
+// 原稿のうち、利用者が読む文だけを残す。コードの塊・コードの書式・リンク先・HTML のコメントは文言ではない。
+function proseOf(markdown) {
+  return markdown
+    .replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, match => match.replace(/[^\n]/g, ''))
+    .replace(/<!--[\s\S]*?-->/g, match => match.replace(/[^\n]/g, ''))
+    .replace(/`[^`\n]*`/g, '')
+    .replace(/\]\([^)\n]*\)/g, ']')
+    .replace(/<https?:[^>\n]*>/g, '');
+}
+
+function findUnitSpacingViolations(messages, docs) {
+  const errors = [];
+  for (const locale of ['ja', 'en']) {
+    for (const [key, value] of Object.entries(messages[locale] || {})) {
+      for (const found of findUnitsWithoutSpace(value)) {
+        errors.push(`数と単位の間の空白: ${locale} ${key} に「${found}」（数と英字の単位の間に半角空白を入れる。COPY_GUIDELINES）`);
+      }
+    }
+  }
+  for (const [file, text] of Object.entries(docs || {})) {
+    proseOf(text).split(/\r?\n/).forEach((line, index) => {
+      for (const found of findUnitsWithoutSpace(line)) {
+        errors.push(`数と単位の間の空白: ${file}:${index + 1} に「${found}」（数と英字の単位の間に半角空白を入れる。COPY_GUIDELINES）`);
+      }
+    });
+  }
+  return errors;
+}
+
+function checkUiTerms({ messagesJson, designSource, termsConfig, docs }) {
   const parsed = readMessages(messagesJson);
   const glossary = glossaryUseNames(designSource);
   const configErrors = validateTermsConfig(termsConfig);
   const errors = [...parsed.errors, ...glossary.errors, ...configErrors];
   if (configErrors.length > 0) return errors;
+  errors.push(...findUnitSpacingViolations(parsed.messages, docs));
   errors.push(...findAvoidViolations(parsed.messages, termsConfig.terms, termsConfig.allow));
   errors.push(...findRepeatViolations(parsed.messages, termsConfig.allow));
   errors.push(...findDistinctCollisions(parsed.messages, termsConfig.distinct));
@@ -232,6 +274,20 @@ function checkUiTerms({ messagesJson, designSource, termsConfig }) {
     errors.push(...findUseMismatches(termsConfig.terms, glossary.uses));
   }
   return errors;
+}
+
+const USER_DOCS_DIR = path.join(ROOT, 'user-docs');
+
+// 利用者向けの原稿（user-docs/{ja,en}/*.md）。キーはリポジトリからの相対パス。
+function readUserDocs() {
+  const docs = {};
+  for (const locale of ['ja', 'en']) {
+    const dir = path.join(USER_DOCS_DIR, locale);
+    for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.md')).sort()) {
+      docs[`user-docs/${locale}/${name}`] = fs.readFileSync(path.join(dir, name), 'utf8');
+    }
+  }
+  return docs;
 }
 
 const LOCALES_DIR = path.join(ROOT, 'crates', 'auralyn-core', 'locales');
@@ -253,7 +309,7 @@ function runUiTermsCheck() {
   }
   const messagesJson = readMessageFiles();
   const designSource = fs.readFileSync(path.join(ROOT, 'docs', 'DESIGN.md'), 'utf8');
-  const errors = checkUiTerms({ messagesJson, designSource, termsConfig });
+  const errors = checkUiTerms({ messagesJson, designSource, termsConfig, docs: readUserDocs() });
   if (errors.length > 0) {
     const failure = new Error(`UI用語の検査に失敗しました (${errors.length}件)`);
     failure.errors = errors;
@@ -287,6 +343,9 @@ module.exports = {
   findUseMismatches,
   foldLabel,
   findDistinctCollisions,
+  findUnitsWithoutSpace,
+  findUnitSpacingViolations,
+  readUserDocs,
   checkUiTerms,
   runUiTermsCheck,
 };

@@ -30,6 +30,7 @@ workflowの追加とGitHub上での実行成功は別に記録する。branch pr
 Actionsは公式リポジトリのcommitへ固定し、更新時は [checkout](https://github.com/actions/checkout)、[setup-node](https://github.com/actions/setup-node)、[upload-artifact](https://github.com/actions/upload-artifact) の対応runner・Node要件を確認する。
 
 `npm run lint:terms` は、`crates/auralyn-core/locales/{ja,en}.json` の日本語と英語を `config/ui-terms.json` と照合する。使わないと決めた語、かぎかっこや空白だけを挟んだ同じ語句の重なり（英語は同じ単語の連続）、用語集の使う語から離れた定義を、人の評価より前に止める。
+同じ検査は、文言と `user-docs/{ja,en}/*.md` の文で、数と英字の単位がくっついた書き方（`500ms`・`{ms}ms`・`1400px`）も止める（`docs/COPY_GUIDELINES.md` の単位の表記）。全角の数字（`５００ms`）と、間が全角空白・改行しない空白の書き方も止める。原稿のコード・リンク先は見ない。`%` は英字の単位ではないので対象外。4桁の数に続く `s` は年代（`1980s`）とみなして見ない。
 
 直すときは、失敗したキーの文言を `docs/DESIGN.md` 4章の使う語へ合わせる。その語が文脈上正しいときは、`config/ui-terms.json` の `allow` に `key`、`term`、`reason` を足す。用語を足したり変えたりしたときは、4章の表と `terms` の `use` を両方更新する。`use` が4章の使う語の列に無いと検査は失敗する。
 

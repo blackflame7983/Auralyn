@@ -74,7 +74,7 @@ const LIVE_POLL: Duration = Duration::from_secs(1);
 /// Windows の「アニメーション効果」を読み直す間隔。gpui-base は Windows では変更を知らせない。
 const MOTION_POLL: Duration = Duration::from_secs(1);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
-const SAFETY_COLUMN_WIDTH: f32 = 212.;
+pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
 /// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか。
 #[derive(Clone)]
@@ -1131,6 +1131,7 @@ impl MainView {
         // まだ読めていない段は、OFF と見せずに「—」にする（`home::unread_or`）。
         let [noise_on, effects_on, peak_on] = self.sound.stages_on();
         let (passing, total) = self.vst.counts();
+        let [noise, effects, vst, peak] = home::STAGE_KEYS;
         let stage = |id, icon, key, on: Option<bool>, reading: chain::Stage, part| home::Stage {
             id,
             icon,
@@ -1144,7 +1145,7 @@ impl MainView {
             stage(
                 "path-noise",
                 IconName::Wind,
-                keys::NOISE,
+                noise,
                 noise_on,
                 self.reductions.noise,
                 Part::Noise,
@@ -1152,7 +1153,7 @@ impl MainView {
             stage(
                 "path-voice",
                 IconName::WandSparkles,
-                keys::EFFECTS,
+                effects,
                 effects_on,
                 self.reductions.voice,
                 Part::Voice,
@@ -1160,7 +1161,7 @@ impl MainView {
             home::Stage {
                 id: "path-vst",
                 icon: IconName::Puzzle,
-                name: core(lang, keys::RAIL_VST),
+                name: core(lang, vst),
                 on: passing > 0,
                 value: Some(format!("{passing}/{total}").into()),
                 gauge: None,
@@ -1169,7 +1170,7 @@ impl MainView {
             stage(
                 "path-peak",
                 IconName::Shield,
-                keys::PEAK_TITLE,
+                peak,
                 peak_on,
                 self.reductions.peak,
                 Part::Peak,

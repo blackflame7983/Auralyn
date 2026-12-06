@@ -1,0 +1,161 @@
+{
+  "reason": "Labels quoted in user-docs that are not an exact value of the locale catalog when this check was added (2026-12-06). The cause was not checked one by one; each needs a decision whether to rewrite the doc or add the wording to the screen.",
+  "removeWhen": "Delete an entry when its doc is rewritten or the screen gains the exact wording. The test fails while a listed label is found in the catalog or is no longer quoted. Never add entries to pass the test.",
+  "missing": {
+    "user-docs/ja/discord.md": [
+      "音のトラブルを診断"
+    ],
+    "user-docs/ja/home.md": [
+      "0%でも軽い圧縮は残ります。切るときは OFF にします",
+      "Auralyn を終了",
+      "VSTを開く",
+      "いまの声",
+      "その他",
+      "セットアップを開く",
+      "停止中",
+      "再生の音量を測る",
+      "出力の大きさ",
+      "加工の前後を比べます",
+      "周囲の音を測る",
+      "接続の詳細",
+      "状態を読み取れません",
+      "線のあいだが適正の範囲です",
+      "聴き始める",
+      "詳しい状態と履歴",
+      "詳しい調整は音づくりにあります",
+      "送り先を選ぶ",
+      "送る音",
+      "音が届いているか確かめる",
+      "音のトラブルを診断",
+      "音を出していません",
+      "音を整える",
+      "音を送っていません",
+      "音量の保護",
+      "音量を測る"
+    ],
+    "user-docs/ja/obs.md": [
+      "分からない"
+    ],
+    "user-docs/ja/settings.md": [
+      "OBS連携ガイドを開く",
+      "そろえる",
+      "使い道",
+      "保護の範囲と、設定がいつまで効くか",
+      "基本",
+      "接続を開く",
+      "接続方式・音切れの設定",
+      "接続設定に変更はありません",
+      "歌の調整",
+      "音声が一瞬途切れます",
+      "音量の保護"
+    ],
+    "user-docs/ja/setup.md": [
+      "PCの音",
+      "セットアップをスキップ",
+      "セットアップを開く",
+      "セットアップ後の使い方",
+      "使い道",
+      "手元で聴きたい",
+      "確認",
+      "聴き始める",
+      "詳しい状態と履歴",
+      "音楽を聴く（PCの音にVSTをかける）"
+    ],
+    "user-docs/ja/shortcuts.md": [
+      "キーボード操作"
+    ],
+    "user-docs/ja/sound.md": [
+      "VSTを探す",
+      "VSTを開く",
+      "すべて再スキャン",
+      "基本"
+    ],
+    "user-docs/ja/troubleshooting.md": [
+      "Auralyn を終了",
+      "VSTを探す",
+      "すべて再スキャン",
+      "再試行",
+      "接続方式・音切れの設定",
+      "更新",
+      "音のトラブルを診断"
+    ],
+    "user-docs/en/discord.md": [
+      "Diagnose audio problems"
+    ],
+    "user-docs/en/home.md": [
+      "Audio flow",
+      "Check that sound is arriving",
+      "Choose destination",
+      "Compares before and after",
+      "Connection details",
+      "Current voice",
+      "Detailed adjustments are on the Sound page.",
+      "Diagnose audio problems",
+      "Level being sent",
+      "Light compression remains even at 0%. Turn it off to stop it.",
+      "Loudness protection",
+      "Measure level",
+      "Measure playback level",
+      "Measure surrounding sound",
+      "More",
+      "Not playing sound",
+      "Not sending sound",
+      "Open Setup",
+      "Open VST",
+      "Output level",
+      "Quit Auralyn",
+      "Shape the sound",
+      "Sound controls",
+      "Start audio to measure.",
+      "Start listening",
+      "Status and history",
+      "Status unavailable",
+      "Stopped",
+      "The area between the lines is in range."
+    ],
+    "user-docs/en/obs.md": [
+      "Not sure"
+    ],
+    "user-docs/en/settings.md": [
+      "Align",
+      "Audio will briefly cut out",
+      "Basics",
+      "Connection and dropout settings",
+      "Loudness protection",
+      "No connection changes",
+      "Open Connection",
+      "Open OBS guide",
+      "Scope of protection, and how long the setting lasts",
+      "Singing tuning",
+      "Use"
+    ],
+    "user-docs/en/setup.md": [
+      "Check",
+      "How you will use it",
+      "I want to listen here",
+      "Listen to music (apply VST to PC audio)",
+      "Open Setup",
+      "PC audio",
+      "Skip setup",
+      "Start listening",
+      "Status and history",
+      "Use"
+    ],
+    "user-docs/en/shortcuts.md": [
+      "Keyboard shortcuts"
+    ],
+    "user-docs/en/sound.md": [
+      "Basics",
+      "Open VST",
+      "Rescan all"
+    ],
+    "user-docs/en/troubleshooting.md": [
+      "Connection and dropout settings",
+      "Diagnose audio problems",
+      "Quit Auralyn",
+      "Refresh",
+      "Rescan all",
+      "Try again"
+    ]
+  }
+}

@@ -12,6 +12,8 @@ const {
   findRepeatViolations,
   findUseMismatches,
   findDistinctCollisions,
+  findUnitsWithoutSpace,
+  findUnitSpacingViolations,
   checkUiTerms,
 } = require('./check-ui-terms.cjs');
 
@@ -166,4 +168,49 @@ test('現行の文言ファイルを読め、定義した使う語は用語集�
   const glossary = glossaryUseNames(design);
   assert.deepEqual(glossary.errors, []);
   assert.deepEqual(findUseMismatches(config.terms, glossary.uses), []);
+});
+
+test('数と英字の単位がくっついた書き方を見つけ、空白のある書き方と単位名だけの語は見つけない', () => {
+  assert.deepEqual(
+    findUnitsWithoutSpace('遅延 500ms、−6dB、48kHz、1.5s、{ms}ms、1,000Hz、窓の幅 1400px'),
+    ['500ms', '6dB', '48kHz', '1.5s', '{ms}ms', '1,000Hz', '1400px'],
+  );
+  assert.deepEqual(
+    findUnitsWithoutSpace('遅延 500 ms、−6 dB、48 kHz、{ms} ms、0〜200%、dBFS の目盛り、LUFS、VST3、x64、v1.2、Ctrl+1、F1、2つ'),
+    [],
+  );
+});
+
+test('全角の数字・先頭の小数点・全角空白や改行しない空白を挟んだ書き方も見つけ、年代の s は見ない', () => {
+  assert.deepEqual(
+    findUnitsWithoutSpace('５００ms、１.５s、遅延 .5ms、500\u3000ms、48\u00A0kHz、{ms}\u202Fms'),
+    ['５００ms', '１.５s', '.5ms', '500<U+3000>ms', '48<U+00A0>kHz', '{ms}<U+202F>ms'],
+  );
+  assert.deepEqual(
+    findUnitsWithoutSpace('the 1980s、in the 2020s、v1.5s、file.5ms'),
+    [],
+  );
+  assert.deepEqual(findUnitsWithoutSpace('1000ms、2020dB、10s'), ['1000ms', '2020dB', '10s']);
+});
+
+test('数と単位の間の空白は、文言と原稿の文を見て、原稿のコード・リンク先は見ない', () => {
+  const messages = { ja: { 'a.key': '遅延は {ms}ms です' }, en: { 'a.key': 'Latency {ms} ms' } };
+  const docs = {
+    'user-docs/ja/x.md': [
+      '---',
+      'uiLabels: ["遅延"]',
+      '---',
+      '窓の幅が 1400px 以上',
+      'コードの `buffer=256ms` と [リンク](https://example.com/?t=30s) は見ない',
+      '```',
+      'latency=10ms',
+      '```',
+      '最後に 5dB',
+    ].join('\n'),
+  };
+  assert.deepEqual(findUnitSpacingViolations(messages, docs), [
+    '数と単位の間の空白: ja a.key に「{ms}ms」（数と英字の単位の間に半角空白を入れる。COPY_GUIDELINES）',
+    '数と単位の間の空白: user-docs/ja/x.md:4 に「1400px」（数と英字の単位の間に半角空白を入れる。COPY_GUIDELINES）',
+    '数と単位の間の空白: user-docs/ja/x.md:9 に「5dB」（数と英字の単位の間に半角空白を入れる。COPY_GUIDELINES）',
+  ]);
 });
