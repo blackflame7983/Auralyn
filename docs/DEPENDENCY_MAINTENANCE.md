@@ -5,7 +5,7 @@
 ## 2026-12-06 試験用の ttf-parser
 
 `auralyn-gpui` の開発依存に ttf-parser 0.25.1（MIT / Apache-2.0、調査日の crates.io の最新の安定版）を足した。同梱の Noto Sans JP の字の送り幅を wght 軸の太さで測り、レールと声の通り道の名前が決めた幅に収まるかを試験する。
-同じ版はすでに `Cargo.lock` にあり（GPUI の推移依存）、lockfile の差分は `auralyn-gpui` の依存の1行だけ。配布物には入らない。
+同じ版はすでに `Cargo.lock` にあり（GPUI の推移依存）、lockfile の差分は `auralyn-gpui` の依存の1行だけ。直接の依存と幅を測るコードは試験だけにある。クレート自体は `gpui-pre` の通常依存（SVG の描画で書体を読む）として、もとから製品にも入っている。
 
 ## 2026-11-17 ガード・検証ツールの追加
 
