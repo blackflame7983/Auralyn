@@ -164,11 +164,7 @@ impl AudioHost {
             } => Some((expected_epoch, expected_revision)),
         };
         if let Some((epoch, revision)) = expected {
-            anyhow::ensure!(
-                *epoch == self.mixing.epoch && *revision == self.mixing.revision.to_string(),
-                "ミックスの条件が変わりました。現在の設定を読み直してください"
-            );
-            self.guard_mode_vst()?;
+            self.expect_mixing(epoch, revision)?;
         }
         match request {
             Request::Snapshot => {}
@@ -318,24 +314,7 @@ impl AudioHost {
             Request::Levels { levels, .. } => {
                 levels.validate().map_err(anyhow::Error::msg)?;
                 self.mixing.unchanged()?;
-                let mut next = self
-                    .mixing
-                    .selected
-                    .clone()
-                    .ok_or_else(|| anyhow!("オケの入力元を先に明示選択してください"))?;
-                let engine = self.engine_mixing_snapshot()?;
-                let response = self.execute_running_command(IpcCommand::Mixing {
-                    request: model::Request::Levels {
-                        expected_epoch: engine.epoch,
-                        expected_revision: engine.revision,
-                        levels: levels.clone(),
-                    },
-                })?;
-                match response {
-                    IpcResponse::Mixing(_) => {}
-                    IpcResponse::Error(error) => return Err(anyhow!(error)),
-                    _ => return Err(anyhow!("ミックスの調整結果を確認できません")),
-                }
+                let mut next = self.send_mixing_levels(&levels)?;
                 next.config.levels = levels;
                 if let Err(error) = self.mixing.persist(Some(&next.config)) {
                     if self.stop().is_err() {
@@ -386,6 +365,48 @@ impl AudioHost {
             saved_config: self.mixing.saved.clone(),
             error,
         })
+    }
+    /// スライダーを動かしている間の音量。照合・守り・値の検証は `Request::Levels` と同じで、Engineへ送るだけ。
+    /// 保存も世代の更新も、保存したファイルの読み直しも、確定のあとの状態の読み直しもしない（離したときの
+    /// `Request::Levels` が行う）。Engineの世代は、送るために試しのたびに読む。
+    pub fn preview_mixing_levels(
+        &mut self,
+        expected_epoch: &str,
+        expected_revision: &str,
+        levels: &model::Levels,
+    ) -> Result<()> {
+        self.expect_mixing(expected_epoch, expected_revision)?;
+        levels.validate().map_err(anyhow::Error::msg)?;
+        self.send_mixing_levels(levels).map(drop)
+    }
+    fn expect_mixing(&self, epoch: &str, revision: &str) -> Result<()> {
+        anyhow::ensure!(
+            epoch == self.mixing.epoch && revision == self.mixing.revision.to_string(),
+            "ミックスの条件が変わりました。現在の設定を読み直してください"
+        );
+        self.guard_mode_vst()
+    }
+    /// 音量をEngineへ送り、適用中の選択を返す。値の検証・保存の書き換えの確認・保存・世代の更新は呼び出し側が行う。
+    /// Engineの世代を読むのは、Engineが自分の世代を付けた頼みしか受けないため。
+    fn send_mixing_levels(&mut self, levels: &model::Levels) -> Result<Start> {
+        let selected = self
+            .mixing
+            .selected
+            .clone()
+            .ok_or_else(|| anyhow!("オケの入力元を先に明示選択してください"))?;
+        let engine = self.engine_mixing_snapshot()?;
+        let response = self.execute_running_command(IpcCommand::Mixing {
+            request: model::Request::Levels {
+                expected_epoch: engine.epoch,
+                expected_revision: engine.revision,
+                levels: levels.clone(),
+            },
+        })?;
+        match response {
+            IpcResponse::Mixing(_) => Ok(selected),
+            IpcResponse::Error(error) => Err(anyhow!(error)),
+            _ => Err(anyhow!("ミックスの調整結果を確認できません")),
+        }
     }
     pub(super) fn apply_engine_mixing(&mut self, start: Option<Start>) -> Result<()> {
         let current = self.engine_mixing_snapshot()?;
@@ -470,6 +491,95 @@ mod tests {
             "version":1,"source":{"kind":"device","config":{"host":"WASAPI","inputId":"wasapi:fixture","inputChannels":[0,1]}},
             "levels":{"voice":{"gain":0.0,"muted":true},"accompaniment":{"gain":1.0,"muted":false},"monitorAccompaniment":true,"offsetMs":-2000}
         })).unwrap()
+    }
+    /// 動かしている間の音量はEngineへ届くが、保存も世代の更新もしない。離したときの確定は、試しの前に読んだ世代のまま通る。
+    #[test]
+    fn preview_reaches_the_engine_without_saving_or_advancing_and_the_release_still_commits() {
+        use crate::audio::compat_support::*;
+        let engine = model::Snapshot {
+            epoch: "engine".into(),
+            revision: "0".into(),
+            config: Some(config()),
+            running: true,
+            accompaniment: None,
+            voice_peak: [0.0; 2],
+            accompaniment_peak: [0.0; 2],
+            mix_peak: [0.0; 2],
+            known_voice_processing_frames: None,
+            pending: false,
+            failed: false,
+            primary_clock: None,
+        };
+        let f = Fixture::new([(
+            "Mixing",
+            vec![response_line(&IpcResponse::Mixing(Box::new(engine)))],
+        )]);
+        let mut host = f.host.lock().unwrap();
+        host.mixing.persist(Some(&config())).unwrap();
+        host.mixing.selected = Some(Start {
+            config: config(),
+            target: None,
+        });
+        host.ensure_engine_running().unwrap();
+        let saved = std::fs::read(f.dir.join("mixing.json")).unwrap();
+        let epoch = host.mixing.epoch.clone();
+        let mut levels = config().levels;
+        for gain in [0.5, 0.8] {
+            levels.voice.gain = gain;
+            host.preview_mixing_levels(&epoch, "0", &levels).unwrap();
+        }
+        let sent_gains = || -> Vec<f64> {
+            f.sent_json()
+                .iter()
+                .filter(|c| c["type"] == "Mixing" && c["payload"]["request"]["action"] == "levels")
+                .map(|c| {
+                    c["payload"]["request"]["levels"]["voice"]["gain"]
+                        .as_f64()
+                        .unwrap()
+                })
+                .collect()
+        };
+        assert_eq!(sent_gains(), [0.5, 0.8]);
+        assert_eq!(std::fs::read(f.dir.join("mixing.json")).unwrap(), saved);
+        assert_eq!(host.mixing(Request::Snapshot).unwrap().engine.revision, "0");
+
+        let committed = host
+            .mixing(Request::Levels {
+                expected_epoch: epoch.clone(),
+                expected_revision: "0".into(),
+                levels: levels.clone(),
+            })
+            .unwrap();
+        assert_eq!(committed.engine.revision, "1");
+        assert_eq!(committed.saved_config.unwrap().levels, levels);
+        // 確定で世代が進んだので、古い世代を付けた試しは断り、Engineへ送らない。
+        assert!(host.preview_mixing_levels(&epoch, "0", &levels).is_err());
+        assert_eq!(sent_gains(), [0.5, 0.8, 0.8]);
+        // 試しは保存したファイルを読まない。外で書き換えても試しは届き、確定だけが断る。
+        std::fs::write(f.dir.join("mixing.json"), b"null").unwrap();
+        levels.voice.gain = 0.3;
+        host.preview_mixing_levels(&epoch, "1", &levels).unwrap();
+        // 確定は、保存したファイルを確かめる前に値を確かめる。
+        let mut wrong = levels.clone();
+        wrong.voice.gain = 3.0;
+        let refused = host.mixing(Request::Levels {
+            expected_epoch: epoch.clone(),
+            expected_revision: "1".into(),
+            levels: wrong.clone(),
+        });
+        assert_eq!(
+            refused.err().map(|error| error.to_string()),
+            wrong.validate().err()
+        );
+        assert!(host
+            .mixing(Request::Levels {
+                expected_epoch: epoch,
+                expected_revision: "1".into(),
+                levels,
+            })
+            .is_err());
+        assert_eq!(sent_gains(), [0.5, 0.8, 0.8, 0.3]);
+        assert_eq!(std::fs::read(f.dir.join("mixing.json")).unwrap(), b"null");
     }
     #[test]
     fn saved_mixing_never_starts_from_a_name_and_external_edits_require_explicit_reload() {

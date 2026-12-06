@@ -1,7 +1,7 @@
 //! ミックス後の VST（配信音だけを仕上げる、声用とは別の並び）。`AudioHost::post_mix` を使い、保存も同じ。
 //! 変える操作には、画面が最後に見た世代（epoch・revision）を付ける。見た後に変わっていれば断られる（二度押しや古い行への操作を通さない）。
 //! ただし値を決める操作は、見た後にこの画面の操作だけで進んでいれば、今の世代で頼む（`Trail`）。
-//! どの操作のあとも読み直して画面へ送る。
+//! どの操作のあとも読み直して画面へ送る。ただし動かしている間の音量（`PreviewGain`）は送るだけで、世代を進めず読み直さない。
 
 use super::*;
 use auralyn_ui_model::post_mix::PostMix;
@@ -36,6 +36,11 @@ pub enum PostAction {
         id: String,
         gain: f32,
     },
+    /// スライダーを動かしている間の音量。子へ送るだけで、世代を進めず、確定のあとの読み直しも知らせもしない（離したときの `Gain` で行う）。
+    PreviewGain {
+        id: String,
+        gain: f32,
+    },
     Editor(String),
     Save,
     /// 保存していない変更を捨てて、保存した並びに戻す。
@@ -62,6 +67,7 @@ impl Trail {
         let sets_value = matches!(
             action,
             PostAction::Gain { .. }
+                | PostAction::PreviewGain { .. }
                 | PostAction::Muted { .. }
                 | PostAction::Enabled { .. }
                 | PostAction::Enable(_)
@@ -93,6 +99,13 @@ impl Control {
             (_, None) => Some(Err(anyhow::anyhow!("post-mix state has not been read yet"))),
             (action, Some(seen)) => {
                 let (epoch, revision) = self.trail.expected(&action, seen);
+                if let PostAction::PreviewGain { id, gain } = action {
+                    // 動かしている間に何度も知らせないよう、断られたら記録だけ残す。離したときの `Gain` が知らせる。
+                    if let Err(e) = self.host.preview_post_mix_gain(epoch, revision, id, gain) {
+                        log::warn!("preview_post_mix_gain: {e}");
+                    }
+                    return;
+                }
                 from = Some((epoch.clone(), revision.clone()));
                 request(action, epoch, revision, self.posted.as_ref()).map(Ok)
             }
@@ -153,7 +166,7 @@ impl Control {
     }
 }
 
-/// 画面が見た世代を付けた頼みごと。読むだけ・動かせない（端）なら `None`。
+/// 画面が見た世代を付けた頼みごと。読むだけ・送るだけ（`PreviewGain`）・動かせない（端）なら `None`。
 /// 並べ替えの順は最後に読んだ並びから作る（画面が見た世代と違えば、ホストが断る）。
 fn request(
     action: PostAction,
@@ -162,7 +175,7 @@ fn request(
     posted: Option<&PostSnapshot>,
 ) -> Option<PostRequest> {
     Some(match action {
-        PostAction::Read => return None,
+        PostAction::Read | PostAction::PreviewGain { .. } => return None,
         PostAction::Move { id, to } => PostRequest::Reorder {
             expected_epoch,
             expected_revision,
@@ -294,6 +307,22 @@ mod tests {
         assert_eq!(trail.expected(&gain(1.0), at(0)), at(2));
         // 途中の結果を読んでから送っても、今の世代で頼む。
         assert_eq!(trail.expected(&gain(1.0), at(1)), at(2));
+    }
+
+    /// 離した直後（確定の結果を読む前）にまた動かすと、試しは画面が見た古い世代のまま届く。
+    #[test]
+    fn previews_sent_before_the_last_result_arrives_use_the_current_generation() {
+        let mut trail = Trail::default();
+        trail.read(None, at(0));
+        let first = trail.expected(&gain(1.5), at(0));
+        trail.read(Some(&first), at(1));
+        let preview = PostAction::PreviewGain {
+            id: "a".into(),
+            gain: 1.2,
+        };
+        assert_eq!(trail.expected(&preview, at(0)), at(1));
+        // 試しは世代を進めないので、続く確定も同じ世代で頼む。
+        assert_eq!(trail.expected(&gain(1.2), at(0)), at(1));
     }
 
     #[test]

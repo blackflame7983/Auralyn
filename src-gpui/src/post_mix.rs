@@ -28,8 +28,7 @@ const OPS: Ops = Ops {
     remove: |id| Command::PostMix(PostAction::Remove(id), None),
     mute: |id, muted| Command::PostMix(PostAction::Muted { id, muted }, None),
     gain: |id, gain| Command::PostMix(PostAction::Gain { id, gain }, None),
-    // 配信音を仕上げる並びは、版を数えて書き換える仕組みなので、離したときだけ送る。
-    preview_gain: None,
+    preview_gain: |id, gain| Command::PostMix(PostAction::PreviewGain { id, gain }, None),
 };
 
 pub struct PostMixPanel {
@@ -131,6 +130,9 @@ impl PostMixPanel {
             .into_any_element();
         };
         let block = post.enable_block(mix_active, audio_running);
+        // 保存・読み直し・復元は並び全体を扱うので、動かしている途中のつまみを先に離したことにする（`part::finish_moving`）。
+        // その確定は `Release` の購読が送り、購読は今の処理のあとで呼ばれるので、こちらも `defer` でその後ろに並べる
+        // （保存が確定より先に届くと、離していない値を保存し、そのあとに確定が来る）。
         let action = |id: &'static str, label: &'static str, action: PostAction, disabled: bool| {
             let send = send.clone();
             Button::new(id)
@@ -138,7 +140,11 @@ impl PostMixPanel {
                 .outline()
                 .small()
                 .disabled(disabled)
-                .on_click(move |_, _, cx| send(Command::PostMix(action.clone(), None), cx))
+                .on_click(move |_, window, cx| {
+                    crate::part::finish_moving(window, cx);
+                    let (send, action) = (send.clone(), action.clone());
+                    cx.defer(move |cx| send(Command::PostMix(action, None), cx));
+                })
         };
         let chosen = self.catalog.read(cx).selected_value().cloned();
         let saved = if post.saved.is_empty() {

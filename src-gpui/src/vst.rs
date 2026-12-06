@@ -57,8 +57,8 @@ pub struct Ops {
     pub remove: fn(String) -> Command,
     pub mute: fn(String, bool) -> Command,
     pub gain: fn(String, f32) -> Command,
-    /// 動かしている間の音量（送るだけ）。`None` は離したときだけ送る。
-    pub preview_gain: Option<fn(String, f32) -> Command>,
+    /// 動かしている間の音量（送るだけ）。
+    pub preview_gain: fn(String, f32) -> Command,
 }
 
 /// 声用の並び。
@@ -70,7 +70,7 @@ const VOICE: Ops = Ops {
     remove: Command::RemovePlugin,
     mute: |id, muted| Command::SetPluginMuted { id, muted },
     gain: |id, gain| Command::SetPluginGain { id, gain },
-    preview_gain: Some(|id, gain| Command::PreviewPluginGain { id, gain }),
+    preview_gain: |id, gain| Command::PreviewPluginGain { id, gain },
 };
 
 /// 並びの描き方：どの並びか、追加・削除・並べ替えを止めるか（ミックス後の VST は音声を止めてから）、表示言語。
@@ -104,15 +104,13 @@ impl Gains {
                     cx.subscribe(level.state(), move |this, _, event: &SliderEvent, _| {
                         let command = match event {
                             SliderEvent::Change(_) => ops.preview_gain,
-                            SliderEvent::Release(_) => Some(ops.gain),
+                            SliderEvent::Release(_) => ops.gain,
                         };
                         let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-                        if let Some(command) = command {
-                            send(
-                                this,
-                                command(id.clone(), rack::gain_from_percent(value.end())),
-                            );
-                        }
+                        send(
+                            this,
+                            command(id.clone(), rack::gain_from_percent(value.end())),
+                        );
                     });
                 (level, subscription)
             });

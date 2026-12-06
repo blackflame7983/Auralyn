@@ -895,13 +895,34 @@ impl AudioHost {
         }
         Ok(())
     }
+    /// スライダーを動かしている間の音量。世代の照合・モードの VST の守り・値の検証は `Request::Gain` と同じで、
+    /// 子へ送るだけ。世代を進めず、保存したファイルの読み直しと、確定のあとの状態の読み直しを飛ばす（離したときの
+    /// `Request::Gain` が行う）。並び（`GetPluginRack`）は ID の照合のために試しのたびに読む。
+    /// 断られたら、その試しだけを捨てる。子・並び・保存していない調整には触れない（切断の後始末は `exec_child` が行う）。
+    pub fn preview_post_mix_gain(
+        &mut self,
+        expected_epoch: String,
+        expected_revision: String,
+        id: String,
+        value: f32,
+    ) -> Result<()> {
+        self.expect_post_mix(&expected_epoch, &expected_revision)?;
+        gain_in_range(value)?;
+        let state = &mut self.post_mix;
+        // 並びを読んだ接続へだけ送る（子がいなければ断る。新しい子を起動しない）。
+        state.require_id(&id)?;
+        state.success(IpcCommand::SetGain { id, value })
+    }
+    fn expect_post_mix(&self, epoch: &str, revision: &str) -> Result<()> {
+        anyhow::ensure!(
+            epoch == self.post_mix.epoch && revision == self.post_mix.revision.to_string(),
+            "配信VSTの設定が変わりました。読み直してください"
+        );
+        self.guard_mode_vst()
+    }
     pub fn post_mix(&mut self, request: Request) -> Result<Snapshot> {
         if let Some((epoch, revision)) = request.witness() {
-            anyhow::ensure!(
-                epoch == self.post_mix.epoch && revision == self.post_mix.revision.to_string(),
-                "配信VSTの設定が変わりました。読み直してください"
-            );
-            self.guard_mode_vst()?;
+            self.expect_post_mix(epoch, revision)?;
         }
         if matches!(
             &request,
@@ -1001,10 +1022,7 @@ impl AudioHost {
                 }
                 Request::Gain { id, value, .. } => {
                     state.require_id(&id)?;
-                    anyhow::ensure!(
-                        value.is_finite() && (0.0..=2.0).contains(&value),
-                        "音量は0〜2で指定してください"
-                    );
+                    gain_in_range(value)?;
                     state.success(IpcCommand::SetGain { id, value })?;
                 }
                 Request::Editor { id, .. } => {
@@ -1098,6 +1116,13 @@ impl AudioHost {
         Ok(snapshot)
     }
 }
+fn gain_in_range(value: f32) -> Result<()> {
+    anyhow::ensure!(
+        value.is_finite() && (0.0..=2.0).contains(&value),
+        "音量は0〜2で指定してください"
+    );
+    Ok(())
+}
 impl State {
     fn ready_for_enable(&self) -> bool {
         self.error.is_none()
@@ -1188,6 +1213,135 @@ mod tests {
         assert!(!json.contains("private-state") && !json.contains("\"state\""));
         std::fs::remove_file(root.join("post-mix.json")).unwrap();
         std::fs::remove_dir(root).unwrap();
+    }
+    /// 台本つきの子を、VST "a" を1つ復元した配信VSTの子として持つ主。止まっている。
+    fn post_mix_with_child(
+        script: impl IntoIterator<Item = (&'static str, Vec<crate::audio::compat_support::Step>)>,
+    ) -> (
+        AudioHost,
+        crate::audio::compat_support::Observer,
+        crate::audio::compat_support::Observer,
+    ) {
+        use crate::audio::compat_support::*;
+        let rack = IpcResponse::PluginRack {
+            plugins: vec![RackPlugin {
+                id: "a".into(),
+                path: "fixture.vst3".into(),
+                name: "fixture".into(),
+                enabled: true,
+                muted: false,
+                gain: 1.0,
+                class_id: None,
+                channel_layout: Default::default(),
+            }],
+            restore_eligible: true,
+            revision: 0,
+            running: false,
+        };
+        let idle = IpcResponse::ProcessingState {
+            present: false,
+            failed: false,
+        };
+        let (mut host, primary) = scripted_parts([]);
+        let (mut child, post) = scripted_parts(
+            [
+                ("GetPluginRack", vec![response_line(&rack)]),
+                ("ProcessingState", vec![response_line(&idle)]),
+            ]
+            .into_iter()
+            .chain(script),
+        );
+        child.post_role = true;
+        crate::audio::reaper_seam::share(&host, &mut child);
+        child.ensure_engine_running().unwrap();
+        host.post_mix.child = Some(Box::new(child));
+        host.post_mix.restored = true;
+        (host, primary, post)
+    }
+    fn sent_gains(post: &crate::audio::compat_support::Observer) -> Vec<f64> {
+        post.sent_json()
+            .iter()
+            .filter(|c| c["type"] == "SetGain")
+            .map(|c| c["payload"]["value"].as_f64().unwrap())
+            .collect()
+    }
+    /// 動かしている間の音量は子へ届くが、世代を進めない。離したときの確定は、試しの前に読んだ世代のまま通る。
+    #[test]
+    fn preview_gain_reaches_the_child_without_advancing_and_the_release_still_commits() {
+        let (mut host, primary, post) = post_mix_with_child([]);
+        let epoch = host.post_mix.epoch.clone();
+        for gain in [0.5, 0.8] {
+            host.preview_post_mix_gain(epoch.clone(), "0".into(), "a".into(), gain)
+                .unwrap();
+        }
+        assert_eq!(sent_gains(&post), [0.5, 0.8]);
+        assert_eq!(host.post_mix(Request::Snapshot).unwrap().revision, "0");
+        assert!(!primary.dir.join("post-mix.json").exists());
+
+        let committed = host
+            .post_mix(Request::Gain {
+                expected_epoch: epoch.clone(),
+                expected_revision: "0".into(),
+                id: "a".into(),
+                value: 0.8,
+            })
+            .unwrap();
+        assert_eq!(committed.revision, "1");
+        // 確定で世代が進んだので、古い世代を付けた試しは断り、子へ送らない。
+        assert!(host
+            .preview_post_mix_gain(epoch.clone(), "0".into(), "a".into(), 1.0)
+            .is_err());
+        assert_eq!(sent_gains(&post), [0.5, 0.8, 0.8]);
+        // 試しは保存したファイルを読まない。外で書き換えても試しは届き、確定だけが断る。
+        std::fs::write(primary.dir.join("post-mix.json"), b"{}").unwrap();
+        host.preview_post_mix_gain(epoch.clone(), "1".into(), "a".into(), 0.3)
+            .unwrap();
+        assert!(host
+            .post_mix(Request::Gain {
+                expected_epoch: epoch,
+                expected_revision: "1".into(),
+                id: "a".into(),
+                value: 0.3,
+            })
+            .is_err());
+        assert_eq!(sent_gains(&post), [0.5, 0.8, 0.8, 0.3]);
+        drop(host);
+        let _ = std::fs::remove_dir_all(&post.dir);
+        let _ = std::fs::remove_dir_all(&primary.dir);
+    }
+    /// 断られた試し（子が断る・消えた VST・範囲外の値）は、その試しだけを捨てる。子・並び・保存していない調整は
+    /// 残り、そのあとの確定も同じ子へ通る（確定の失敗の後始末に入ると、生きている子を閉じて並びを失う）。
+    #[test]
+    fn refused_previews_leave_the_child_and_rack_alone_and_a_later_commit_still_works() {
+        use crate::audio::compat_support::*;
+        let (mut host, primary, post) =
+            post_mix_with_child([("SetGain#1", vec![error_line("refused")])]);
+        let epoch = host.post_mix.epoch.clone();
+        for (id, gain) in [("a", 0.5), ("removed", 0.6), ("a", 3.0)] {
+            assert!(host
+                .preview_post_mix_gain(epoch.clone(), "0".into(), id.into(), gain)
+                .is_err());
+        }
+        let shown = host.post_mix(Request::Snapshot).unwrap();
+        assert_eq!(shown.error, None);
+        assert!(shown.restored);
+        let ids: Vec<_> = shown.plugins.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["a"]);
+
+        let committed = host
+            .post_mix(Request::Gain {
+                expected_epoch: epoch,
+                expected_revision: "0".into(),
+                id: "a".into(),
+                value: 0.8,
+            })
+            .unwrap();
+        assert_eq!((committed.revision.as_str(), committed.error), ("1", None));
+        assert_eq!(sent_gains(&post), [0.5, 0.8]);
+        assert_eq!(post.spawn_count(), 1);
+        drop(host);
+        let _ = std::fs::remove_dir_all(&post.dir);
+        let _ = std::fs::remove_dir_all(&primary.dir);
     }
     #[test]
     fn stale_reset_is_rejected_and_corrupt_bytes_are_backed_up() {
