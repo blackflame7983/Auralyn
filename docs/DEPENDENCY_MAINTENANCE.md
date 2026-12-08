@@ -470,11 +470,8 @@ CI の RustSec の監査が、新しく公開された RUSTSEC-2026-0592（`url`
 
 ## 2026-12-08 RustSec の指摘への限定更新（serde_json）
 
-CI の RustSec の監査が、新しく公開された2件で失敗したため（main の定期の監査も 2026-12-07 から失敗）、`serde_json` だけを上げた。どちらも `serde_json` 1.0.149 が対象で、対処は 1.0.157 以上。
+CI の RustSec の監査が、新しく公開された2件で失敗したため（main の定期の監査も 2026-12-07 から失敗）、`serde_json` だけを上げた。[RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649) は `Map` から `RawValue` を読むとき JSON の検証が抜けるもの、[RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650) は信頼できない入力から `Value` を読むとスタックがあふれることがあるもの。どちらも 1.0.157 より前の版が対象で、lockfile の 1.0.149 が該当した。
 
-- [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649)：`Map` から `RawValue` を読むとき、JSON の検証が抜ける。
-- [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650)：信頼できない入力から `Value` を読むと、スタックがあふれることがある。
-
-- 変更：`cargo update -p serde_json`。`Cargo.lock` で `serde_json` 1.0.149 → 1.0.157。新しい版は依存に `foldhash` 0.2.0 を足すが、これはすでに lockfile にある版で、ほかのクレートの版は変わらない。`Cargo.toml` は変えていない。`serde_json` の版を書いたライセンス一覧は今の構成に無い。
-- 確認したこと：`cargo audit --file Cargo.lock`（cargo-audit 0.22.2、DB `b5747e8b3a855e37e7667a550df07110e553de13`）で脆弱性 0 件、残りは既存の許可済みの警告 14 件。`npm run verify -- --static --rust`（fmt・clippy `-D warnings`・RT の試験・GPUI の試験）は全段成功。`cargo test --locked --lib` は全件成功（`vst-host` は 1054 件成功・7 件は理由付き ignore）。`CARGO_TARGET_DIR` は共有の `target`。
+- 変更：`cargo update -p serde_json`（結果は 1.0.157）。`Cargo.lock` で `serde_json` 1.0.149 → 1.0.157。新しい版は依存に `foldhash` 0.2.0 を足すが、これはすでに lockfile にある版で、ほかのクレートの版は変わらない。`Cargo.toml` は変えていない。`serde_json` の版を書いたライセンス一覧は今の構成に無い。
+- 確認したこと：`cargo audit --file Cargo.lock`（cargo-audit 0.22.2、DB `b5747e8b3a855e37e7667a550df07110e553de13`）で脆弱性 0 件、残りは既存の許可済みの警告 14 件。`npm run verify -- --static --rust`（fmt・clippy `-D warnings`・RT の試験・GPUI の試験）は全段成功。`cargo test --locked --lib` は全件成功で失敗は 0 件。件数は試験の実行単位ごとに 1054・204・14・1 件成功で、7 件は理由付き ignore。`CARGO_TARGET_DIR` は共有の `target`。
 - 確認していないこと：実音声・署名済み配布物のビルド。Auralyn の JSON-RPC やプリセットの読み込みが、2件の条件（`Map` からの `RawValue`、深い入れ子）に届くかは確かめていない（到達の可否によらず、監査の失敗を解くために上げた）。
