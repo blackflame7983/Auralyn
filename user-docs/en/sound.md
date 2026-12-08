@@ -2,25 +2,25 @@
 title: "Adjusting sound"
 description: "Make small changes and check them by recording and listening."
 order: 6
-uiLabels: ["Settings", "Sound", "Basics", "Noise reduction", "Shape voice", "Bypass VST", "Voice Check", "Open VST", "Add", "Add VST", "Folders to search", "Find VSTs", "Rescan all", "Standard", "Warm", "Bright", "Presets", "Switch VSTs too", "Save", "Switch", "Restore the previous state", "Import from file", "Create a preset", "Lock controls"]
+uiLabels: ["Sound", "Noise reduction", "Shape voice", "Standard", "Warm", "Bright", "VST", "Open VST page", "Add VST", "Folders to search", "Bypass VST", "Rescan", "Presets", "Save", "Switch VSTs too", "Switch", "Create a preset", "Import from file", "Restore the previous state", "Lock controls", "Voice Check"]
 ---
 
 ## Noise reduction {#noise-reduction}
 
-1. Open “Settings”, then “Sound”, then “Basics”, and check “Noise reduction”.
+1. Open “Sound” on the left, then “Noise reduction”.
 2. Adjust with fan or air-conditioning noise present. Nearby speech and music are not fully removed.
 3. [Listen in Voice Check](./sound.md#voice-check) for missing speech.
 
 ## Voice shaping {#voice-shaping}
 
-1. Adjust “Shape voice” in “Sound”. The type names are “Standard”, “Warm”, and “Bright”. “Warm” keeps more low end and does not change voice pitch. On Home, when the type choices are visible, they show the type. When the window is too short for them, an enabled card shows ON before the type name. Off stays OFF. You can choose the strength, type, and amount while it stays off. While it is off, these controls look muted, and the sound does not change until you turn it on.
+1. Adjust “Shape voice” in “Sound”. The type names are “Standard”, “Warm”, and “Bright”. “Warm” keeps more low end and does not change voice pitch. You can choose the strength, type, and amount while it stays off. While it is off, these controls look muted, and the sound does not change until you turn it on.
 2. Check changes to bass, volume differences and tone one at a time.
 3. Record and listen after each small change. If the voice becomes thin or sharp, reduce the adjustment and compare.
 
 ## VST {#vst}
 
-1. Open the VST page from the rail, or from “Open VST” or “Add” on Home, and choose an effect to add. When none are loaded, the home control is “Add”.
-2. In “Add VST”, open “Folders to search” to include places other than the standard folders. The two standard folders cannot be removed. Only VST3 plugins are supported. Added folders remain the next time you open the app. A folder that cannot be found is listed without stopping the scan.
+1. Open the VST page from “VST” on the rail, or from “Open VST page” on the “VST” card on Home. Choose a VST in the box at the top and press “Add VST”.
+2. On the VST page, use “Folders to search” to include places other than the standard folders. The two standard folders cannot be removed. Only VST3 plugins are supported. Added folders remain the next time you open the app. A folder that cannot be found is listed without stopping the scan.
 3. Adjust values in each VST's editor.
 4. Use “Bypass VST” to listen with and without external VST effects.
 
@@ -29,8 +29,8 @@ While the saved chain is protected, current VST changes are not saved automatica
 ## Installing a VST {#vst-install}
 
 1. Install a VST3 plugin using the steps from its distributor.
-2. Many plugins install into the standard folders. “Add VST” searches those folders and any place you add in “Folders to search”.
-3. After installing, open “Add VST”. Press “Find VSTs” when nothing is registered yet, or “Rescan all” when plugins are already listed.
+2. Many plugins install into the standard folders. The VST page searches those folders and any place you add in “Folders to search”.
+3. After installing, press “Rescan” on the VST page. Choose a VST it finds in the box at the top and add it with “Add VST”.
 
 ## Presets {#modes}
 

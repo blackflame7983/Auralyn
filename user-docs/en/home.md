@@ -2,170 +2,116 @@
 title: "Home overview"
 description: "Understand live status, volume and entry points for checks."
 order: 5
-uiLabels: ["Locked", "Running", "Audio stopped", "Choose destination", "Current voice", "Level being sent", "Muted / 0%", "Not sending sound", "Not playing sound", "Peak", "Output level", "Lock controls", "Microphone", "Playback source", "Output", "A bit low", "In range", "Too loud", "Receiving", "The area between the lines is in range.", "Check the connection", "Connection details", "Output volume", "Source volume", "Bypass VST", "Emergency mute", "Open VST", "Add", "Voice Check", "Check that sound is arriving", "VST", "Measure level", "Measure playback level", "Measure surrounding sound", "Shape the sound", "Audio flow", "Compares before and after", "Music listening", "Start listening", "Noise reduction", "Shape voice", "Voice path", "Loudness protection", "Detailed settings", "Add VST", "Folders to search", "Detailed adjustments are on the Sound page.", "More", "Light compression remains even at 0%. Turn it off to stop it.", "Sound controls", "Status unavailable", "Start audio to measure.", "Stopped", "Start audio", "Stop Auralyn’s audio", "Quit Auralyn", "Change", "Change devices", "Open Setup", "Status and history", "Set up microphone and output", "Refresh status", "Diagnose audio problems", "Presets", "Choose preset", "Switch", "Reduce loud peaks", "Sound"]
+uiLabels: ["Input purpose", "Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Muted / 0%", "Sound flow", "Playback source", "Choose a preset", "Switch", "Source volume"]
 ---
 
-This page separates the home overview for streaming and calls from the overview for listening to music.
+This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see is decided when you choose “Input purpose” on the “Connection” page and start audio (or apply changes).
+
+When you start Auralyn for the first time (no saved connection yet), Home shows only “Setup”. See [First setup](./setup.md#first-steps).
 
 ## Streaming and calls {#for-voice}
 
 ### Current status (see whether your voice is coming through) {#stage}
 
-The heading of Current status is “Current voice”. It also shows whether sound is coming in and “Level being sent”, and “Not sending sound” appears only when the output is muted or the volume is zero. The cause and the way to release it are in “Muted / 0%” on Output in the right column.
+Check the current status on the band at the top of the screen. From the left, the band shows the status chip (“Running”, “Audio stopped” and so on), the time since audio started, the [preset](./sound.md#modes) chip, the audio path, the Voice Check button, and the start and stop button. The band stays in the same place on every page, at any window width.
 
-The status display, elapsed time, and audio path are at the top of the screen. On Home, when the window is 1400 px wide or more, only the audio path is in the “Check the connection” diagram in the right column instead. When the path on the top band does not fit, the beginning is left off and the destination stays. The full path appears when you hover.
+The audio path shows the microphone and output names joined by an arrow (microphone name → output name). When it does not fit, the end is left off. The full path appears when you hover. While audio is stopped, the band shows the path that the next start will use, dimmed.
 
-Press the status on the top band to open a menu. While running, it offers “Stop Auralyn’s audio” and “Quit Auralyn”. While stopped, it offers “Start audio” and “Quit Auralyn”. Closing the window hides Auralyn in the tray, and the audio keeps running.
+While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. Hovering over “Stop” shows “Stop Auralyn’s audio”. Stopping does not quit the app. When the notification area icon is available, closing the window with × hides Auralyn there, and the audio keeps running. To quit, choose “Quit” from the notification area icon.
 
-The [preset](./sound.md#modes) chip is on the top band too. It shows the current preset's name, and pressing it opens the list to switch. The chip keeps the same width whatever the name.
+The headphones button opens “Voice Check”. The preset chip shows the current preset's name, and pressing it opens the list to switch. The chip keeps the same width whatever the name. While controls are locked, the band shows a “Locked” chip. When a VST is muted, the band shows a “VST muted” chip. Press it to open that VST.
 
-“Lock controls” is on the right side of the screen.
-
-Voice flow appears once sound starts coming in after you start audio. When audio is stopped or waiting, Current status shows the state.
-
-Check “Running” or “Audio stopped”, the elapsed time, and the audio path on the band at the top of the center column. On Home, when the window is 1400 px wide or more, the audio path is not shown on that band; check it in the “Check the connection” diagram in the right column. On other pages it stays on the band at any width. The heading is “Current voice”. Incoming sound and “Level being sent” are on this card. When the output is muted or the volume is zero, it says “Not sending sound”. When it is not muted, that note is absent. The cause and the way to release it are in “Muted / 0%” on Output in the right column. “Choose destination” stays in Current status. There is at most one primary button. “Voice Check” opens from the right end of that band. “Bypass VST” inside it uses the same name and the same state as the switch in the right column.
-
-“Lock controls” is in the column on the right. While locked, it shows “Locked”. Stop and “Emergency mute” stay available.
+Below the band, “Voice path” spans the full width. From the microphone to the destination, it lists the stages in order: “Noise reduction”, “Shape voice”, “VST” and “Reduce loud peaks”. Each stage shows ON/OFF and, while audio is running, how much it is lowering the level right now (such as −6 dB). The VST stage shows how many VSTs are passing and how many are in the chain (such as 2/3). Press a stage to open its page, and change ON/OFF and strength there. A stage whose state has not been read yet shows a dash (—) instead of a value.
 
 ### Microphone and output meters (check the level) {#meters}
 
-On the right side of the screen, “Microphone” is the bar for incoming sound. “Output” is the number labeled “Peak”.
+The meters are in the column on the right of the screen. Under “Microphone”, the name of the microphone in use and the bar for incoming sound appear.
 
-The level sent onward is the “Level being sent” bar on Current status. While stopped, waiting, or no longer updating, the in-range tint stays off.
+The bar's scale runs from −60 dBFS to 0 dBFS. The part above −6 dBFS turns yellow, and it turns red when it reaches the limit. When audio is stopped, waiting or silent, the bar keeps its size and position and shows “Audio stopped”, “Waiting for level updates” or “Silent” inside it.
 
-The bar follows the current level, and the output number on the right side of the screen holds a recent peak.
+“Output” shows the output device's name and a number labeled “Peak”. The number is the output peak held for a while. While audio is stopped, it shows a dash (—). While sound is flowing and the output is not muted, one of “A bit low”, “In range” or “Too loud” appears next to “Output”.
 
-Moving meters do not confirm that someone else can hear you.
+Moving meters do not confirm that others can hear you. Check that in [Check the connection](#audio-check).
 
-Incoming sound is shown on the input bar at the right, at the current level and without delay. Voice flow compares the sound before and after processing.
+### Voice flow {#flow}
 
-The output may also say “A bit low”, “In range”, or “Too loud”. The right column shows one of those three only while sound is flowing and the output is not muted. Current status hides “In range”, and shows “A bit low” or “Too loud” in the warning color. While sound is coming in, the word is “Receiving”.
+“Voice flow” overlays the level before and after processing on a single band. The legend reads “Before”, “After” and “In range”. “In range” is the comfortable level for speech, shaded lightly behind the band. Do not use it to read the level you send to the stream.
 
-The scale runs in even steps from −60 dBFS to 0 dBFS. The input in the right column, the bar in Current status, and the voice flow use the same scale. “Level being sent” has thin marks at the boundary of “A bit low” and of “Too loud”. The area between them is tinted as the in-range span only while a level is coming in. While stopped, waiting, or no longer updating, that tint stays off and the lines remain. The bar says “The area between the lines is in range.”
-
-While waiting, silent, or stopped, the incoming bar and the bar in Current status keep their size and position. Waiting and silence are written inside those bars. While stopped, the bars stay empty, and the output number in the right column becomes a dash. Stopped is still announced. The value is not delayed to look smoother.
-
-### Sound flow {#flow}
-
-One band stacks the level before processing and the level after. The heading shows “Compares before and after”. This band is not where you read how loud the output is. While sound is coming in, the band draws the waveform and its legend. While silent, it draws a flat waveform and the legend, and shows no words. While stopped, and before the first value arrives after you start, the band is not shown at all. Once a value has arrived, the band stays until you stop, even when the meter is waiting or no longer updating, and shows the last waveform held still. “Measure level” starts from the heading of this band.
+When sound is coming in, it draws the waveform and the legend. When the input is silent, it draws a flat waveform and the legend without any words. While audio is stopped and until the first values arrive after start, the whole band is hidden. Once values have arrived, the band stays until audio stops, even while waiting or when updates stop, and it freezes the last waveform.
 
 ### Sound adjustments (shape noise and voice) {#sound}
 
-“Noise reduction” targets steady noise such as fans, and does not fully remove speech or music.
+Noise reduction and voice shaping are not changed on Home. Press a stage in “Voice path”, or open “Sound” on the left, to adjust it. Sound is divided into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets” and “Voice Check”.
 
-Use “Shape voice” or VST effects to adjust your voice, then listen with Voice Check.
+“Noise reduction” is for steady noise such as fans and air conditioning, and it does not fully remove conversations or background music. Adjust your voice with “Shape voice” or a VST, and listen in “Voice Check”. The steps are in [Adjusting sound](./sound.md#noise-reduction).
 
-You can choose the strength, type, and amount while it stays off. The sound does not change until you turn it on. At 0%, the slider says “Light compression remains even at 0%. Turn it off to stop it.” The button at the top right of “Sound controls” shows an icon and “More”.
+The “VST” card on Home lists your VSTs in the order the sound passes through them. Each row lets you pass or skip the VST and edit it. To add or reorder VSTs, open the VST page with “Open VST page”. When there are none yet, it says “No VSTs yet”.
 
-When you make the window taller, the cards also show “Measure surrounding sound”, the voice type, and controls that open each VST. On a short window, open the Sound page from “Detailed adjustments are on the Sound page.”
-
-When no VST is loaded, open the page with “Add”. Otherwise use “Open VST”.
-
-The Sound page is split into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets”, and “Voice Check”.
-
-On and off for “Loudness protection” is the switch beside the heading. Upper limit and release are in “Detailed settings”.
-
-“Add VST” searches VST3 plugins only.
-
-The standard folders cannot be removed. Add other places from “Folders to search”.
-
-“Voice path” on Home shows, in order, noise reduction → shape voice → VST → reduce loud peaks, with each stage’s on or off and how much it is lowering right now (such as −6 dB). The VST stage shows how many are passing out of how many are loaded (such as 2/3). Select a stage to open its page, and change on, off, and strength there. Open the “VST” page from the rail. When none are loaded, use “Add”. When the count is unknown, or at least one is loaded, use “Open VST”. While audio is stopped, noise reduction and voice shaping that could be read can be changed on the Sound page. The values take effect when audio starts. They are kept only while the app is open and reset when you close it. To keep voice shaping or noise reduction, save a preset under “Presets” in “Sound”. When a value cannot be read, or the audio engine has ended, the card says “Status unavailable” and does not show a guessed on or off. “Measure surrounding sound” says “Start audio to measure.” External VST stays a name row and “Add”. Change one thing at a time and [listen](./sound.md#voice-check).
+Below it are the “Broadcast mix” and “Finish broadcast audio with VST” cards. Use them to send accompaniment or background music through a broadcast output separate from your own monitor.
 
 ### Check the connection (see whether it gets through) {#audio-check}
 
-“Check the connection” leads to connection and destination checks.
+The “Check the connection” card records that you have checked the sound settings, Voice Check and the destination. The card starts folded. It starts open when audio is not running (stopped, not configured or failed), when the status cannot be read, or when you have not chosen a use yet.
 
-On a wide window, the connection column opens on the right of Home. On a narrow window, open it from “Connection details” below.
+“Change devices” at the top of the card opens the Connection page. Only when something is wrong, “Set up microphone and output” or “Refresh status” appears to its right.
 
-“Check the connection” holds “Diagnose audio problems” at the top, the audio-flow diagram, “Change” on the destination row, and “Change devices”. The check box and “Open Setup” are inside the closed “Status and history”.
+Under “What will you use it for?”, choose “Stream with OBS”, “Calls (Discord, etc.)”, “Other apps” or “Hear my own voice”. After you choose, while audio is running and the output is neither muted nor at 0%, a button for the next thing to check appears (“Sound”, “Voice Check” or “Check at the destination”, or “Check the listening output” for “Hear my own voice”), with a checkbox to tick once you have checked it. “Check at the destination” opens “OBS” in “Settings” for OBS, and “Troubleshooting” for the other uses.
 
-“Change” opens a menu to choose the destination again. The audio route does not change; how you check it and what is shown change, and the saved receiver name is cleared.
+After you choose a use, you can also choose “Location” and “Game audio and microphone input”. You can note the input or source name selected on the receiving side in “Destination input or source name” (“Target OBS source name” for OBS).
 
-Until you choose a destination, the four choices stay open instead of the menu.
+The records last only for this session. When you change or stop the sound or output settings, they go back to “Settings changed”. When you change the sound in a VST editor or with hardware knobs, press “Check again”.
 
-Only when preparation has a problem, “Set up microphone and output” or “Refresh status” appears to the right of “Change devices”.
-
-Hearing your own voice and confirming sound in your streaming or calling app are separate checks.
-
-The name of the input or source selected in the receiving app stays off Home, and diagnosis asks for it when the receiving-app checklist appears. You can leave it blank and still continue. You can change or clear a saved name in that diagnosis. The saved name also stays in “Status and history”.
-
-The connection column on a wide window has no button to open or close it. Tell the output device apart from the destination, and confirm the receiving app as well.
+Checking your own voice locally is separate from checking that it reaches the stream or call. A checkbox records that you checked; it does not mean the app confirmed that the sound arrived.
 
 ### Live controls on the right of the screen (stop or compare the sound) {#output-volume}
 
-The right side of the screen runs from “Emergency mute”, microphone volume, “Output volume”, and “Bypass VST” to “Lock controls”.
+The column on the right of the screen appears on every page. From the top, it shows “Emergency mute”, “Microphone” with “Mic volume”, “Output” with “Output volume”, “Bypass VST” and “Lock controls”.
 
-“Bypass VST” bypasses external VST effects; noise reduction and voice shaping continue.
+Use “Output volume” to adjust the level. To stop the sound immediately, use “Emergency mute” in the same column. Press a volume value to type a number. Double-click to reset it to 100%.
 
-Use “Output volume” to set the level. To silence the sound immediately, use “Emergency mute” in the same column.
+When the output is muted or the volume is zero, “Muted / 0%” appears next to “Output”. Press it to unmute and, if the volume is 0, to reset it to 100%.
+
+“Bypass VST” bypasses only external VSTs; noise reduction and voice shaping continue. It cannot be pressed while audio is stopped or while controls are locked.
+
+Press “Lock controls” to stop device and VST setup changes; the button then says “Locked”. While locked, Stop and “Emergency mute” stay available. Press it again to unlock. You cannot lock while audio is stopped.
 
 ## Listening to music {#for-music}
 
 ### Current status (see whether sound is playing) {#music-stage}
 
-The heading is “Music listening”, with “Output level”. The path appears once, at the top of the screen, but on Home at 1400 px wide or more it appears once in the “Check the connection” diagram in the right column instead. When the output is muted or the volume is zero, it says “Not playing sound”. The cause and the way to release it are in “Muted / 0%” on Output in the right column.
+Read the top band the same way as for streaming and calls. The audio path shows the playback source and output names joined by an arrow. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. The band has no Voice Check button, and “Voice path” does not appear.
 
-The status display, elapsed time, and audio path are at the top of the screen. On Home, when the window is 1400 px wide or more, only the audio path is in the “Check the connection” diagram in the right column instead. When the path on the top band does not fit, the beginning is left off and the destination stays. The full path appears when you hover.
+The middle of Home has two columns: “Sound flow” and, only when you have presets, “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
 
-Press the status on the top band to open a menu. While running, it offers “Stop Auralyn’s audio” and “Quit Auralyn”. While stopped, it offers “Start listening” and “Quit Auralyn”. Closing the window hides Auralyn in the tray, and the audio keeps running. While stopped, the status on the top band and the playback source on Current status say “Stopped”.
-
-“Lock controls” appears on the right side of the screen only while locked.
-
-“Audio flow” appears after “Start listening”, once sound starts coming in. When audio is stopped or waiting, Current status shows the state.
-
-When setup is already finished, the order matches streaming or calls: Current status, “Audio flow”, “Shape the sound”, then “Presets” only when a preset is saved, then “Check the connection”.
-
-“Presets” here only switches: pick one with “Choose preset” and press “Switch”. The connection method and sample rate are in “Status and history” under “Check the connection”.
-
-The path on the top band prefers the running setup, and otherwise uses the saved playback source and output. On Home, when the window is 1400 px wide or more, the path is not shown on the top band; it appears in the “Check the connection” diagram in the right column. On other pages it stays on the top band at any width. The note beside the start button names the playback source and the output. “Check that sound is arriving” opens from the right end of that band and shows the input and output levels and the output. When no sound has come in from the playback source for about 5 seconds, a one-line note appears under the source, telling you where to send your player's output (for example, set it to CABLE Input and sound will arrive). The device name follows your playback source. It does not appear while sound is arriving, while stopped, or when you use an app's audio as the source. “Bypass VST” inside it uses the same name and the same state as the switch in the right column.
-
-Without presets, this section stays hidden. Save, rename and delete presets under “Presets” in “Sound”.
-
-While locked, it shows “Locked”. Stop and “Emergency mute” stay available.
+When no sound reaches the playback source for a while, a line under “Sound flow” tells you where to send your player's output (for example: Set your player's output to CABLE Input and sound will arrive.). The device name follows the playback source. It does not appear while sound is arriving, while audio is stopped, or when the playback source is application audio.
 
 ### Playback source and output meters (check the level) {#music-meters}
 
-On the right side of the screen, “Playback source” is the bar for incoming sound. “Output” is the number labeled “Peak”.
+“Playback source” in the column on the right of the screen is the bar for incoming sound. The number on “Output” is the output peak held for a while, labeled “Peak”.
 
-The level you hear is the “Output level” bar on Current status. While stopped, waiting, or no longer updating, the in-range tint stays off.
-
-The bar follows the current level, and the output number on the right side of the screen holds a recent peak.
-
-Incoming sound is shown on the input bar at the right, at the current level and without delay. “Audio flow” compares the sound before and after processing.
-
-The output may also say “A bit low”, “In range”, or “Too loud”. The right column shows one of those three only while sound is flowing and the output is not muted. Current status hides “In range”, and shows “A bit low” or “Too loud” in the warning color. “Output level” has thin marks at the boundary of “A bit low” and of “Too loud”. The area between them is tinted as the in-range span only while a level is coming in. While stopped, waiting, or no longer updating, that tint stays off and the lines remain. The bar says “The area between the lines is in range.” While sound is coming in, the word is “Receiving”.
+The bar's scale and colors, what appears while stopped, and “A bit low”, “In range” and “Too loud” next to “Output” are the same as [for streaming and calls](#meters).
 
 ### Sound flow {#music-flow}
 
-One band stacks the level before processing and the level after. The heading shows “Compares before and after”. This band is not where you read how loud the output is. While sound is coming in, the band draws the waveform and its legend. While silent, it draws a flat waveform and the legend, and shows no words. While stopped, and before the first value arrives after you start, the band is not shown at all. Once a value has arrived, the band stays until you stop, even when the meter is waiting or no longer updating, and shows the last waveform held still. “Measure playback level” starts from the heading of this band.
+“Sound flow” overlays the level before and after processing on a single band. The legend reads “Before” and “After”. There is no shaded speech-level range. Do not use it to read your listening level. When it appears and disappears is the same as for [Voice flow](#flow).
 
 ### Shape the sound (process with a VST) {#music-sound}
 
-When no VST is loaded, open the page with “Add”. Otherwise use “Open VST”. The note about changing noise reduction and voice shaping is not shown here. “Add” stays available while audio is stopped.
+Read the “VST” card the same way as [for streaming and calls](#sound). The noise reduction and voice shaping guidance for streaming and calls is not shown.
 
-On and off for “Loudness protection” is the switch beside the heading. Upper limit and release are in “Detailed settings”.
-
-“Add VST” searches VST3 plugins only.
-
-The standard folders cannot be removed. Add other places from “Folders to search”.
+“Presets” is a switch-only card: choose with “Choose a preset” and press “Switch”. When there are no presets, the card does not appear. Save, rename and delete presets in “Presets” under “Sound” while using streaming and calls. For listening to music, “Sound” has only “Reduce loud peaks”.
 
 ### Check the connection (see whether it is connected) {#music-audio-check}
 
-Use “Check the connection” to check the connection.
-
-On a wide window, the connection column opens on the right of Home. On a narrow window, open it from “Connection details” below.
-
-“Check the connection” holds “Diagnose audio problems”, the audio-flow diagram, and “Change devices”. The connection method and sample rate are inside the closed “Status and history”.
-
-“Check that sound is arriving” is on the top band, not here.
+Home for listening to music does not show “Check the connection”. Check the audio path on the top band and the incoming sound on “Playback source” in the right column. To change devices, open “Connection” on the left.
 
 ### Controls on the right of the screen (stop or compare the sound) {#music-output}
 
-The right side of the screen runs from “Emergency mute”, “Source volume”, and “Output volume” to “Bypass VST”. “Lock controls” also appears while locked.
+From the top, the column on the right of the screen shows “Emergency mute”, “Playback source” with “Source volume”, “Output” with “Output volume”, “Bypass VST” and “Lock controls”.
 
-While audio is stopped, “Bypass VST” cannot be pressed. The reason is tied to the switch.
+“Bypass VST” cannot be pressed while audio is stopped or while controls are locked.
 
-“Bypass VST” bypasses the VST only.
+“Bypass VST” bypasses only VSTs.
 
 ## Related pages {#related}
 

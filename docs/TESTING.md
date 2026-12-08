@@ -11,7 +11,7 @@
 
 ## 自動テストの層と実行方法
 
-- 利用者向けドキュメント（`user-docs/`）の日英・リンク・UI名の照合は、Tauri 版の Vitest と一緒に 2026-11-28 に無くなった。いまは `auralyn-ui-model` の `docs.rs` の試験が `links.json` の行き先だけを確かめる。
+- 利用者向けドキュメント（`user-docs/`）の照合は、`auralyn-ui-model` の `docs.rs` の試験（アプリが使う行き先が `links.json` にあること）と、`auralyn-core` の `user_docs_labels` の試験（原稿の UI 名と文言カタログ、2026-12-06）で行う。`links.json` の印が原稿に実在するかは試験していない。
 
 ### Pull Requestの自動チェック
 
