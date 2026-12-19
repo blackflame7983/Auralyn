@@ -5,7 +5,8 @@
 
 use auralyn_ui_model::channel_signal;
 use auralyn_ui_model::connect::{
-    self, AppSource, Device, Input, Output, Purpose, RestartBlocker, Routing, Saved,
+    self, AppSource, Arrival, Device, DevicesState, Handoff, Input, Output, Picks, Purpose,
+    RestartBlocker, Routing, Saved,
 };
 use auralyn_ui_model::mix;
 use auralyn_ui_model::session::Phase;
@@ -32,8 +33,12 @@ pub fn devices<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Entity<D
 
 pub struct ConnectPage {
     devices: Vec<Device>,
+    /// 機器の一覧を読めたか（帯のボタンが、保存した機器の有無を判断できるか）。
+    devices_state: DevicesState,
     saved: Option<Saved>,
     lang: Lang,
+    /// 選んでいる方式と機器の覚え書き。まだ始めていない音楽では、一覧を読み直しても選択を替えない。
+    pub picks: Picks,
     /// 接続方式。選び直したら `fill` で機器を選び直す（`MainView` が購読する）。
     pub host: Entity<Choices>,
     /// マイクと出力先。選び直したら `fill_values` で周波数とバッファの候補を作り直す（`MainView` が購読する）。
@@ -46,15 +51,20 @@ pub struct ConnectPage {
     buffers: Vec<u32>,
     /// ASIO の入力のペア・出力の返し方・出力のペア。返し方を選び直したら描き直す（`MainView` が購読する）。
     input_pair: Entity<Choices>,
-    pub output_mode: Entity<Choices>,
+    output_mode: Entity<Choices>,
     output_pair: Entity<Choices>,
     input_pairs: Vec<[usize; 2]>,
     output_pairs: Vec<[usize; 2]>,
     /// 選んでいる入力・出力のチャンネル数。0 は分からない（保存したペアだけが候補に出る）。
     channels: [u16; 2],
+    /// 割り当ての選択肢を入れたときの使い道。
+    routing_purpose: Purpose,
     /// 入力元（マイク・仮想ケーブルか、アプリの音声か）。選び直したら描き直す（`MainView` が購読する）。
     pub source: Entity<Choices>,
-    purpose: Entity<Choices>,
+    /// 入力の使い道。選び直したら `handoff` を終え、`purpose_changed` を呼ぶ（`MainView` が購読する）。
+    pub purpose: Entity<Choices>,
+    /// 「はじめての設定」で選んだ使い道の引き継ぎ。
+    pub handoff: Handoff,
     /// 入力にするアプリと、その原音の出力先。アプリを選び直したら出力先を入れ直す（`MainView` が購読する）。
     pub app: Entity<Choices>,
     route: Entity<Choices>,
@@ -84,8 +94,10 @@ impl ConnectPage {
             |cx: &mut Context<V>| cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         Self {
             devices: Vec::new(),
+            devices_state: DevicesState::default(),
             saved: None,
             lang,
+            picks: Picks::default(),
             host: choices(cx),
             input,
             output,
@@ -99,8 +111,10 @@ impl ConnectPage {
             input_pairs: Vec::new(),
             output_pairs: Vec::new(),
             channels: [0, 0],
+            routing_purpose: Purpose::default(),
             source: choices(cx),
             purpose: choices(cx),
+            handoff: Handoff::default(),
             app: choices(cx),
             route: choices(cx),
             apps: Vec::new(),
@@ -111,6 +125,33 @@ impl ConnectPage {
         }
     }
 
+    /// 手動の変更を見守る欄。方式や機器と違い、ほかの候補の作り直しは要らない。
+    pub fn detail_choices(&self) -> [&Entity<Choices>; 6] {
+        [
+            &self.rate,
+            &self.buffer,
+            &self.input_pair,
+            &self.output_mode,
+            &self.output_pair,
+            &self.route,
+        ]
+    }
+
+    pub fn devices_state(&self) -> DevicesState {
+        self.devices_state
+    }
+
+    /// 機器の一覧を読めなかった。前に届いた一覧と選択はそのまま残す。
+    pub fn devices_failed(&mut self) {
+        self.devices_state = DevicesState::Failed;
+    }
+
+    pub fn can_resume(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|route| connect::can_resume(&self.devices, route))
+    }
+
     pub fn set_devices(
         &mut self,
         devices: Vec<Device>,
@@ -119,43 +160,136 @@ impl ConnectPage {
         window: &mut Window,
         cx: &mut App,
     ) {
+        let arrival = self.handoff.arrive(saved.as_ref());
+        if arrival == Arrival::Adopt {
+            self.forget_source(window, cx);
+        }
+        let purpose = self.next_purpose(saved.as_ref(), cx);
+        let keep = self.handoff.keeps_draft() || connect::keeps_unsaved(purpose, saved.as_ref());
         let hosts = connect::hosts(&devices);
-        let selected = connect::initial_host(&hosts, saved.as_ref());
+        let selected = if keep {
+            self.sync_picks(cx);
+            self.picks.host_row(&hosts, saved.as_ref())
+        } else {
+            connect::initial_host(&hosts, saved.as_ref())
+        };
         self.devices = devices;
+        self.devices_state = DevicesState::Ready;
         self.saved = saved;
         self.lang = lang;
         let names = hosts.into_iter().map(SharedString::from).collect();
         set(&self.host, names, selected, window, cx);
-        self.fill(window, cx);
+        self.refill(purpose, keep, window, cx);
     }
 
-    /// 選んでいる接続方式の機器を、マイクと出力先の選択肢に入れる。周波数とバッファは保存した値から選び直す。
+    /// 接続方式を選び直した。その方式の機器を選択肢に入れる。
     pub fn fill(&mut self, window: &mut Window, cx: &mut App) {
+        let saved = self.saved.clone();
+        let purpose = self.next_purpose(saved.as_ref(), cx);
+        let keep = connect::keeps_unsaved(purpose, saved.as_ref());
+        // 方式を替えたら前の方式の機器は要らない。同じ方式を選び直したときだけ、今の選択を取り込む。
+        if keep && self.picks.same_host(&self.host_name(cx)) {
+            self.sync_picks(cx);
+        }
+        self.refill(purpose, keep, window, cx);
+    }
+
+    /// 選択肢を入れ直すときの使い道。一度入れたあとは、選んでいた使い道を保つ。
+    fn next_purpose(&mut self, saved: Option<&Saved>, cx: &App) -> Purpose {
+        let filled = self.source.read(cx).selected_index(cx).is_some();
+        let current = filled.then(|| self.chosen_purpose(cx));
+        self.handoff.purpose(current, saved)
+    }
+
+    /// 欄で今選んでいる機器を覚える。一覧を入れ替える前に呼ぶ。
+    fn sync_picks(&mut self, cx: &App) {
+        let input = self.input.read(cx).selected_value();
+        let output = self.output.read(cx).selected_value();
+        self.picks.sync(
+            &self.devices,
+            input.map(|v| v.as_ref()),
+            output.map(|v| v.as_ref()),
+        );
+    }
+
+    /// 選んでいた入力元とアプリを外す。次に入れるときに、保存した接続から選び直す。
+    fn forget_source(&mut self, window: &mut Window, cx: &mut App) {
+        for state in [&self.source, &self.app] {
+            state.update(cx, |state, cx| state.set_selected_index(None, window, cx));
+        }
+    }
+
+    /// 選んでいる接続方式の機器を、マイクと出力先の選択肢に入れる。
+    /// `keep` なら今の選択を保つ。そうでなければ、機器・周波数・バッファを保存した値から選び直す。
+    fn refill(&mut self, purpose: Purpose, keep: bool, window: &mut Window, cx: &mut App) {
         let host = self.host_name(cx);
-        for (state, is_input) in [(&self.input, true), (&self.output, false)] {
+        let same = keep && self.picks.same_host(&host);
+        let values = same.then(|| self.values(cx));
+        let routing = (same && !self.input_pairs.is_empty()).then(|| self.routing(cx));
+        let saved = self.saved.as_ref();
+        let rows = self
+            .picks
+            .refresh(keep, &self.devices, &host, purpose, saved);
+        for (state, is_input, selected) in
+            [(&self.input, true, rows.0), (&self.output, false, rows.1)]
+        {
             let choices = connect::of_host(&self.devices, &host, is_input);
-            let selected = connect::initial_device(&choices, self.saved.as_ref(), is_input);
             let names = connect::labels(&choices)
                 .into_iter()
                 .map(SharedString::from)
                 .collect();
             set(state, names, selected, window, cx);
         }
-        let saved = self.saved.as_ref();
-        let rate = connect::saved_value(saved, &host, |s| s.sample_rate);
-        let buffer = connect::saved_value(saved, &host, |s| s.buffer_size);
-        // 一度入れたあと（機器の一覧の読み直し・接続方式の選び直し）は、選んでいた入力元と使い道を保つ。
-        let (app, purpose) = if self.source.read(cx).selected_index(cx).is_none() {
+        let (rate, buffer) = values.unwrap_or_else(|| {
             (
-                connect::starts_with_app(saved, &host),
-                saved.map(|s| s.purpose).unwrap_or_default(),
+                connect::saved_value(saved, &host, |s| s.sample_rate),
+                connect::saved_value(saved, &host, |s| s.buffer_size),
             )
+        });
+        // 一度入れたあと（機器の一覧の読み直し・接続方式の選び直し）は、選んでいた入力元を保つ。
+        let app = if self.source.read(cx).selected_index(cx).is_none() {
+            connect::starts_with_app(saved, &host)
         } else {
-            (self.uses_app(cx), self.chosen_purpose(cx))
+            self.uses_app(cx)
         };
         self.fill_source(app, purpose, window, cx);
         self.fill_values(rate, buffer, window, cx);
-        self.fill_routing(None, window, cx);
+        self.fill_routing(routing, window, cx);
+    }
+
+    /// 使い道が変わった。まだ始めていなければ、自動で選んだマイクを音楽へ持ち込まない。手で選んだ入力は残す。
+    pub fn purpose_changed(&mut self, window: &mut Window, cx: &mut App) {
+        self.repurpose_routing(window, cx);
+        if self.saved.is_some() {
+            return;
+        }
+        let change = self.picks.purpose_changed(
+            &self.devices,
+            &self.host_name(cx),
+            self.chosen_purpose(cx),
+            self.input.read(cx).selected_value().is_some(),
+        );
+        if let Some(row) = change {
+            self.input.update(cx, |state, cx| {
+                state.set_selected_index(row.map(IndexPath::new), window, cx);
+            });
+            self.devices_changed(window, cx);
+        }
+    }
+
+    /// 使い道で割り当ての候補と最初の返し方が変わるドライバーは、選択肢を入れ直す。
+    fn repurpose_routing(&mut self, window: &mut Window, cx: &mut App) {
+        let (from, to) = (self.routing_purpose, self.chosen_purpose(cx));
+        let Some((input, _)) = self.chosen(cx) else {
+            return;
+        };
+        if from == to || !(connect::music_insert(from, &input) || connect::music_insert(to, &input))
+        {
+            return;
+        }
+        let routing =
+            connect::repurposed_routing(from, to, self.saved.as_ref(), &input, self.routing(cx));
+        self.fill_routing(Some(routing), window, cx);
     }
 
     /// 入力元と使い道の選択肢を入れる。アプリの音声は WASAPI のときだけ選べる。
@@ -177,6 +311,21 @@ impl ConnectPage {
         self.fill_apps(current, window, cx);
     }
 
+    /// 「はじめての設定」のリンクで移ってきた。選んだ使い道を選択に入れる。手で選んだ方式と機器は変えない。
+    /// 一覧がまだ届いていなければ、届いたときに `fill` が入れる。
+    pub fn follow_setup_link(&mut self, window: &mut Window, cx: &mut App) {
+        let Some(purpose) = self.handoff.follow_link() else {
+            return;
+        };
+        if self.purpose.read(cx).selected_index(cx).is_some() {
+            let row = Purpose::ALL.iter().position(|p| *p == purpose);
+            self.purpose.update(cx, |state, cx| {
+                state.set_selected_index(row.map(IndexPath::new), window, cx);
+            });
+            self.purpose_changed(window, cx);
+        }
+    }
+
     /// もう一方の使い道で最後に始めた接続。
     fn other_usage(&self, cx: &App) -> Option<&Saved> {
         let target = self.chosen_purpose(cx).other();
@@ -188,10 +337,9 @@ impl ConnectPage {
         let Some(saved) = self.other_usage(cx).cloned() else {
             return;
         };
+        self.handoff = Handoff::default();
         // 選んでいた入力元・アプリを外し、残した接続から選び直す。
-        for state in [&self.source, &self.app] {
-            state.update(cx, |state, cx| state.set_selected_index(None, window, cx));
-        }
+        self.forget_source(window, cx);
         self.set_devices(self.devices.clone(), Some(saved), self.lang, window, cx);
     }
 
@@ -200,7 +348,7 @@ impl ConnectPage {
         self.source.read(cx).selected_index(cx).map(|i| i.row) == Some(1)
     }
 
-    fn chosen_purpose(&self, cx: &App) -> Purpose {
+    pub fn chosen_purpose(&self, cx: &App) -> Purpose {
         self.purpose
             .read(cx)
             .selected_index(cx)
@@ -407,14 +555,17 @@ impl ConnectPage {
             self.channels = [0, 0];
             return;
         };
-        let routing = keep.unwrap_or_else(|| connect::initial_routing(self.saved.as_ref(), &input));
+        let purpose = self.chosen_purpose(cx);
+        self.routing_purpose = purpose;
+        let routing =
+            keep.unwrap_or_else(|| connect::routing_for(purpose, self.saved.as_ref(), &input));
         let independent = match routing.output {
             Output::Independent(pair) => Some(pair),
             _ => None,
         };
         self.channels = [input.channels, output.channels];
-        self.input_pairs = connect::pairs(input.channels, routing.input);
-        self.output_pairs = connect::pairs(output.channels, independent);
+        self.input_pairs = connect::offered_pairs(purpose, &input, routing.input);
+        self.output_pairs = connect::offered_pairs(purpose, &output, independent);
         let lang = self.lang;
         let pair_names = |pairs: &[[usize; 2]], key| {
             pairs
@@ -512,8 +663,13 @@ impl ConnectPage {
         Some((input.clone(), output.clone()))
     }
 
-    /// 選んだ機器・周波数・バッファ。選び終わっていなければ `None`。
+    /// 選んだ機器・周波数・バッファ。選び終わっていないか、音が回り続ける組なら `None`。
     pub fn start_with(&self, cx: &App) -> Option<StartWith> {
+        self.draft(cx).filter(|start| !start.cable_loop())
+    }
+
+    /// 画面で開始できない理由を示すため、選択内容は検査前にまとめて読む。
+    fn draft(&self, cx: &App) -> Option<StartWith> {
         let (input, purpose, output) = self.start_choice(cx)?;
         let (sample_rate, buffer_size) = self.values(cx);
         Some(StartWith {
@@ -526,7 +682,7 @@ impl ConnectPage {
         })
     }
 
-    /// 開始のボタンは止まっているときだけ押せる（動いている機器を替える手順は、まだ無い）。
+    /// 停止中は開始、実行中は選んだ接続での再開を案内する。
     /// `signal` は動いている ASIO の入力の信号を見ている間だけ渡す。
     pub fn render(
         &self,
@@ -548,7 +704,8 @@ impl ConnectPage {
         let app = self.uses_app(cx);
         let stopped = phase.can_start();
         let running = phase == Phase::Running;
-        let chosen = self.start_with(cx);
+        let chosen = self.draft(cx);
+        let looped = chosen.as_ref().is_some_and(StartWith::cable_loop);
         let unchosen = chosen.is_none();
         let blocker = chosen.filter(|_| running).and_then(|chosen| {
             let unchanged = self
@@ -596,9 +753,17 @@ impl ConnectPage {
                 core(lang, keys::CONNECTION_METHOD),
                 Select::new(&self.host).placeholder(empty),
             ))
-            .child(field(core(lang, keys::SOURCE), Select::new(&self.source)))
-            .when(shared, |this| {
-                this.child(note(core(lang, keys::SOURCE_ASIO)))
+            .map(|this| {
+                if shared {
+                    let key = if self.chosen_purpose(cx) == Purpose::Music {
+                        keys::MUSIC_ASIO
+                    } else {
+                        keys::SOURCE_ASIO
+                    };
+                    this.child(note(core(lang, key)))
+                } else {
+                    this.child(field(core(lang, keys::SOURCE), Select::new(&self.source)))
+                }
             })
             .child(shift(
                 ElementId::NamedInteger(
@@ -677,11 +842,15 @@ impl ConnectPage {
                                 IconName::Play
                             })
                             .primary()
-                            .disabled(!(stopped || running) || unchosen || blocker.is_some())
+                            .disabled(
+                                !(stopped || running) || unchosen || looped || blocker.is_some(),
+                            )
                             .on_click(move |_, window, cx| on_start(window, cx)),
                     )
                     .map(|this| {
-                        if running {
+                        if looped {
+                            this.child(note(core(lang, keys::REASON_CABLE_LOOP)))
+                        } else if running {
                             this.child(note(core(
                                 lang,
                                 match blocker {
@@ -814,7 +983,7 @@ impl ConnectPage {
             ))
     }
 
-    /// ASIO の入力のペアと、出力の返し方。チャンネル数が分からなければ入力のペアは選ばせない（ホストに任せる）。
+    /// ASIO の入力のペアと、出力の返し方。チャンネル数が未確認でも選べる候補はモデルが決める。
     fn render_routing(
         &self,
         lang: Lang,
@@ -824,10 +993,17 @@ impl ConnectPage {
     ) -> impl IntoElement {
         let mode = self.output_mode.read(cx).selected_index(cx).map(|i| i.row);
         let hint = OUTPUT_MODES[mode.unwrap_or(Output::Legacy.row())].1;
+        let purpose = self.chosen_purpose(cx);
+        let insert = self
+            .chosen(cx)
+            .is_some_and(|(input, output)| connect::offers_vaio(purpose, &input, &output));
         div()
             .flex()
             .flex_col()
             .gap_4()
+            .when(insert, |this| {
+                this.child(note(core(lang, keys::MUSIC_VOICEMEETER_INSERT)))
+            })
             .when(self.channels[0] == 0, |this| {
                 this.child(note(core(lang, keys::CHANNEL_UNVERIFIED)))
             })

@@ -13,6 +13,7 @@ use auralyn_core::event::{EmitError, Event, EventSink};
 use auralyn_ui_model::connect::{self, AppSource, Device, Input, Output, Purpose, Routing, Saved};
 use auralyn_ui_model::diagnostics::{self, Health, Stats};
 use auralyn_ui_model::measurement::{self, Measurement, Quality, Take};
+use auralyn_ui_model::music::cable_loops;
 use auralyn_ui_model::peak::{Limit, Lookahead, Peak};
 use auralyn_ui_model::profile::{import_name, Entry as ProfileEntry, ImportIssue};
 use auralyn_ui_model::rack::{self, Candidate};
@@ -45,7 +46,9 @@ mod post_mix;
 mod preparation;
 pub use auralyn_ui_model::connect::StartWith;
 pub use preparation::Observation;
+mod output;
 mod profile;
+pub use output::Levels;
 mod slots;
 mod sound;
 mod voice;
@@ -57,10 +60,13 @@ pub use post_mix::{PostAction, Witness};
 
 #[derive(Debug, Clone)]
 pub enum Command {
+    Leave(Purpose),
     /// 保存した入出力の設定で開始する。
     Start,
     /// 選んだ機器で開始する。開始できると、その設定が保存される（`last_audio_config.json`）。
     StartWith(StartWith),
+    /// 読めていない VST を除いて開始する（`None` は保存した入出力）。読めていない枠と保存してある設定は、並びに残す。
+    StartAllowMissing(Option<StartWith>),
     /// 音声エンジンが落ちたあと、保存した入出力で始め直す。`Some` の VST は読まずに並びへ残す。
     Recover(Option<Hold>),
     /// 機器の一覧と保存した設定を読む。
@@ -336,6 +342,12 @@ pub enum ProfileFile {
 
 #[derive(Debug, Clone)]
 pub enum Notice {
+    Changed(Workspace),
+    /// 使い道の切り替えや、使い道の違う開始を受けられなかった。
+    ChangeFailed(SwitchFailure),
+    /// 読めていない VST があるので開始しなかった。中身は断った開始の指定（`None` は保存した入出力）。
+    MissingPlugins(Option<Box<StartWith>>),
+    Ready,
     /// 「接続の確認」の状態。`None` は読めなかった（読む間に条件が変わったときも）。
     Preparation {
         observation: Option<Observation>,
@@ -419,6 +431,8 @@ pub enum Notice {
     },
     /// 開始に失敗した。
     NotStarted(String),
+    /// 音楽の再生元と出力先が同じ仮想ケーブルなので、開始も始め直しもしなかった（`loops`）。
+    CableLoop,
     /// 音声エンジンが落ちた。音は止まっている。
     EngineExited(auralyn_ui_model::recovery::Exit),
     /// 保存した入力がアプリの音声なので、自動では開始しなかった（アプリの名前）。
@@ -427,12 +441,45 @@ pub enum Notice {
     Unconfigured,
     /// 停止に失敗した。音声は流れたまま。
     StopFailed(String),
+    /// 機器の一覧を読めなかった（理由は `Failed` で届く）。
+    DevicesFailed,
     Devices {
         devices: Vec<Device>,
         saved: Option<Saved>,
         /// 使い道ごとに、最後に始めた接続。
         remembered: Vec<Saved>,
     },
+}
+
+/// 使い道を切り替えられなかった理由。画面がその言語の文にする。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchFailure {
+    /// VST の切り替えが進んでいる。
+    Busy,
+    /// 音声を停止できなかった。
+    StopFailed,
+    /// 開始の指定の使い道が、開いている設定と違う。
+    PurposeMismatch,
+    /// そのほかの失敗（技術的な原文）。
+    Detail(String),
+}
+
+impl From<anyhow::Error> for SwitchFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Detail(format!("{error:#}"))
+    }
+}
+
+impl From<std::io::Error> for SwitchFailure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Detail(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for SwitchFailure {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Detail(error.to_string())
+    }
 }
 
 /// 並びの1つの VST。
@@ -475,6 +522,8 @@ impl Slot {
 const RACK_FILE: &str = "gpui_rack.json";
 /// 音づくりの保存先。
 const SOUND_FILE: &str = "gpui_sound.json";
+/// 最後に始めた接続の保存先。
+const CONNECTION_FILE: &str = "last_audio_config.json";
 
 /// メーターの値。`seq` が進んだときだけ画面が読む（`take`）。レベルは最新の値、下げた量と発声は
 /// 画面が前に読んでから届いたぶんを重ねる（読む前に次の通知が来ても、短いピークと発声を落とさない）。
@@ -521,15 +570,144 @@ impl LevelSlot {
 }
 
 pub struct Engine {
+    pub workspace: Workspace,
     commands: flume::Sender<Command>,
     pub notices: flume::Receiver<Notice>,
     pub levels: Arc<Mutex<LevelSlot>>,
     /// OBS の同期調整で、対象を読んだときの音声の条件を確かめる手がかり。
     pub timing: vst_host_lib::obs_timing::Conditions,
+    /// まだ効かせていない緊急ミュート。制御のスレッドが長い命令の途中でも見る。
+    urgent_mute: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    pub purpose: Purpose,
+    pub dir: PathBuf,
+    pub levels: Levels,
+}
+
+impl Workspace {
+    pub(crate) fn load(root: &Path, purpose: Purpose) -> anyhow::Result<Self> {
+        let dir = crate::workspace::prepare(root, purpose)?;
+        let levels = Levels::load(&dir)?;
+        // 破損した保存を既定値で置き換えない。ホストを作る前に検査する。
+        for file in checked_files(purpose) {
+            if dir.join(file).try_exists()? {
+                check_saved(&dir, file, purpose)?;
+            }
+        }
+        Ok(Self {
+            purpose,
+            dir,
+            levels,
+        })
+    }
+
+    /// 開けない原因になる壊れた保存だけを `.bad` へ退けて、退けた先を返す。中身は消さない。
+    /// 対象は全体の記録と、`purpose` があればその使い道の保存。読めないファイルは動かさず `Err`。
+    pub fn quarantine_broken(
+        root: &Path,
+        purpose: Option<Purpose>,
+    ) -> anyhow::Result<Vec<PathBuf>> {
+        let mut moved = crate::workspace::quarantine_records(root)?;
+        let Some(purpose) = purpose else {
+            return Ok(moved);
+        };
+        let dir = crate::workspace::dir(root, purpose);
+        for file in checked_files(purpose) {
+            let path = dir.join(file);
+            if !path.try_exists()? {
+                continue;
+            }
+            // 権限などで読めないものは、壊れているとは限らないので退けない。
+            std::fs::read(&path)?;
+            if check_saved(&dir, file, purpose).is_err() {
+                moved.push(crate::workspace::move_to_bad(&path)?);
+            }
+        }
+        Ok(moved)
+    }
+
+    /// 壊れた音量ファイル（`gpui_levels.json`）を退避した直後に、安全のためミュート状態で初期化する。
+    /// 既定値の 100%・ミュート解除のまま意図せず音が鳴るのを防ぐ。
+    pub fn mute_after_levels_quarantine(
+        root: &Path,
+        purpose: Option<Purpose>,
+        moved: &[PathBuf],
+    ) -> anyhow::Result<()> {
+        let Some(purpose) = purpose else {
+            return Ok(());
+        };
+        let levels_prefix = format!("{}.bad", output::LEVELS_FILE);
+        let levels_moved = moved.iter().any(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&levels_prefix))
+        });
+        if !levels_moved {
+            return Ok(());
+        }
+        let dir = crate::workspace::dir(root, purpose);
+        let safe = Levels {
+            muted: true,
+            ..Levels::default()
+        };
+        safe.save(&dir)
+    }
+}
+
+/// 開く前に中身を確かめる保存。音づくりは音楽では読まないので確かめない。
+fn checked_files(purpose: Purpose) -> impl Iterator<Item = &'static str> {
+    [
+        output::LEVELS_FILE,
+        RACK_FILE,
+        SOUND_FILE,
+        CONNECTION_FILE,
+        crate::preset_file::FILE,
+    ]
+    .into_iter()
+    .filter(move |&file| purpose == Purpose::Voice || file != SOUND_FILE)
+}
+
+/// 使い道のフォルダにある保存の1つが、壊れていないかを確かめる。
+fn check_saved(dir: &Path, file: &str, purpose: Purpose) -> anyhow::Result<()> {
+    let read = || std::fs::read(dir.join(file));
+    match file {
+        output::LEVELS_FILE => {
+            Levels::load(dir)?;
+        }
+        RACK_FILE => {
+            serde_json::from_slice::<Vec<RestorePluginRequest>>(&read()?)?;
+        }
+        SOUND_FILE => anyhow::ensure!(
+            sound::sound_from_json(&serde_json::from_slice(&read()?)?).is_some(),
+            "{file}"
+        ),
+        CONNECTION_FILE => {
+            let config: ActiveAudioConfig = serde_json::from_slice(&read()?)?;
+            anyhow::ensure!(
+                !config.host.trim().is_empty()
+                    && config.input_source.is_some()
+                    && ui_purpose(crate::usage_file::purpose_of(&config)) == purpose,
+                "{file}"
+            );
+        }
+        _ => {
+            crate::preset_file::load_strict(dir)?;
+        }
+    }
+    Ok(())
 }
 
 impl Engine {
-    pub fn start(config_dir: PathBuf) -> Self {
+    pub fn start(root: PathBuf, purpose: Purpose) -> anyhow::Result<Self> {
+        let workspace = Workspace::load(&root, purpose)?;
+        crate::workspace::remember(&root, purpose)?;
+        Ok(Self::open(root, workspace))
+    }
+
+    pub fn open(root: PathBuf, workspace: Workspace) -> Self {
         let (commands, command_rx) = flume::unbounded();
         let listener_commands = commands.downgrade();
         let (notice_tx, notices) = flume::unbounded();
@@ -538,7 +716,10 @@ impl Engine {
         let listener_notices = notice_tx.clone();
         let exited = Arc::new(AtomicBool::new(false));
         let listener_exited = exited.clone();
-        let mut host = AudioHost::new(config_dir.clone());
+        let urgent_mute = Arc::new(AtomicBool::new(false));
+        let control_urgent_mute = urgent_mute.clone();
+        let saved = workspace.clone();
+        let mut host = AudioHost::new(saved.dir.clone());
         let timing = vst_host_lib::obs_timing::conditions(&host);
         std::thread::Builder::new()
             .name("gpui-control".into())
@@ -549,43 +730,32 @@ impl Engine {
                     exited: listener_exited,
                     commands: listener_commands,
                 }));
-                Control {
-                    host,
-                    notices: notice_tx,
-                    config_dir,
-                    rack: Vec::new(),
-                    renamed: Vec::new(),
-                    listen: voice::Session::default(),
-                    mixed: None,
-                    modes_sequence: 0,
-                    applying: None,
-                    order: Default::default(),
-                    posted: None,
-                    trail: Default::default(),
-                    scan: None,
-                    devices_wanted: false,
-                    sound: None,
-                    read_only: false,
-                    exited,
-                    hold: None,
-                    placeholders: 0,
-                    input_gain: None,
-                    output_gain: None,
-                    channel_scan: false,
-                }
-                .run(command_rx);
+                Control::new(host, root, &saved, notice_tx, exited, control_urgent_mute)
+                    .run(command_rx);
             })
             .expect("制御のスレッドを起動できません");
         Self {
+            workspace,
             commands,
             notices,
             levels,
             timing,
+            urgent_mute,
         }
     }
 
     pub fn send(&self, command: Command) {
+        // 利用者があとから解除を頼んだら、まだ効かせていない緊急ミュートは取り下げる。
+        if matches!(command, Command::SetMute(false)) {
+            self.urgent_mute.store(false, Ordering::SeqCst);
+        }
         let _ = self.commands.send(command);
+    }
+
+    /// 緊急ミュート。順番待ちの命令（使い道の切り替えなど）の途中でも効くように、印を立ててから命令も送る。
+    pub fn request_urgent_mute(&self) {
+        self.urgent_mute.store(true, Ordering::SeqCst);
+        self.send(Command::SetMute(true));
     }
 
     /// 別のスレッドから命令を送る口（OBS の到達確認のテスト音）。弱い口なので、画面が閉じればエンジンは終わる。
@@ -646,9 +816,11 @@ struct Control {
     hold: Option<Hold>,
     /// 「読めていない」枠に付けた仮の ID の数。仮の ID が本物や前の仮の ID と重ならないよう、数え続ける。
     placeholders: u64,
-    /// 画面のスライダーが最後に頼んだ音量。開始のたびに送り直す。
-    input_gain: Option<f32>,
-    output_gain: Option<f32>,
+    root: PathBuf,
+    purpose: Purpose,
+    levels: Levels,
+    protected: bool,
+    levels_dirty: bool,
     /// 画面がチャンネルの信号を見ている。開始のたびに送り直す。
     channel_scan: bool,
     /// 試聴のセッション（`voice.rs`）。
@@ -669,6 +841,8 @@ struct Control {
     scan: Option<Scan>,
     /// 画面が一覧を待っている。子が替わって走査が途切れたら、次に始まったときに頼み直す。
     devices_wanted: bool,
+    /// まだ効かせていない緊急ミュート（`Engine` と共有する）。
+    urgent_mute: Arc<AtomicBool>,
 }
 
 struct Scan {
@@ -699,18 +873,67 @@ fn order(pending: &[Command]) -> Vec<&Command> {
 }
 
 impl Control {
+    fn new(
+        host: AudioHost,
+        root: PathBuf,
+        workspace: &Workspace,
+        notices: flume::Sender<Notice>,
+        exited: Arc<AtomicBool>,
+        urgent_mute: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            host,
+            notices,
+            config_dir: workspace.dir.clone(),
+            rack: Vec::new(),
+            renamed: Vec::new(),
+            listen: voice::Session::default(),
+            mixed: None,
+            modes_sequence: 0,
+            applying: None,
+            order: Default::default(),
+            posted: None,
+            trail: Default::default(),
+            scan: None,
+            devices_wanted: false,
+            sound: None,
+            read_only: false,
+            exited,
+            hold: None,
+            placeholders: 0,
+            root,
+            purpose: workspace.purpose,
+            levels: workspace.levels,
+            protected: false,
+            levels_dirty: false,
+            channel_scan: false,
+            urgent_mute,
+        }
+    }
+
     fn run(mut self, commands: flume::Receiver<Command>) {
         // 並びを先に読む。開始の前に VST を入れておけば、加工されない声が流れない。
         self.restore_saved();
-        self.restore_sound();
+        if self.purpose == Purpose::Voice {
+            self.restore_sound();
+        }
         self.load_order();
-        self.start_saved();
+        if let Err(error) = self.protect() {
+            self.fail("load_levels", error);
+        }
+        let ready = match self.host.read_saved_audio_config() {
+            Ok(Some(_)) => Notice::Ready,
+            Ok(None) => Notice::Unconfigured,
+            Err(e) => Notice::NotStarted(e.to_string()),
+        };
+        let _ = self.notices.send(ready);
+        let mut flush = Instant::now();
         loop {
             // モードの VST の切替は、ホストが 10ms ごとの呼び出しで進める。
             let poll = if self.host.mode_vst_pending() {
                 Some(MODE_POLL)
             } else {
-                self.scan.as_ref().map(|_| SCAN_POLL)
+                (self.scan.is_some() || self.levels_dirty).then_some(SCAN_POLL)
             };
             let first = if let Some(poll) = poll {
                 match commands.recv_timeout(poll) {
@@ -728,13 +951,93 @@ impl Control {
                 let mut pending = vec![first];
                 pending.extend(commands.try_iter());
                 for command in order(&pending) {
-                    self.execute(command);
+                    if let Command::Leave(target) = command {
+                        match self.leave(*target) {
+                            Ok(next) => {
+                                let notices = self.notices.clone();
+                                drop(self);
+                                let _ = notices.send(Notice::Changed(next));
+                                return;
+                            }
+                            Err(failure) => {
+                                // 切り替えの途中で押した緊急ミュートは、今の側に残す。
+                                self.apply_urgent_mute();
+                                self.flush_levels();
+                                let _ = self.notices.send(Notice::ChangeFailed(failure));
+                            }
+                        }
+                    } else {
+                        self.execute(command);
+                    }
                 }
+            }
+            if self.levels_dirty && flush.elapsed() >= Duration::from_millis(300) {
+                self.flush_levels();
+                flush = Instant::now();
             }
             self.host.poll_mode_vst();
             self.settle_profile();
             self.poll_scan();
         }
+    }
+
+    fn flush_levels(&mut self) {
+        match self.save_levels() {
+            Ok(()) => self.levels_dirty = false,
+            Err(e) => {
+                self.fail("save_levels", e);
+                // 次の操作・切替・終了で再試行する。書き込めない間に警告を連発しない。
+                self.levels_dirty = false;
+            }
+        }
+    }
+
+    /// 今の設定を保存して音声を止め、`target` の設定を返す。失敗したら今の側に留まる。
+    fn leave(&mut self, target: Purpose) -> Result<Workspace, SwitchFailure> {
+        if self.host.mode_vst_pending() {
+            return Err(SwitchFailure::Busy);
+        }
+        self.host.preflight_live_changes()?;
+        let mut next = Workspace::load(&self.root, target)?;
+        // 読めなかった並びは上書きしない。保存できないことを、切り替えられない理由にもしない。
+        if !self.read_only {
+            self.save_for_switch()?;
+        }
+        self.apply_urgent_mute();
+        let saved = self.levels;
+        self.save_levels()?;
+        if let (Purpose::Voice, Some(sound)) = (self.purpose, self.sound) {
+            store::write_atomic(
+                &self.config_dir.join(SOUND_FILE),
+                &serde_json::to_vec(&sound::sound_to_json(sound))?,
+            )?;
+        }
+        if let Some(active) = self.running_config() {
+            store::write_atomic(
+                &self.config_dir.join(CONNECTION_FILE),
+                &serde_json::to_vec(&active)?,
+            )?;
+            if let Err(e) = self.host.stop() {
+                log::warn!("使い道の切り替えで停止できません: {e}");
+                return Err(SwitchFailure::StopFailed);
+            }
+            if self.host.get_state().is_running {
+                return Err(SwitchFailure::StopFailed);
+            }
+            let _ = self.notices.send(Notice::Stopped);
+        }
+        // 保存のあと（停止を待つ間）に押した緊急ミュートも、今の側に残す。
+        self.apply_urgent_mute();
+        if self.levels != saved {
+            self.save_levels()?;
+        }
+        // 一方で緊急ミュートしたまま他方を開いても解除しない。停止できてから他方を書き換える。
+        if self.levels.muted && !next.levels.muted {
+            next.levels.muted = true;
+            next.levels.save(&next.dir)?;
+        }
+        crate::workspace::remember(&self.root, target)?;
+        Ok(next)
     }
 
     fn start_saved(&mut self) {
@@ -749,6 +1052,17 @@ impl Control {
                 return;
             }
         };
+        // 保存した設定は消さず、接続の画面で出力先を選び直してもらう。
+        if config.input_source.is_none()
+            || ui_purpose(crate::usage_file::purpose_of(&config)) != self.purpose
+        {
+            let _ = self.notices.send(Notice::Unconfigured);
+            return;
+        }
+        if loops(&config) {
+            let _ = self.notices.send(Notice::CableLoop);
+            return;
+        }
         let app = app_name(&config);
         let (input, output) = names(&config);
         let result = input::start(&mut self.host, config, None);
@@ -765,6 +1079,10 @@ impl Control {
     /// 選んだ入力・出力・周波数・バッファ・チャンネルの割り当てで開始する。
     fn start_with(&mut self, start: StartWith) {
         let (config, candidate_id, input, output) = prepare(start);
+        if loops(&config) {
+            let _ = self.notices.send(Notice::CableLoop);
+            return;
+        }
         let result = input::start(&mut self.host, config, candidate_id);
         self.started(result, Some(input), Some(output));
     }
@@ -775,6 +1093,12 @@ impl Control {
             return self.not_running();
         };
         let (config, candidate_id, input, output) = prepare(start);
+        if loops(&config) {
+            // 元の接続は止めずに、画面の始め直し中だけを戻す。
+            let _ = self.notices.send(Notice::CableLoop);
+            let (input, output) = names(&original);
+            return self.started(Ok(()), input, output);
+        }
         self.switch(
             original,
             (config, candidate_id),
@@ -860,23 +1184,11 @@ impl Control {
             self.list_devices();
         }
         if let Some(config) = config {
-            if let Err(e) = crate::usage_file::remember(&self.config_dir, &config) {
+            if let Err(e) = crate::usage_file::remember(&self.root, &config) {
                 log::warn!("使い道の接続を残せません: {e}");
             }
         }
         self.recover();
-        // 子が替わっていると音量は 100% に戻っているので、画面のスライダーの値を送り直す（同じ子なら同じ値を送るだけ）。
-        // 出力音量は反映を待つので、始めた直後は確かめきれずに失敗を返すことがある。音は始まっているので、帯の警告にせずログに残す。
-        if let Some(value) = self.input_gain {
-            if let Err(e) = self.host.set_input_gain(value) {
-                log::warn!("開始のあとに入力音量を送り直せません: {e}");
-            }
-        }
-        if let Some(value) = self.output_gain {
-            if let Err(e) = self.host.set_output_gain(value) {
-                log::warn!("開始のあとに出力音量を送り直せません: {e}");
-            }
-        }
         if self.channel_scan {
             if let Err(e) = self.host.set_channel_scan(true) {
                 log::warn!("開始のあとにチャンネルの信号の監視を頼み直せません: {e}");
@@ -901,8 +1213,42 @@ impl Control {
     }
 
     fn execute(&mut self, command: &Command) {
+        if let Command::StartWith(start)
+        | Command::StartAllowMissing(Some(start))
+        | Command::Restart(start) = command
+        {
+            if start.purpose != self.purpose {
+                let _ = self
+                    .notices
+                    .send(Notice::ChangeFailed(SwitchFailure::PurposeMismatch));
+                return;
+            }
+        }
+        if matches!(command, Command::Start | Command::StartWith(_))
+            && self.rack.iter().any(|slot| !slot.loaded)
+        {
+            let start = match command {
+                Command::StartWith(start) => Some(Box::new(start.clone())),
+                _ => None,
+            };
+            let _ = self.notices.send(Notice::MissingPlugins(start));
+            return;
+        }
+        if matches!(
+            command,
+            Command::Start
+                | Command::StartWith(_)
+                | Command::StartAllowMissing(_)
+                | Command::Recover(_)
+        ) && !self.protected
+        {
+            if let Err(e) = self.protect() {
+                return self.started(Err(e), None, None);
+            }
+        }
         let (name, result) = match *command {
-            Command::Start => return self.start_saved(),
+            Command::Leave(_) => unreachable!(),
+            Command::Start | Command::StartAllowMissing(None) => return self.start_saved(),
             Command::Recover(ref hold) => {
                 // 落ちたあとの並びをもう読み直していたら（選ぶ前に別の操作で子が起きた）、先に外す。
                 match hold {
@@ -913,7 +1259,9 @@ impl Control {
                 self.hold = None;
                 return;
             }
-            Command::StartWith(ref start) => return self.start_with(start.clone()),
+            Command::StartWith(ref start) | Command::StartAllowMissing(Some(ref start)) => {
+                return self.start_with(start.clone())
+            }
             Command::ReachTone(ref step, ref reply) => {
                 let result = match step {
                     ToneStep::Play(ms) => obs::begin_reach_tone(&mut self.host, *ms),
@@ -938,18 +1286,12 @@ impl Control {
             Command::UseInputPair(pair) => return self.use_input_pair(pair),
             Command::Restart(ref start) => return self.restart_with(start.clone()),
             Command::Stop => return self.stop(),
-            Command::SetMute(active) => ("set_global_mute", self.host.set_global_mute(active)),
+            Command::SetMute(active) => ("set_global_mute", self.change_mute(active)),
             Command::SetBypass(active) => {
                 ("set_global_bypass", self.host.set_global_bypass(active))
             }
-            Command::SetInputGain(value) => {
-                self.input_gain = Some(value);
-                ("set_input_gain", self.host.set_input_gain(value))
-            }
-            Command::SetOutputGain(value) => {
-                self.output_gain = Some(value);
-                ("set_output_gain", self.host.set_output_gain(value))
-            }
+            Command::SetInputGain(value) => ("set_input_gain", self.change_input(value)),
+            Command::SetOutputGain(value) => ("set_output_gain", self.change_output(value)),
             Command::ScanPlugins => return self.scan(),
             Command::AddPlugin(ref candidate) => {
                 return self.add(&candidate.path, candidate.class_id.as_deref())
@@ -1046,7 +1388,7 @@ impl Control {
                 return;
             }
             Command::ClearExclusions => {
-                let cleared = scanner::clear_scan_exclusions(&self.config_dir);
+                let cleared = scanner::clear_scan_exclusions(&self.root);
                 let _ = self.notices.send(Notice::ExclusionsCleared(cleared));
                 return;
             }
@@ -1078,7 +1420,13 @@ impl Control {
             Command::PreviewSound(change) => return self.preview_sound(change),
             Command::ToggleNoise => return self.toggle_noise(),
             Command::SaveRack(ref done) => {
+                // VST の設定の取得は長くなりうるので、音量とミュートを先に残す（終了の待ちは数秒で切れる）。
+                self.flush_levels();
                 self.save(true);
+                // 取得の合間に緊急ミュートが効いていたら、それも残す。
+                if self.levels_dirty {
+                    self.flush_levels();
+                }
                 if let Some(done) = done {
                     let _ = done.send(());
                 }
@@ -1106,11 +1454,15 @@ impl Control {
                     next_poll: now + SCAN_POLL,
                 });
             }
-            Err(e) => {
-                self.devices_wanted = false;
-                self.fail("enumerate_devices", e);
-            }
+            Err(e) => self.devices_failed(e),
         }
+    }
+
+    /// 一覧を読めなかった。画面が確認中のまま待たないように知らせる。
+    fn devices_failed(&mut self, error: anyhow::Error) {
+        self.devices_wanted = false;
+        self.fail("enumerate_devices", error);
+        let _ = self.notices.send(Notice::DevicesFailed);
     }
 
     fn poll_scan(&mut self) {
@@ -1134,12 +1486,13 @@ impl Control {
             log::warn!("機器の走査を取り消せません: {cancel}");
         }
         // 子が落ちて途切れたなら、復旧の案内に任せ、次に始まったときに頼み直す。
+        // 画面が「確認しています」のまま止まらないよう、未取得の通知だけは送る。
         if self.exited.load(Ordering::SeqCst) {
             log::warn!("子が落ちて機器の走査が途切れました: {error}");
+            let _ = self.notices.send(Notice::DevicesFailed);
             return;
         }
-        self.devices_wanted = false;
-        self.fail("enumerate_devices", error);
+        self.devices_failed(error);
     }
 
     fn send_devices(&mut self, list: vst_host_lib::audio::AudioDeviceList) {
@@ -1166,7 +1519,7 @@ impl Control {
             .ok()
             .flatten()
             .map(saved_of);
-        let remembered = crate::usage_file::load(&self.config_dir)
+        let remembered = crate::usage_file::load(&self.root)
             .into_iter()
             .map(saved_of)
             .collect();
@@ -1207,6 +1560,10 @@ impl Control {
 }
 
 /// 選んだ機器から、開始する設定・アプリの候補・画面に出す入力と出力の名前を作る。
+pub fn draft(start: StartWith) -> Saved {
+    saved_of(prepare(start).0)
+}
+
 fn prepare(start: StartWith) -> (ActiveAudioConfig, Option<String>, String, String) {
     let (input, input_name, source, candidate_id) = match start.input {
         Input::Device(device) => {
@@ -1249,6 +1606,21 @@ fn prepare(start: StartWith) -> (ActiveAudioConfig, Option<String>, String, Stri
 /// 画面に出す機器の名前（正式な名前があればそれ）。
 fn shown(device: &Device) -> String {
     device.label.clone().unwrap_or_else(|| device.name.clone())
+}
+
+/// 音楽の WASAPI の機器入力で、再生元と出力先が同じ仮想ケーブルか（始めると音が回り続ける）。
+fn loops(config: &ActiveAudioConfig) -> bool {
+    matches!(
+        config.input_source,
+        Some(input::Config::Device {
+            purpose: input::Purpose::Music
+        })
+    ) && config.host.eq_ignore_ascii_case("WASAPI")
+        && config
+            .input
+            .as_deref()
+            .zip(config.output.as_deref())
+            .is_some_and(|(input, output)| cable_loops(input, output))
 }
 
 /// アプリの音声で動く設定なら、そのアプリの名前。
@@ -1391,6 +1763,26 @@ mod tests {
     }
 
     #[test]
+    fn only_music_on_a_wasapi_device_input_is_refused_as_a_cable_loop() {
+        let config = |host: &str, purpose, output: &str| ActiveAudioConfig {
+            host: host.into(),
+            input_source: Some(input::Config::Device { purpose }),
+            input: Some("CABLE Output".into()),
+            output: Some(output.into()),
+            ..ActiveAudioConfig::default()
+        };
+        let music = input::Purpose::Music;
+        assert!(loops(&config("WASAPI", music, "CABLE Input")));
+        assert!(!loops(&config("WASAPI", music, "Speakers")));
+        assert!(!loops(&config(
+            "WASAPI",
+            input::Purpose::Voice,
+            "CABLE Input"
+        )));
+        assert!(!loops(&config("ASIO", music, "CABLE Input")));
+    }
+
+    #[test]
     fn names_use_the_app_name_for_app_audio() {
         let mut config = ActiveAudioConfig {
             input_source: None,
@@ -1508,5 +1900,314 @@ mod tests {
         let request = slot.request();
         assert!(request.muted);
         assert_eq!(request.gain, 0.5);
+    }
+
+    /// 試験ごとの設定のフォルダ。
+    struct Root(PathBuf);
+
+    impl Root {
+        fn new(name: &str) -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "auralyn-engine-{}-{stamp}-{name}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn text(&self, name: &str) -> Option<String> {
+            std::fs::read_to_string(self.0.join(name)).ok()
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// 子を起こさない制御。`blocked` は前回の VST の切り替えが途中の状態で、ホストは安全のためにミュートし、子を起こさない。
+    fn control(root: &Root, blocked: bool) -> (Control, flume::Receiver<Notice>) {
+        let workspace = Workspace::load(&root.0, Purpose::Voice).unwrap();
+        crate::workspace::remember(&root.0, Purpose::Voice).unwrap();
+        if blocked {
+            std::fs::write(workspace.dir.join("live-mode-vst-journal.json"), "{}").unwrap();
+        }
+        let (notices, received) = flume::unbounded();
+        let host = AudioHost::new(workspace.dir.clone());
+        let control = Control::new(
+            host,
+            root.0.clone(),
+            &workspace,
+            notices,
+            Arc::default(),
+            Arc::default(),
+        );
+        (control, received)
+    }
+
+    fn plugin(state: &str) -> Slot {
+        Slot {
+            id: "a".into(),
+            name: "Comp".into(),
+            enabled: true,
+            muted: false,
+            gain: 1.0,
+            loaded: true,
+            path: "C:/VST3/Comp.vst3".into(),
+            class_id: None,
+            state: Some(state.into()),
+        }
+    }
+
+    fn muted_notice(received: &flume::Receiver<Notice>) -> bool {
+        received
+            .try_iter()
+            .any(|notice| matches!(notice, Notice::Muted(true)))
+    }
+
+    const POINTER: &str = "gpui_workspace.json";
+    const MIGRATION: &str = "gpui_workspace_migration.json";
+    const VOICE: &str = "workspaces/voice";
+    const MUSIC: &str = "workspaces/music";
+
+    fn pointer_is(root: &Root, purpose: Purpose) -> bool {
+        crate::workspace::initial(&root.0).unwrap() == Some(purpose)
+    }
+
+    #[test]
+    fn a_broken_preset_order_stops_loading_and_is_kept() {
+        let root = Root::new("presets");
+        let name = format!("{VOICE}/gpui_presets.json");
+        for broken in ["{", r#"{"version":2,"order":[]}"#] {
+            root.write(&name, broken);
+            assert!(
+                Workspace::load(&root.0, Purpose::Voice).is_err(),
+                "{broken}"
+            );
+            assert_eq!(root.text(&name).as_deref(), Some(broken));
+        }
+    }
+
+    #[test]
+    fn quarantine_moves_only_broken_files_and_lets_the_workspace_open() {
+        let root = Root::new("quarantine");
+        assert!(Workspace::quarantine_broken(&root.0, Some(Purpose::Voice))
+            .unwrap()
+            .is_empty());
+        let broken = [
+            POINTER.to_owned(),
+            MIGRATION.to_owned(),
+            format!("{VOICE}/gpui_levels.json"),
+            format!("{VOICE}/gpui_rack.json"),
+            format!("{VOICE}/gpui_sound.json"),
+            format!("{VOICE}/last_audio_config.json"),
+            format!("{VOICE}/gpui_presets.json"),
+        ];
+        for name in &broken {
+            root.write(name, "{");
+        }
+        // ほかの使い道の保存は、壊れていても触らない。
+        let other = format!("{MUSIC}/gpui_rack.json");
+        root.write(&other, "{");
+        let kept = format!("{VOICE}/mixing.json");
+        root.write(&kept, "mix");
+
+        let moved = Workspace::quarantine_broken(&root.0, Some(Purpose::Voice)).unwrap();
+        assert_eq!(moved.len(), broken.len());
+        for name in &broken {
+            assert_eq!(root.text(name), None, "{name}");
+            assert_eq!(root.text(&format!("{name}.bad")).as_deref(), Some("{"));
+        }
+        assert_eq!(root.text(&other).as_deref(), Some("{"));
+        assert_eq!(root.text(&kept).as_deref(), Some("mix"));
+        Workspace::load(&root.0, Purpose::Voice).unwrap();
+        crate::workspace::remember(&root.0, Purpose::Voice).unwrap();
+        assert!(Workspace::quarantine_broken(&root.0, Some(Purpose::Voice))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn quarantine_keeps_valid_files_and_skips_the_voice_sound_for_music() {
+        let root = Root::new("valid");
+        let workspace = Workspace::load(&root.0, Purpose::Music).unwrap();
+        workspace.levels.save(&workspace.dir).unwrap();
+        root.write(&format!("{MUSIC}/gpui_rack.json"), "[]");
+        root.write(
+            &format!("{MUSIC}/gpui_presets.json"),
+            r#"{"version":1,"order":[]}"#,
+        );
+        root.write(&format!("{MUSIC}/gpui_sound.json"), "{");
+        assert!(Workspace::quarantine_broken(&root.0, Some(Purpose::Music))
+            .unwrap()
+            .is_empty());
+        Workspace::load(&root.0, Purpose::Music).unwrap();
+    }
+
+    /// 保存に失敗したら切り替えず、最後に使った使い道も相手のミュートも変えない。
+    #[test]
+    fn a_failed_save_keeps_the_current_side() {
+        for blocker in ["gpui_rack.json.tmp", "gpui_levels.json.tmp"] {
+            let root = Root::new(blocker);
+            let (mut control, _received) = control(&root, false);
+            control.levels.muted = true;
+            std::fs::create_dir(control.config_dir.join(blocker)).unwrap();
+            assert!(
+                matches!(control.leave(Purpose::Music), Err(SwitchFailure::Detail(_))),
+                "{blocker}"
+            );
+            assert!(pointer_is(&root, Purpose::Voice), "{blocker}");
+            assert_eq!(root.text(&format!("{MUSIC}/gpui_levels.json")), None);
+        }
+    }
+
+    #[test]
+    fn a_broken_target_keeps_the_current_side() {
+        for file in ["gpui_presets.json", "gpui_rack.json"] {
+            let root = Root::new(file);
+            let target = format!("{MUSIC}/{file}");
+            root.write(&target, "{");
+            let (mut control, _received) = control(&root, false);
+            assert!(control.leave(Purpose::Music).is_err(), "{file}");
+            assert!(pointer_is(&root, Purpose::Voice), "{file}");
+            assert_eq!(root.text(&target).as_deref(), Some("{"));
+            assert_eq!(root.text(&format!("{VOICE}/gpui_levels.json")), None);
+        }
+    }
+
+    /// 子が落ちていれば聞かずに、最後に保存した VST の中の設定のまま切り替える。
+    #[test]
+    fn switching_after_the_engine_died_keeps_the_saved_plugin_state() {
+        let root = Root::new("exited");
+        let (mut control, _received) = control(&root, false);
+        control.rack = vec![plugin("kept")];
+        // 子がいれば聞くので、答えが無ければ切り替えない。
+        assert!(control.leave(Purpose::Music).is_err());
+        control.exited.store(true, Ordering::SeqCst);
+        assert_eq!(
+            control.leave(Purpose::Music).unwrap().purpose,
+            Purpose::Music
+        );
+        assert!(pointer_is(&root, Purpose::Music));
+        let saved: Vec<RestorePluginRequest> =
+            serde_json::from_str(&root.text(&format!("{VOICE}/gpui_rack.json")).unwrap()).unwrap();
+        assert_eq!(saved[0].state.as_deref(), Some("kept"));
+    }
+
+    /// 読めなかった並びは上書きせず、切り替えは妨げない。
+    #[test]
+    fn an_unreadable_rack_neither_blocks_switching_nor_is_overwritten() {
+        let root = Root::new("read-only");
+        let (mut control, _received) = control(&root, false);
+        let name = format!("{VOICE}/gpui_rack.json");
+        root.write(&name, "{");
+        control.read_only = true;
+        control.leave(Purpose::Music).unwrap();
+        assert_eq!(root.text(&name).as_deref(), Some("{"));
+        assert!(pointer_is(&root, Purpose::Music));
+    }
+
+    #[test]
+    fn an_urgent_mute_during_a_switch_mutes_both_sides() {
+        let root = Root::new("urgent");
+        let (mut control, received) = control(&root, false);
+        // 子を起こさないように、落ちた扱いにする。
+        control.exited.store(true, Ordering::SeqCst);
+        control.urgent_mute.store(true, Ordering::SeqCst);
+        let next = control.leave(Purpose::Music).unwrap();
+        assert!(control.levels.muted && next.levels.muted);
+        assert!(Levels::load(&control.config_dir).unwrap().muted);
+        assert!(Levels::load(&next.dir).unwrap().muted);
+        assert!(muted_notice(&received));
+    }
+
+    #[test]
+    fn a_later_unmute_withdraws_a_pending_urgent_mute() {
+        let (commands, received) = flume::unbounded();
+        let (_, notices) = flume::unbounded();
+        let engine = Engine {
+            workspace: Workspace {
+                purpose: Purpose::Voice,
+                dir: PathBuf::new(),
+                levels: Levels::default(),
+            },
+            commands,
+            notices,
+            levels: Arc::default(),
+            timing: vst_host_lib::obs_timing::conditions(&AudioHost::new(
+                std::env::temp_dir().join("auralyn-engine-unused"),
+            )),
+            urgent_mute: Arc::default(),
+        };
+        engine.request_urgent_mute();
+        assert!(engine.urgent_mute.load(Ordering::SeqCst));
+        assert!(matches!(received.try_recv(), Ok(Command::SetMute(true))));
+        engine.send(Command::SetMute(false));
+        assert!(!engine.urgent_mute.load(Ordering::SeqCst));
+    }
+
+    /// エンジン側が安全のためにミュートしていたら、保存した解除の値を送り直さない。
+    #[test]
+    fn protecting_never_releases_a_host_side_mute() {
+        let root = Root::new("protect");
+        let (mut control, received) = control(&root, true);
+        assert!(control.host.global_muted() && !control.levels.muted);
+        // 途中の切り替えがある間は、ミュートのほかは断られる。
+        assert!(control.protect().is_err());
+        assert!(control.levels.muted && control.levels_dirty);
+        assert!(control.host.global_muted());
+        assert!(muted_notice(&received));
+    }
+
+    #[test]
+    fn unsupported_plugin_state_keeps_the_saved_one_and_urgent_mute_applies_between_queries() {
+        let root = Root::new("state");
+        let (mut control, received) = control(&root, true);
+        control.rack = vec![plugin("kept"), plugin("old")];
+        let urgent = control.urgent_mute.clone();
+        let mut seen = Vec::new();
+        control
+            .capture_states_with(true, |_, _| {
+                seen.push(muted_notice(&received));
+                urgent.store(true, Ordering::SeqCst);
+                if seen.len() == 1 {
+                    anyhow::bail!(
+                        "{}: Failed to get state from component: 1",
+                        vst_host_lib::vst_host::STATE_NOT_IMPLEMENTED_TAG
+                    );
+                }
+                Ok("new".into())
+            })
+            .unwrap();
+        assert_eq!(seen, [false, true]);
+        assert_eq!(control.rack[0].state.as_deref(), Some("kept"));
+        assert_eq!(control.rack[1].state.as_deref(), Some("new"));
+        // ほかの失敗は、切り替えの前の保存では止める。
+        assert!(control
+            .capture_states_with(true, |_, _| anyhow::bail!("timeout"))
+            .is_err());
+    }
+
+    #[test]
+    fn quarantining_broken_levels_reopens_safely_muted() {
+        let root = Root::new("levels-muted");
+        let target = format!("{MUSIC}/gpui_levels.json");
+        root.write(&target, "{");
+        let moved = Workspace::quarantine_broken(&root.0, Some(Purpose::Music)).unwrap();
+        Workspace::mute_after_levels_quarantine(&root.0, Some(Purpose::Music), &moved).unwrap();
+        let workspace = Workspace::load(&root.0, Purpose::Music).unwrap();
+        assert!(workspace.levels.muted);
+        assert_eq!(root.text(&format!("{target}.bad")).as_deref(), Some("{"));
     }
 }

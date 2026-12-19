@@ -14,6 +14,7 @@ mod frame_stats;
 mod home;
 mod hotkeys;
 mod i18n;
+mod launch;
 mod limiter;
 mod live;
 mod locale_file;
@@ -51,6 +52,7 @@ mod view;
 mod voice;
 mod vst;
 mod vst_folders;
+mod workspace;
 
 use std::path::PathBuf;
 
@@ -112,7 +114,6 @@ fn main() {
         .unwrap_or(Lang::Ja);
     let config_dir = args.config_dir.clone();
     let theme = theme_file::load(&args.config_dir);
-    let engine = engine::Engine::start(args.config_dir);
     gpui_kit::application()
         .with_assets(assets::AppAssets)
         .run(move |cx| {
@@ -145,17 +146,10 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            let (_, view) = gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| view::MainView::new(engine, lang, config_dir, window, cx))
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| launch::Launch::new(lang, config_dir, window, cx))
             })
             .expect("窓を開けません");
-            view::MainView::handle_keys(&view, cx);
-            // 保存は終わり方（トレイの「終了」・窓を閉じる・Windows のサインアウトやシャットダウン）によらず、終了の直前に1回だけ行う。
-            cx.on_app_quit(move |cx| {
-                view.read(cx).save_before_quit();
-                async {}
-            })
-            .detach();
             cx.on_window_closed(|cx, _| cx.quit()).detach();
         });
 }

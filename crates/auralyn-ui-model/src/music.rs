@@ -61,6 +61,15 @@ pub fn cable_playback_name(input: &str) -> Option<String> {
     cable_family(input, "Output").map(|family| format!("CABLE{family} Input"))
 }
 
+/// 再生元の録音側と出力先が同じ VB-CABLE か（音が回り続ける）。名前で分かる組だけを判定する。
+pub fn cable_loops(input: &str, output: &str) -> bool {
+    cable_family(input, "Output").is_some_and(|family| {
+        ["Input", "In 16ch"]
+            .iter()
+            .any(|side| cable_family(output, side).as_ref() == Some(&family))
+    })
+}
+
 /// 再生元から届かない状態がどれだけ続いたか。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SourceHint {
@@ -115,6 +124,32 @@ mod tests {
         assert_eq!(cable_playback_name("CABLEOutput"), None);
         assert_eq!(cable_playback_name("Voicemeeter Out B1"), None);
         assert_eq!(cable_playback_name("CABLE Output (a) (b)"), None);
+    }
+
+    #[test]
+    fn only_the_same_cable_loops() {
+        for (input, output) in [
+            ("CABLE Output", "CABLE Input"),
+            (
+                "CABLE Output (VB-Audio Virtual Cable) [48kHz]",
+                "CABLE In 16ch (VB-Audio Virtual Cable)",
+            ),
+            ("CABLE-A Output (VB-Audio Cable A)", "cable-a input"),
+            ("CABLE-B Output", "CABLE-B In 16ch"),
+        ] {
+            assert!(cable_loops(input, output), "{input} -> {output}");
+        }
+        for (input, output) in [
+            ("CABLE Output", "CABLE-A Input"),
+            ("CABLE-A Output", "CABLE-B In 16ch"),
+            ("CABLE-B Output", "CABLE Input"),
+            ("CABLE Output", "Speakers"),
+            ("CABLE Output", "Voicemeeter Input"),
+            ("Voicemeeter Out B1", "CABLE Input"),
+            ("Microphone", "CABLE Input"),
+        ] {
+            assert!(!cable_loops(input, output), "{input} -> {output}");
+        }
     }
 
     #[test]

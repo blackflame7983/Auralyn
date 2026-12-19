@@ -35,7 +35,7 @@ pub enum Event {
 }
 
 impl Phase {
-    /// 起動の直後。エンジンは保存した設定で自動で開始を試みる。
+    /// 起動の直後。保存した設定を読み終えるまで操作を待つ。
     pub const LAUNCH: Phase = Phase::Starting;
 
     /// 出来事を受けた後の状態。今の状態で意味のない出来事では変わらない。

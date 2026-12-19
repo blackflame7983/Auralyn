@@ -2,7 +2,7 @@
 title: "Hotkeys"
 description: "Learn the available keyboard actions and assignment precautions."
 order: 9
-uiLabels: ["Help", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign"]
+uiLabels: ["Help", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign", "Switch to voice", "Connection", "Switch to voice to edit OBS settings and shortcuts."]
 ---
 
 ## Open help {#help}
@@ -34,6 +34,8 @@ These actions can be assigned. Keys are not automatically assigned to every acti
 - “Toggle noise reduction”
 
 ## Assign keys {#assign}
+
+While listening to music, “Hotkeys” in “Settings” cannot be edited. The page says “Switch to voice to edit OBS settings and shortcuts.” To change assignments, press “Switch to voice” in “Connection” on the left, confirm, then open this section.
 
 1. Open “Settings” → “Hotkeys”.
 2. On the action's row, select “Change”, then press a key together with Ctrl, Alt or Windows. It is saved and works right away. Press Esc to cancel.

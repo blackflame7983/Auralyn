@@ -10,6 +10,24 @@ pub enum Lang {
 
 /// `auralyn-core` の文言のキー。
 pub mod keys {
+    pub const WORKSPACE_DEVICES: &str = "workspace.devices";
+    pub const WORKSPACE_IMPORT: &str = "workspace.import";
+    pub const WORKSPACE_ERROR: &str = "workspace.error";
+    pub const WORKSPACE_TO_MUSIC: &str = "workspace.to_music";
+    pub const WORKSPACE_TO_VOICE: &str = "workspace.to_voice";
+    pub const WORKSPACE_CONFIRM: &str = "workspace.confirm";
+    pub const WORKSPACE_WAIT: &str = "workspace.wait";
+    pub const WORKSPACE_CHECK: &str = "workspace.check";
+    pub const WORKSPACE_VOICE_ONLY: &str = "workspace.voice_only";
+    pub const WORKSPACE_FAILED: &str = "workspace.failed";
+    pub const WORKSPACE_MISSING: &str = "workspace.missing";
+    pub const WORKSPACE_QUARANTINE: &str = "workspace.quarantine";
+    pub const WORKSPACE_RETRY: &str = "workspace.retry";
+    pub const WORKSPACE_START_WITHOUT_MISSING: &str = "workspace.start_without_missing";
+    pub const WORKSPACE_CHECKING_DEVICES: &str = "workspace.checking_devices";
+    pub const WORKSPACE_FAILED_BUSY: &str = "workspace.failed_busy";
+    pub const WORKSPACE_FAILED_STOP: &str = "workspace.failed_stop";
+    pub const WORKSPACE_PURPOSE_MISMATCH: &str = "workspace.purpose_mismatch";
     pub const FLOW_VOICE: &str = "home.flowVoice";
     pub const FLOW_BEFORE: &str = "home.flowBefore";
     pub const FLOW_AFTER: &str = "home.flowAfter";
@@ -279,7 +297,6 @@ pub mod keys {
     pub const LEVEL_HIGH: &str = "home.levelHigh";
     pub const LEVEL_LOW: &str = "home.levelLow";
     pub const LEVEL_OK: &str = "home.levelOk";
-    pub const OUTPUT_MUTED: &str = "prep.muted";
     pub const COMPARE: &str = "header.compare";
     pub const COMPARE_ON: &str = "shell.compareOn";
     pub const STATE_STOPPED: &str = "meter.state.stopped";
@@ -425,6 +442,8 @@ pub mod keys {
     pub const CLOSE: &str = "licenses.close";
     pub const RESET_TO_100: &str = "gpuiShell.resetTo100";
     pub const UNMUTE: &str = "gpuiShell.unmute";
+    pub const UNMUTE_KEEPS_ZERO: &str = "gpuiShell.unmuteKeepsZero";
+    pub const RESET_FROM_ZERO: &str = "gpuiShell.resetFromZero";
     pub const RESET_NAMED: &str = "gpuiShell.resetNamed";
     pub const TYPE_VALUE: &str = "gpuiShell.typeValue";
     pub const APP_KEYS: &str = "gpuiShell.appKeys";
@@ -746,6 +765,7 @@ pub mod keys {
     pub const REASON_START_AUDIO: &str = "gpuiShell.reasonStartAudio";
     pub const REASON_LISTEN_PICK: &str = "gpuiShell.reasonListenPick";
     pub const REASON_SETUP_PICK: &str = "gpuiShell.reasonSetupPick";
+    pub const REASON_SETUP_PICK_MUSIC: &str = "gpuiShell.reasonSetupPickMusic";
     pub const REASON_OBS_HOST: &str = "gpuiShell.reasonObsHost";
     pub const REASON_OBS_PORT: &str = "gpuiShell.reasonObsPort";
     pub const REASON_TIMING_DIRECTION: &str = "gpuiShell.reasonTimingDirection";
@@ -755,6 +775,10 @@ pub mod keys {
     pub const REASON_TIMING_NOTE: &str = "gpuiShell.reasonTimingNote";
     pub const REASON_TIMING_TARGET: &str = "gpuiShell.reasonTimingTarget";
     pub const REASON_LOCKED: &str = "gpuiShell.reasonLocked";
+    pub const REASON_CABLE_LOOP: &str = "gpuiShell.reasonCableLoop";
+    pub const CABLE_LOOP_STOPPED: &str = "gpuiShell.cableLoopStopped";
+    pub const MUSIC_ASIO: &str = "gpuiShell.musicAsio";
+    pub const MUSIC_VOICEMEETER_INSERT: &str = "gpuiShell.musicVoicemeeterInsert";
     pub const REASON_SCENE_STRATEGY: &str = "gpuiShell.reasonSceneStrategy";
     pub const REASON_RECOVERY_WAIT: &str = "gpuiShell.reasonRecoveryWait";
     pub const VST_MUTED_BAND: &str = "gpuiShell.vstMutedBand";
@@ -765,6 +789,12 @@ pub mod keys {
     pub const SETUP_GOAL_MUSIC: &str = "gpuiShell.setupGoalMusic";
     pub const SETUP_PLAYBACK: &str = "gpuiShell.setupPlayback";
     pub const SETUP_MUSIC_HINT: &str = "gpuiShell.setupMusicHint";
+    pub const SETUP_MUSIC_CABLE: &str = "gpuiShell.setupMusicCable";
+    pub const SETUP_MUSIC_UNVERIFIED: &str = "gpuiShell.setupMusicUnverified";
+    pub const SETUP_MUSIC_NO_SOURCE: &str = "gpuiShell.setupMusicNoSource";
+    pub const SETUP_MUSIC_LOST: &str = "gpuiShell.setupMusicLost";
+    pub const SETUP_MUSIC_OUTPUT_LOST: &str = "gpuiShell.setupMusicOutputLost";
+    pub const SETUP_MUSIC_BOTH_LOST: &str = "gpuiShell.setupMusicBothLost";
     pub const VST_OPEN_PAGE: &str = "gpuiShell.vstOpenPage";
     pub const OPEN_CONNECT: &str = "gpuiShell.openConnect";
     pub const CONNECT_ADVANCED: &str = "gpuiShell.connectAdvanced";
@@ -778,7 +808,25 @@ pub mod keys {
     pub const GUARD_WAITING: &str = "gpuiShell.guardWaiting";
     pub const VOICE_WAVE: &str = "gpuiShell.voiceWave";
     #[cfg(test)]
-    pub const ALL: [&str; 765] = [
+    pub const ALL: [&str; 795] = [
+        WORKSPACE_DEVICES,
+        WORKSPACE_IMPORT,
+        WORKSPACE_ERROR,
+        WORKSPACE_TO_MUSIC,
+        WORKSPACE_TO_VOICE,
+        WORKSPACE_CONFIRM,
+        WORKSPACE_WAIT,
+        WORKSPACE_CHECK,
+        WORKSPACE_VOICE_ONLY,
+        WORKSPACE_FAILED,
+        WORKSPACE_MISSING,
+        WORKSPACE_QUARANTINE,
+        WORKSPACE_RETRY,
+        WORKSPACE_START_WITHOUT_MISSING,
+        WORKSPACE_CHECKING_DEVICES,
+        WORKSPACE_FAILED_BUSY,
+        WORKSPACE_FAILED_STOP,
+        WORKSPACE_PURPOSE_MISMATCH,
         VOICE_WAVE,
         EFFECT_TITLE,
         EFFECT_HINT,
@@ -827,6 +875,7 @@ pub mod keys {
         REASON_START_AUDIO,
         REASON_LISTEN_PICK,
         REASON_SETUP_PICK,
+        REASON_SETUP_PICK_MUSIC,
         REASON_OBS_HOST,
         REASON_OBS_PORT,
         REASON_TIMING_DIRECTION,
@@ -836,6 +885,10 @@ pub mod keys {
         REASON_TIMING_NOTE,
         REASON_TIMING_TARGET,
         REASON_LOCKED,
+        REASON_CABLE_LOOP,
+        CABLE_LOOP_STOPPED,
+        MUSIC_ASIO,
+        MUSIC_VOICEMEETER_INSERT,
         VST_MUTED_BAND,
         VST_MUTED_OPEN,
         FLOW_MUSIC,
@@ -844,6 +897,12 @@ pub mod keys {
         SETUP_GOAL_MUSIC,
         SETUP_PLAYBACK,
         SETUP_MUSIC_HINT,
+        SETUP_MUSIC_CABLE,
+        SETUP_MUSIC_UNVERIFIED,
+        SETUP_MUSIC_NO_SOURCE,
+        SETUP_MUSIC_LOST,
+        SETUP_MUSIC_OUTPUT_LOST,
+        SETUP_MUSIC_BOTH_LOST,
         VST_OPEN_PAGE,
         OPEN_CONNECT,
         CONNECT_ADVANCED,
@@ -1196,7 +1255,6 @@ pub mod keys {
         LEVEL_HIGH,
         LEVEL_LOW,
         LEVEL_OK,
-        OUTPUT_MUTED,
         COMPARE,
         COMPARE_ON,
         STATE_STOPPED,
@@ -1342,6 +1400,8 @@ pub mod keys {
         CLOSE,
         RESET_TO_100,
         UNMUTE,
+        UNMUTE_KEEPS_ZERO,
+        RESET_FROM_ZERO,
         STOP_SHORT,
         RAIL_HELP,
         RESET_NAMED,

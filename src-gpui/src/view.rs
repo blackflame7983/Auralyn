@@ -3,7 +3,7 @@
 //! 上から、緊急ミュート、入力（見出し・機器名・横メーター・マイク音量）、出力（一言・ミュートの札・機器名・ピーク・出力音量）、
 //! VSTを外して比較。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::select::{SearchableVec, SelectEvent};
 use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -24,7 +24,7 @@ use crate::color;
 use crate::connect::ConnectPage;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
-    Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith,
+    Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith, SwitchFailure,
 };
 use crate::frame_stats::FrameStats;
 use crate::home;
@@ -50,7 +50,9 @@ use crate::voice::VoicePanel;
 use crate::vst::VstPage;
 use auralyn_ui_model::chain::{self, Reductions};
 use auralyn_ui_model::channel_signal::Signal;
-use auralyn_ui_model::connect::{Input, Purpose, SYSTEM_ROUTING};
+use auralyn_ui_model::connect::{
+    band_action, switch_allows, BandAction, Input, Purpose, Switch, SYSTEM_ROUTING,
+};
 use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
 use auralyn_ui_model::measurement;
@@ -76,17 +78,23 @@ const MOTION_POLL: Duration = Duration::from_secs(1);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
 pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
-/// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか。
+/// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか、
+/// `allow_missing` は「VSTの画面へ」と、読めていないVSTを除いた開始を添えるか。
 #[derive(Clone)]
 struct Message {
     text: String,
     detail: Option<String>,
     connect: bool,
+    allow_missing: bool,
 }
 
 pub struct MainView {
     engine: Engine,
-    desktop: Desktop,
+    desktop: Rc<RefCell<Desktop>>,
+    change: Switch,
+    next_draft: Option<auralyn_ui_model::connect::Saved>,
+    /// 読めていない VST があって断られた開始（内側の `None` は保存した入出力）。除いて始めるときに送り直す。
+    missing_start: Option<Option<StartWith>>,
     lang: Lang,
     page: Page,
     /// 画面を開いた回数。変わるたびに中身を不透明度だけで短く出し（`part::fade`）、送り位置を先頭へ戻す（`turn_page`）。
@@ -198,9 +206,40 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let desktop = Rc::new(RefCell::new(Desktop::new(lang, &config_dir)));
+        let hidden = Rc::new(Cell::new(false));
+        if desktop.borrow().tray_error.is_none() {
+            let hidden = hidden.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                crate::part::finish_moving(window, cx);
+                desktop::set_shown(window, false);
+                hidden.set(true);
+                false
+            });
+        }
+        cx.observe_window_appearance(window, |_, window, _| {
+            window.on_next_frame(|window, _| {
+                desktop::set_dark_title(window, color::theme() != Theme::Light)
+            });
+        })
+        .detach();
+        Self::session(engine, lang, config_dir, desktop, hidden, window, cx)
+    }
+
+    fn session(
+        engine: Engine,
+        lang: Lang,
+        config_dir: PathBuf,
+        shared: Rc<RefCell<Desktop>>,
+        hidden: Rc<Cell<bool>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let music = engine.workspace.purpose == Purpose::Music;
+        let levels = engine.workspace.levels;
         desktop::set_dark_title(window, color::theme() != Theme::Light);
-        let input_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
-        let output_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        let input_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), levels.input * 100.0);
+        let output_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), levels.output * 100.0);
         cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             this.engine.send(Command::SetInputGain(value.end() / 100.0));
@@ -212,8 +251,13 @@ impl MainView {
                 .send(Command::SetOutputGain(value.end() / 100.0));
         })
         .detach();
-        let connect = ConnectPage::new(lang, window, cx);
-        let setup = SetupPanel::new(window, cx);
+        let mut connect = ConnectPage::new(lang, window, cx);
+        let mut setup = SetupPanel::new(window, cx);
+        if music {
+            setup.set_goal(auralyn_ui_model::setup::Goal::Music, window, cx);
+            connect.handoff.pick(Purpose::Music);
+            connect.handoff.follow_link();
+        }
         for state in [&setup.input, &setup.output] {
             cx.subscribe(
                 state,
@@ -221,11 +265,13 @@ impl MainView {
             )
             .detach();
         }
-        cx.subscribe(
-            &connect.output_mode,
-            |_, _, _: &SelectEvent<Vec<SharedString>>, cx| cx.notify(),
-        )
-        .detach();
+        for state in connect.detail_choices() {
+            cx.subscribe(state, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
+                this.connect.handoff.edited();
+                cx.notify();
+            })
+            .detach();
+        }
         let vst = VstPage::new(window, cx);
         let scan_folders = crate::vst_folders::ScanFolders::new(&config_dir, window, cx);
         cx.subscribe_in(
@@ -241,7 +287,7 @@ impl MainView {
             },
         )
         .detach();
-        let presets = PresetsPanel::new(window, cx);
+        let presets = PresetsPanel::new(music, window, cx);
         cx.subscribe(&presets.name, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 if let Some(command) = this.presets.save(cx) {
@@ -295,7 +341,18 @@ impl MainView {
             &connect.host,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.handoff.edited();
                 this.connect.fill(window, cx);
+                cx.notify();
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &connect.purpose,
+            window,
+            |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.handoff.clear();
+                this.connect.purpose_changed(window, cx);
                 cx.notify();
             },
         )
@@ -304,6 +361,7 @@ impl MainView {
             &connect.source,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.handoff.edited();
                 this.connect.devices_changed(window, cx);
                 // アプリの音声を選んだら、一覧をすぐ読む。
                 if this.connect.uses_app(cx) {
@@ -317,16 +375,21 @@ impl MainView {
             &connect.app,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.handoff.edited();
                 this.connect.app_changed(window, cx);
                 cx.notify();
             },
         )
         .detach();
-        for state in [&connect.input, &connect.output] {
+        for (state, is_input) in [(&connect.input, true), (&connect.output, false)] {
             cx.subscribe_in(
                 state,
                 window,
-                |this, _, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                move |this, _, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                    this.connect.handoff.edited();
+                    if is_input {
+                        this.connect.picks.input_picked();
+                    }
                     this.connect.devices_changed(window, cx);
                     cx.notify();
                 },
@@ -344,16 +407,10 @@ impl MainView {
             },
         )
         .detach();
-        // Windows の明暗が変わると、GPUI は外観の知らせのあとでタイトルバーを OS の明暗に塗り直すので、次の描画でテーマの明暗に戻す。
-        cx.observe_window_appearance(window, |_, window, _| {
-            window.on_next_frame(|window, _| {
-                desktop::set_dark_title(window, color::theme() != Theme::Light)
-            });
-        })
-        .detach();
         // 最初はホームを出すので、配信ミックスに要るもの（機器・配信用の出力・ミックスとミックス後の VST の状態）を読んでおく。
         for command in [
             Command::ListDevices,
+            Command::ListProfiles,
             Command::LiveOutput(None),
             Command::Mix(MixAction::Read),
             Command::PostMix(PostAction::Read, None),
@@ -372,27 +429,20 @@ impl MainView {
             }
         });
         let now = Instant::now();
-        let desktop = Desktop::new(lang, &config_dir);
+        let desktop = shared.borrow();
         let obs = ObsPanel::new(
-            &config_dir,
+            if music {
+                &engine.workspace.dir
+            } else {
+                &config_dir
+            },
             engine.sender(),
             engine.timing.clone(),
             window,
             cx,
         );
-        let scenes = ScenePanel::new(&config_dir, window, cx);
-        let prep = PrepPanel::new(&config_dir, window, cx);
-        // 窓の × ではトレイへ隠し、音は止めない。トレイが無ければ戻す手段が無いので、閉じて終わる。
-        let hidden = Rc::new(Cell::new(false));
-        if desktop.tray_error.is_none() {
-            let hidden = hidden.clone();
-            window.on_window_should_close(cx, move |window, cx| {
-                crate::part::finish_moving(window, cx);
-                desktop::set_shown(window, false);
-                hidden.set(true);
-                false
-            });
-        }
+        let scenes = ScenePanel::new(&engine.workspace.dir, window, cx);
+        let prep = PrepPanel::new(&engine.workspace.dir, window, cx);
         if let Some(error) = &desktop.tray_error {
             log::warn!("トレイを作れません: {error}");
         }
@@ -417,36 +467,46 @@ impl MainView {
             text,
             detail: None,
             connect: false,
+            allow_missing: false,
         });
+        drop(desktop);
         let hotkeys = Hotkeys::new(lang, window, cx);
         let hotkeys_blur = cx.on_blur(&hotkeys.focus, window, |this, _, cx| {
-            this.hotkeys.cancel(&mut this.desktop);
+            this.hotkeys.cancel(&mut this.desktop.borrow_mut());
             cx.notify();
         });
         // 取得中に窓が隠れた・ほかへ移ったら取り消す（登録を外したままにしない）。
         let hotkeys_away = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
-                this.hotkeys.cancel(&mut this.desktop);
+                this.hotkeys.cancel(&mut this.desktop.borrow_mut());
                 cx.notify();
             }
         });
-        // 上のお知らせを Esc で閉じる。部品（選ぶ欄・小窓・値の欄・キーの取得）が受けた Esc は、伝わらないのでここへ来ない。
+        // 使い道の切り替えの確認を Esc で取り消す。上のお知らせも Esc で閉じる。部品（選ぶ欄・小窓・値の欄・キーの取得）が受けた Esc は、伝わらないのでここへ来ない。
         // 根の要素の key_down では、何にもフォーカスが無いとき届かないので、キーの観察で拾う。
         let notice_esc = cx.observe_keystrokes(|this, event, window, cx| {
             let key = &event.keystroke;
             if event.action.is_none()
                 && key.key == "escape"
                 && !key.modifiers.modified()
-                && this.message.is_some()
                 && !window.has_active_dialog(cx)
             {
-                this.message = None;
+                if matches!(this.change, Switch::Confirm(_)) {
+                    this.change.cancel();
+                } else if this.message.is_some() {
+                    this.close_message();
+                } else {
+                    return;
+                }
                 cx.notify();
             }
         });
         Self {
             engine,
-            desktop,
+            desktop: shared,
+            change: Switch::Idle,
+            next_draft: None,
+            missing_start: None,
             lang,
             page: Page::Home,
             page_epoch: 0,
@@ -456,7 +516,7 @@ impl MainView {
             settings_section: Section::default(),
             sound_part: Part::default(),
             phase: Phase::LAUNCH,
-            muted: false,
+            muted: levels.muted,
             bypassed: false,
             input_name: None,
             output_name: None,
@@ -488,7 +548,7 @@ impl MainView {
             connect,
             vst,
             scan_folders,
-            music: false,
+            music,
             from_app: false,
             source_hint: Default::default(),
             show_source_hint: false,
@@ -531,12 +591,12 @@ impl MainView {
             self.elapsed_shown = elapsed;
             changed = true;
         }
-        if let Some(scene) = self.obs.take_scene() {
+        if let Some(scene) = self.obs.take_scene().filter(|_| !self.music) {
             if let Some(name) = self.scenes.action(&scene) {
                 self.engine.send(Command::Modes(ModeAction::Scene(name)));
             }
         }
-        if self.page == Page::Settings && !self.hidden.get() {
+        if !self.music && self.page == Page::Settings && !self.hidden.get() {
             self.obs.recheck();
         }
         // 接続の確認は音楽を聴くときは出さないので、読みにも行かない。
@@ -606,7 +666,8 @@ impl MainView {
                     .send(Command::Measure(measurement::Action::Read));
             }
         }
-        for action in self.desktop.poll() {
+        let actions = self.desktop.borrow_mut().poll();
+        for action in actions {
             match action {
                 Action::Shortcut(action) => self.shortcut(action, window, cx),
                 Action::Show => {
@@ -688,6 +749,60 @@ impl MainView {
 
     fn apply(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {
         match notice {
+            Notice::MissingPlugins(start) => {
+                self.advance(SessionEvent::StartFailed);
+                self.say(core(self.lang, keys::WORKSPACE_MISSING).to_owned());
+                self.missing_start = Some(start.map(|start| *start));
+                if let Some(message) = &mut self.message {
+                    message.allow_missing = true;
+                }
+            }
+            Notice::Ready => self.advance(SessionEvent::Stopped),
+            Notice::ChangeFailed(failure) => {
+                self.change.finish();
+                // 開始を断られたときは、結果を待つ表示に残さない。始め直しを断られたときは、元の接続が流れたまま。
+                if matches!(self.phase, Phase::Starting) {
+                    self.advance(if self.restarting {
+                        SessionEvent::Started
+                    } else {
+                        SessionEvent::StartFailed
+                    });
+                }
+                let failed =
+                    |reason: &str| format!("{} {reason}", core(self.lang, keys::WORKSPACE_FAILED));
+                let text = match failure {
+                    SwitchFailure::Busy => failed(core(self.lang, keys::WORKSPACE_FAILED_BUSY)),
+                    SwitchFailure::StopFailed => {
+                        core(self.lang, keys::WORKSPACE_FAILED_STOP).to_owned()
+                    }
+                    SwitchFailure::PurposeMismatch => {
+                        core(self.lang, keys::WORKSPACE_PURPOSE_MISMATCH).to_owned()
+                    }
+                    SwitchFailure::Detail(detail) => failed(&detail),
+                };
+                self.say(text);
+            }
+            Notice::Changed(workspace) => {
+                // 切り替えの終わり際に押した緊急ミュートは、古いエンジンが受け取る前に閉じることがある。
+                let muted = self.muted;
+                let engine = Engine::open(self.config_dir.clone(), workspace);
+                let draft = self.change.finish();
+                *self = Self::session(
+                    engine,
+                    self.lang,
+                    self.config_dir.clone(),
+                    self.desktop.clone(),
+                    self.hidden.clone(),
+                    window,
+                    cx,
+                );
+                self.next_draft = draft;
+                if muted {
+                    self.urgent_mute();
+                }
+                self.open(Page::Connect);
+                self.say(core(self.lang, keys::WORKSPACE_CHECK).to_owned());
+            }
             Notice::Preparation {
                 observation,
                 confirm,
@@ -700,6 +815,11 @@ impl MainView {
                 output,
                 asio_pair,
             } => {
+                self.next_draft = None;
+                self.missing_start = None;
+                if self.message.as_ref().is_some_and(|m| m.allow_missing) {
+                    self.message = None;
+                }
                 self.asio_pair = asio_pair;
                 self.restarting = false;
                 self.input_name = input;
@@ -742,6 +862,16 @@ impl MainView {
                 self.fail(SessionEvent::StartFailed, keys::START_FAILED, message);
                 self.reread_mix();
             }
+            Notice::CableLoop => {
+                let reason = core(self.lang, keys::REASON_CABLE_LOOP).to_owned();
+                // 始め直しを断ったときは、元の接続が動いたまま（このあと `Started` が届く）。
+                if self.restarting {
+                    self.say(reason);
+                } else {
+                    self.fail(SessionEvent::StartFailed, keys::CABLE_LOOP_STOPPED, reason);
+                    self.reread_mix();
+                }
+            }
             Notice::StopFailed(message) => {
                 self.fail(SessionEvent::StopFailed, keys::STOP_FAILED, message);
                 self.reread_mix();
@@ -781,16 +911,20 @@ impl MainView {
                 self.scenes.set_presets(names);
             }
             Notice::PresetRenamed { from, to } => {
+                if self.music {
+                    return;
+                }
+                let bindings = self.desktop.borrow().bindings();
                 self.scenes.rename_preset(&from, &to);
-                self.follow_presets(shortcuts::rename_preset(
-                    &self.desktop.bindings(),
-                    &from,
-                    &to,
-                ));
+                self.follow_presets(shortcuts::rename_preset(&bindings, &from, &to));
             }
             Notice::PresetDeleted(name) => {
+                if self.music {
+                    return;
+                }
+                let bindings = self.desktop.borrow().bindings();
                 self.scenes.drop_preset(&name);
-                self.follow_presets(shortcuts::drop_preset(&self.desktop.bindings(), &name));
+                self.follow_presets(shortcuts::drop_preset(&bindings, &name));
             }
             Notice::ProfileFile(done) => self.presets.set_done(done),
             Notice::Recording(recording) => self.voice.set(recording),
@@ -830,14 +964,27 @@ impl MainView {
                 self.live.set_devices(&devices, self.lang, window, cx);
                 self.connect.remembered = remembered;
                 self.connect.running = saved.clone();
-                self.music = saved.as_ref().is_some_and(|s| s.purpose == Purpose::Music);
+                let saved = self
+                    .next_draft
+                    .clone()
+                    .filter(|draft| draft.purpose == self.engine.workspace.purpose)
+                    .or(saved);
                 self.from_app = saved.as_ref().is_some_and(|s| s.app.is_some());
                 self.connect
                     .set_devices(devices.clone(), saved, self.lang, window, cx);
                 let voice = self.connect.chosen(cx).and_then(|(input, _)| input.id);
                 self.mix
                     .set_devices(&devices, voice.as_deref(), self.lang, window, cx);
+                // 一覧が届いたら「確認しています」は古いので消す。
+                if self
+                    .message
+                    .as_ref()
+                    .is_some_and(|m| m.text == core(self.lang, keys::WORKSPACE_CHECKING_DEVICES))
+                {
+                    self.message = None;
+                }
             }
+            Notice::DevicesFailed => self.connect.devices_failed(),
             Notice::Mix(result) => self.mix.set(result, self.lang, window, cx),
             Notice::MixDone(result) => self.mix.done(result),
             Notice::Modes(result) => {
@@ -881,6 +1028,9 @@ impl MainView {
         ) {
             self.restarting = false;
         }
+        if event == SessionEvent::StartFailed {
+            self.connect.handoff.start_failed();
+        }
         let was_running = self.phase.running();
         self.phase = self.phase.next(event);
         match self.phase {
@@ -918,6 +1068,7 @@ impl MainView {
             text: core(self.lang, key).to_owned(),
             detail: Some(detail),
             connect: event == SessionEvent::StartFailed,
+            allow_missing: false,
         });
     }
 
@@ -927,15 +1078,23 @@ impl MainView {
             text: text.into(),
             detail: None,
             connect: false,
+            allow_missing: false,
         });
+    }
+
+    /// お知らせを利用者が閉じた。そのお知らせから始める操作も取り下げる。
+    fn close_message(&mut self) {
+        self.message = None;
+        self.missing_start = None;
     }
 
     /// プリセットの名前を変えた・消したら、そのショートカットも付け替える・外す（変わらなければ保存しない）。
     fn follow_presets(&mut self, bindings: Vec<shortcuts::Binding>) {
-        if bindings == self.desktop.bindings() {
+        if bindings == self.desktop.borrow().bindings() {
             return;
         }
-        if let Err(e) = self.desktop.apply(bindings) {
+        let result = self.desktop.borrow_mut().apply(bindings);
+        if let Err(e) = result {
             self.say(format!(
                 "{}: {e}",
                 core(self.lang, keys::HOTKEY_SAVE_FAILED)
@@ -1003,11 +1162,12 @@ impl MainView {
                         .update(cx, |_, window, cx| window.has_active_dialog(cx))
                         .unwrap_or(false)
                 });
-                // キーの取得中は、押したキーをそのまま取得の欄へ渡す。
-                let capturing = view
-                    .upgrade()
-                    .is_some_and(|view| view.read(cx).hotkeys.capturing());
-                if dialog || capturing {
+                // キーの取得中や用途の切り替え確認・待機中は、裏の画面を替えない。
+                let blocked = view.upgrade().is_some_and(|view| {
+                    let view = view.read(cx);
+                    view.hotkeys.capturing() || !matches!(view.change, Switch::Idle)
+                });
+                if dialog || blocked {
                     cx.propagate();
                     return;
                 }
@@ -1075,7 +1235,9 @@ impl MainView {
         }
         if page == Page::Settings {
             self.cleared = None;
-            self.obs.open();
+            if !self.music {
+                self.obs.open();
+            }
             self.engine.send(Command::ReadStats);
         }
         if page == Page::Vst && self.vst.needs_scan() {
@@ -1083,10 +1245,10 @@ impl MainView {
         }
     }
 
-    /// 音づくりの区切り。音楽を聴くときは声向けの区切り（ノイズ・声を整える・モード・ボイスチェック）を出さない。
+    /// 音づくりの区切り。音楽を聴くときは声向けの区切り（ノイズ・声を整える・ボイスチェック）を出さない。
     fn sound_parts(&self) -> &'static [Part] {
         if self.music {
-            &[Part::Peak]
+            &[Part::Peak, Part::Modes]
         } else {
             &Part::ALL
         }
@@ -1324,6 +1486,9 @@ impl MainView {
     /// 接続の画面で選んだ入力・出力先で開始する。
     fn start_chosen(&mut self, cx: &App) {
         if let Some(start) = self.connect.start_with(cx) {
+            if self.phase.can_start() {
+                self.connect.handoff = Default::default();
+            }
             self.start_with(start);
         }
     }
@@ -1336,6 +1501,10 @@ impl MainView {
         let Some(start) = self.connect.start_with(cx) else {
             return;
         };
+        if self.request_change(&start) {
+            return;
+        }
+        self.connect.handoff = Default::default();
         self.message = None;
         self.restarting = true;
         self.advance(SessionEvent::RestartRequested);
@@ -1363,8 +1532,21 @@ impl MainView {
     }
 
     /// 選んだ入力・出力先で開始する。押せるのは止まっているときだけ。
+    fn request_change(&mut self, start: &StartWith) -> bool {
+        if start.purpose == self.engine.workspace.purpose {
+            return false;
+        }
+        if !self.refuse_locked() {
+            self.change.ask(Some(crate::engine::draft(start.clone())));
+        }
+        true
+    }
+
     fn start_with(&mut self, start: StartWith) {
         if !self.phase.can_start() {
+            return;
+        }
+        if self.request_change(&start) {
             return;
         }
         self.advance(SessionEvent::StartRequested);
@@ -1374,14 +1556,48 @@ impl MainView {
 
     /// 帯のボタン。押せるのは結果を待っていないときだけ（`Phase::busy`）。
     fn press_band(&mut self) {
-        let (event, command) = match self.phase {
-            Phase::Unconfigured | Phase::Stopped => (SessionEvent::StartRequested, Command::Start),
-            Phase::Running => (SessionEvent::StopRequested, Command::Stop),
-            Phase::Starting | Phase::Stopping => return,
+        let action = band_action(
+            self.phase,
+            self.connect.devices_state(),
+            self.connect.can_resume(),
+            self.next_draft.is_some(),
+        );
+        let (event, command) = match action {
+            BandAction::Busy => return,
+            BandAction::CheckingDevices => {
+                self.engine.send(Command::ListDevices);
+                self.say(core(self.lang, keys::WORKSPACE_CHECKING_DEVICES).to_owned());
+                return;
+            }
+            BandAction::NeedDevices => {
+                self.open(Page::Connect);
+                self.say(core(self.lang, keys::WORKSPACE_DEVICES).to_owned());
+                return;
+            }
+            BandAction::CheckSwitch => {
+                self.open(Page::Connect);
+                self.say(core(self.lang, keys::WORKSPACE_CHECK).to_owned());
+                return;
+            }
+            BandAction::StartSaved => (SessionEvent::StartRequested, Command::Start),
+            BandAction::Stop => (SessionEvent::StopRequested, Command::Stop),
         };
         self.advance(event);
         self.message = None;
         self.engine.send(command);
+    }
+
+    /// 読めていない VST を除いて、断られた開始を送り直す。
+    fn start_without_missing(&mut self) {
+        if !self.phase.can_start() {
+            return;
+        }
+        let Some(start) = self.missing_start.take() else {
+            return;
+        };
+        self.advance(SessionEvent::StartRequested);
+        self.message = None;
+        self.engine.send(Command::StartAllowMissing(start));
     }
 
     /// 窓を閉じて終了する前に呼ぶ。
@@ -1393,9 +1609,35 @@ impl MainView {
         self.engine.send(Command::SetMute(!self.muted));
     }
 
+    /// 長い命令の途中でも効く緊急ミュート。結果を待たずに表示を合わせる（続けて押しても解除にならない）。
+    fn urgent_mute(&mut self) {
+        self.engine.request_urgent_mute();
+        self.muted = true;
+    }
+
+    /// 緊急ミュートのボタン。使い道の切り替えの画面では入れる操作を急ぎで送り、切り替え中は解除しない。
+    fn press_emergency(&mut self) {
+        match (self.muted, &self.change) {
+            (false, Switch::Confirm(_) | Switch::Waiting(_)) => self.urgent_mute(),
+            (true, Switch::Waiting(_)) => {}
+            _ => self.toggle_mute(),
+        }
+    }
+
     /// グローバルショートカットの操作（動き）。比較は音声が動いているときだけ切り替え、ロック中は戻すことだけできる。
     fn shortcut(&mut self, action: shortcuts::Action, window: &mut Window, cx: &mut App) {
         use shortcuts::Action as A;
+        if !switch_allows(&self.change, &action, self.muted) {
+            return;
+        }
+        // 切り替え中に通るのはミュートを入れる操作だけ。
+        if matches!(self.change, Switch::Waiting(_)) {
+            self.urgent_mute();
+            return;
+        }
+        if self.music && matches!(action, A::NoiseToggle | A::Preset(_)) {
+            return;
+        }
         match action {
             A::MuteToggle => self.toggle_mute(),
             A::MuteOn | A::MuteOff => self.engine.send(Command::SetMute(action == A::MuteOn)),
@@ -1460,7 +1702,7 @@ impl MainView {
         }
         self.lang = lang;
         gpui_kit::component::set_locale(locale_file::code(lang));
-        self.desktop.set_lang(lang);
+        self.desktop.borrow_mut().set_lang(lang);
         self.hotkeys.set_lang(lang, window, cx);
         self.mix.relabel(lang, window, cx);
         self.live.relabel(lang, window, cx);
@@ -1477,6 +1719,70 @@ impl Render for MainView {
         crate::part::begin_pass(window, cx);
         let lang = self.lang;
         let entity = cx.entity();
+        let label = core(
+            lang,
+            if self.music {
+                keys::WORKSPACE_TO_VOICE
+            } else {
+                keys::WORKSPACE_TO_MUSIC
+            },
+        );
+        if !matches!(self.change, Switch::Idle) {
+            let waiting = matches!(self.change, Switch::Waiting(_));
+            return div()
+                .size_full()
+                .bg(color::background())
+                .text_color(color::foreground())
+                .flex()
+                .flex_col()
+                .justify_center()
+                .items_center()
+                .gap_4()
+                .p_8()
+                // 確認と切り替えの間も、緊急ミュートは押せる場所に残す。
+                .child(div().w(px(SAFETY_COLUMN_WIDTH)).child(self.render_mute(cx)))
+                .child(label)
+                .child(core(
+                    lang,
+                    if waiting {
+                        keys::WORKSPACE_WAIT
+                    } else {
+                        keys::WORKSPACE_CONFIRM
+                    },
+                ))
+                .when(!waiting, |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(
+                                Button::new("cancel-change")
+                                    .outline()
+                                    .label(core(lang, keys::CANCEL))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.change.cancel();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("confirm-change")
+                                    .primary()
+                                    .label(label)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.refuse_locked() {
+                                            this.change.cancel();
+                                        } else if this.change.confirm() {
+                                            this.engine.send(Command::Leave(
+                                                this.engine.workspace.purpose.other(),
+                                            ));
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                })
+                .into_any_element();
+        }
         let help = self.page == Page::Settings && self.settings_section == Section::Help;
         let rail = shell::rail(
             self.page,
@@ -1683,6 +1989,7 @@ impl Render for MainView {
                                                 move |goal, window, cx| {
                                                     entity.update(cx, |this, cx| {
                                                         this.setup.set_goal(goal, window, cx);
+                                                        this.connect.handoff.pick(goal.purpose());
                                                         cx.notify();
                                                     })
                                                 }
@@ -1704,6 +2011,9 @@ impl Render for MainView {
                                                             {
                                                                 this.engine.send(command);
                                                             }
+                                                            if this.phase.can_start() {
+                                                                this.connect.handoff.start_from_setup();
+                                                            }
                                                             this.start_with(StartWith {
                                                                 input: Input::Device(input),
                                                                 purpose: goal.purpose(),
@@ -1719,8 +2029,9 @@ impl Render for MainView {
                                             },
                                             {
                                                 let entity = entity.clone();
-                                                move |_, cx| {
+                                                move |window, cx| {
                                                     entity.update(cx, |this, cx| {
+                                                        this.connect.follow_setup_link(window, cx);
                                                         this.open(Page::Connect);
                                                         cx.notify();
                                                     })
@@ -1839,6 +2150,7 @@ impl Render for MainView {
                                         )
                                         .into_any_element(),
                                         // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
+                                        Section::Obs | Section::Shortcuts if self.music => note(core(lang,keys::WORKSPACE_VOICE_ONLY)).into_any_element(),
                                         Section::Obs => {
                                             let (connection, timing) = self.obs.render(lang, cx, on_order);
                                             crate::part::columns(
@@ -1860,7 +2172,7 @@ impl Render for MainView {
                                                 let entity = entity.clone();
                                                 Rc::new(move |edit, window, cx| {
                                                     entity.update(cx, |this, cx| {
-                                                        this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
+                                                        this.hotkeys.edit(edit, &mut this.desktop.borrow_mut(), this.lang, window, cx);
                                                         cx.notify();
                                                     })
                                                 })
@@ -1869,7 +2181,7 @@ impl Render for MainView {
                                             // 一覧は2列の上に全幅で置き、一覧から選ぶ・アプリのキーをその下の2列に振り分ける。
                                             crate::part::stack()
                                                 .child(crate::part::across(
-                                                    self.hotkeys.render(lang, &self.desktop, on.clone()),
+                                                    self.hotkeys.render(lang, &self.desktop.borrow(), on.clone()),
                                                 ))
                                                 .child(crate::part::columns(
                                                     self.hotkeys.render_list(lang, on),
@@ -1881,7 +2193,7 @@ impl Render for MainView {
                                             crate::part::stack()
                                                 .child(settings::desktop(
                                                     lang,
-                                                    self.desktop.tray_error.as_deref(),
+                                                    self.desktop.borrow().tray_error.as_deref(),
                                                 ))
                                                 .child(settings::diagnostics(
                                                     lang,
@@ -1900,7 +2212,7 @@ impl Render for MainView {
                                         Section::Help => crate::part::columns(
                                             settings::trouble(
                                                 lang,
-                                                self.desktop.tray_error.is_none(),
+                                                self.desktop.borrow().tray_error.is_none(),
                                             ),
                                             settings::glossary(lang),
                                         )
@@ -1953,7 +2265,27 @@ impl Render for MainView {
                                         ))
                                     }
                                 }),
-                                Page::Connect => this.child(crate::part::columns(
+                                Page::Connect => this.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            Button::new("change-purpose")
+                                                .label(label)
+                                                .outline()
+                                                .disabled(self.phase.busy() || self.modes.armed())
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    if !this.phase.busy() && !this.refuse_locked() {
+                                                        this.change.ask(None);
+                                                    }
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .when(self.modes.armed(), |this| {
+                                            this.child(note(core(lang, keys::REASON_LOCKED)))
+                                        }),
+                                ).child(crate::part::columns(
                                     self.connect.render(
                                         self.phase,
                                         self.modes.armed(),
@@ -2010,7 +2342,7 @@ impl Render for MainView {
                                             }),
                                         },
                                     ),
-                                    self.live.render(lang, send),
+                                    div().when(!self.music, |this| this.child(self.live.render(lang, send))),
                                 )),
                             }
                                     }),
@@ -2025,7 +2357,7 @@ impl Render for MainView {
         if let (Some(stats), Some(started)) = (&mut self.frame_stats, started) {
             stats.rendered(started.elapsed());
         }
-        root
+        root.into_any_element()
     }
 }
 
@@ -2107,9 +2439,38 @@ fn message_banner(
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().child(message.text))
+                        .child(div().min_w_0().max_w_full().text_sm().child(message.text))
                         .when_some(message.detail.filter(|_| live), |this, detail| {
                             this.child(crate::part::hint("message-detail", lang, detail))
+                        })
+                        .when(message.allow_missing && live, |this| {
+                            let (open, start) = (entity.clone(), entity.clone());
+                            this.child(
+                                Button::new("message-open-vst")
+                                    .label(core(lang, keys::VST_OPEN_PAGE))
+                                    .icon(IconName::ChevronRight)
+                                    .outline()
+                                    .xsmall()
+                                    .on_click(move |_, _, cx| {
+                                        open.update(cx, |this, cx| {
+                                            this.open(Page::Vst);
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                            .child(
+                                Button::new("message-start-without-missing")
+                                    .label(core(lang, keys::WORKSPACE_START_WITHOUT_MISSING))
+                                    .icon(IconName::Play)
+                                    .outline()
+                                    .xsmall()
+                                    .on_click(move |_, _, cx| {
+                                        start.update(cx, |this, cx| {
+                                            this.start_without_missing();
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
                         })
                         .when(message.connect && live, |this| {
                             let entity = entity.clone();
@@ -2139,7 +2500,7 @@ fn message_banner(
                             .accessibility_label(core(lang, keys::CLOSE))
                             .on_click(move |_, _, cx| {
                                 close.update(cx, |this, cx| {
-                                    this.message = None;
+                                    this.close_message();
                                     cx.notify();
                                 })
                             }),

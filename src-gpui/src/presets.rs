@@ -38,6 +38,7 @@ struct RowState {
 }
 
 pub struct PresetsPanel {
+    music: bool,
     entries: Vec<Entry>,
     /// 音楽を聴くホームの区画で選んだプリセット。
     chosen: Entity<Names>,
@@ -53,8 +54,9 @@ pub struct PresetsPanel {
 }
 
 impl PresetsPanel {
-    pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
+    pub fn new<V: 'static>(music: bool, window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
+            music,
             entries: Vec::new(),
             chosen: cx.new(|cx| SelectState::new(Vec::new(), None, window, cx)),
             name: cx.new(|cx| InputState::new(window, cx)),
@@ -271,7 +273,17 @@ impl PresetsPanel {
                 ),
         )
         .icon(IconName::Layers)
-        .hint(lang, core(lang, keys::MODES_HINT))
+        .hint(
+            lang,
+            core(
+                lang,
+                if self.music {
+                    keys::MUSIC_SOUND_HINT
+                } else {
+                    keys::MODES_HINT
+                },
+            ),
+        )
         // 適用・保存・読み込みの結果は、行を空けておかず見出しの下に出す（断ったときは注意の色）。
         .when_some(self.done.as_ref(), |this, done| {
             this.result(
@@ -648,18 +660,20 @@ impl PresetsPanel {
                             .min_w(color::width("flex-min"))
                             .child(Input::new(&self.name)),
                     )
-                    .child(
-                        Checkbox::new("preset-with-vst")
-                            .checked(with_vst)
-                            .label(core(lang, keys::PRESET_WITH_VST))
-                            .on_click({
-                                let with_vst = self.with_vst.clone();
-                                move |checked, window, _| {
-                                    *with_vst.borrow_mut() = *checked;
-                                    window.refresh();
-                                }
-                            }),
-                    )
+                    .when(!self.music, |this| {
+                        this.child(
+                            Checkbox::new("preset-with-vst")
+                                .checked(with_vst)
+                                .label(core(lang, keys::PRESET_WITH_VST))
+                                .on_click({
+                                    let with_vst = self.with_vst.clone();
+                                    move |checked, window, _| {
+                                        *with_vst.borrow_mut() = *checked;
+                                        window.refresh();
+                                    }
+                                }),
+                        )
+                    })
                     .child(
                         Button::new("preset-save")
                             .label(core(lang, keys::SETUPS_SAVE))

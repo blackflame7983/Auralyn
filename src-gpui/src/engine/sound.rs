@@ -1,5 +1,6 @@
 //! 音づくり・ピーク保護・周囲の音の測定と、音づくりの保存。
 
+use super::output::peak_config;
 use super::*;
 
 impl Control {
@@ -81,7 +82,14 @@ impl Control {
     pub(super) fn peak(&mut self, limit: Limit, config: Option<PeakConfig>) {
         let answered = config.is_some();
         let peak = match self.limit(limit, config) {
-            Ok(peak) => Some(peak),
+            Ok(peak) => {
+                // 確定した変更だけを残す（動かしている間の `preview_peak` はここを通らない）。
+                if answered {
+                    self.levels.set_limit(limit, peak_config(&peak));
+                    self.levels_dirty = true;
+                }
+                Some(peak)
+            }
             Err(e) if answered => {
                 // 断られても状態は読めることがある。
                 self.fail(limit_command(limit), e);
@@ -100,7 +108,11 @@ impl Control {
     }
 
     /// ホストの制限を読む（`config` があれば変えてから）。2つの制限は設定の形が同じ。
-    fn limit(&mut self, limit: Limit, config: Option<PeakConfig>) -> anyhow::Result<Peak> {
+    pub(super) fn limit(
+        &mut self,
+        limit: Limit,
+        config: Option<PeakConfig>,
+    ) -> anyhow::Result<Peak> {
         Ok(match limit {
             Limit::Sample => {
                 let snapshot = self.host.peak_protection(config)?;
@@ -172,16 +184,15 @@ impl Control {
     }
 
     /// 今の設定の一部だけを変える（ON/OFF だけ、または天井と復帰時間だけ）。
+    /// 保存した値をまだ渡せていなければ先に渡す（エンジンの既定値に重ねて、保存を上書きしないように）。
     pub(super) fn set_peak(&mut self, limit: Limit, change: impl FnOnce(PeakConfig) -> PeakConfig) {
-        match self.limit(limit, None) {
-            Ok(peak) => self.peak(
-                limit,
-                Some(change(PeakConfig {
-                    enabled: peak.enabled,
-                    ceiling_db: peak.ceiling_db,
-                    release_ms: peak.release_ms,
-                })),
-            ),
+        let ready = if self.protected {
+            Ok(())
+        } else {
+            self.protect()
+        };
+        match ready.and_then(|()| self.limit(limit, None)) {
+            Ok(peak) => self.peak(limit, Some(change(peak_config(&peak)))),
             Err(e) => {
                 self.fail(limit_command(limit), e);
                 let _ = self.notices.send(Notice::Peak {
@@ -349,6 +360,9 @@ impl Control {
     }
 
     pub(super) fn save_sound(&self, sound: Sound) {
+        if self.purpose == Purpose::Music {
+            return;
+        }
         let path = self.config_dir.join(SOUND_FILE);
         if let Err(e) = store::write_atomic(&path, sound_to_json(sound).to_string().as_bytes()) {
             self.fail("save_sound", e.into());

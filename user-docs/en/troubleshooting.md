@@ -2,14 +2,15 @@
 title: "Troubleshooting"
 description: "Find checks and a next action for each symptom."
 order: 7
-uiLabels: ["Emergency mute", "Output volume", "Running", "Muted / 0%", "Output", "Microphone", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit"]
+uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music", "Switch to voice"]
 ---
 
 ## No sound {#no-sound}
 
-1. Check first: microphone connection, “Emergency mute” state and whether “Output volume” is zero.
-2. One action in Auralyn: check that the status on the top band says “Running”. If “Muted / 0%” appears on “Output” in the column on the right of the screen, press it to bring the sound back. If the “Microphone” bar does not move, choose the microphone again in “Connection”.
-3. If it persists: check Windows microphone permission, mute and other apps using the device. For a virtual cable output, check your [local listening route](./obs.md#monitor) too.
+1. Check “Emergency mute” and “Output volume”. Keep your headphones or speakers at a low volume.
+2. Check that the top band says “Running”. Right after launch, and after “Switch to music” or “Switch to voice”, audio stays stopped, so press “Start audio”. Press “Unmute” if it appears next to “Output”. Switching uses does not unmute. If you see “At 0%: reset to 100%”, raise the volume gradually or press the button if you want full volume.
+3. For music, play a track and watch “Playback source”. If the bar stays still, check [your player's output](./setup.md#first-steps-music). If it moves but you hear nothing, check the listening device in “Connection”. If you hear both versions, stop playback and check whether another route also plays the original audio.
+4. For voice, if the “Microphone” bar stays still, choose your microphone again in “Connection” and check microphone permission and mute in Windows. For a virtual cable output, check your [local listening route](./obs.md#monitor) too.
 
 ## Others cannot hear you {#not-received}
 

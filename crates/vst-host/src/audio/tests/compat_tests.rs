@@ -673,3 +673,129 @@ fn exit_during_a_vst_load_forwards_the_operation_context() {
         serde_json::json!({"cause": "vst_operation", "op": "load", "path": "C:\\fixture\\a.vst3", "classId": "CID1"})
     );
 }
+
+fn sent_before_start(f: &Fixture) -> Vec<(String, serde_json::Value)> {
+    f.sent_json_after_start()
+        .into_iter()
+        .filter(|command| command["type"] != "ConfigureLiveModes")
+        .map(|command| {
+            let name = command["type"].as_str().unwrap_or_default().to_owned();
+            (name, command["payload"].clone())
+        })
+        .collect()
+}
+
+// 新しいホストの最初の開始：保存した音量（0を含む）とミュートが、`Start`より前に同じ子へ届く。
+#[test]
+fn start_output_gain_is_sent_before_the_first_start_without_spawning_early() {
+    for (gain, muted) in [(0.0, false), (0.25, true)] {
+        let f = Fixture::new([("Start", start_steps(1))]);
+        let mut host = host(&f);
+        for bad in [-0.1, 2.1, f32::NAN] {
+            assert!(host.set_start_output_gain(bad).is_err());
+        }
+        host.set_start_output_gain(gain).unwrap();
+        assert_eq!(f.spawn_count(), 0, "控えるだけで子を起動しない");
+        if muted {
+            host.set_global_mute(true).unwrap();
+        }
+        start(&mut host).unwrap();
+        let sent = sent_before_start(&f);
+        let last: Vec<&str> = sent[sent.len() - 3..]
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(last, ["SetOutputGain", "SetGlobalMute", "Start"]);
+        assert_eq!(sent[sent.len() - 3].1["value"], gain);
+        assert_eq!(sent[sent.len() - 2].1["active"], muted);
+        assert_eq!(f.spawn_count(), 1);
+    }
+}
+
+// 子が作り直されても、最後に受け付けた音量・ミュート・ピーク保護が、次の`Start`より前に新しい子へ届く。
+#[test]
+fn replaced_engine_receives_latest_gain_mute_and_peak_before_start() {
+    let config = crate::audio_engine::peak_protection::Config {
+        enabled: true,
+        ..Default::default()
+    };
+    let f = Fixture::new([
+        ("Start", start_steps(1)),
+        ("AutoGain", vec![auto_gain_status(false, false)]),
+        (
+            "PeakProtection",
+            vec![response_line(&IpcResponse::PeakProtection(
+                crate::audio_engine::peak_protection::Snapshot {
+                    config,
+                    running: false,
+                    pending: false,
+                    revision: "2".into(),
+                    reduction_db: 0.0,
+                    added_latency_samples: 0,
+                },
+            ))],
+        ),
+    ]);
+    let mut host = host(&f);
+    host.set_start_output_gain(0.25).unwrap();
+    host.set_global_mute(true).unwrap();
+    host.peak_protection(Some(config)).unwrap();
+    // 台本の自動調整の応答は常に 1.0 なので、同じ値への変更で追従を確かめる。
+    host.set_output_gain(1.0).unwrap();
+    let before = f.sent_json().len();
+    host.kill_engine();
+    start(&mut host).unwrap();
+    assert_eq!(f.spawn_count(), 2);
+    let sent: Vec<_> = f.sent_json()[before..]
+        .iter()
+        .filter(|command| {
+            !matches!(
+                command["type"].as_str(),
+                Some("StartIdentityCapability" | "ConfigureLiveModes")
+            )
+        })
+        .cloned()
+        .collect();
+    let names: Vec<_> = sent.iter().map(|c| c["type"].as_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        ["PeakProtection", "SetOutputGain", "SetGlobalMute", "Start"]
+    );
+    assert_eq!(sent[0]["payload"]["config"]["enabled"], true);
+    assert_eq!(sent[1]["payload"]["value"], 1.0);
+    assert_eq!(sent[2]["payload"]["active"], true);
+}
+
+// 音量を断られたら、100%のまま開始しない。
+#[test]
+fn start_is_not_sent_when_the_start_output_gain_is_rejected() {
+    let f = Fixture::new([("SetOutputGain", vec![error_line("gain rejected")])]);
+    let mut host = host(&f);
+    host.set_start_output_gain(0.0).unwrap();
+    assert_eq!(start(&mut host).unwrap_err().to_string(), "gain rejected");
+    assert!(!f.sent().iter().any(|name| name == "Start"));
+}
+
+#[test]
+fn stopped_input_gain_is_restored_before_restarting_the_child() {
+    let f = Fixture::new([("Start", start_steps(1))]);
+    let mut host = host(&f);
+    host.set_start_output_gain(0.5).unwrap();
+    host.set_input_gain(0.0).unwrap();
+    let before = f.sent_json().len();
+    host.kill_engine();
+    start(&mut host).unwrap();
+    let sent = f.sent_json();
+    let commands = &sent[before..];
+    let i = commands
+        .iter()
+        .position(|cmd| cmd["type"] == "SetInputGain")
+        .unwrap();
+    assert_eq!(commands[i]["payload"]["value"], 0.0);
+    assert!(
+        i < commands
+            .iter()
+            .position(|cmd| cmd["type"] == "Start")
+            .unwrap()
+    );
+}

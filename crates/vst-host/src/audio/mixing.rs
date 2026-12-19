@@ -465,6 +465,8 @@ impl AudioHost {
         Ok(())
     }
     pub(super) fn prepare_mixing_start(&mut self) -> Result<()> {
+        // この後は Start まで同じ世代。単独出力でもミックスでも最初の音から指定の音量にする。
+        self.prepare_output_gain()?;
         if self.bundle_mixing_override {
             return self.apply_engine_mixing(self.mixing.selected.clone());
         }

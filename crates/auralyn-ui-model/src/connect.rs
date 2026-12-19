@@ -3,6 +3,10 @@
 //! 機器の一覧と保存した設定から、最初に選んでおく項目を決める。ASIO はドライバー1つが入出力の両方を受け持つ。
 //! 周波数とバッファの候補は、機器が知らせた範囲で絞る。
 
+use crate::session::Phase;
+use crate::setup::Choice;
+use crate::shortcuts::Action;
+
 /// エンジンが見つけた機器。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -48,6 +52,125 @@ pub enum Purpose {
     Music,
 }
 
+/// 用途の切り替え。下書きは停止と保存を確認するまで現在の接続と別に持つ。
+#[derive(Default, Debug)]
+pub enum Switch {
+    #[default]
+    Idle,
+    Confirm(Option<Box<Saved>>),
+    Waiting(Option<Box<Saved>>),
+}
+
+impl Switch {
+    pub fn ask(&mut self, draft: Option<Saved>) {
+        if matches!(self, Self::Idle) {
+            *self = Self::Confirm(draft.map(Box::new));
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        if matches!(self, Self::Confirm(_)) {
+            *self = Self::Idle;
+        }
+    }
+
+    pub fn confirm(&mut self) -> bool {
+        let Self::Confirm(draft) = self else {
+            return false;
+        };
+        *self = Self::Waiting(draft.take());
+        true
+    }
+
+    pub fn finish(&mut self) -> Option<Saved> {
+        let Self::Waiting(draft) = self else {
+            return None;
+        };
+        let next = draft.take();
+        *self = Self::Idle;
+        next.map(|d| *d)
+    }
+}
+
+/// 使い道の切り替えの画面が出ている間に、ショートカットの操作を受けるか。
+/// 確認中はミュートの操作だけ（見えていない画面の設定を変えない）。切り替え中はミュートを入れるだけで、解除しない。
+pub fn switch_allows(change: &Switch, action: &Action, muted: bool) -> bool {
+    match change {
+        Switch::Idle => true,
+        Switch::Confirm(_) => matches!(action, Action::MuteOn | Action::MuteToggle),
+        Switch::Waiting(_) => match action {
+            Action::MuteOn => true,
+            Action::MuteToggle => !muted,
+            _ => false,
+        },
+    }
+}
+
+/// 機器の一覧を読めたか。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DevicesState {
+    /// まだ届いていない。
+    #[default]
+    Loading,
+    Ready,
+    /// 読めなかった。
+    Failed,
+}
+
+/// 帯のボタンを押したときにすること。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BandAction {
+    /// 保存した入出力で開始する。
+    StartSaved,
+    Stop,
+    /// 保存した機器がつながっているかを、一覧が届くまで判断できない。
+    CheckingDevices,
+    /// 保存した機器が見つからないので、接続の画面で選び直す。
+    NeedDevices,
+    /// 使い道を切り替えたあとなので、接続の画面で確かめてから始める。
+    CheckSwitch,
+    /// 開始・停止の結果を待っている。
+    Busy,
+}
+
+/// `can_resume` は保存した機器が一覧にあるか（[`can_resume`]）、`has_next_draft` は切り替え先で確かめる接続があるか。
+/// 一覧を読めなかったときは機器の有無が分からないので、開始を試して結果に任せる。
+pub fn band_action(
+    phase: Phase,
+    devices: DevicesState,
+    can_resume: bool,
+    has_next_draft: bool,
+) -> BandAction {
+    match phase {
+        Phase::Starting | Phase::Stopping => BandAction::Busy,
+        Phase::Running => BandAction::Stop,
+        Phase::Unconfigured | Phase::Stopped if has_next_draft => BandAction::CheckSwitch,
+        Phase::Unconfigured => BandAction::StartSaved,
+        Phase::Stopped => match devices {
+            DevicesState::Loading => BandAction::CheckingDevices,
+            DevicesState::Ready if !can_resume => BandAction::NeedDevices,
+            DevicesState::Ready | DevicesState::Failed => BandAction::StartSaved,
+        },
+    }
+}
+
+#[test]
+fn switching_does_not_apply_a_cancelled_or_failed_draft() {
+    let mut change = Switch::default();
+    change.ask(Some(Saved::default()));
+    change.cancel();
+    assert!(!change.confirm());
+    change.ask(Some(Saved::default()));
+    assert!(change.confirm());
+    assert!(!change.confirm());
+    change.cancel();
+    assert!(change.finish().is_some());
+    change.ask(None);
+    assert!(change.confirm());
+    assert_eq!(change.finish(), None);
+    assert!(matches!(change, Switch::Idle));
+}
+
 impl Purpose {
     pub const ALL: [Purpose; 2] = [Purpose::Voice, Purpose::Music];
 
@@ -58,6 +181,237 @@ impl Purpose {
             Purpose::Music => Purpose::Voice,
         }
     }
+}
+
+/// 「はじめての設定」で選んだ使い道を、接続の画面の選択へ引き継ぐための状態。
+/// 引き継ぐのは専用のリンクで移ったときだけ。あとから手で選んだ使い道と、保存した接続の使い道が優先する。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Handoff {
+    /// 利用者が選んだ使い道（まだリンクで移っていない）。選んでいない初期値は入れない。
+    picked: Option<Purpose>,
+    /// リンクで引き継いだ使い道。手で選び直すか、保存した接続が届くまで続く。
+    held: Option<Purpose>,
+    /// 「はじめての設定」から直接始めた接続の受け取り方。
+    start: SetupStart,
+}
+
+/// 「はじめての設定」から始めた接続が、保存されて一覧と一緒に届くまでの状態。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SetupStart {
+    #[default]
+    Idle,
+    /// 始めた。保存した接続が届いたら、接続の画面の選択に採用する。
+    Pending,
+    /// 始めたあとに、接続の画面の選択を手で変えた。届いても上書きしない。
+    Edited,
+    /// 初回の保存を受け取った。続けて届く一覧でも、手で変えた下書きを保つ。
+    Draft,
+}
+
+/// 機器の一覧が届いたときの、接続の画面の選択の扱い。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// いつもの読み直し。
+    Refresh,
+    /// 「はじめての設定」で始めた接続を、入力元と使い道まで採用する。
+    Adopt,
+    /// 始めたあとに手で変えた選択を保つ。
+    Keep,
+}
+
+impl Handoff {
+    /// 「はじめての設定」から開始を頼んだ。
+    pub fn start_from_setup(&mut self) {
+        self.start = SetupStart::Pending;
+    }
+
+    /// 開始に失敗した。接続の画面の選択は変えない。
+    pub fn start_failed(&mut self) {
+        self.start = SetupStart::Idle;
+    }
+
+    /// 接続の画面で、使い道のほかの選択を手で変えた。
+    pub fn edited(&mut self) {
+        if self.start == SetupStart::Pending {
+            self.start = SetupStart::Edited;
+        }
+    }
+
+    /// 機器の一覧が届いた。保存した接続がまだ無ければ、届くまで待つ。
+    pub fn arrive(&mut self, saved: Option<&Saved>) -> Arrival {
+        if saved.is_none() {
+            return Arrival::Refresh;
+        }
+        match self.start {
+            SetupStart::Idle | SetupStart::Draft => Arrival::Refresh,
+            SetupStart::Pending => {
+                *self = Self::default();
+                Arrival::Adopt
+            }
+            SetupStart::Edited => {
+                self.start = SetupStart::Draft;
+                self.held = None;
+                self.picked = None;
+                Arrival::Keep
+            }
+        }
+    }
+
+    /// ページを開いたときと開始後の両方で一覧を頼むことがある。
+    /// 下書きは接続の画面から適用するまで、どちらの応答でも保持する。
+    pub fn keeps_draft(&self) -> bool {
+        matches!(self.start, SetupStart::Edited | SetupStart::Draft)
+    }
+
+    /// 「はじめての設定」で使い道を選んだ。接続の画面の選択はまだ変えない。
+    pub fn pick(&mut self, purpose: Purpose) {
+        self.picked = Some(purpose);
+    }
+
+    /// 専用のリンクで接続の画面へ移った。選択に入れる使い道（引き継ぐものが無ければ `None`）。
+    pub fn follow_link(&mut self) -> Option<Purpose> {
+        self.held = self.picked.take().or(self.held);
+        self.held
+    }
+
+    /// 接続の画面で使い道を選び直した。前の引き継ぎで上書きしない。
+    pub fn clear(&mut self) {
+        self.edited();
+        *self = Self {
+            start: self.start,
+            ..Self::default()
+        };
+    }
+
+    /// 選択肢を入れ直すときに選ぶ使い道。`current` は今の選択（まだ一度も入れていなければ `None`）。
+    pub fn purpose(&mut self, current: Option<Purpose>, saved: Option<&Saved>) -> Purpose {
+        match (self.held, saved) {
+            (Some(_), Some(saved)) => {
+                self.held = None;
+                saved.purpose
+            }
+            (Some(held), None) => held,
+            (None, _) => current
+                .or(saved.map(|saved| saved.purpose))
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// まだ一度も始めていない（保存した接続が無い）音楽か。選んだ方式と機器を、一覧の読み直しで替えない。
+pub fn keeps_unsaved(purpose: Purpose, saved: Option<&Saved>) -> bool {
+    purpose == Purpose::Music && saved.is_none()
+}
+
+/// 接続の画面で選んでいる方式と機器。一覧を読み直しても同じものを選び、消えていれば別の機器に替えず選択を外す。
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Picks {
+    /// 最後に選んだ方式。一覧から消えている間も覚えておく。
+    host: Option<String>,
+    input: Choice,
+    output: Choice,
+    /// 入力を手で選んだか（`false` は自動で選んだもの）。
+    by_hand: bool,
+}
+
+impl Picks {
+    /// 入力の欄を手で選んだ。
+    pub fn input_picked(&mut self) {
+        self.by_hand = true;
+    }
+
+    /// `host` は、機器を最後に入れた方式と同じか。
+    pub fn same_host(&self, host: &str) -> bool {
+        self.host.as_deref() == Some(host)
+    }
+
+    /// 欄で今選んでいる入力と出力先（`labels` の形）を取り込む。一覧を入れ直す前に、入れ直す前の一覧で呼ぶ。
+    pub fn sync(&mut self, devices: &[Device], input: Option<&str>, output: Option<&str>) {
+        let Some(host) = &self.host else {
+            return;
+        };
+        for (choice, is_input, label) in [
+            (&mut self.input, true, input),
+            (&mut self.output, false, output),
+        ] {
+            let choices = of_host(devices, host, is_input);
+            let row = label.and_then(|label| labels(&choices).iter().position(|l| l == label));
+            choice.sync(row, &choices);
+        }
+    }
+
+    /// 選択を保つときに選ぶ方式。選んでいた方式が一覧に無ければ、ほかの方式に替えない。
+    pub fn host_row(&self, hosts: &[String], saved: Option<&Saved>) -> Option<usize> {
+        match &self.host {
+            Some(host) => hosts.iter().position(|h| h == host),
+            None => initial_host(hosts, saved),
+        }
+    }
+
+    /// 方式 `host`（選んでいなければ空）の入力と出力先で選ぶ行。`keep` なら前の選択を保つ。
+    pub fn refresh(
+        &mut self,
+        keep: bool,
+        devices: &[Device],
+        host: &str,
+        purpose: Purpose,
+        saved: Option<&Saved>,
+    ) -> (Option<usize>, Option<usize>) {
+        // 方式が一覧から消えた（空）だけなら覚えたままにし、機器の選択は下で外れる。
+        if !keep || (!host.is_empty() && !self.same_host(host)) {
+            *self = Self {
+                host: (!host.is_empty()).then(|| host.to_owned()),
+                ..Self::default()
+            };
+        }
+        let inputs = of_host(devices, host, true);
+        let outputs = of_host(devices, host, false);
+        let input = first_input(&inputs, host, purpose, saved);
+        let output = restored_device(&outputs, saved, false);
+        if !keep {
+            return (input, output);
+        }
+        (
+            self.input.refresh(&inputs, input),
+            self.output.refresh(&outputs, output),
+        )
+    }
+
+    /// 保存した接続が無いまま使い道が変わった。入力を選び直すなら `Some`（中の `None` は選択を外す）。
+    /// `selected` は、入力の欄で何か選んでいるか。
+    pub fn purpose_changed(
+        &mut self,
+        devices: &[Device],
+        host: &str,
+        purpose: Purpose,
+        selected: bool,
+    ) -> Option<Option<usize>> {
+        let row = first_input(&of_host(devices, host, true), host, purpose, None);
+        // 自動で選んだマイクは音楽へ持ち込まない。声へ戻したら、空の欄に既定のマイクを入れる。
+        let change = if selected {
+            row.is_none() && !self.by_hand
+        } else {
+            purpose == Purpose::Voice && row.is_some()
+        };
+        change.then(|| {
+            self.input = Choice::Unset;
+            self.by_hand = false;
+            row
+        })
+    }
+}
+
+/// 最初に選んでおく入力。保存した接続が無い音楽では、既定のマイクを選ばない（ASIO はドライバーなので選ぶ）。
+fn first_input(
+    inputs: &[&Device],
+    host: &str,
+    purpose: Purpose,
+    saved: Option<&Saved>,
+) -> Option<usize> {
+    if keeps_unsaved(purpose, saved) && !shares_device(host) {
+        return None;
+    }
+    restored_device(inputs, saved, true)
 }
 
 /// 入力にするアプリの音声。`route` はアプリが音を出している出力先（原音の出力先）。
@@ -177,6 +531,72 @@ pub fn initial_routing(saved: Option<&Saved>, input: &Device) -> Routing {
     }
 }
 
+/// 音楽鑑賞で Voicemeeter の Insert 用 ASIO ドライバーを選んでいるか。
+pub fn music_insert(purpose: Purpose, device: &Device) -> bool {
+    purpose == Purpose::Music
+        && shares_device(&device.host)
+        && device
+            .name
+            .eq_ignore_ascii_case("Voicemeeter Insert Virtual ASIO")
+}
+
+/// VAIO の左右を同じ番号に返せる候補。実際のチャンネル数が判明したら、その範囲を優先する。
+pub fn offers_vaio(purpose: Purpose, input: &Device, output: &Device) -> bool {
+    music_insert(purpose, input)
+        && [input.channels, output.channels]
+            .into_iter()
+            .all(|channels| channels == 0 || channels >= 8)
+}
+
+/// 使い道ごとの最初の割り当て。音楽で Insert 用ドライバーの保存した割り当てが無ければ、同じ番号へ返す。
+/// 入力のペアは `initial_routing` のまま（機種と配線は分からないので、7/8 を自動で選ばない）。
+pub fn routing_for(purpose: Purpose, saved: Option<&Saved>, input: &Device) -> Routing {
+    let routing = initial_routing(saved, input);
+    if music_insert(purpose, input) && !saved.is_some_and(|saved| is_saved_input(saved, input)) {
+        Routing {
+            output: Output::Insert,
+            ..routing
+        }
+    } else {
+        routing
+    }
+}
+
+/// 使い道を替えたあとの割り当て。返し方が前の使い道の最初のままなら新しい使い道の最初にし、選び直していれば保つ。
+pub fn repurposed_routing(
+    from: Purpose,
+    to: Purpose,
+    saved: Option<&Saved>,
+    input: &Device,
+    current: Routing,
+) -> Routing {
+    if from != to && current.output == routing_for(from, saved, input).output {
+        Routing {
+            output: routing_for(to, saved, input).output,
+            ..current
+        }
+    } else {
+        current
+    }
+}
+
+/// 選択欄に出すペア。音楽の Insert 用ドライバーでチャンネル数が分からなければ、
+/// Voicemeeter Banana の VAIO（7/8）も手で選べるようにする。
+pub fn offered_pairs(
+    purpose: Purpose,
+    device: &Device,
+    keep: Option<[usize; 2]>,
+) -> Vec<[usize; 2]> {
+    if device.channels != 0 || !music_insert(purpose, device) {
+        return pairs(device.channels, keep);
+    }
+    let mut offered = vec![[0, 1], [6, 7]];
+    if let Some(keep) = keep.filter(|keep| !offered.contains(keep)) {
+        offered.push(keep);
+    }
+    offered
+}
+
 /// 保存した接続の入力の機器か（ID か名前が同じ、同じ接続方式の機器）。
 pub fn is_saved_input(saved: &Saved, device: &Device) -> bool {
     saved.host == device.host
@@ -227,13 +647,13 @@ pub fn hosts(devices: &[Device]) -> Vec<String> {
     hosts
 }
 
-/// 最初に選ぶ接続方式：保存した方式、無ければ WASAPI、無ければ先頭。
+/// 保存した方式が消えたら未選択。初回だけ WASAPI か先頭を勧める。
 pub fn initial_host(hosts: &[String], saved: Option<&Saved>) -> Option<usize> {
     let find = |name: &str| hosts.iter().position(|host| host == name);
-    saved
-        .and_then(|saved| find(&saved.host))
-        .or_else(|| find(WASAPI))
-        .or(if hosts.is_empty() { None } else { Some(0) })
+    if let Some(saved) = saved {
+        return find(&saved.host);
+    }
+    find(WASAPI).or_else(|| (!hosts.is_empty()).then_some(0))
 }
 
 /// その接続方式の入力（または出力）の機器。
@@ -258,6 +678,32 @@ pub fn initial_device(choices: &[&Device], saved: Option<&Saved>, is_input: bool
         .or_else(|| name.and_then(|name| find(&|d| d.name == name)))
         .or_else(|| find(&|d| d.is_default))
         .or(if choices.is_empty() { None } else { Some(0) })
+}
+
+/// 候補の推薦と、前回の送出先への復帰を区別する。ID があれば名前だけでは復帰しない。
+fn restored_device(choices: &[&Device], saved: Option<&Saved>, input: bool) -> Option<usize> {
+    let row = initial_device(choices, saved, input)?;
+    let Some(saved) = saved.filter(|s| s.host == choices[row].host) else {
+        return Some(row);
+    };
+    let (id, name) = if input {
+        (saved.input_id.as_deref(), saved.input.as_deref())
+    } else {
+        (saved.output_id.as_deref(), saved.output.as_deref())
+    };
+    let matches = |device: &&Device| match id {
+        Some(id) => !id.is_empty() && device.id.as_deref() == Some(id),
+        None => name.is_some_and(|name| !name.is_empty() && device.name == name),
+    };
+    (matches(&choices[row]) && choices.iter().filter(|d| matches(d)).count() == 1).then_some(row)
+}
+
+/// 帯から保存済みの接続を始めてよいか。アプリの生存確認はホストが行う。
+pub fn can_resume(devices: &[Device], saved: &Saved) -> bool {
+    let found = |input| {
+        restored_device(&of_host(devices, &saved.host, input), Some(saved), input).is_some()
+    };
+    (saved.app.is_some() || found(true)) && found(false)
 }
 
 /// 選択肢に出す名前（`label` があればそれ）。同じ名前の機器が2台以上あれば、2台目から「名前 (2)」のように番号を付けて見分ける。
@@ -377,6 +823,16 @@ pub struct StartWith {
     pub routing: Routing,
 }
 
+impl StartWith {
+    /// 音楽の WASAPI 機器入力で、同じ仮想ケーブルに音を戻す組か。
+    pub fn cable_loop(&self) -> bool {
+        self.purpose == Purpose::Music
+            && matches!(&self.input, Input::Device(input)
+                if input.host.eq_ignore_ascii_case("WASAPI")
+                    && crate::music::cable_loops(&input.name, &self.output.name))
+    }
+}
+
 /// 保存した機器（id があれば id、無ければ名前）と同じ機器か。
 fn is_saved_device(id: Option<&str>, name: Option<&str>, device: &Device) -> bool {
     match (id, device.id.as_deref()) {
@@ -467,6 +923,75 @@ mod tests {
     }
 
     #[test]
+    fn setup_purpose_follows_the_link_before_and_after_the_list_arrives() {
+        // 一覧が先に届いて「声」が入っている。リンクで移ると音楽になり、読み直しても、ASIO に替えても保つ。
+        let mut handoff = Handoff::default();
+        assert_eq!(handoff.purpose(None, None), Purpose::Voice);
+        handoff.pick(Purpose::Music);
+        assert_eq!(handoff.follow_link(), Some(Purpose::Music));
+        for _ in 0..2 {
+            assert_eq!(handoff.purpose(Some(Purpose::Music), None), Purpose::Music);
+        }
+        // 一覧より先にリンクで移った。
+        let mut early = Handoff::default();
+        early.pick(Purpose::Music);
+        early.follow_link();
+        assert_eq!(early.purpose(None, None), Purpose::Music);
+        // 戻って声の使い道を選び直し、もう一度リンクで移った。
+        early.pick(Purpose::Voice);
+        assert_eq!(early.follow_link(), Some(Purpose::Voice));
+        assert_eq!(early.purpose(Some(Purpose::Voice), None), Purpose::Voice);
+    }
+
+    #[test]
+    fn setup_purpose_stays_out_of_ordinary_navigation() {
+        let mut handoff = Handoff::default();
+        handoff.pick(Purpose::Music);
+        assert_eq!(handoff.purpose(None, None), Purpose::Voice);
+        assert_eq!(handoff.purpose(Some(Purpose::Voice), None), Purpose::Voice);
+        // 使い道を選ばずにリンクで移っても、接続の画面で選んだ音楽を声へ戻さない。
+        let mut unpicked = Handoff::default();
+        assert_eq!(unpicked.follow_link(), None);
+        assert_eq!(unpicked.purpose(Some(Purpose::Music), None), Purpose::Music);
+    }
+
+    #[test]
+    fn a_manual_purpose_wins_over_the_setup_purpose() {
+        // 引き継いだあとに手で選び直した。一覧の読み直しでも、もう一度リンクで移っても戻さない。
+        let mut handoff = Handoff::default();
+        handoff.pick(Purpose::Music);
+        handoff.follow_link();
+        handoff.clear();
+        assert_eq!(handoff.purpose(Some(Purpose::Voice), None), Purpose::Voice);
+        assert_eq!(handoff.follow_link(), None);
+        // リンクで移る前に、接続の画面で手で選んだ。
+        handoff.pick(Purpose::Voice);
+        handoff.clear();
+        assert_eq!(handoff.follow_link(), None);
+        assert_eq!(handoff.purpose(Some(Purpose::Music), None), Purpose::Music);
+    }
+
+    #[test]
+    fn a_saved_connection_ends_the_handoff() {
+        let saved = Saved {
+            host: "WASAPI".into(),
+            ..Saved::default()
+        };
+        let mut handoff = Handoff::default();
+        handoff.pick(Purpose::Music);
+        handoff.follow_link();
+        assert_eq!(
+            handoff.purpose(Some(Purpose::Music), Some(&saved)),
+            Purpose::Voice
+        );
+        // そのあと手で選んだ使い道は、引き継ぎにも保存した接続にも戻されない。
+        assert_eq!(
+            handoff.purpose(Some(Purpose::Music), Some(&saved)),
+            Purpose::Music
+        );
+    }
+
+    #[test]
     fn host_names_from_the_engine_are_unified() {
         assert_eq!(canonical_host("Wasapi"), "WASAPI");
         assert_eq!(canonical_host("WASAPI"), "WASAPI");
@@ -500,8 +1025,237 @@ mod tests {
     }
 
     #[test]
+    fn a_direct_first_start_is_adopted_once_it_is_saved() {
+        let saved = Saved {
+            host: "WASAPI".into(),
+            purpose: Purpose::Music,
+            ..Saved::default()
+        };
+        let mut handoff = Handoff::default();
+        handoff.pick(Purpose::Music);
+        handoff.start_from_setup();
+        // 始める前に頼んだ一覧（保存した接続はまだ無い）が先に届いても、待ち続ける。
+        assert_eq!(handoff.arrive(None), Arrival::Refresh);
+        assert_eq!(handoff.arrive(Some(&saved)), Arrival::Adopt);
+        // 画面は入力元と使い道を入れ直すので、今の選択（声）は渡らない。
+        assert_eq!(handoff.purpose(None, Some(&saved)), Purpose::Music);
+        // 採用は1回だけ。そのあとの手の変更は、次の一覧で戻さない。
+        handoff.clear();
+        assert_eq!(handoff.arrive(Some(&saved)), Arrival::Refresh);
+        assert_eq!(
+            handoff.purpose(Some(Purpose::Voice), Some(&saved)),
+            Purpose::Voice
+        );
+    }
+
+    #[test]
+    fn editing_during_start_survives_all_queued_device_lists() {
+        let saved = Saved {
+            purpose: Purpose::Music,
+            ..Saved::default()
+        };
+        let mut handoff = Handoff::default();
+        handoff.start_from_setup();
+        handoff.edited();
+        for response in [None, Some(&saved), Some(&saved)] {
+            handoff.arrive(response);
+            assert!(handoff.keeps_draft());
+        }
+        handoff.start_from_setup();
+        assert!(!handoff.keeps_draft());
+        assert_eq!(handoff.arrive(Some(&saved)), Arrival::Adopt);
+    }
+
+    #[test]
+    fn a_failed_start_or_a_later_edit_is_not_overwritten() {
+        let saved = Saved {
+            host: "WASAPI".into(),
+            purpose: Purpose::Music,
+            ..Saved::default()
+        };
+        // 失敗した開始は採用しない。選んだ使い道は、リンクでまだ引き継げる。
+        let mut failed = Handoff::default();
+        failed.pick(Purpose::Music);
+        failed.start_from_setup();
+        failed.start_failed();
+        assert_eq!(failed.arrive(Some(&saved)), Arrival::Refresh);
+        assert_eq!(failed.follow_link(), Some(Purpose::Music));
+        // 始めたあとに使い道・ほかの選択を手で変えた。
+        for edit in [Handoff::clear, Handoff::edited] {
+            let mut handoff = Handoff::default();
+            handoff.start_from_setup();
+            edit(&mut handoff);
+            assert_eq!(handoff.arrive(Some(&saved)), Arrival::Keep);
+            assert_eq!(
+                handoff.purpose(Some(Purpose::Voice), Some(&saved)),
+                Purpose::Voice
+            );
+            assert_eq!(handoff.arrive(Some(&saved)), Arrival::Refresh);
+        }
+        // 始めていなければ、手で変えても普段の読み直しのまま。
+        let mut idle = Handoff::default();
+        idle.edited();
+        idle.clear();
+        assert_eq!(idle.arrive(Some(&saved)), Arrival::Refresh);
+    }
+
+    const MUSIC: Purpose = Purpose::Music;
+
+    #[test]
+    fn unsaved_music_never_starts_on_the_default_microphone() {
+        let devices = list();
+        // 一覧より先にリンクで移った。出力先は既定のまま、入力は選ばせる。
+        let mut early = Picks::default();
+        assert_eq!(
+            early.refresh(true, &devices, "WASAPI", MUSIC, None),
+            (None, Some(0))
+        );
+        // 声で既定のマイクが入ったあとに、音楽へ替わった。声へ戻せば既定のマイクに戻る。
+        let mut picks = Picks::default();
+        assert_eq!(
+            picks.refresh(false, &devices, "WASAPI", Purpose::Voice, None),
+            (Some(1), Some(0))
+        );
+        assert_eq!(
+            picks.purpose_changed(&devices, "WASAPI", MUSIC, true),
+            Some(None)
+        );
+        assert_eq!(
+            picks.purpose_changed(&devices, "WASAPI", Purpose::Voice, false),
+            Some(Some(1))
+        );
+        // 手で選んだ入力は、マイクでも残す。
+        picks.input_picked();
+        assert_eq!(picks.purpose_changed(&devices, "WASAPI", MUSIC, true), None);
+    }
+
+    #[test]
+    fn unsaved_music_keeps_asio_and_its_driver_across_refreshes() {
+        let devices = list();
+        let mut picks = Picks::default();
+        picks.refresh(true, &devices, "WASAPI", MUSIC, None);
+        // ASIO へ替えるとドライバーが入り、使い道の引き継ぎでも外れない。
+        assert_eq!(
+            picks.refresh(true, &devices, "ASIO", MUSIC, None),
+            (Some(0), Some(0))
+        );
+        assert_eq!(picks.purpose_changed(&devices, "ASIO", MUSIC, true), None);
+        // 並びが変わっても、同じ方式とドライバーを選ぶ。
+        picks.sync(&devices, Some("Interface"), Some("Interface"));
+        let mut more = vec![
+            device("ASIO", "Another", true, true),
+            device("ASIO", "Another", false, true),
+        ];
+        more.extend(list());
+        assert_eq!(picks.host_row(&hosts(&more), None), Some(0));
+        assert_eq!(
+            picks.refresh(true, &more, "ASIO", MUSIC, None),
+            (Some(1), Some(1))
+        );
+        // ドライバーが消えても、別のドライバーに替えない。
+        picks.sync(&more, Some("Interface"), Some("Interface"));
+        assert_eq!(
+            picks.refresh(true, &more[..2], "ASIO", MUSIC, None),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn a_missing_host_is_not_replaced_by_wasapi() {
+        let devices = list();
+        let mut picks = Picks::default();
+        picks.refresh(true, &devices, "ASIO", MUSIC, None);
+        picks.sync(&devices, Some("Interface"), Some("Interface"));
+        let wasapi = &devices[2..];
+        assert_eq!(picks.host_row(&hosts(wasapi), None), None);
+        assert_eq!(picks.refresh(true, wasapi, "", MUSIC, None), (None, None));
+        // 方式が戻れば選び直すが、機器は手で選んでもらう。
+        picks.sync(wasapi, None, None);
+        assert_eq!(picks.host_row(&hosts(&devices), None), Some(0));
+        assert_eq!(
+            picks.refresh(true, &devices, "ASIO", MUSIC, None),
+            (None, None)
+        );
+        // まだ何も選んでいなければ、いつもの最初の方式。
+        assert_eq!(Picks::default().host_row(&hosts(&devices), None), Some(1));
+    }
+
+    #[test]
+    fn a_missing_wasapi_choice_is_left_empty() {
+        let devices = list();
+        let mut picks = Picks::default();
+        picks.refresh(true, &devices, "WASAPI", MUSIC, None);
+        picks.input_picked();
+        picks.sync(&devices, Some("Mic A"), Some("Cable"));
+        assert_eq!(
+            picks.refresh(true, &devices, "WASAPI", MUSIC, None),
+            (Some(0), Some(1))
+        );
+        picks.sync(&devices, Some("Mic A"), Some("Cable"));
+        let gone = [devices[3].clone(), devices[4].clone()];
+        assert_eq!(
+            picks.refresh(true, &gone, "WASAPI", MUSIC, None),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn saved_connections_and_unsaved_voice_are_chosen_as_before() {
+        let devices = list();
+        let saved = Saved {
+            host: "WASAPI".into(),
+            input: Some("Mic A".into()),
+            output: Some("Cable".into()),
+            purpose: MUSIC,
+            ..Saved::default()
+        };
+        assert!(keeps_unsaved(MUSIC, None));
+        assert!(!keeps_unsaved(MUSIC, Some(&saved)));
+        assert!(!keeps_unsaved(Purpose::Voice, None));
+        let mut picks = Picks::default();
+        assert_eq!(
+            picks.refresh(false, &devices, "WASAPI", MUSIC, Some(&saved)),
+            (Some(0), Some(1))
+        );
+        assert_eq!(
+            picks.refresh(false, &devices, "WASAPI", Purpose::Voice, None),
+            (Some(1), Some(0))
+        );
+    }
+
+    #[test]
     fn hosts_keep_first_seen_order_without_duplicates() {
         assert_eq!(hosts(&list()), ["ASIO", "WASAPI"]);
+    }
+
+    #[test]
+    fn restored_route_never_substitutes_another_host_or_a_duplicate_name() {
+        let mut devices = list();
+        let mut saved = Saved {
+            host: "WASAPI".into(),
+            input: Some("Mic A".into()),
+            output: Some("Cable".into()),
+            ..Saved::default()
+        };
+        assert!(can_resume(&devices, &saved));
+        let mut other = device("WASAPI", "Mic A", true, true);
+        other.id = Some("other".into());
+        devices.push(other);
+        assert!(!can_resume(&devices, &saved));
+        saved.input_id = Some("WASAPI:Mic A".into());
+        assert!(can_resume(&devices, &saved));
+        saved.input_id = Some("gone".into());
+        assert!(!can_resume(&devices, &saved));
+        let mut picks = Picks::default();
+        assert_eq!(
+            picks
+                .refresh(false, &devices, "WASAPI", MUSIC, Some(&saved))
+                .0,
+            None
+        );
+        saved.host = "missing".into();
+        assert_eq!(initial_host(&hosts(&devices), Some(&saved)), None);
+        assert!(!can_resume(&devices, &saved));
     }
 
     #[test]
@@ -740,11 +1494,105 @@ mod tests {
         );
     }
 
+    fn insert_driver(channels: u16) -> Device {
+        Device {
+            channels,
+            ..device("ASIO", "Voicemeeter Insert Virtual ASIO", true, false)
+        }
+    }
+
+    #[test]
+    fn music_insert_offers_vaio_without_selecting_it() {
+        let driver = insert_driver(0);
+        assert!(offers_vaio(MUSIC, &driver, &driver));
+        assert!(offers_vaio(MUSIC, &insert_driver(22), &insert_driver(22)));
+        assert!(!offers_vaio(MUSIC, &insert_driver(6), &driver));
+        assert!(!offers_vaio(MUSIC, &driver, &insert_driver(6)));
+        assert!(!offers_vaio(Purpose::Voice, &driver, &driver));
+        let routing = routing_for(MUSIC, None, &driver);
+        assert_eq!(
+            routing,
+            Routing {
+                input: Some([0, 1]),
+                output: Output::Insert,
+            }
+        );
+        assert_eq!(
+            offered_pairs(MUSIC, &driver, routing.input),
+            [[0, 1], [6, 7]]
+        );
+        // 7/8 を選んでから入れ直しても、1/2 は消えない。
+        assert_eq!(
+            offered_pairs(MUSIC, &driver, Some([6, 7])),
+            [[0, 1], [6, 7]]
+        );
+        assert_eq!(offered_pairs(MUSIC, &insert_driver(2), None), [[0, 1]]);
+        assert_eq!(offered_pairs(MUSIC, &insert_driver(8), None).len(), 4);
+    }
+
+    #[test]
+    fn voice_and_other_asio_drivers_keep_their_defaults() {
+        let other = Device {
+            channels: 0,
+            ..device("ASIO", "Voicemeeter Virtual ASIO", true, false)
+        };
+        for (purpose, driver) in [(Purpose::Voice, insert_driver(0)), (MUSIC, other)] {
+            assert_eq!(
+                routing_for(purpose, None, &driver),
+                initial_routing(None, &driver)
+            );
+            assert_eq!(offered_pairs(purpose, &driver, None), pairs(0, None));
+        }
+    }
+
+    #[test]
+    fn music_insert_keeps_saved_and_chosen_routing() {
+        let driver = insert_driver(0);
+        let routing = Routing {
+            input: Some([6, 7]),
+            output: Output::Independent([0, 1]),
+        };
+        let saved = Saved {
+            host: "ASIO".into(),
+            input: Some(driver.name.clone()),
+            routing: Some(routing),
+            ..Saved::default()
+        };
+        assert_eq!(routing_for(MUSIC, Some(&saved), &driver), routing);
+        let voice = initial_routing(None, &driver);
+        let music = repurposed_routing(Purpose::Voice, MUSIC, None, &driver, voice);
+        assert_eq!(music.output, Output::Insert);
+        assert_eq!(
+            repurposed_routing(MUSIC, Purpose::Voice, None, &driver, music),
+            voice
+        );
+        let chosen = Routing {
+            output: Output::Legacy,
+            ..voice
+        };
+        assert_eq!(
+            repurposed_routing(Purpose::Voice, MUSIC, None, &driver, chosen),
+            chosen
+        );
+    }
+
     #[test]
     fn restart_needs_a_change_and_no_lock() {
         assert_eq!(restart_blocker(true, true), Some(RestartBlocker::Unchanged));
         assert_eq!(restart_blocker(false, true), Some(RestartBlocker::Locked));
         assert_eq!(restart_blocker(false, false), None);
+    }
+
+    #[test]
+    fn music_draft_allows_a_different_output_after_a_cable_loop() {
+        let (mut draft, _) = running();
+        draft.input = Input::Device(device("WASAPI", "CABLE Output", true, false));
+        draft.output = device("WASAPI", "CABLE In 16ch", false, true);
+        assert!(!draft.cable_loop());
+        draft.purpose = Purpose::Music;
+        assert!(draft.cable_loop());
+        draft.output = device("WASAPI", "Speakers", false, false);
+        assert!(!draft.cable_loop());
     }
 
     fn running() -> (StartWith, Saved) {
@@ -845,5 +1693,63 @@ mod tests {
             ..saved
         };
         assert!(same_as_saved(&start, &routed));
+    }
+
+    #[test]
+    fn band_waits_for_the_device_list_only_while_stopped() {
+        use BandAction as B;
+        use DevicesState as D;
+        for (phase, devices, can_resume, draft, expected) in [
+            (Phase::Stopped, D::Loading, false, false, B::CheckingDevices),
+            (Phase::Stopped, D::Loading, true, false, B::CheckingDevices),
+            (Phase::Stopped, D::Ready, true, false, B::StartSaved),
+            (Phase::Stopped, D::Ready, false, false, B::NeedDevices),
+            (Phase::Stopped, D::Failed, false, false, B::StartSaved),
+            (Phase::Stopped, D::Failed, true, false, B::StartSaved),
+            (Phase::Unconfigured, D::Loading, false, false, B::StartSaved),
+            (Phase::Unconfigured, D::Ready, false, false, B::StartSaved),
+            (Phase::Stopped, D::Loading, false, true, B::CheckSwitch),
+            (Phase::Stopped, D::Ready, false, true, B::CheckSwitch),
+            (Phase::Unconfigured, D::Ready, false, true, B::CheckSwitch),
+            (Phase::Running, D::Loading, false, false, B::Stop),
+            (Phase::Running, D::Ready, false, true, B::Stop),
+            (Phase::Starting, D::Ready, true, false, B::Busy),
+            (Phase::Stopping, D::Ready, true, true, B::Busy),
+        ] {
+            assert_eq!(
+                band_action(phase, devices, can_resume, draft),
+                expected,
+                "{phase:?} {devices:?} {can_resume} {draft}"
+            );
+        }
+    }
+
+    #[test]
+    fn switching_screens_never_unmute_while_waiting_or_run_hidden_actions() {
+        let others = [
+            Action::BypassToggle,
+            Action::BypassOn,
+            Action::BypassOff,
+            Action::GainUp,
+            Action::GainDown,
+            Action::NoiseToggle,
+            Action::Preset("A".into()),
+        ];
+        let confirm = Switch::Confirm(None);
+        let waiting = Switch::Waiting(None);
+        for muted in [false, true] {
+            for action in others.iter().chain([&Action::MuteOff]) {
+                assert!(switch_allows(&Switch::Idle, action, muted), "{action:?}");
+                assert!(!switch_allows(&confirm, action, muted), "{action:?}");
+                assert!(!switch_allows(&waiting, action, muted), "{action:?}");
+            }
+            for action in [Action::MuteOn, Action::MuteToggle] {
+                assert!(switch_allows(&Switch::Idle, &action, muted));
+                assert!(switch_allows(&confirm, &action, muted));
+            }
+            assert!(switch_allows(&waiting, &Action::MuteOn, muted));
+        }
+        assert!(switch_allows(&waiting, &Action::MuteToggle, false));
+        assert!(!switch_allows(&waiting, &Action::MuteToggle, true));
     }
 }

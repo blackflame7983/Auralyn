@@ -2,7 +2,7 @@
 title: "Adjusting sound"
 description: "Make small changes and check them by recording and listening."
 order: 6
-uiLabels: ["Sound", "Noise reduction", "Shape voice", "Standard", "Warm", "Bright", "VST", "Open VST page", "Add VST", "Folders to search", "Bypass VST", "Rescan", "Presets", "Save", "Switch VSTs too", "Switch", "Create a preset", "Import from file", "Restore the previous state", "Lock controls", "Voice Check"]
+uiLabels: ["Sound", "Noise reduction", "Shape voice", "Standard", "Warm", "Bright", "VST", "Open VST page", "Add VST", "Folders to search", "Bypass VST", "Rescan", "Presets", "Save", "Switch VSTs too", "Switch", "Create a preset", "Import from file", "Restore the previous state", "Lock controls", "Voice Check", "Switch to music", "Switch to voice"]
 ---
 
 ## Noise reduction {#noise-reduction}
@@ -34,13 +34,13 @@ While the saved chain is protected, current VST changes are not saved automatica
 
 ## Presets {#modes}
 
-A preset saves the VST chain, noise reduction and voice shaping together under a name, so you can switch them per song or scene. You can keep up to 10 presets, with names of up to 16 characters.
+Music presets save your VST chain and plug-in settings. Voice presets also save noise reduction and voice shaping. You can keep up to 10 presets, with names of up to 16 characters. Music and voice keep separate presets. “Switch to music” or “Switch to voice” loads the presets for that use.
 
-1. In “Sound”, open “Presets”, type a name and press “Save”. The current sound is saved as it is. To save without VSTs, clear “Switch VSTs too”.
-2. Switch with “Switch” on a row, or pick from the chip on the top band. When there are no presets yet, the chip says “Create a preset”. [Hotkeys](./shortcuts.md#actions) and [OBS scene routing](./settings.md#obs) can switch presets too.
+1. In “Sound”, open “Presets”, type a name and press “Save”. The current sound is saved as it is. To save a voice preset without VSTs, clear “Switch VSTs too”.
+2. Switch with “Switch” on a row, or pick from the chip on the top band. When there are no presets yet, the chip says “Create a preset”. For voice, [hotkeys](./shortcuts.md#actions) and [OBS scene routing](./settings.md#obs) can switch presets too.
 3. Switching to a preset with VSTs while audio runs is silent while the VSTs swap. Check before going live. The microphone, volume and mute do not change.
 
-The buttons at the end of each row overwrite the preset with the current settings, rename it, move it, export it to a file, or delete it. Renaming or deleting a preset also moves or removes its hotkey and scene assignments. Bring an exported file back with “Import from file”. “Restore the previous state” goes back to the state before the last switch.
+The buttons at the end of each row overwrite the preset with the current settings, rename it, move it, export it to a file, or delete it. Renaming or deleting a voice preset also moves or removes its hotkey and scene assignments. Bring an exported file back with “Import from file”. “Restore the previous state” goes back to the state before the last switch.
 
 While “Lock controls” is on, presets with VSTs cannot be switched. Presets without VSTs still switch.
 

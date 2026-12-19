@@ -17,6 +17,10 @@ impl Control {
     /// 並びと役目を書き換えて保存する。書けなくても今回の画面には効かせる。
     pub(super) fn change_order(&mut self, change: impl FnOnce(&mut Order)) {
         change(&mut self.order);
+        // 読めない記録は上書きしない（中身を残し、起動の画面で退避できるようにする）。
+        if let Err(e) = crate::preset_file::load_strict(&self.config_dir) {
+            return self.fail("save_preset_order", e);
+        }
         if let Err(e) = crate::preset_file::save(&self.config_dir, &self.order) {
             self.fail("save_preset_order", e.into());
         }
@@ -25,14 +29,22 @@ impl Control {
     /// 並びを読む。まだ無ければ（初めて）、保存してある歌・雑談をプリセットへ移す。
     /// 歌・雑談の元のファイルは消さない（`live_modes.v1.json` に写しも残す）。
     pub(super) fn load_order(&mut self) {
-        if let Some(order) = crate::preset_file::load(&self.config_dir) {
-            self.order = order;
-            return;
+        match crate::preset_file::load_strict(&self.config_dir) {
+            Ok(Some(order)) => {
+                self.order = order;
+                return;
+            }
+            Ok(None) => {}
+            Err(e) => return self.fail("load_preset_order", e),
         }
         let mut order = Order {
             names: presets::list_presets(&self.config_dir).unwrap_or_default(),
             ..Order::default()
         };
+        if self.purpose == Purpose::Music {
+            self.change_order(|current| *current = order);
+            return;
+        }
         if let Err(e) = self.migrate_modes(&mut order) {
             // 移せなかったら並びも書かない（次の起動でやり直す）。
             self.order = order;
@@ -157,7 +169,7 @@ impl Control {
     pub(super) fn capture_profile(&mut self, name: &str) -> anyhow::Result<presets::Preset> {
         // 子が落ちていると既定の音づくりが読めてしまうので、先に読み直す。
         self.recover();
-        self.save(true);
+        self.save_for_switch()?;
         let plugins = self
             .rack
             .iter()
@@ -181,6 +193,10 @@ impl Control {
         )
         .map_err(anyhow::Error::msg)?;
         preset.audio_config = None;
+        if self.purpose == Purpose::Music {
+            preset.builtin_fx = None;
+            preset.noise_control = None;
+        }
         Ok(preset)
     }
 
@@ -296,7 +312,12 @@ impl Control {
         name: &str,
         restore: bool,
     ) -> anyhow::Result<Applying> {
-        let profile = presets::load_preset(&self.config_dir, name).map_err(anyhow::Error::msg)?;
+        let mut profile =
+            presets::load_preset(&self.config_dir, name).map_err(anyhow::Error::msg)?;
+        if self.purpose == Purpose::Music {
+            profile.builtin_fx = None;
+            profile.noise_control = None;
+        }
         // 操作ロック中は VST を外せないので、音づくりだけ変わって止まらないよう、先に丸ごと断る。
         // VST を含まないプリセット（歌・雑談など）は、ロック中も切り替えられる。
         if profile.includes_plugin_category() {
@@ -373,6 +394,8 @@ impl Control {
             .filter(|t| t.phase != "completed")
             .map(|t| t.error.unwrap_or(t.phase));
         self.reread_rack();
+        // 切り替えの失敗でエンジン側が安全のミュートを掛けていたら、控えと画面に合わせる。
+        self.adopt_host_mute();
         let result = match failed {
             Some(error) => Err(anyhow::anyhow!(error)),
             None => Ok(()),
@@ -383,26 +406,19 @@ impl Control {
     }
 
     /// エンジンの並びをそのまま画面の並びにする。中の設定は取り直して保存する。
+    /// 子プロセスが終了しているとき（`present: false`）は空の一覧が返るため、保存済みの並びを消さない。
     fn reread_rack(&mut self) {
+        if self.exited.load(Ordering::SeqCst) {
+            return;
+        }
         match self.host.session_rack(SessionRackRequest::Snapshot) {
-            Ok(SessionRackReply::Snapshot { plugins, .. }) => {
-                self.renamed.clear();
-                self.rack = plugins
-                    .into_iter()
-                    .map(|plugin| Slot {
-                        id: plugin.id,
-                        name: plugin.name,
-                        enabled: plugin.enabled,
-                        muted: plugin.muted,
-                        gain: plugin.gain,
-                        loaded: true,
-                        path: plugin.path,
-                        class_id: plugin.class_id,
-                        state: None,
-                    })
-                    .collect();
-                self.send_rack();
-                self.save(true);
+            Ok(SessionRackReply::Snapshot {
+                present, plugins, ..
+            }) => {
+                if apply_rack_snapshot(&mut self.rack, &mut self.renamed, present, plugins) {
+                    self.send_rack();
+                    self.save(true);
+                }
             }
             Ok(_) => self.send_rack(),
             Err(e) => self.fail("read_rack", e),
@@ -454,6 +470,35 @@ fn without_vst(preset: &mut presets::Preset) {
     preset.plugins_included = Some(false);
 }
 
+/// エンジンの並びのスナップショットを画面の並びへ反映する。
+/// 子が不在（`present == false`）なら既存の並びを保ち、`false` を返す（空の並びで保存を上書きしない）。
+fn apply_rack_snapshot(
+    rack: &mut Vec<Slot>,
+    renamed: &mut Vec<String>,
+    present: bool,
+    plugins: Vec<vst_host_lib::ipc::RackPlugin>,
+) -> bool {
+    if !present {
+        return false;
+    }
+    renamed.clear();
+    *rack = plugins
+        .into_iter()
+        .map(|plugin| Slot {
+            id: plugin.id,
+            name: plugin.name,
+            enabled: plugin.enabled,
+            muted: plugin.muted,
+            gain: plugin.gain,
+            loaded: true,
+            path: plugin.path,
+            class_id: plugin.class_id,
+            state: None,
+        })
+        .collect();
+    true
+}
+
 fn entry(meta: presets::ProfileMeta) -> ProfileEntry {
     ProfileEntry {
         name: meta.name,
@@ -474,5 +519,30 @@ mod tests {
             auralyn_ui_model::profile::BACKUP_NAME,
             presets::BACKUP_PROFILE_NAME
         );
+    }
+
+    #[test]
+    fn an_absent_snapshot_keeps_the_saved_rack() {
+        let mut rack = vec![Slot {
+            id: "slot-1".into(),
+            name: "Nova".into(),
+            enabled: true,
+            muted: false,
+            gain: 0.5,
+            loaded: true,
+            path: "C:/VST3/Nova.vst3".into(),
+            class_id: None,
+            state: Some("kept".into()),
+        }];
+        let mut renamed = vec!["old-1".into()];
+        assert!(!apply_rack_snapshot(
+            &mut rack,
+            &mut renamed,
+            false,
+            Vec::new()
+        ));
+        assert_eq!(rack.len(), 1);
+        assert_eq!(rack[0].state.as_deref(), Some("kept"));
+        assert_eq!(renamed, vec!["old-1"]);
     }
 }
