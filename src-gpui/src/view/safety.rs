@@ -73,7 +73,7 @@ impl MainView {
         // 初回はまだ動いている接続がないので、今選んでいる用途に見出しを合わせる。
         let music = if !self.first_run {
             self.music
-        } else if self.page == Page::Connect {
+        } else if self.showing_connect() {
             self.connect.chosen_purpose(cx) == Purpose::Music
         } else {
             self.setup.goal().purpose() == Purpose::Music

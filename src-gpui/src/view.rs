@@ -1,4 +1,5 @@
 //! 窓の中身。左にレール（行き先）、中央に先頭の帯と行き先の画面、右に本番中の操作の列（DESIGN.md 10.3）。
+//! 声は5画面（ホーム・音づくり・VST・接続・設定）、音楽鑑賞は3画面（ホーム・エフェクト・設定）。
 //! 右の列は DESIGN.md 10.3・10.6 の並びと規則に合わせる。
 //! 上から、緊急ミュート、入力（見出し・機器名・横メーター・マイク音量）、出力（一言・ミュートの札・機器名・ピーク・出力音量）、
 //! VSTを外して比較。
@@ -45,7 +46,7 @@ use crate::scenes::ScenePanel;
 use crate::settings::{self, Section};
 use crate::setup::SetupPanel;
 use crate::shell::{self, Page};
-use crate::sound::{Part, SoundPage};
+use crate::sound::{EffectPart, Part, SoundPage};
 use crate::theme_file;
 use crate::voice::VoicePanel;
 use crate::vst::VstPage;
@@ -58,6 +59,7 @@ use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
+use auralyn_ui_model::music::{aurora_energy, home_focus, visuals_mode, HomeFocus};
 use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
@@ -119,6 +121,10 @@ pub struct MainView {
     settings_section: Section,
     /// 音づくりの中で開いている行き先。窓を閉じるまで覚え、保存しない。
     sound_part: Part,
+    /// 音楽鑑賞の「エフェクト」の中で開いている行き先。同じく保存しない。
+    effect_part: EffectPart,
+    /// オーロラと波形の演出を出す（`visuals_file`）。音楽鑑賞のホームだけに効く。
+    visuals_enabled: bool,
     phase: Phase,
     muted: bool,
     bypassed: bool,
@@ -472,9 +478,17 @@ impl MainView {
                 "{}: {error}",
                 core(lang, keys::SHORTCUTS_UNREADABLE)
             )),
-            None => desktop
-                .shortcut_failed()
-                .then(|| core(lang, keys::HOTKEY_FAILED).to_owned()),
+            None => desktop.shortcut_failed().then(|| {
+                core(
+                    lang,
+                    if music {
+                        keys::HOTKEY_FAILED_MUSIC
+                    } else {
+                        keys::HOTKEY_FAILED
+                    },
+                )
+                .to_owned()
+            }),
         }
         .map(|text| Message {
             text,
@@ -527,8 +541,10 @@ impl MainView {
             page_scroll: ScrollHandle::default(),
             safety_scroll: ScrollHandle::default(),
             page_opened: 0,
-            settings_section: Section::default(),
+            settings_section: Section::first(music),
             sound_part: Part::default(),
+            effect_part: EffectPart::default(),
+            visuals_enabled: crate::visuals_file::load(&config_dir),
             phase: Phase::LAUNCH,
             muted: levels.muted,
             bypassed: false,
@@ -621,7 +637,7 @@ impl MainView {
             }
         }
         // 接続の画面で ASIO が動いている間だけ、入力チャンネルごとの信号を送らせる。
-        let scan = self.page == Page::Connect
+        let scan = self.showing_connect()
             && !self.hidden.get()
             && self.phase == Phase::Running
             && self.asio_pair.is_some();
@@ -656,15 +672,15 @@ impl MainView {
         // 反映待ちのあいだと ON の true-peak 制限は 500ms ごとに読み直す（`peak::polls`）。
         if self.page == Page::Sound && self.peak_polled.elapsed() >= PEAK_POLL {
             for limit in Limit::ALL {
-                if !self.hidden.get()
-                    && self.shown_part() == Part::Peak
-                    && self.sound.limiter(limit).polls()
-                {
+                // 音楽鑑賞の通り道はどの子にも出すので、大きな音を抑えるの反映待ちは子によらず読み直す。
+                let shown =
+                    self.shown_part() == Some(Part::Peak) || (self.music && limit == Limit::Sample);
+                if !self.hidden.get() && shown && self.sound.limiter(limit).polls() {
                     self.peak_polled = Instant::now();
                     self.engine.send(Command::ReadPeak(limit));
                 }
             }
-            let checking = self.shown_part() == Part::Check;
+            let checking = self.shown_part() == Some(Part::Check);
             let open = self
                 .voice
                 .open(checking && self.phase == Phase::Running && !self.hidden.get());
@@ -675,7 +691,7 @@ impl MainView {
                 self.peak_polled = Instant::now();
                 self.engine.send(Command::Listen(Listen::Status));
             }
-            if self.shown_part() == Part::Noise && self.sound.shows_measurement() {
+            if self.shown_part() == Some(Part::Noise) && self.sound.shows_measurement() {
                 self.peak_polled = Instant::now();
                 self.engine
                     .send(Command::Measure(measurement::Action::Read));
@@ -741,12 +757,15 @@ impl MainView {
         let shown = self.music && quiet;
         changed |= std::mem::replace(&mut self.show_source_hint, shown) != shown;
         if changed {
-            self.flow.update(
-                self.phase.running(),
-                &self.input,
-                &self.processed,
-                cx.reduce_motion(),
-            );
+            // 演出を切った音楽鑑賞では波形を出さないので、履歴も積まない。
+            if !self.music || self.visuals_enabled {
+                self.flow.update(
+                    self.phase.running(),
+                    &self.input,
+                    &self.processed,
+                    cx.reduce_motion(),
+                );
+            }
             // shortcut: メーターのために窓全体（レール・帯・画面）を 16ms ごとに組み直す。重くなったらメーターの部分を別の Entity に分け、そこだけ notify する。
             cx.notify();
             if let Some(stats) = &mut self.frame_stats {
@@ -766,7 +785,12 @@ impl MainView {
         match notice {
             Notice::MissingPlugins(start) => {
                 self.advance(SessionEvent::StartFailed);
-                self.say(core(self.lang, keys::WORKSPACE_MISSING).to_owned());
+                let key = if self.music {
+                    keys::WORKSPACE_MISSING_MUSIC
+                } else {
+                    keys::WORKSPACE_MISSING
+                };
+                self.say(core(self.lang, key).to_owned());
                 self.missing_start = Some(start.map(|start| *start));
                 if let Some(message) = &mut self.message {
                     message.allow_missing = true;
@@ -1245,16 +1269,29 @@ impl MainView {
         cx.on_action(move |_: &shell::GoHome, cx| go(cx));
         let go = on(view, |this| this.select(Page::Sound));
         cx.on_action(move |_: &shell::GoSound, cx| go(cx));
-        let go = on(view, |this| this.select(Page::Vst));
-        cx.on_action(move |_: &shell::GoVst, cx| go(cx));
-        let go = on(view, |this| this.select(Page::Connect));
-        cx.on_action(move |_: &shell::GoConnect, cx| go(cx));
-        let go = on(view, |this| this.select(Page::Settings));
-        cx.on_action(move |_: &shell::GoSettings, cx| go(cx));
-        let help = on(view, |this| {
-            this.open(Page::Settings);
-            this.open_section(Section::Help);
+        // 音楽鑑賞のレールは 3 画面（Ctrl+1〜3）と F1。Ctrl+4・5 は声の 5 画面でのみ使う。
+        let go = on(view, |this| {
+            this.select(if this.music {
+                Page::Settings
+            } else {
+                Page::Vst
+            })
         });
+        cx.on_action(move |_: &shell::GoVst, cx| go(cx));
+        let go = on(view, |this| {
+            if !this.music {
+                this.select(Page::Connect);
+            }
+        });
+        cx.on_action(move |_: &shell::GoConnect, cx| go(cx));
+        let go = on(view, |this| {
+            if !this.music {
+                this.select(Page::Settings);
+            }
+        });
+        cx.on_action(move |_: &shell::GoSettings, cx| go(cx));
+        // F1 でヘルプを開くときは、先に区切りをヘルプへ替えてから設定を開く（前のプラグイン管理でスキャンを走らせない）。
+        let help = on(view, |this| this.open_settings(Section::Help));
         cx.on_action(move |_: &shell::OpenHelp, cx| help(cx));
     }
 
@@ -1262,11 +1299,19 @@ impl MainView {
     fn select(&mut self, page: Page) {
         self.open(page);
         if page == Page::Settings && self.settings_section == Section::Help {
-            self.open_section(Section::default());
+            self.open_section(Section::first(self.music));
         }
     }
 
     fn open(&mut self, page: Page) {
+        // 音楽鑑賞は3画面。接続と VST の行き先は、設定の接続とエフェクトの VST へ送る。
+        if self.music {
+            match page {
+                Page::Connect => return self.open_settings(Section::Connect),
+                Page::Vst => return self.open_effect_part(EffectPart::Vst),
+                Page::Home | Page::Sound | Page::Settings => {}
+            }
+        }
         if self.page == Page::Sound && page != Page::Sound {
             self.leave_sound();
         }
@@ -1291,7 +1336,11 @@ impl MainView {
         }
         if page == Page::Sound {
             self.engine.send(Command::ReadSound);
+            // 音楽鑑賞の通り道の「大きな音を抑える」も、ここで読む。
             self.reread_peak();
+            if self.music {
+                self.read_effect_part();
+            }
         }
         if matches!(page, Page::Sound | Page::Home | Page::Settings) {
             self.engine.send(Command::ListProfiles);
@@ -1302,27 +1351,77 @@ impl MainView {
                 self.obs.open();
             }
             self.engine.send(Command::ReadStats);
+            self.read_section();
         }
         if page == Page::Vst && self.vst.needs_scan() {
             self.send(Command::ScanPlugins);
         }
     }
 
-    /// 音づくりの区切り。音楽を聴くときは声向けの区切り（ノイズ・声を整える・ボイスチェック）を出さない。
-    fn sound_parts(&self) -> &'static [Part] {
-        if self.music {
-            &[Part::Peak, Part::Modes]
+    /// 設定の区切りを決めて、設定の画面を開く。
+    fn open_settings(&mut self, section: Section) {
+        if section != self.settings_section {
+            self.turn_page();
+            self.settings_section = section;
+        }
+        self.open(Page::Settings);
+    }
+
+    /// 音楽鑑賞の「エフェクト」の子を開く。ほかの行き先からでも使う。
+    fn open_effect_part(&mut self, part: EffectPart) {
+        if part != self.effect_part {
+            self.turn_page();
+            self.effect_part = part;
+        }
+        if self.page == Page::Sound {
+            self.read_effect_part();
         } else {
-            &Part::ALL
+            self.open(Page::Sound);
         }
     }
 
-    /// 開いている音づくりの区切り。音楽に切り替えたあとは、声向けの区切りを開いていても出力の安全を出す。
-    fn shown_part(&self) -> Part {
-        if self.sound_parts().contains(&self.sound_part) {
-            self.sound_part
-        } else {
-            Part::Peak
+    /// VST の子を出すとき、まだ候補を探していなければ探す。
+    fn read_effect_part(&mut self) {
+        if self.effect_part == EffectPart::Vst && self.vst.needs_scan() {
+            self.send(Command::ScanPlugins);
+        }
+    }
+
+    /// 音楽鑑賞の設定の区切り（接続・プラグイン管理）を出すときに要る読み直し。
+    fn read_section(&mut self) {
+        match self.settings_section {
+            Section::Connect => self.engine.send(Command::ListDevices),
+            Section::Plugins => {
+                self.cleared = None;
+                if self.vst.needs_scan() {
+                    self.send(Command::ScanPlugins);
+                }
+            }
+            Section::Appearance
+            | Section::Obs
+            | Section::Shortcuts
+            | Section::System
+            | Section::Help => {}
+        }
+    }
+
+    /// 接続の操作を出している（声は接続の画面、音楽鑑賞は設定の接続）。
+    fn showing_connect(&self) -> bool {
+        self.page == Page::Connect
+            || (self.music
+                && self.page == Page::Settings
+                && self.settings_section == Section::Connect)
+    }
+
+    /// 出している音づくりの区切り。音楽鑑賞の VST の子は、音づくりの区切りではないので `None`。
+    fn shown_part(&self) -> Option<Part> {
+        if !self.music {
+            return Some(self.sound_part);
+        }
+        match self.effect_part {
+            EffectPart::Vst => None,
+            EffectPart::Presets => Some(Part::Modes),
+            EffectPart::Peak => Some(Part::Peak),
         }
     }
 
@@ -1330,9 +1429,14 @@ impl MainView {
     /// 見えなくなる測定・録音・試聴を止める（見ていない間に測り終えて置き去りにしない）。
     fn open_child(&mut self, index: usize) {
         match self.page {
+            Page::Sound if self.music => {
+                if let Some(&part) = EffectPart::ALL.get(index) {
+                    self.open_effect_part(part);
+                }
+            }
             Page::Sound => {
-                if let Some(&part) = self.sound_parts().get(index) {
-                    if part != self.shown_part() {
+                if let Some(&part) = Part::ALL.get(index) {
+                    if part != self.sound_part {
                         self.turn_page();
                         self.leave_sound();
                     }
@@ -1340,7 +1444,7 @@ impl MainView {
                 }
             }
             Page::Settings => {
-                if let Some(&section) = Section::ALL.get(index) {
+                if let Some(&section) = Section::list(self.music).get(index) {
                     self.open_section(section);
                 }
             }
@@ -1412,6 +1516,472 @@ impl MainView {
         })
     }
 
+    /// 音楽鑑賞の音の通り道（エフェクトの画面の先頭）。比較中は、VST を一時オフにしていると示す。
+    fn render_music_path(&self, lang: Lang, entity: Entity<Self>) -> impl IntoElement {
+        let running = self.phase.running();
+        let bypassed = self.bypassed && running;
+        let (passing, total) = self.vst.counts();
+        let [_, _, peak_on] = self.sound.stages_on();
+        let reading = self.reductions.peak;
+        let held = reading.held(Instant::now()).filter(|_| running);
+        let [vst, peak] = home::MUSIC_STAGE_KEYS;
+        let stages = vec![
+            home::MusicStageItem {
+                id: "path-vst",
+                icon: IconName::Puzzle,
+                name: core(lang, vst),
+                on: passing > 0 && !bypassed,
+                value: Some(if bypassed {
+                    core(lang, keys::MUSIC_PATH_BYPASSED).into()
+                } else {
+                    format!("{passing}/{total}").into()
+                }),
+                gauge: None,
+                goto: home::MusicGoto::Vst,
+            },
+            home::MusicStageItem {
+                id: "path-peak",
+                icon: IconName::Shield,
+                name: core(lang, peak),
+                on: peak_on.unwrap_or(false),
+                value: peak_on.map(|on| home::value(chain::shown(on, held), lang)),
+                gauge: (running && peak_on == Some(true)).then(|| reading.gauge()),
+                goto: home::MusicGoto::Peak,
+            },
+        ];
+        home::music_path(
+            stages,
+            lang,
+            core(lang, keys::MUSIC_PATH),
+            move |goto, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.open_effect_part(match goto {
+                        home::MusicGoto::Vst => EffectPart::Vst,
+                        home::MusicGoto::Peak => EffectPart::Peak,
+                    });
+                    cx.notify();
+                })
+            },
+        )
+    }
+
+    /// 音楽鑑賞のホームの主役の区画。再生元（アプリ音声を含む）と出力先、取得状態を区別して表示する。
+    fn render_music_stage(&self, lang: Lang, entity: Entity<Self>, cx: &App) -> impl IntoElement {
+        let running = self.phase.running();
+        let bypassed = self.bypassed && running;
+        let silent =
+            self.input.state() == MeterState::Silent && self.processed.state() != MeterState::Live;
+        let focus = home_focus(self.first_run, self.recovery.is_some(), running, silent);
+        let status = if bypassed {
+            core(lang, keys::MUSIC_COMPARING)
+        } else if self.phase == Phase::Running && focus == HomeFocus::Silent {
+            core(lang, keys::STATE_SILENT)
+        } else {
+            shell::status_label(self.phase, lang)
+        };
+        let (route, route_label): (Option<SharedString>, SharedString) =
+            match auralyn_ui_model::music::stage_route(
+                running,
+                self.input_name.as_deref(),
+                self.output_name.as_deref(),
+                self.connect.running.as_ref(),
+                self.connect.devices_state(),
+            ) {
+                auralyn_ui_model::music::StageRoute::Known { text, flowing } => {
+                    let shown = if flowing {
+                        text.into()
+                    } else {
+                        core_with(lang, keys::BAND_NEXT_ROUTE, &[("route", &text)]).into()
+                    };
+                    (Some(shown), core(lang, keys::MUSIC_NO_ROUTE).into())
+                }
+                auralyn_ui_model::music::StageRoute::Loading => {
+                    (None, core(lang, keys::MUSIC_ROUTE_LOADING).into())
+                }
+                auralyn_ui_model::music::StageRoute::Failed => {
+                    (None, core(lang, keys::MUSIC_ROUTE_FAILED).into())
+                }
+                auralyn_ui_model::music::StageRoute::Unselected => {
+                    (None, core(lang, keys::MUSIC_NO_ROUTE).into())
+                }
+            };
+        let connect = entity.clone();
+        home::music_stage(
+            home::MusicStage {
+                mode: visuals_mode(
+                    self.visuals_enabled,
+                    cx.reduce_motion(),
+                    running,
+                    self.flow.mode(),
+                ),
+                route,
+                route_label,
+                status: status.into(),
+                energy: aurora_energy(self.processed.smoothed()),
+                samples: self.flow.samples().collect(),
+                bypassed,
+                connect_label: core(lang, keys::MUSIC_CONNECT_SETTINGS).into(),
+                visuals_label: core(lang, keys::APPEARANCE).into(),
+                calm_note: core(lang, keys::MUSIC_STAGE_CALM).into(),
+                off_note: core(lang, keys::MUSIC_STAGE_OFF).into(),
+                lang,
+            },
+            move |_, cx| {
+                connect.update(cx, |this, cx| {
+                    this.open(Page::Connect);
+                    cx.notify();
+                })
+            },
+            move |_, cx| {
+                entity.update(cx, |this, cx| {
+                    this.open_settings(Section::Appearance);
+                    cx.notify();
+                })
+            },
+        )
+    }
+
+    /// 並びの画面へ移るボタンの名前。音楽鑑賞の行き先はエフェクトの中。
+    fn vst_open_label(&self) -> &'static str {
+        core(
+            self.lang,
+            if self.music {
+                keys::EFFECTS_OPEN
+            } else {
+                keys::VST_OPEN_PAGE
+            },
+        )
+    }
+
+    /// VST の並びと追加。`folders` は探すフォルダーも右の列に置く（音楽鑑賞では設定のプラグイン管理に置く）。
+    fn render_rack(
+        &self,
+        lang: Lang,
+        folders: bool,
+        send: OnCommand,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = cx.entity();
+        crate::part::columns(
+            self.vst.render(
+                lang,
+                &self.favorites,
+                cx,
+                send.clone(),
+                move |path, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.toggle_favorite(path, window, cx);
+                        cx.notify();
+                    })
+                },
+            ),
+            crate::part::stack()
+                .child(self.vst.render_scan(lang, send.clone()))
+                .when(folders, |this| {
+                    this.child(
+                        self.scan_folders
+                            .render(lang, self.vst.scanning(), send.clone()),
+                    )
+                })
+                .children(self.vst.render_failures(lang, send)),
+        )
+        .into_any_element()
+    }
+
+    /// 音づくりの区切り1つの中身。
+    fn render_sound_part(&self, part: Part, lang: Lang, send: OnCommand, cx: &App) -> AnyElement {
+        match part {
+            // 1つの区画の子も、広い窓では2列と同じ幅まで広げる（中央の半分以上を空けない、DESIGN 10.8）。
+            Part::Modes => crate::part::across(self.presets.render(
+                lang,
+                self.modes.current(),
+                self.modes.render_status(lang, send.clone()),
+                cx,
+                send,
+            ))
+            .into_any_element(),
+            Part::Check => {
+                crate::part::across(
+                    self.voice
+                        .render(lang, self.phase == Phase::Running, cx, send),
+                )
+                .into_any_element()
+            }
+            // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。補足は2列の上。
+            // 「いま抑えている量」を出す所はここで1回だけ決め、カードと「いまの効き」の両方へ渡す（DESIGN 6）。
+            part => {
+                let running = self.phase.running();
+                let reduction = peak::reduction(self.sound.true_peak.reading(), running);
+                crate::part::stack()
+                    .children(self.sound.render_lead(lang, part))
+                    .child(crate::part::beside(
+                        self.sound.render(
+                            lang,
+                            part,
+                            self.music,
+                            self.modes.armed(),
+                            reduction,
+                            send,
+                        ),
+                        self.sound.render_effect(
+                            lang,
+                            part,
+                            running,
+                            reduction,
+                            &self.reductions,
+                            Instant::now(),
+                        ),
+                    ))
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// 使い道を切り替えるボタン（声は接続の画面、音楽鑑賞は設定の接続の先頭）。
+    fn render_change_purpose(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                Button::new("change-purpose")
+                    .label(core(
+                        lang,
+                        if self.music {
+                            keys::WORKSPACE_TO_VOICE
+                        } else {
+                            keys::WORKSPACE_TO_MUSIC
+                        },
+                    ))
+                    .outline()
+                    .disabled(self.phase.busy() || self.modes.armed())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.phase.busy() && !this.refuse_locked() {
+                            this.change.ask(None);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(self.modes.armed(), |this| {
+                this.child(note(core(lang, keys::REASON_LOCKED)))
+            })
+            .into_any_element()
+    }
+
+    /// 接続の入力・出力先の欄と開始。
+    fn render_connect_form(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        self.connect
+            .render(
+                self.phase,
+                self.modes.armed(),
+                lang,
+                self.asio_pair.filter(|_| self.channel_scan).map(|current| {
+                    crate::connect::InputSignal {
+                        current,
+                        heard: (!self.channel_signal.is_empty())
+                            .then_some(self.channel_heard.as_slice()),
+                    }
+                }),
+                cx,
+                crate::connect::Actions {
+                    on_start: Box::new({
+                        let entity = entity.clone();
+                        move |_, cx| {
+                            entity.update(cx, |this, cx| {
+                                if this.phase == Phase::Running {
+                                    this.restart_chosen(cx);
+                                } else {
+                                    this.start_chosen(cx);
+                                }
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_apps: Box::new({
+                        let entity = entity.clone();
+                        move |_, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.send(Command::Mix(MixAction::Apps));
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_switch: Box::new({
+                        let entity = entity.clone();
+                        move |window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.connect.switch_purpose(window, cx);
+                                // 選択を替えても選んだ通知は出ないので、アプリの一覧はここで読む。
+                                if this.connect.uses_app(cx) {
+                                    this.send(Command::Mix(MixAction::Apps));
+                                }
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_use_pair: Rc::new(move |pair, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.use_input_pair(pair);
+                            cx.notify();
+                        })
+                    }),
+                },
+            )
+            .into_any_element()
+    }
+
+    /// 設定の区切りの中身。
+    fn render_section(
+        &self,
+        lang: Lang,
+        send: OnCommand,
+        on_order: crate::obs::OnOrder,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = cx.entity();
+        match self.settings_section {
+            Section::Connect => crate::part::stack()
+                .child(self.render_change_purpose(lang, cx))
+                // 欄の幅は声の接続の画面と同じにする。配信用の出力は声だけなので、右の列は空ける。
+                .child(crate::part::columns(
+                    self.render_connect_form(lang, cx),
+                    div(),
+                ))
+                .into_any_element(),
+            // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
+            Section::Plugins => crate::part::columns(
+                crate::part::stack()
+                    .child(self.vst.render_scan(lang, send.clone()))
+                    .children(self.vst.render_failures(lang, send.clone())),
+                crate::part::stack()
+                    .child(
+                        self.scan_folders
+                            .render(lang, self.vst.scanning(), send.clone()),
+                    )
+                    .child(settings::plugins(lang, self.cleared.as_ref(), send)),
+            )
+            .into_any_element(),
+            Section::Appearance => {
+                let language = settings::language(lang, {
+                    let entity = entity.clone();
+                    move |lang, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_lang(lang, window, cx);
+                            cx.notify();
+                        })
+                    }
+                });
+                let appearance = settings::appearance(lang, color::theme(), {
+                    let entity = entity.clone();
+                    move |theme, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_theme(theme, window, cx);
+                            cx.notify();
+                        })
+                    }
+                });
+                // オーロラは音楽鑑賞のホームにしか出ないので、切り替えも音楽鑑賞だけに置く。
+                if self.music {
+                    let visuals =
+                        settings::visuals(lang, self.visuals_enabled, move |enabled, _, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.set_visuals(enabled);
+                                cx.notify();
+                            })
+                        });
+                    crate::part::columns(
+                        crate::part::stack().child(language).child(visuals),
+                        appearance,
+                    )
+                    .into_any_element()
+                } else {
+                    crate::part::columns(language, appearance).into_any_element()
+                }
+            }
+            // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
+            Section::Obs | Section::Shortcuts if self.music => {
+                note(core(lang, keys::WORKSPACE_VOICE_ONLY)).into_any_element()
+            }
+            Section::Obs => {
+                let (connection, timing) = self.obs.render(lang, cx, on_order);
+                crate::part::columns(
+                    connection,
+                    crate::part::stack()
+                        .child(timing)
+                        .child(self.scenes.render(lang, {
+                            Rc::new(move |edit, window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.scenes.edit(edit, window, cx);
+                                    cx.notify();
+                                })
+                            })
+                        })),
+                )
+                .into_any_element()
+            }
+            Section::Shortcuts => {
+                let on: hotkeys::OnEdit = Rc::new(move |edit, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.hotkeys.edit(
+                            edit,
+                            &mut this.desktop.borrow_mut(),
+                            this.lang,
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    })
+                });
+                // ホットキーの行は名前のほかに約 334px を使うので、2列の1列には収まらない。
+                // 一覧は2列の上に全幅で置き、一覧から選ぶ・アプリのキーをその下の2列に振り分ける。
+                crate::part::stack()
+                    .child(crate::part::across(self.hotkeys.render(
+                        lang,
+                        &self.desktop.borrow(),
+                        on.clone(),
+                    )))
+                    .child(crate::part::columns(
+                        self.hotkeys.render_list(lang, on),
+                        settings::app_keys(lang, self.music),
+                    ))
+                    .into_any_element()
+            }
+            Section::System => {
+                let desktop = settings::desktop(lang, self.desktop.borrow().tray_error.as_deref());
+                let diagnostics = settings::diagnostics(lang, self.stats.as_ref(), send.clone());
+                let mix_diagnostics =
+                    || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
+                if self.music {
+                    // 音楽鑑賞は起動の動きとキーの一覧も置く。配信ミックスの診断は、使っているときだけ出す。
+                    crate::part::columns(
+                        crate::part::stack()
+                            .child(desktop)
+                            .child(settings::startup_note(lang)),
+                        crate::part::stack()
+                            .child(diagnostics)
+                            .child(settings::app_keys(lang, self.music))
+                            .when(self.mix.in_use(), |this| this.child(mix_diagnostics())),
+                    )
+                    .into_any_element()
+                } else {
+                    crate::part::columns(
+                        crate::part::stack().child(desktop).child(diagnostics),
+                        crate::part::stack()
+                            .child(mix_diagnostics())
+                            .child(settings::plugins(lang, self.cleared.as_ref(), send)),
+                    )
+                    .into_any_element()
+                }
+            }
+            Section::Help => crate::part::columns(
+                settings::trouble(lang, self.desktop.borrow().tray_error.is_none()),
+                settings::glossary(lang),
+            )
+            .into_any_element(),
+        }
+    }
+
     /// 音づくりの区切りを、ほかの行き先からでも開く。音づくりの中で移るときは、離れる区切りの測定・録音を止める。
     /// 上の帯のプリセットの札。操作ロック中は、VST を含むプリセットを選ばせない（VST を外せないので）。
     fn preset_chip(&self, entity: &Entity<Self>) -> shell::PresetChip {
@@ -1452,11 +2022,16 @@ impl MainView {
     }
 
     fn open_sound_part(&mut self, part: Part) {
-        if self.page != Page::Sound {
+        if self.music {
+            match EffectPart::of(part) {
+                Some(part) => self.open_effect_part(part),
+                None => self.open(Page::Sound),
+            }
+        } else if self.page != Page::Sound {
             self.sound_part = part;
             self.open(Page::Sound);
-        } else if let Some(index) = self.sound_parts().iter().position(|&p| p == part) {
-            self.open_child(index);
+        } else {
+            self.open_child(index_of(&Part::ALL, part));
         }
     }
 
@@ -1477,6 +2052,7 @@ impl MainView {
             self.cleared = None;
             self.engine.send(Command::ReadStats);
         }
+        self.read_section();
     }
 
     /// 音づくりの画面を離れるとき。この画面で始めた測定は中止する（見ていない間に測り終えて置き去りにしない）。
@@ -1761,6 +2337,15 @@ impl MainView {
         self.report_save(keys::THEME_SAVE_FAILED, result);
     }
 
+    /// オーロラと波形の演出を切り替えて保存する。保存できなくても、この起動の間は替えたままにする。
+    fn set_visuals(&mut self, enabled: bool) {
+        self.visuals_enabled = enabled;
+        // 切っていた間は履歴を積まないので、戻したときに古い波形を出さない。
+        self.flow = Flow::default();
+        let result = crate::visuals_file::save(&self.config_dir, enabled);
+        self.report_save(keys::VISUALS_SAVE_FAILED, result);
+    }
+
     /// 保存の結果を帯に出す。失敗は `failed` の文言で出し、成功したら同じ保存の前の警告だけを消す（ほかの警告は残す）。
     fn report_save(&mut self, failed: &'static str, result: std::io::Result<()>) {
         match result {
@@ -1872,6 +2457,7 @@ impl Render for MainView {
         let rail = shell::rail(
             self.page,
             help,
+            self.music,
             lang,
             {
                 let entity = entity.clone();
@@ -1886,32 +2472,34 @@ impl Render for MainView {
                 let entity = entity.clone();
                 move |_, cx| {
                     entity.update(cx, |this, cx| {
-                        this.open(Page::Settings);
-                        this.open_section(Section::Help);
+                        this.open_settings(Section::Help);
                         cx.notify();
                     })
                 }
             },
         );
         let children = match self.page {
+            Page::Sound if self.music => Some(shell::Children {
+                labels: EffectPart::ALL.map(|p| core(lang, p.label())).to_vec(),
+                selected: index_of(&EffectPart::ALL, self.effect_part),
+            }),
             Page::Sound => Some(shell::Children {
-                labels: self
-                    .sound_parts()
-                    .iter()
-                    .map(|p| core(lang, p.label()))
-                    .collect(),
-                selected: index_of(self.sound_parts(), self.shown_part()),
+                labels: Part::ALL.map(|p| core(lang, p.label())).to_vec(),
+                selected: index_of(&Part::ALL, self.sound_part),
             }),
             Page::Settings => Some(shell::Children {
-                labels: Section::ALL.map(|s| core(lang, s.label())).to_vec(),
-                selected: index_of(&Section::ALL, self.settings_section),
+                labels: Section::list(self.music)
+                    .iter()
+                    .map(|s| core(lang, s.label()))
+                    .collect(),
+                selected: index_of(Section::list(self.music), self.settings_section),
             }),
             Page::Home | Page::Vst | Page::Connect => None,
         };
         let subnav = children.map(|children| {
             let entity = entity.clone();
             shell::subnav(
-                self.page.label(lang),
+                self.page.label(lang, self.music),
                 children,
                 self.page_opened,
                 move |index, _, cx| {
@@ -1941,7 +2529,9 @@ impl Render for MainView {
             self.connect
                 .running
                 .as_ref()
-                .and_then(|saved| saved.input.as_deref().zip(saved.output.as_deref()))
+                .and_then(|saved| {
+                    auralyn_ui_model::music::saved_input_name(saved).zip(saved.output.as_deref())
+                })
                 .map(|(input, output)| shell::Route::Next(route_of(input, output)))
         };
         // 声の並びを先に開く（ミックス後の VST はホームにある）。
@@ -2016,10 +2606,12 @@ impl Render for MainView {
             let message = self.message.clone();
             let entity = entity.clone();
             let can_start = self.phase.can_start();
+            let vst_open = self.vst_open_label();
             move |inset| {
                 Banner {
                     message,
                     lang,
+                    vst_open,
                     can_start,
                     entity,
                     inset,
@@ -2043,10 +2635,10 @@ impl Render for MainView {
                     .child(band)
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::fade(
+                            crate::part::page(&self.page_scroll, self.page.label(lang, self.music), crate::part::fade(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
                                     crate::part::stack().when(self.page != Page::Home, |this| {
-                                        this.child(crate::part::page_title(self.page.name(lang)))
+                                        this.child(crate::part::page_title(self.page.name(lang, self.music)))
                                     }).map(|this| {
                                         match self.page {
                                 Page::Home => this
@@ -2054,6 +2646,7 @@ impl Render for MainView {
                                         this.child(div().max_w(color::width("content")).child(recovery::render(
                                             exit,
                                             lang,
+                                            self.music,
                                             self.phase.can_start(),
                                             {
                                                 let entity = entity.clone();
@@ -2133,9 +2726,21 @@ impl Render for MainView {
                                             self.render_voice_path(lang, entity.clone()),
                                         ))
                                     })
+                                    // 音楽鑑賞は、経路・状態とオーロラの舞台を2列の上に全幅で置く。
+                                    .when(!self.first_run && self.music, |this| {
+                                        this.child(crate::part::across(self.render_music_stage(
+                                            lang,
+                                            entity.clone(),
+                                            cx,
+                                        )))
+                                    })
                                     .when(!self.first_run, |this| this.child(crate::part::columns(
                                         crate::part::stack()
-                                            .children(home::sound_flow(&self.flow, self.music, lang))
+                                            .children(
+                                                (!self.music)
+                                                    .then(|| home::sound_flow(&self.flow, lang))
+                                                    .flatten(),
+                                            )
                                             .when(self.music && self.show_source_hint, |this| {
                                                 let playback = self.input_name.as_deref().and_then(
                                                     auralyn_ui_model::music::cable_playback_name,
@@ -2196,12 +2801,17 @@ impl Render for MainView {
                                             // 右の列の先頭に VST の短い一覧（今どの VST を通しているかをホームで見て切り替える）。
                                             .child({
                                                 let entity = entity.clone();
-                                                self.vst.render_quick(lang, send.clone(), move |_, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.open(Page::Vst);
-                                                        cx.notify();
-                                                    })
-                                                })
+                                                self.vst.render_quick(
+                                                    lang,
+                                                    self.vst_open_label(),
+                                                    send.clone(),
+                                                    move |_, cx| {
+                                                        entity.update(cx, |this, cx| {
+                                                            this.open(Page::Vst);
+                                                            cx.notify();
+                                                        })
+                                                    },
+                                                )
                                             })
                                             .when(!self.music || self.mix.in_use(), |this| {
                                                 this.child(
@@ -2226,232 +2836,31 @@ impl Render for MainView {
                                             }),
                                     ))),
                                 Page::Settings => this.child(settings::render(
-                                    match self.settings_section {
-                                        Section::Appearance => crate::part::columns(
-                                            settings::language(lang, {
-                                                let entity = entity.clone();
-                                                move |lang, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.set_lang(lang, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            settings::appearance(lang, color::theme(), {
-                                                let entity = entity.clone();
-                                                move |theme, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.set_theme(theme, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                        )
-                                        .into_any_element(),
-                                        // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
-                                        Section::Obs | Section::Shortcuts if self.music => note(core(lang,keys::WORKSPACE_VOICE_ONLY)).into_any_element(),
-                                        Section::Obs => {
-                                            let (connection, timing) = self.obs.render(lang, cx, on_order);
-                                            crate::part::columns(
-                                                connection,
-                                                crate::part::stack().child(timing).child(self.scenes.render(lang, {
-                                                    let entity = entity.clone();
-                                                    Rc::new(move |edit, window, cx| {
-                                                        entity.update(cx, |this, cx| {
-                                                            this.scenes.edit(edit, window, cx);
-                                                            cx.notify();
-                                                        })
-                                                    })
-                                                })),
-                                            )
-                                            .into_any_element()
-                                        }
-                                        Section::Shortcuts => {
-                                            let on: hotkeys::OnEdit = {
-                                                let entity = entity.clone();
-                                                Rc::new(move |edit, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.hotkeys.edit(edit, &mut this.desktop.borrow_mut(), this.lang, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                })
-                                            };
-                                            // ホットキーの行は名前のほかに約 334px を使うので、2列の1列には収まらない。
-                                            // 一覧は2列の上に全幅で置き、一覧から選ぶ・アプリのキーをその下の2列に振り分ける。
-                                            crate::part::stack()
-                                                .child(crate::part::across(
-                                                    self.hotkeys.render(lang, &self.desktop.borrow(), on.clone()),
-                                                ))
-                                                .child(crate::part::columns(
-                                                    self.hotkeys.render_list(lang, on),
-                                                    settings::app_keys(lang),
-                                                ))
-                                                .into_any_element()
-                                        }
-                                        Section::System => crate::part::columns(
-                                            crate::part::stack()
-                                                .child(settings::desktop(
-                                                    lang,
-                                                    self.desktop.borrow().tray_error.as_deref(),
-                                                ))
-                                                .child(settings::diagnostics(
-                                                    lang,
-                                                    self.stats.as_ref(),
-                                                    send.clone(),
-                                                )),
-                                            crate::part::stack()
-                                                .child(settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold))
-                                                .child(settings::plugins(
-                                                    lang,
-                                                    self.cleared.as_ref(),
-                                                    send,
-                                                )),
-                                        )
-                                        .into_any_element(),
-                                        Section::Help => crate::part::columns(
-                                            settings::trouble(
-                                                lang,
-                                                self.desktop.borrow().tray_error.is_none(),
-                                            ),
-                                            settings::glossary(lang),
-                                        )
-                                        .into_any_element(),
-                                    },
+                                    self.render_section(lang, send, on_order, cx),
                                     lang,
                                 )),
-                                Page::Vst => this.child(crate::part::columns(
-                                    self.vst.render(lang, &self.favorites, cx, send.clone(), {
-                                        let entity = entity.clone();
-                                        move |path, window, cx| {
-                                            entity.update(cx, |this, cx| {
-                                                this.toggle_favorite(path, window, cx);
-                                                cx.notify();
-                                            })
-                                        }
+                                Page::Vst => this.child(self.render_rack(lang, true, send, cx)),
+                                // 音楽鑑賞のエフェクト：音の通り道の下に、選んだ子を1つ出す。
+                                Page::Sound if self.music => this
+                                    .child(crate::part::across(
+                                        self.render_music_path(lang, entity.clone()),
+                                    ))
+                                    .child(match self.shown_part() {
+                                        Some(part) => self.render_sound_part(part, lang, send, cx),
+                                        None => self.render_rack(lang, false, send, cx),
                                     }),
-                                    crate::part::stack()
-                                        .child(self.vst.render_scan(lang, send.clone()))
-                                        .child(self.scan_folders.render(
-                                            lang,
-                                            self.vst.scanning(),
-                                            send.clone(),
-                                        ))
-                                        .children(self.vst.render_failures(lang, send)),
+                                Page::Sound => this.child(self.render_sound_part(
+                                    self.sound_part,
+                                    lang,
+                                    send,
+                                    cx,
                                 )),
-                                Page::Sound => this.child(match self.shown_part() {
-                                    // 1つの区画の子も、広い窓では2列と同じ幅まで広げる（中央の半分以上を空けない、DESIGN 10.8）。
-                                    Part::Modes => {
-                                        crate::part::across(self.presets.render(
-                                            lang,
-                                            self.modes.current(),
-                                            self.modes.render_status(lang, send.clone()),
-                                            cx,
-                                            send,
-                                        ))
-                                    }
-                                    Part::Check => crate::part::across(self.voice.render(
-                                        lang,
-                                        self.phase == Phase::Running,
-                                        cx,
-                                        send,
+                                Page::Connect => this
+                                    .child(self.render_change_purpose(lang, cx))
+                                    .child(crate::part::columns(
+                                        self.render_connect_form(lang, cx),
+                                        div().child(self.live.render(lang, send)),
                                     )),
-                                    // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。補足は2列の上。
-                                    // 「いま抑えている量」を出す所はここで1回だけ決め、カードと「いまの効き」の両方へ渡す（DESIGN 6）。
-                                    part => {
-                                        let running = self.phase.running();
-                                        let reduction = peak::reduction(self.sound.true_peak.reading(), running);
-                                        crate::part::stack().children(self.sound.render_lead(lang, part)).child(crate::part::beside(
-                                            self.sound.render(lang, part, self.modes.armed(), reduction, send),
-                                            self.sound.render_effect(
-                                                lang,
-                                                part,
-                                                running,
-                                                reduction,
-                                                &self.reductions,
-                                                Instant::now(),
-                                            ),
-                                        ))
-                                    }
-                                }),
-                                Page::Connect => this.child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(
-                                            Button::new("change-purpose")
-                                                .label(label)
-                                                .outline()
-                                                .disabled(self.phase.busy() || self.modes.armed())
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    if !this.phase.busy() && !this.refuse_locked() {
-                                                        this.change.ask(None);
-                                                    }
-                                                    cx.notify();
-                                                })),
-                                        )
-                                        .when(self.modes.armed(), |this| {
-                                            this.child(note(core(lang, keys::REASON_LOCKED)))
-                                        }),
-                                ).child(crate::part::columns(
-                                    self.connect.render(
-                                        self.phase,
-                                        self.modes.armed(),
-                                        lang,
-                                        self.asio_pair
-                                            .filter(|_| self.channel_scan)
-                                            .map(|current| crate::connect::InputSignal {
-                                                current,
-                                                heard: (!self.channel_signal.is_empty())
-                                                    .then_some(self.channel_heard.as_slice()),
-                                            }),
-                                        cx,
-                                        crate::connect::Actions {
-                                            on_start: Box::new({
-                                                let entity = entity.clone();
-                                                move |_, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        if this.phase == Phase::Running {
-                                                            this.restart_chosen(cx);
-                                                        } else {
-                                                            this.start_chosen(cx);
-                                                        }
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            on_apps: Box::new({
-                                                let entity = entity.clone();
-                                                move |_, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.send(Command::Mix(MixAction::Apps));
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            on_switch: Box::new({
-                                                let entity = entity.clone();
-                                                move |window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.connect.switch_purpose(window, cx);
-                                                        // 選択を替えても選んだ通知は出ないので、アプリの一覧はここで読む。
-                                                        if this.connect.uses_app(cx) {
-                                                            this.send(Command::Mix(MixAction::Apps));
-                                                        }
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            on_use_pair: Rc::new(move |pair, _, cx| {
-                                                entity.update(cx, |this, cx| {
-                                                    this.use_input_pair(pair);
-                                                    cx.notify();
-                                                })
-                                            }),
-                                        },
-                                    ),
-                                    div().when(!self.music, |this| this.child(self.live.render(lang, send))),
-                                )),
                             }
                                     }),
                                 ),
@@ -2475,6 +2884,8 @@ impl Render for MainView {
 struct Banner {
     message: Option<Message>,
     lang: Lang,
+    /// 並びの画面へ移るボタンの名前（使い道で行き先が違う）。
+    vst_open: &'static str,
     /// 音声が止まっていて、始められる。
     can_start: bool,
     entity: Entity<MainView>,
@@ -2489,17 +2900,13 @@ impl RenderOnce for Banner {
         }
         let live = self.message.is_some();
         let progress = crate::part::arrival("message", live, window, cx);
-        match (progress, self.message.or_else(|| last.read(cx).clone())) {
-            (Some(progress), Some(message)) => message_banner(
-                message,
-                self.lang,
-                self.can_start,
-                &self.entity,
-                self.inset,
-                progress,
-                live,
-            )
-            .into_any_element(),
+        match (
+            progress,
+            self.message.clone().or_else(|| last.read(cx).clone()),
+        ) {
+            (Some(progress), Some(message)) => {
+                message_banner(message, &self, progress, live).into_any_element()
+            }
             _ => Empty.into_any_element(),
         }
     }
@@ -2511,13 +2918,18 @@ impl RenderOnce for Banner {
 /// 閉じて消えていく間（`live` が偽）は見た目だけを残す：下を押させ、ⓘ・ボタンを描かず、Alert として読ませない。
 fn message_banner(
     message: Message,
-    lang: Lang,
-    can_start: bool,
-    entity: &Entity<MainView>,
-    inset: Pixels,
+    banner: &Banner,
     progress: f32,
     live: bool,
 ) -> impl IntoElement {
+    let Banner {
+        lang,
+        vst_open,
+        can_start,
+        ref entity,
+        inset,
+        message: _,
+    } = *banner;
     let close = entity.clone();
     div()
         .absolute()
@@ -2564,7 +2976,7 @@ fn message_banner(
                             let (open, start) = (entity.clone(), entity.clone());
                             this.child(
                                 Button::new("message-open-vst")
-                                    .label(core(lang, keys::VST_OPEN_PAGE))
+                                    .label(vst_open)
                                     .icon(IconName::ChevronRight)
                                     .outline()
                                     .xsmall()
@@ -2614,7 +3026,7 @@ fn message_banner(
                                     .child({
                                         let entity = entity.clone();
                                         Button::new("message-editor-open-vst")
-                                            .label(core(lang, keys::VST_OPEN_PAGE))
+                                            .label(vst_open)
                                             .icon(IconName::ChevronRight)
                                             .outline()
                                             .xsmall()
@@ -2701,10 +3113,7 @@ fn goto(entity: &Entity<MainView>) -> crate::prep::OnGoto {
             match goto {
                 Goto::Connect => this.open(Page::Connect),
                 Goto::Sound(part) => this.open_sound_part(part),
-                Goto::Settings(section) => {
-                    this.settings_section = section;
-                    this.open(Page::Settings)
-                }
+                Goto::Settings(section) => this.open_settings(section),
             }
             cx.notify();
         })

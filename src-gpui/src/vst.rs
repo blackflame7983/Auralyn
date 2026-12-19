@@ -275,16 +275,18 @@ impl VstPage {
     }
 
     /// ホームの右の列の先頭に置く短い一覧：通す・外すと編集だけ。足す・並べ替えるのは VST の画面で。
+    /// `open_label` はその画面へ移るボタンの名前（使い道で行き先が違う）。
     pub fn render_quick(
         &self,
         lang: Lang,
+        open_label: &'static str,
         send: OnCommand,
         on_open: impl Fn(&mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         card(
             core(lang, keys::RAIL_VST),
             Button::new("vst-quick-open")
-                .label(core(lang, keys::VST_OPEN_PAGE))
+                .label(open_label)
                 .ghost()
                 .small()
                 .on_click(move |_, window, cx| on_open(window, cx)),

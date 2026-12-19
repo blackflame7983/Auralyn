@@ -1,4 +1,5 @@
-//! 設定の画面（外観・OBS連携・ホットキー・システム・困ったときのタブ）：表示言語・外観（テーマ）と、Windows との連携（トレイ・グローバルショートカット）の状態と、版。診断（稼働統計）と、読み込みを止めた VST のリセット。
+//! 設定の画面（声は外観・OBS連携・ホットキー・システム・困ったとき、音楽鑑賞は接続・プラグイン管理・外観・システム・困ったとき）：
+//! 表示言語・外観（テーマ）・オーロラと波形の演出、Windows との連携（トレイ・グローバルショートカット）の状態と、版。診断（稼働統計）と、読み込みを止めた VST のリセット。
 //! 困ったとき（症状ごとの次の1手と、公式サイトのドキュメントへのリンク）と、言葉の意味（user-docs の用語集から）。
 //! 自動起動・更新・音声処理の調整・再起動は、まだこの画面に無い。数え方の規則は `auralyn-ui-model` の `diagnostics`。
 
@@ -9,6 +10,7 @@ use std::sync::LazyLock;
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -29,6 +31,9 @@ pub enum Section {
     Shortcuts,
     System,
     Help,
+    /// 音楽鑑賞だけ。声は左のレールの「接続」と「VST」が受け持つ。
+    Connect,
+    Plugins,
 }
 
 impl Section {
@@ -40,6 +45,29 @@ impl Section {
         Section::Help,
     ];
 
+    /// 音楽鑑賞の区切り。
+    pub const MUSIC_ALL: [Section; 5] = [
+        Section::Connect,
+        Section::Plugins,
+        Section::Appearance,
+        Section::System,
+        Section::Help,
+    ];
+
+    /// 使い道ごとの区切りの並び。
+    pub fn list(music: bool) -> &'static [Section] {
+        if music {
+            &Self::MUSIC_ALL
+        } else {
+            &Self::ALL
+        }
+    }
+
+    /// はじめに開く区切り。
+    pub fn first(music: bool) -> Section {
+        Self::list(music)[0]
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Section::Appearance => keys::APPEARANCE,
@@ -47,6 +75,8 @@ impl Section {
             Section::Shortcuts => keys::SETTINGS_SHORTCUTS,
             Section::System => keys::SETTINGS_SYSTEM,
             Section::Help => keys::HELP_TROUBLE,
+            Section::Connect => keys::RAIL_CONNECT,
+            Section::Plugins => keys::PLUGINS_TITLE,
         }
     }
 }
@@ -143,6 +173,37 @@ pub fn appearance(
     .hint(lang, core(lang, keys::THEME_NOTE))
 }
 
+/// オーロラと波形を出すか。OFF にしても操作は変わらない。
+pub fn visuals(
+    lang: Lang,
+    enabled: bool,
+    on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    card(
+        core(lang, keys::VISUALS_TITLE),
+        Switch::new("visuals-toggle")
+            .checked(enabled)
+            .accessibility_label(core(lang, keys::VISUALS_TITLE))
+            .on_click(move |on, window, cx| on_toggle(*on, window, cx)),
+        note(core(lang, keys::VISUALS_NOTE)),
+    )
+    .icon(IconName::Sparkles)
+}
+
+/// 起動したときの動き。音声は自動で始めない。
+pub fn startup_note(lang: Lang) -> impl IntoElement {
+    card(
+        core(lang, keys::STARTUP_TITLE),
+        div(),
+        note(core_with(
+            lang,
+            keys::STARTUP_NOTE,
+            &[("start", &core(lang, keys::START))],
+        )),
+    )
+    .icon(IconName::Play)
+}
+
 /// 1行：名前と、使えるか（使えないなら理由）。
 fn status(lang: Lang, name: &'static str, error: Option<&str>) -> impl IntoElement {
     div()
@@ -163,7 +224,7 @@ fn status(lang: Lang, name: &'static str, error: Option<&str>) -> impl IntoEleme
 }
 
 /// 画面の中のキー（#985）。変えられないので一覧だけ。
-pub fn app_keys(lang: Lang) -> impl IntoElement {
+pub fn app_keys(lang: Lang, music: bool) -> impl IntoElement {
     card(
         core(lang, keys::APP_KEYS),
         div(),
@@ -171,7 +232,7 @@ pub fn app_keys(lang: Lang) -> impl IntoElement {
             .flex()
             .flex_col()
             .gap_2()
-            .children(crate::shell::app_keys(lang).map(|(name, key)| {
+            .children(crate::shell::app_keys(lang, music).map(|(name, key)| {
                 div()
                     .flex()
                     .justify_between()

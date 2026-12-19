@@ -2,10 +2,10 @@
 title: "Home overview"
 description: "Understand live status, volume and entry points for checks."
 order: 5
-uiLabels: ["Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Unmute", "At 0%: reset to 100%", "Sound flow", "Playback source", "Choose a preset", "Switch", "Source volume", "Switch to music", "Switch to voice", "Save & manage", "Restore previous", "Bypassing all VSTs to compare with the original sound. Peak protection settings are unchanged."]
+uiLabels: ["Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Unmute", "At 0%: reset to 100%", "Sound flow", "Playback source", "Choose a preset", "Switch", "Source volume", "Switch to music", "Switch to voice", "Save & manage", "Restore previous", "Bypassing all VSTs to compare with the original sound. Peak protection settings are unchanged.", "Home", "Effects", "Connection settings", "Appearance", "No playback source or output chosen yet", "Comparing with original", "The waveform appears when sound arrives.", "Aurora and waveform visuals", "Aurora and waveform visuals are off. Every control still works.", "Open Effects", "Sound path"]
 ---
 
-This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see follows the use that is open. When Auralyn starts, it opens the last use, and audio stays stopped. To change uses, press “Switch to music” or “Switch to voice” in “Connection” on the left.
+This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see follows the use that is open. When Auralyn starts, it opens the last use, and audio stays stopped. For voice, the left rail is “Home”, “Sound”, “VST”, “Connection” and “Settings”. For listening to music, it is “Home”, “Effects” and “Settings”. To change uses, press “Switch to music” or “Switch to voice” in “Connection” on the left for voice, or in “Connection” under “Settings” for music.
 
 When you start Auralyn for the first time (no saved connection yet), Home shows only “Setup”. See [First setup](./setup.md#first-steps).
 
@@ -79,11 +79,15 @@ Press “Lock controls” to stop device and VST setup changes; the button then 
 
 ### Current status (see whether sound is playing) {#music-stage}
 
-Read the top band the same way as for streaming and calls. The audio path shows the playback source and output names joined by an arrow. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. The band has no Voice Check button, and “Voice path” does not appear.
+Read the top band the same way as for streaming and calls. The audio path shows the playback source and output names joined by an arrow. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. The band has no Voice Check button, and “Voice path” does not appear. The left rail is “Home”, “Effects” and “Settings”. Ctrl+1–3 open those pages in the same order.
 
-The middle of Home has two columns: “Sound flow” and “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
+At the top of Home is the “Sound flow” stage. Under the path and status row, it shows the aurora and waveform. If no connection is chosen yet, it says “No playback source or output chosen yet”. The row has “Connection settings” and “Appearance”. “Connection settings” opens “Connection” under “Settings”, and “Appearance” opens “Appearance” under “Settings”. While comparing, it says “Comparing with original”.
 
-After a few seconds of silence, a hint appears under “Sound flow”. If Auralyn recognizes the virtual cable pair, the hint names the output to select in your player. The hint stays hidden while sound is arriving, while processing is stopped, or when you capture application audio directly.
+While audio is stopped, and until the first values arrive after start, the stage shows only a calm aurora and “The waveform appears when sound arrives.” When sound is arriving, the aurora brightens with the level, and the “Before” and “After” waveforms scroll. When animation effects are off in Windows, and when the input is silent, the waveform does not scroll and shows only the current level. If you turn off “Aurora and waveform visuals” in “Appearance” under “Settings”, the stage says “Aurora and waveform visuals are off. Every control still works.” and draws neither the aurora nor the waveform.
+
+The middle of Home has two columns: “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
+
+After a few seconds of silence, a hint appears under the stage. If Auralyn recognizes the virtual cable pair, the hint names the output to select in your player. The hint stays hidden while sound is arriving, while processing is stopped, or when you capture application audio directly.
 
 ### Playback source and output meters (check the level) {#music-meters}
 
@@ -93,17 +97,17 @@ The bar's scale and colors, what appears while stopped, and “A bit low”, “
 
 ### Sound flow {#music-flow}
 
-“Sound flow” overlays the level before and after processing on a single band. The legend reads “Before” and “After”. There is no shaded speech-level range. Do not use it to read your listening level. When it appears and disappears is the same as for [Voice flow](#flow).
+The stage waveform overlays the level before and after processing. The legend reads “Before” and “After”. There is no shaded speech-level range. Do not use it to read your listening level. When visuals are off, the waveform is not shown.
 
 ### Shape the sound (process with a VST) {#music-sound}
 
-Read the “VST” card the same way as [for streaming and calls](#sound). The noise reduction and voice shaping guidance for streaming and calls is not shown.
+Read the “VST” card the same way as [for streaming and calls](#sound). The noise reduction and voice shaping guidance for streaming and calls is not shown. To add or reorder VSTs, open “VST” under “Effects” with “Open Effects”.
 
-“Presets” shows the active preset name, “Choose a preset” with “Switch”, “Restore previous”, and “Save & manage”. The card appears even when there are no presets yet. In that case, save the current sound from “Save & manage”. “Save & manage” opens “Presets” under “Sound”, where you can save, rename, duplicate and delete presets. For listening to music, you can use “Reduce loud peaks” and “Presets”. Music and voice keep separate presets, and switching uses does not mix them.
+“Presets” shows the active preset name, “Choose a preset” with “Switch”, “Restore previous”, and “Save & manage”. The card appears even when there are no presets yet. In that case, save the current sound from “Save & manage”. “Save & manage” opens “Presets” under “Effects”, where you can save, rename, duplicate and delete presets. For listening to music, “Effects” has “VST”, “Presets” and “Reduce loud peaks”. The “Sound path” at the top shows the VST and loud-peak stages; press a stage to open that child. Music and voice keep separate presets, and switching uses does not mix them.
 
 ### Check the connection (see whether it is connected) {#music-audio-check}
 
-Home for listening to music does not show “Check the connection”. Check the audio path on the top band and the incoming sound on “Playback source” in the right column. To change devices, open “Connection” on the left.
+Home for listening to music does not show “Check the connection”. Check the audio path on the stage and the top band, and the incoming sound on “Playback source” in the right column. To change devices, open “Connection” under “Settings”.
 
 ### Controls on the right of the screen (stop or compare the sound) {#music-output}
 

@@ -2,7 +2,7 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music", "Switch to voice", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio."]
+uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music", "Switch to voice", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings"]
 ---
 
 ## What to do first {#first-steps}
@@ -26,9 +26,9 @@ If you use Voicemeeter Banana's main virtual input, follow the [VAIO steps](#ban
 1. On first launch, choose “Listen to music” in “Setup”. Select the playback input and the device you listen on, such as your headphones.
 2. Follow the hint to check your player's output. For example, if Auralyn's input is CABLE Output, send your player to CABLE Input. Choose a different output for Auralyn to keep sound from feeding back into the same cable.
 3. Lower the volume on your listening device, then press “Save settings and start”. If a switch confirmation appears, read “This saves the current settings and stops audio. Check your devices and volume before starting again.” and press “Switch to music”. Press “Cancel” to stay. After the switch, Auralyn shows “Check your devices and volume before starting audio.” Check them, then press “Start audio”. When the top band says “Running”, play a song.
-4. Check that the “Playback source” bar moves and you can hear the music. After adding a VST, press “Bypass VST” to hear the difference. To change devices later, open “Connection” on the left.
+4. Check that the “Playback source” bar moves and you can hear the music. After adding a VST, press “Bypass VST” to hear the difference. To change devices later, open “Connection” under “Settings”.
 
-If Auralyn blocks a loop through the same virtual cable, change the output in “Connection”. Check for feedback paths yourself if you renamed a device or use an external mixer.
+If Auralyn blocks a loop through the same virtual cable, change the output in “Connection” under “Settings”. Check for feedback paths yourself if you renamed a device or use an external mixer.
 
 If a selected device disappears during setup, the selection clears. Reconnect the device and select it again, checking for other devices with the same name.
 
@@ -38,13 +38,13 @@ If there is no sound, see [No sound](./troubleshooting.md#no-sound).
 
 1. Stop playback and lower the volume on your listening device. Send your player to Voicemeeter Input. Route Banana's VAIO strip to the output connected to your listening device, such as A1. Other apps using VAIO will go through the same effects.
 2. In Banana's System Settings / Options, enable PATCH INSERT for both sides of VAIO. The main VAIO stereo pair is 7/8. AUX and other editions use different channel assignments.
-3. On first launch, select “Listen to music” and press “Choose ASIO in Connection”. If you already set up audio, open “Connection”. If the current use is voice, press “Switch to music”, confirm, then choose music listening, ASIO and the Voicemeeter Insert Virtual ASIO driver.
+3. On first launch, select “Listen to music” and press “Choose ASIO in Connection”. If you already set up audio, open “Connection” under “Settings”. If the current use is voice, press “Switch to music”, confirm, then choose music listening, ASIO and the Voicemeeter Insert Virtual ASIO driver.
 4. Set “Input channels” to 7/8 and “Return routing” to “Return to matching channels (Insert)”. Check both settings before starting audio, especially if you have a saved connection.
 5. Play a track quietly. If you still hear it when you mute Auralyn, stop playback and check PATCH INSERT and any other routes playing the original audio. Stop playback before quitting Auralyn, as the original audio may return at a different volume.
 
 ## Choose what to use it for {#purpose}
 
-“Setup” is a single card that appears on Home only while there is no saved connection yet. Once audio has started, it no longer appears. To change devices after that, open “Connection” on the left. To change between music and voice, use “Switch to music” or “Switch to voice” in “Connection”.
+“Setup” is a single card that appears on Home only while there is no saved connection yet. Once audio has started, it no longer appears. To change devices after that, open “Connection” on the left for voice, or “Connection” under “Settings” for listening to music. To change between music and voice, use “Switch to music” or “Switch to voice” in “Connection” for voice, or in “Connection” under “Settings” for music.
 
 1. Under “What will you use it for?”, choose “Stream with OBS”, “Calls (Discord, etc.)”, “Hear my own voice” or “Listen to music”.
 2. Check the suggested input and output. Choose a device if a field is empty or shows the wrong one.

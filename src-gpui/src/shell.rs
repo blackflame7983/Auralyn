@@ -26,7 +26,7 @@ const RAIL_ITEM_HEIGHT: f32 = 56.;
 /// レールの1項目のボタンの左右の余白。部品の既定（10px）を外し、レールの中の幅をすべて名前に使う。
 const RAIL_ITEM_PADDING_X: f32 = 0.;
 /// 子の列の幅と、1項目の高さ。
-const SUBNAV_WIDTH: f32 = 168.;
+pub(crate) const SUBNAV_WIDTH: f32 = 168.;
 const SUBNAV_ITEM_HEIGHT: f32 = 34.;
 /// 帯の高さ（`h-12`）。
 const BAND_HEIGHT: f32 = 48.;
@@ -41,18 +41,10 @@ pub enum Page {
     Settings,
 }
 
-impl Page {
-    /// 行き先へ移るキー（`bind_keys` と同じ並び）。
-    fn shortcut(self) -> &'static str {
-        match self {
-            Page::Home => "Ctrl+1",
-            Page::Sound => "Ctrl+2",
-            Page::Vst => "Ctrl+3",
-            Page::Connect => "Ctrl+4",
-            Page::Settings => "Ctrl+5",
-        }
-    }
+/// レールの上から順に割り当てるキー（`bind_keys` と同じ並び）。
+const PAGE_KEYS: [&str; 5] = ["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"];
 
+impl Page {
     const ALL: [Page; 5] = [
         Page::Home,
         Page::Sound,
@@ -60,6 +52,15 @@ impl Page {
         Page::Connect,
         Page::Settings,
     ];
+
+    /// 音楽鑑賞は3画面。接続は設定の中、VST はエフェクトの中にある。
+    const MUSIC: [Page; 3] = [Page::Home, Page::Sound, Page::Settings];
+
+    /// レールに並べる行き先と、その行き先へ移るキー。
+    fn rail_entries(music: bool) -> impl Iterator<Item = (Page, &'static str)> {
+        let pages: &'static [Page] = if music { &Self::MUSIC } else { &Self::ALL };
+        pages.iter().copied().zip(PAGE_KEYS)
+    }
 
     fn id(self) -> &'static str {
         match self {
@@ -81,12 +82,13 @@ impl Page {
         }
     }
 
-    /// レールに出す短い名前。
-    pub fn label(self, lang: Lang) -> &'static str {
+    /// レールに出す短い名前。音楽鑑賞では、音づくりの場所を「エフェクト」と呼ぶ。
+    pub fn label(self, lang: Lang, music: bool) -> &'static str {
         core(
             lang,
             match self {
                 Page::Home => keys::RAIL_HOME,
+                Page::Sound if music => keys::RAIL_EFFECTS,
                 Page::Sound => keys::RAIL_SOUND,
                 Page::Vst => keys::RAIL_VST,
                 Page::Connect => keys::RAIL_CONNECT,
@@ -96,10 +98,10 @@ impl Page {
     }
 
     /// 読み上げとツールチップとページの題名の名前。接続だけ、短い名前では中身が伝わらないので補う。
-    pub fn name(self, lang: Lang) -> &'static str {
+    pub fn name(self, lang: Lang, music: bool) -> &'static str {
         match self {
             Page::Connect => core(lang, keys::RAIL_CONNECT_NAME),
-            page => page.label(lang),
+            page => page.label(lang, music),
         }
     }
 }
@@ -109,7 +111,8 @@ actions!(
     [GoHome, GoSound, GoVst, GoConnect, GoSettings, OpenHelp]
 );
 
-/// 画面の中のキー（#985）。行き先はレールの並びの順に Ctrl+1〜5、F1 はヘルプ。
+/// 画面の中のキー（#985）。行き先はレールの並びの順に Ctrl+1〜5（音楽鑑賞は Ctrl+1〜3）、F1 はヘルプ。
+/// 音楽鑑賞で Ctrl+3〜5 が指す先は `MainView::handle_keys` が決める。
 /// 範囲を付けない割り当ては、gpui-pre 0.3.14 では部品の範囲つきの割り当てより先に試される（深さが最大の扱い）。
 /// Esc は選ぶ欄・小窓・入力欄が使うので結ばない（結ぶと部品の Esc が効かなくなる）。お知らせを閉じる Esc は、部品が受けなかったものをキーの観察で拾う（`MainView::new`）。
 pub fn bind_keys(cx: &mut App) {
@@ -123,11 +126,10 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// 画面の中のキーの一覧：名前とキー。設定のショートカットに出す（`bind_keys` と同じ並び）。
-pub fn app_keys(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)> {
-    Page::ALL
-        .into_iter()
-        .map(move |page| (page.name(lang), page.shortcut()))
+/// 画面の中のキーの一覧：名前とキー。設定の画面に出す（レールに出る行き先だけ）。
+pub fn app_keys(lang: Lang, music: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
+    Page::rail_entries(music)
+        .map(move |(page, key)| (page.name(lang, music), key))
         .chain([
             (core(lang, keys::RAIL_HELP), "F1"),
             (core(lang, keys::APP_KEYS_VALUE), "Enter / Esc"),
@@ -137,9 +139,11 @@ pub fn app_keys(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)
 
 /// 左のレール。窓の高さいっぱいで、縦にはスクロールしない。下の端に、困ったとき（ヘルプ）の入口を置く。
 /// `help` は困ったときを開いているか（そのときは設定でなくヘルプを今の行き先として示す）。
+/// `music` は音楽鑑賞の使い道（行き先が3つになる）。
 pub fn rail(
     current: Page,
     help: bool,
+    music: bool,
     lang: Lang,
     on_select: impl Fn(Page, &mut Window, &mut App) + 'static,
     on_help: impl Fn(&mut Window, &mut App) + 'static,
@@ -161,14 +165,14 @@ pub fn rail(
         .border_color(color::border())
         // 面は3段（地・カード・ポップアップ）。レールは地の色にして、カードと明るさで分ける（DESIGN 5.1）。
         .bg(color::background())
-        .children(Page::ALL.map(|page| {
+        .children(Page::rail_entries(music).map(|(page, key)| {
             let on_select = on_select.clone();
             rail_item(
                 page.id(),
                 page.icon(),
-                page.label(lang),
-                page.name(lang),
-                Some(page.shortcut()),
+                page.label(lang, music),
+                page.name(lang, music),
+                Some(key),
                 page == current && !help,
             )
             .on_click(move |_, window, cx| on_select(page, window, cx))
@@ -546,15 +550,9 @@ fn badge(text: SharedString) -> impl IntoElement {
         .child(text)
 }
 
-/// 状態の札。動いているかを、色の点と文字の両方で示す。
-fn status_chip(phase: Phase, lang: Lang) -> impl IntoElement {
-    let dot = match phase {
-        Phase::Running => color::success(),
-        // 設定済みで止まっているのが、配信者にとって危ない状態。未設定は故障ではないので中立にする（DESIGN 6）。
-        Phase::Stopped => color::meter_danger(),
-        _ => color::muted(),
-    };
-    let text = core(
+/// 音声の状態の呼び名。帯の札と、音楽鑑賞のホームの舞台が使う。
+pub fn status_label(phase: Phase, lang: Lang) -> &'static str {
+    core(
         lang,
         match phase {
             Phase::Unconfigured => keys::STATUS_UNCONFIGURED,
@@ -563,7 +561,18 @@ fn status_chip(phase: Phase, lang: Lang) -> impl IntoElement {
             Phase::Running => keys::STATUS_RUNNING,
             Phase::Stopping => keys::STOPPING,
         },
-    );
+    )
+}
+
+/// 状態の札。動いているかを、色の点と文字の両方で示す。
+fn status_chip(phase: Phase, lang: Lang) -> impl IntoElement {
+    let dot = match phase {
+        Phase::Running => color::success(),
+        // 設定済みで止まっているのが、配信者にとって危ない状態。未設定は故障ではないので中立にする（DESIGN 6）。
+        Phase::Stopped => color::meter_danger(),
+        _ => color::muted(),
+    };
+    let text = status_label(phase, lang);
     div()
         .id("status")
         .role(Role::Status)
@@ -593,7 +602,7 @@ fn button_label(phase: Phase, lang: Lang) -> &'static str {
 #[cfg(test)]
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
-    use super::{Page, RAIL_BORDER, RAIL_INSET_X, RAIL_ITEM_PADDING_X, RAIL_WIDTH};
+    use super::{app_keys, Page, RAIL_BORDER, RAIL_INSET_X, RAIL_ITEM_PADDING_X, RAIL_WIDTH};
     use crate::i18n::{core, keys, Lang};
     use crate::typeface;
     use gpui_kit::FontWeight;
@@ -608,17 +617,45 @@ mod tests {
     #[test]
     fn every_rail_name_fits_the_rail_in_bold() {
         for lang in [Lang::Ja, Lang::En] {
-            let names = Page::ALL
-                .map(|page| page.label(lang))
-                .into_iter()
-                .chain([core(lang, keys::RAIL_HELP)]);
-            for name in names {
-                let width = typeface::width(name, TEXT_XS, FontWeight::BOLD);
-                assert!(
-                    width <= RAIL_NAME_WIDTH,
-                    "{lang:?} のレールの名前「{name}」は太字で {width:.1}px あり、レールの {RAIL_NAME_WIDTH}px に収まりません"
-                );
+            for music in [false, true] {
+                let names = Page::rail_entries(music)
+                    .map(|(page, _)| page.label(lang, music))
+                    .chain([core(lang, keys::RAIL_HELP)]);
+                for name in names {
+                    let width = typeface::width(name, TEXT_XS, FontWeight::BOLD);
+                    assert!(
+                        width <= RAIL_NAME_WIDTH,
+                        "{lang:?} のレールの名前「{name}」は太字で {width:.1}px あり、レールの {RAIL_NAME_WIDTH}px に収まりません"
+                    );
+                }
             }
+        }
+    }
+
+    /// 声は5画面、音楽鑑賞は3画面。設定に出すキーの一覧は、レールの並びと同じにする。
+    #[test]
+    fn the_key_list_follows_the_rail_of_each_purpose() {
+        for lang in [Lang::Ja, Lang::En] {
+            for (music, pages) in [
+                (false, &Page::ALL[..]),
+                (true, &[Page::Home, Page::Sound, Page::Settings][..]),
+            ] {
+                let listed: Vec<_> = app_keys(lang, music)
+                    .filter(|(_, key)| key.starts_with("Ctrl+"))
+                    .collect();
+                let expected: Vec<_> = pages
+                    .iter()
+                    .zip(["Ctrl+1", "Ctrl+2", "Ctrl+3", "Ctrl+4", "Ctrl+5"])
+                    .map(|(page, key)| (page.name(lang, music), key))
+                    .collect();
+                assert_eq!(listed, expected);
+                assert!(app_keys(lang, music).any(|(_, key)| key == "F1"));
+            }
+            assert_eq!(
+                Page::Sound.label(lang, true),
+                core(lang, keys::RAIL_EFFECTS)
+            );
+            assert_eq!(Page::Sound.label(lang, false), core(lang, keys::RAIL_SOUND));
         }
     }
 }

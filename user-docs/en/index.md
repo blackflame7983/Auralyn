@@ -2,12 +2,12 @@
 title: "Getting started"
 description: "Learn the path from microphone adjustments to streaming or calls."
 order: 1
-uiLabels: ["Start audio", "Switch to music", "Switch to voice", "Connection"]
+uiLabels: ["Start audio", "Switch to music", "Switch to voice", "Connection", "Settings"]
 ---
 
 ## What Auralyn does {#overview}
 
-Auralyn processes microphone audio with noise reduction, voice adjustments and external VST effects. You can also listen to a player’s sound through a VST. Audio stays stopped when Auralyn starts, so press “Start audio” when you want to listen or send sound. To change between music and voice, use “Switch to music” or “Switch to voice” in “Connection” on the left. Set up and listen before a stream or call.
+Auralyn processes microphone audio with noise reduction, voice adjustments and external VST effects. You can also listen to a player’s sound through a VST. Audio stays stopped when Auralyn starts, so press “Start audio” when you want to listen or send sound. To change between music and voice, use “Switch to music” or “Switch to voice” in “Connection” on the left for voice, or in “Connection” under “Settings” for listening to music. Set up and listen before a stream or call.
 
 ## What you need {#requirements}
 

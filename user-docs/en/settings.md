@@ -2,12 +2,12 @@
 title: "Settings reference"
 description: "Find the right page and understand when to change it."
 order: 8
-uiLabels: ["Connection", "Input purpose", "Connection method", "Input source", "Output", "Quality and latency", "Separate monitor and broadcast outputs", "Voice (streaming, calls)", "Music listening", "Switch", "Start audio", "Apply changes", "No changes yet", "Unavailable while locked", "Application audio (WASAPI)", "Presets", "Sound", "Noise reduction", "Shape voice", "Reduce loud peaks", "Voice Check", "Reverb", "Sibilance (s sounds)", "Current effect", "Limit the broadcast peak level", "Detailed settings", "Lock controls", "Settings", "OBS", "Connect to OBS", "Not connected", "Connected", "Scene routing", "No routing", "Preset with the same name", "Choose per scene", "Choose preset", "Appearance", "Gaming", "Hotkeys", "System", "Windows integration", "Diagnostics", "Stream mix diagnostics", "Plugin management", "Refresh statistics", "Reset blocklist", "VSTs that couldn’t load", "Retry", "Switch to music", "Switch to voice", "Cancel", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Switch to voice to edit OBS settings and shortcuts."]
+uiLabels: ["Connection", "Input purpose", "Connection method", "Input source", "Output", "Quality and latency", "Separate monitor and broadcast outputs", "Voice (streaming, calls)", "Music listening", "Switch", "Start audio", "Apply changes", "No changes yet", "Unavailable while locked", "Application audio (WASAPI)", "Presets", "Sound", "Noise reduction", "Shape voice", "Reduce loud peaks", "Voice Check", "Reverb", "Sibilance (s sounds)", "Current effect", "Limit the broadcast peak level", "Detailed settings", "Lock controls", "Settings", "OBS", "Connect to OBS", "Not connected", "Connected", "Scene routing", "No routing", "Preset with the same name", "Choose per scene", "Choose preset", "Appearance", "Gaming", "Hotkeys", "System", "Windows integration", "Diagnostics", "Stream mix diagnostics", "Plugin management", "Refresh statistics", "Reset blocklist", "VSTs that couldn’t load", "Retry", "Switch to music", "Switch to voice", "Cancel", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Effects", "VST", "Aurora and waveform visuals", "Startup", "Folders to search", "Troubleshooting"]
 ---
 
 ## Connection {#audio}
 
-In “Connection” on the left rail, choose “Input purpose”, “Connection method”, “Input source”, the microphone (the playback source when listening to music) and “Output”. Sample rate and buffer size are inside the folded “Quality and latency” row, which shows the current values even while folded. With ASIO, you also choose the input channels and how the output is returned. To separate your own monitor from the broadcast output, use “Separate monitor and broadcast outputs” on the same page.
+For voice, use “Connection” on the left rail. For listening to music, use “Connection” under “Settings”. Choose “Input purpose”, “Connection method”, “Input source”, the microphone (the playback source when listening to music) and “Output”. Sample rate and buffer size are inside the folded “Quality and latency” row, which shows the current values even while folded. With ASIO, you also choose the input channels and how the output is returned. To separate your own monitor from the broadcast output, use “Separate monitor and broadcast outputs” on the same page. For listening to music, “Settings” is split into “Connection”, “Plugin management”, “Appearance”, “System” and “Troubleshooting”.
 
 “Input purpose” is “Voice (streaming, calls)” or “Music listening”. To change between music and voice, press “Switch to music” or “Switch to voice” at the top of the page. The confirmation says “This saves the current settings and stops audio. Check your devices and volume before starting again.” Press the same button to continue, or “Cancel” to stay. After the switch, Auralyn shows “Check your devices and volume before starting audio.” and audio stays stopped. Volume, loud-peak protection, the VST chain and presets are saved for each use, and a switch loads that use’s saved values. Switching does not unmute.
 
@@ -17,11 +17,11 @@ When you have chosen, press “Start audio” while audio is stopped, or “Appl
 
 Choosing “Application audio (WASAPI)” as the input source captures sound from a playing application. It is available only when the connection method is WASAPI.
 
-To save your voice and VST settings together, use “Presets” in “Sound”.
+To save your voice and VST settings together, use “Presets” in “Sound” for voice, or “Presets” in “Effects” for listening to music.
 
 ## Sound {#sound}
 
-“Sound” is split into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets”, and “Voice Check”. For music, you can use “Reduce loud peaks” and “Presets”. Make small changes following [Adjusting sound](./sound.md#noise-reduction).
+For voice, “Sound” is split into “Noise reduction”, “Shape voice”, “Reduce loud peaks”, “Presets”, and “Voice Check”. For listening to music, “Effects” is split into “VST”, “Presets” and “Reduce loud peaks”. Make small changes following [Adjusting sound](./sound.md#noise-reduction).
 
 In “Noise reduction” and “Shape voice”, items that are on apply as soon as you change them. You can choose the settings while it stays off. The sound does not change until you turn it on. This note appears once, at the top of each page. The “Shape voice” page also has the “Reverb” and “Sibilance (s sounds)” cards. Next to the controls, “Current effect” shows how much each stage is lowering the level right now.
 
@@ -31,7 +31,7 @@ The “Reduce loud peaks” page has two cards: “Reduce loud peaks” and “L
 
 ## OBS {#obs}
 
-Use “Settings” → “OBS”. The first heading, “Connect to OBS”, is where you set the endpoint and credentials. Next to the heading, the current connection state (such as “Not connected” or “Connected”) is shown. To prepare OBS, see [Send audio to OBS](./obs.md#connect). A connection does not confirm audio reception. [Check in OBS](./obs.md#verify). While listening to music, this section cannot be edited. The page says “Switch to voice to edit OBS settings and shortcuts.”
+“OBS” appears only in Voice “Settings”. Use “Settings” → “OBS”. The first heading, “Connect to OBS”, is where you set the endpoint and credentials. Next to the heading, the current connection state (such as “Not connected” or “Connected”) is shown. To prepare OBS, see [Send audio to OBS](./obs.md#connect). A connection does not confirm audio reception. [Check in OBS](./obs.md#verify). Listening “Settings” does not include “OBS”. Open “Connection” under “Settings”, press “Switch to voice”, then set it up after you return to voice.
 
 “Scene routing” decides which [preset](./sound.md#modes) to switch to when the OBS scene changes. Pick one of “No routing”, “Preset with the same name” and “Choose per scene”. “Preset with the same name” switches only when a preset has the same name as the scene. “Choose per scene” lets you type an OBS scene name on each row and pick the preset with “Choose preset”. Scenes without an assignment do not switch.
 
@@ -39,7 +39,7 @@ Save scene routing in its own section. Once enabled and saved, routing responds 
 
 ## Appearance {#appearance}
 
-Choose a theme in “Settings” → “Appearance”. “Gaming” uses cut corners and italic headings. It glows only while a primary button is pressed, and while emergency mute is on.
+Choose a theme in “Settings” → “Appearance”. “Gaming” uses cut corners and italic headings. It glows only while a primary button is pressed, and while emergency mute is on. For listening to music, the same “Appearance” page has “Aurora and waveform visuals”. Every control still works with visuals off.
 
 Buttons sink slightly only while pressed. A switch thumb, and the mark when choosing one of several options, slide into place. Whether a save worked is shown by the result on screen. Incoming sound stays on the meters and the sound-flow band at the current level. The value is not delayed to look smoother. Turning off animation effects in Windows stops the sink and the slide, and leaves the color change. The motion is the same in every theme.
 
@@ -47,11 +47,11 @@ Display changes take effect immediately without changing audio connections or mu
 
 ## Hotkeys {#shortcuts}
 
-Assign keys in “Settings” → “Hotkeys”. Keys are saved and work as soon as you press them. Also review the [actions and precautions](./shortcuts.md#actions). While listening to music, this section cannot be edited. The page says “Switch to voice to edit OBS settings and shortcuts.”
+“Hotkeys” appears only in Voice “Settings”. Assign keys in “Settings” → “Hotkeys”. Keys are saved and work as soon as you press them. Also review the [actions and precautions](./shortcuts.md#actions). Listening “Settings” does not include “Hotkeys”. Open “Connection” under “Settings”, press “Switch to voice”, then assign keys after you return to voice.
 
 ## System {#system}
 
-“Settings” → “System” contains “Windows integration” (the notification area icon), “Diagnostics”, “Stream mix diagnostics” and “Plugin management”. In “Diagnostics”, check how many processing delays and dropouts happened, and use “Refresh statistics” to read them again. “Reset blocklist” in “Plugin management” clears the record of plugins that could not be read, so the next scan checks those files again. To check one file again, press “Retry” on that row under “VSTs that couldn’t load” on the VST page.
+For voice, “Settings” → “System” contains “Windows integration” (the notification area icon), “Diagnostics”, “Stream mix diagnostics” and “Plugin management”. For listening to music, “System” contains “Windows integration”, “Startup”, “Diagnostics” and the list of keys in the app. When the broadcast mix is in use, “Stream mix diagnostics” also appears. “Startup” says that Auralyn opens the last use and does not start audio by itself. In “Diagnostics”, check how many processing delays and dropouts happened, and use “Refresh statistics” to read them again. For voice, “Plugin management” is under “System”. For listening to music, it is its own child of “Settings”, with “Folders to search” and “Reset blocklist”. “Reset blocklist” clears the record of plugins that could not be read, so the next scan checks those files again. To check one file again, press “Retry” on that row under “VSTs that couldn’t load” on the VST chain.
 
 ## Related pages {#related}
 

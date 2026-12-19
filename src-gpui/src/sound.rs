@@ -70,6 +70,37 @@ impl Part {
     }
 }
 
+/// 音楽鑑賞の「エフェクト」の中の行き先（左のレールの子）。声向けの区切り（[`Part`]）とは並びも中身も違う。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EffectPart {
+    #[default]
+    Vst,
+    Presets,
+    Peak,
+}
+
+impl EffectPart {
+    pub const ALL: [EffectPart; 3] = [EffectPart::Vst, EffectPart::Presets, EffectPart::Peak];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EffectPart::Vst => keys::RAIL_VST,
+            EffectPart::Presets => keys::MODES_TITLE,
+            EffectPart::Peak => keys::PEAK_TITLE,
+        }
+    }
+
+    /// 音づくりの区切りへ向かう操作（帯のプリセットの札など）の、音楽鑑賞での行き先。
+    /// 声向けの区切りには、対応する行き先が無い。
+    pub fn of(part: Part) -> Option<Self> {
+        match part {
+            Part::Modes => Some(EffectPart::Presets),
+            Part::Peak => Some(EffectPart::Peak),
+            Part::Noise | Part::Voice | Part::Check => None,
+        }
+    }
+}
+
 pub struct SoundPage {
     /// エンジンから読んだ今の設定。まだ読めていなければ `None`（操作させない）。
     current: Option<Sound>,
@@ -185,15 +216,21 @@ impl SoundPage {
         &self,
         lang: Lang,
         part: Part,
+        music: bool,
         locked: bool,
         reduction: Option<peak::Reduction>,
         send: OnCommand,
     ) -> impl IntoElement {
         let Some(current) = self.current else {
+            let key = if music {
+                keys::SOUND_UNREAD_MUSIC
+            } else {
+                keys::SOUND_UNREAD
+            };
             return div()
                 .text_sm()
                 .text_color(color::muted())
-                .child(core(lang, keys::SOUND_UNREAD));
+                .child(core(lang, key));
         };
         let set = {
             let send = send.clone();

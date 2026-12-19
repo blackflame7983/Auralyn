@@ -50,6 +50,7 @@ mod typeface;
 mod usage_file;
 mod value_edit;
 mod view;
+mod visuals_file;
 mod voice;
 mod vst;
 mod vst_folders;

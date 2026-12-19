@@ -1,9 +1,11 @@
-//! ホームの区画（DESIGN.md 10.5）。音の流れの帯と、声の通り道。波形の描き方はボイスチェックも使う。
+//! ホームの区画（DESIGN.md 10.5）。音の流れの帯と声の通り道、音楽鑑賞のオーロラの舞台と音の通り道。
+//! 波形の描き方はボイスチェックも使う。
 
 use std::rc::Rc;
 
 use auralyn_ui_model::chain::Shown;
 use auralyn_ui_model::flow::{Flow, Mode, Sample};
+use auralyn_ui_model::music::VisualsMode;
 use auralyn_ui_model::{meter, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -49,27 +51,35 @@ const PATH_GAP: f32 = 4.;
 /// 声の通り道の段の名前のキー。入力から出力へ、声が通る順。
 pub const STAGE_KEYS: [&str; 4] = [keys::NOISE, keys::EFFECTS, keys::RAIL_VST, keys::PEAK_TITLE];
 
+/// 音楽の通り道の段の名前のキー。音が通る順。
+pub const MUSIC_STAGE_KEYS: [&str; 2] = [keys::RAIL_VST, keys::PEAK_TITLE];
+
+/// オーロラの舞台の高さ。静かなときと波形を描くときで同じにし、切り替わっても下の段を動かさない。
+const AURORA_HEIGHT: f32 = 76.;
+/// 舞台の地の緑→青緑の不透明度。静かなときの値と、音の大きさで足す分。
+const BACKDROP_ALPHA: f32 = 0.08;
+const BACKDROP_GLOW: f32 = 0.14;
+/// 下端（地平線）から立ち上がる緑の光の不透明度と、消える高さ（舞台の高さに対する割合）。
+const HORIZON_ALPHA: f32 = 0.16;
+const HORIZON_REACH: f32 = 0.7;
+/// 上端の赤紫のゆらめきの不透明度（静かなときと足す分）と、消える高さ。
+const SHIMMER_ALPHA: f32 = 0.06;
+const SHIMMER_GLOW: f32 = 0.1;
+const SHIMMER_REACH: f32 = 0.55;
+
 /// 名前を語の切れ目で折り返すか。空白の無い名前（日本語）は折り返さない（STAGE_NAME_HEIGHT）。
 fn wraps(name: &str) -> bool {
     name.contains(' ')
 }
 
-/// 音の流れの帯。停止中と、まだ値が届いていないあいだは区画ごと出さない。
-/// `music` のときは声と呼ばず、話し声の大きさの帯も敷かない（音楽の大きさの目安ではない）。
-pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoElement> {
+/// 声の流れの帯。停止中と、まだ値が届いていないあいだは区画ごと出さない。音楽鑑賞は [`music_stage`] が受け持つ。
+pub fn sound_flow(flow: &Flow, lang: Lang) -> Option<impl IntoElement> {
     let mode = flow.mode();
     if mode == Mode::Hidden {
         return None;
     }
     let samples: Vec<Sample> = flow.samples().collect();
-    let title = core(
-        lang,
-        if music {
-            keys::FLOW_MUSIC
-        } else {
-            keys::FLOW_VOICE
-        },
-    );
+    let title = core(lang, keys::FLOW_VOICE);
     Some(
         crate::part::panel()
             .id("sound-flow")
@@ -90,9 +100,9 @@ pub fn sound_flow(flow: &Flow, music: bool, lang: Lang) -> Option<impl IntoEleme
                 core(lang, keys::FLOW_GRAPH),
                 samples,
                 (mode == Mode::Flowing).then_some(1.),
-                !music,
+                true,
             ))
-            .child(legend(lang, !music)),
+            .child(legend(lang, true)),
     )
 }
 
@@ -310,6 +320,184 @@ fn cursor_quad(bounds: Bounds<Pixels>, at: f32) -> PaintQuad {
     )
 }
 
+/// 音楽鑑賞の舞台に渡す値。文言は呼ぶ側が選んで渡す。
+pub struct MusicStage {
+    pub mode: VisualsMode,
+    /// 再生元と出力先（`入力 → 出力`）。接続していなければ `None`。
+    pub route: Option<SharedString>,
+    /// `route` が無いときに、経路の代わりに出す文。
+    pub route_label: SharedString,
+    /// 状態の札の文。比較中（`bypassed`）は、比較中と分かる文を渡す。
+    pub status: SharedString,
+    /// オーロラの光の強さ（0〜1、`music::aurora_energy`）。
+    pub energy: f32,
+    pub samples: Vec<Sample>,
+    /// VST を外して原音と比べている。
+    pub bypassed: bool,
+    pub connect_label: SharedString,
+    pub visuals_label: SharedString,
+    /// 静かなオーロラの下の一言。
+    pub calm_note: SharedString,
+    /// オーロラを切っているときに、代わりに出す文。
+    pub off_note: SharedString,
+    pub lang: Lang,
+}
+
+/// 音楽鑑賞のホームの主役の区画。経路と状態の行の下に、オーロラと波形を出す。
+/// `on_connect` は接続の設定へ、`on_visuals` は外観と表示の設定へ移る。
+pub fn music_stage(
+    stage: MusicStage,
+    on_connect: impl Fn(&mut Window, &mut App) + 'static,
+    on_visuals: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let MusicStage {
+        mode,
+        route,
+        route_label,
+        status,
+        energy,
+        samples,
+        bypassed,
+        connect_label,
+        visuals_label,
+        calm_note,
+        off_note,
+        lang,
+    } = stage;
+    let connected = route.is_some();
+    let badge = if bypassed {
+        color::warning()
+    } else {
+        color::border()
+    };
+    let header = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(
+            Icon::new(IconName::Music)
+                .text_color(color::muted())
+                .flex_shrink_0(),
+        )
+        .child(
+            div()
+                .flex_1()
+                // 狭い窓では経路の名前をつぶさず、札とボタンを次の行へ送る。
+                .min_w(color::width("flex-min"))
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .when(!connected, |this| this.text_color(color::muted()))
+                .child(route.unwrap_or(route_label)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .px_2()
+                .rounded_full()
+                .border_1()
+                .border_color(badge)
+                .text_xs()
+                .text_color(color::foreground())
+                .child(status),
+        )
+        .child(
+            Button::new("music-stage-connect")
+                .outline()
+                .small()
+                .icon(IconName::Cable)
+                .label(connect_label)
+                .on_click(move |_, window, cx| on_connect(window, cx)),
+        )
+        .child(
+            Button::new("music-stage-visuals")
+                .ghost()
+                .small()
+                .icon(IconName::Palette)
+                .label(visuals_label)
+                .on_click(move |_, window, cx| on_visuals(window, cx)),
+        );
+    let panel = crate::part::panel()
+        .id("music-stage")
+        .role(Role::Region)
+        .aria_label(core(lang, keys::FLOW_MUSIC))
+        .child(header);
+    match mode {
+        VisualsMode::Off => panel.child(crate::part::note(off_note)),
+        VisualsMode::Calm => panel
+            .child(
+                div().w_full().h(px(AURORA_HEIGHT)).child(
+                    canvas(
+                        |_, _, _| {},
+                        |bounds, _, window, _| paint_aurora(bounds, 0., window),
+                    )
+                    .size_full(),
+                ),
+            )
+            .child(crate::part::note(calm_note)),
+        VisualsMode::Static | VisualsMode::Reactive => {
+            let reactive = mode == VisualsMode::Reactive;
+            // 流さないときは今の値だけを描く（直前までの波形が残っていても流れに見せない）。
+            let samples = if reactive {
+                samples
+            } else {
+                samples.last().copied().into_iter().collect()
+            };
+            let cursor = reactive.then_some(1.);
+            // 流さないとき（動きを減らす設定・無音）は、地の明るさを音の大きさで刻々と変えない。
+            let glow = if reactive { energy } else { 0. };
+            panel
+                .child(
+                    div()
+                        .id("music-stage-graph")
+                        .role(Role::Image)
+                        .aria_label(core(lang, keys::FLOW_GRAPH))
+                        .w_full()
+                        .h(px(AURORA_HEIGHT))
+                        .child(
+                            canvas(
+                                |_, _, _| {},
+                                move |bounds, _, window, _| {
+                                    paint_aurora(bounds, glow, window);
+                                    paint_wave(bounds, &samples, cursor, false, window);
+                                },
+                            )
+                            .size_full(),
+                        ),
+                )
+                .child(legend(lang, false))
+        }
+    }
+}
+
+/// オーロラの地。計器の溝の上に、緑→青緑の面・下端の緑の光・上端の赤紫を重ねる。`energy` が大きいほど明るい。
+/// 時間で動かさない（描く値が変わったときだけ明るさが変わる）。
+fn paint_aurora(bounds: Bounds<Pixels>, energy: f32, window: &mut Window) {
+    let energy = energy.clamp(0., 1.);
+    let rise = |angle: f32, tint: Hsla, alpha: f32, reach: f32| {
+        linear_gradient(
+            angle,
+            linear_color_stop(tint.opacity(alpha), 0.),
+            linear_color_stop(tint.opacity(0.), reach),
+        )
+    };
+    let radius = px(color::radius("control"));
+    for layer in [
+        Background::from(color::well()),
+        color::aurora_fill(BACKDROP_ALPHA + BACKDROP_GLOW * energy),
+        // 角度は CSS と同じで、0 は下から上、180 は上から下。
+        rise(0., color::aurora_green(), HORIZON_ALPHA, HORIZON_REACH),
+        rise(
+            180.,
+            color::aurora_rose(),
+            SHIMMER_ALPHA + SHIMMER_GLOW * energy,
+            SHIMMER_REACH,
+        ),
+    ] {
+        window.paint_quad(fill(bounds, layer).corner_radii(radius));
+    }
+}
+
 /// 声の通り道の段を押した先。
 #[derive(Clone, Copy)]
 pub enum Goto {
@@ -317,16 +505,26 @@ pub enum Goto {
     Vst,
 }
 
-/// 声の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数で、`None` は読めていない段（[`unread_or`]）。
+/// 音楽の通り道の段を押した先。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MusicGoto {
+    Vst,
+    Peak,
+}
+
+/// 音楽の通り道の1段。
+pub type MusicStageItem = Stage<MusicGoto>;
+
+/// 声と音楽の通り道の1段。`value` は ON/OFF・下げた量・通している VST の数で、`None` は読めていない段（[`unread_or`]）。
 /// `gauge` はゲージに描く下げた量（dB）。測る段が ON で音声が流れている間だけ。
-pub struct Stage {
+pub struct Stage<G = Goto> {
     pub id: &'static str,
     pub icon: IconName,
     pub name: &'static str,
     pub on: bool,
     pub value: Option<SharedString>,
     pub gauge: Option<f32>,
-    pub goto: Goto,
+    pub goto: G,
 }
 
 /// 段の値の文字。下げた量は数字の幅だけ変わる（数字は等幅、段の幅は固定）。
@@ -351,6 +549,42 @@ pub fn voice_path(
     lang: Lang,
     on_open: impl Fn(Goto, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    signal_path(
+        "voice-path",
+        core(lang, keys::VOICE_PATH),
+        [IconName::MicVocal, IconName::Cast],
+        stages,
+        lang,
+        on_open,
+    )
+}
+
+/// 再生元から聴く先まで、音楽が通る順に段を並べる。`label` は区画の読み上げの名前。
+pub fn music_path(
+    stages: Vec<MusicStageItem>,
+    lang: Lang,
+    label: &'static str,
+    on_open: impl Fn(MusicGoto, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    signal_path(
+        "music-path",
+        label,
+        [IconName::Music, IconName::Headphones],
+        stages,
+        lang,
+        on_open,
+    )
+}
+
+/// 通り道の帯。両端のアイコン（入り口と送り先）の間に、矢印で段をつなぐ。
+fn signal_path<G: Copy + 'static>(
+    id: &'static str,
+    label: &'static str,
+    [from, to]: [IconName; 2],
+    stages: Vec<Stage<G>>,
+    lang: Lang,
+    on_open: impl Fn(G, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let on_open = Rc::new(on_open);
     let arrow = || {
         Icon::new(IconName::ChevronRight)
@@ -359,17 +593,13 @@ pub fn voice_path(
             .flex_shrink_0()
     };
     crate::part::panel()
-        .id("voice-path")
+        .id(id)
         .role(Role::Group)
-        .aria_label(core(lang, keys::VOICE_PATH))
+        .aria_label(label)
         .flex_row()
         .items_center()
         .gap(px(PATH_GAP))
-        .child(
-            Icon::new(IconName::MicVocal)
-                .text_color(color::muted())
-                .flex_shrink_0(),
-        )
+        .child(Icon::new(from).text_color(color::muted()).flex_shrink_0())
         .children(stages.into_iter().flat_map(|stage| {
             let on_open = on_open.clone();
             let (value, spoken) = unread_or(stage.value, lang);
@@ -440,17 +670,13 @@ pub fn voice_path(
             ]
         }))
         .child(arrow())
-        .child(
-            Icon::new(IconName::Cast)
-                .text_color(color::muted())
-                .flex_shrink_0(),
-        )
+        .child(Icon::new(to).text_color(color::muted()).flex_shrink_0())
 }
 
 #[cfg(test)]
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込み、標準の `#[test]` を隠すので、使う物だけを入れる。
-    use super::{unread_or, wraps, PATH_GAP, STAGE_GAUGE_WIDTH, STAGE_KEYS};
+    use super::{unread_or, wraps, MUSIC_STAGE_KEYS, PATH_GAP, STAGE_GAUGE_WIDTH, STAGE_KEYS};
     use crate::i18n::{core, keys, Lang};
     use crate::{color, part, shell, typeface, view};
     use gpui_kit::{px, FontWeight};
@@ -481,9 +707,9 @@ mod tests {
     /// 名前の字の大きさ（`text_xs` は 0.75rem）。
     const TEXT_XS: f32 = 12.;
 
-    /// 声の通り道の区画の中の幅：ページの外周と、区画の余白・枠線を除く。
-    fn voice_path_row_at_min_window() -> f32 {
-        let page = px(HOME_PAGE_AT_MIN_WINDOW);
+    /// 通り道の区画の中の幅：ページの外周と、区画の余白・枠線を除く。
+    fn path_row_width(page: f32) -> f32 {
+        let page = px(page);
         let panel_edge = color::space("inset") + px(PANEL_BORDER);
         (page - part::page_inset(page) * 2. - panel_edge * 2.).as_f32()
     }
@@ -501,15 +727,31 @@ mod tests {
     /// 日本語の段の名前は1行に保つので、ほかの段を下限まで縮めて残る幅に収まらないと、並びが区画からはみ出す。
     #[test]
     fn unbroken_stage_names_fit_the_voice_path_row_at_the_min_window() {
-        let stages = STAGE_KEYS.len() as f32;
+        assert_stage_names_fit(&STAGE_KEYS, HOME_PAGE_AT_MIN_WINDOW);
+    }
+
+    /// 音楽の通り道はエフェクトの画面に置くので、ホームより子の列のぶん狭い。両端のアイコンと矢印の並びは同じ。
+    #[test]
+    fn unbroken_stage_names_fit_the_music_path_row_at_the_min_window() {
+        assert_stage_names_fit(
+            &MUSIC_STAGE_KEYS,
+            HOME_PAGE_AT_MIN_WINDOW - shell::SUBNAV_WIDTH,
+        );
+    }
+
+    fn assert_stage_names_fit(stage_keys: &[&'static str], page: f32) {
+        let stages = stage_keys.len() as f32;
         let icons_and_gaps =
             2. * END_ICON + (stages + 1.) * ARROW_ICON + (2. * stages + 2.) * PATH_GAP;
-        let for_stages = voice_path_row_at_min_window() - icons_and_gaps;
+        let for_stages = path_row_width(page) - icons_and_gaps;
         for lang in [Lang::Ja, Lang::En] {
-            let floors = STAGE_KEYS.map(|key| {
-                let name = core(lang, key);
-                (name, stage_floor(name))
-            });
+            let floors: Vec<_> = stage_keys
+                .iter()
+                .map(|&key| {
+                    let name = core(lang, key);
+                    (name, stage_floor(name))
+                })
+                .collect();
             let needed: f32 = floors.iter().map(|(_, floor)| floor).sum();
             assert!(
                 needed <= for_stages,

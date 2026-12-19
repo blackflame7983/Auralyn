@@ -21,6 +21,7 @@ pub mod keys {
     pub const WORKSPACE_VOICE_ONLY: &str = "workspace.voice_only";
     pub const WORKSPACE_FAILED: &str = "workspace.failed";
     pub const WORKSPACE_MISSING: &str = "workspace.missing";
+    pub const WORKSPACE_MISSING_MUSIC: &str = "workspace.missingMusic";
     pub const WORKSPACE_QUARANTINE: &str = "workspace.quarantine";
     pub const WORKSPACE_RETRY: &str = "workspace.retry";
     pub const WORKSPACE_START_WITHOUT_MISSING: &str = "workspace.start_without_missing";
@@ -207,6 +208,7 @@ pub mod keys {
     pub const VST_RELOAD_MISSING: &str = "gpuiShell.reloadMissing";
     pub const VST_RELOAD_MISSING_HINT: &str = "gpuiShell.reloadMissingHint";
     pub const SOUND_UNREAD: &str = "gpuiShell.soundUnread";
+    pub const SOUND_UNREAD_MUSIC: &str = "gpuiShell.soundUnreadMusic";
     pub const OFF_UNTIL_ON: &str = "gpuiShell.offUntilOn";
     pub const NOISE: &str = "settings.AudioSettingsModal.105";
     pub const NOISE_LEAD: &str = "settings.AudioSettingsModal.106";
@@ -333,6 +335,7 @@ pub mod keys {
     pub const TRAY_SHOW: &str = "gpuiShell.trayShow";
     pub const TRAY_QUIT: &str = "gpuiShell.trayQuit";
     pub const HOTKEY_FAILED: &str = "gpuiShell.hotkeyFailed";
+    pub const HOTKEY_FAILED_MUSIC: &str = "gpuiShell.hotkeyFailedMusic";
     pub const LIVE_TITLE: &str = "liveOutput.title";
     pub const LIVE_SCOPE: &str = "liveOutput.scope";
     pub const LIVE_REFRESH: &str = "liveOutput.refresh";
@@ -545,6 +548,7 @@ pub mod keys {
     pub const RECOVERY_RELOAD: &str = "recovery.reload";
     pub const RECOVERY_EMPTY: &str = "gpuiShell.copyRecoveryEmpty";
     pub const RECOVERY_SAFETY: &str = "gpuiShell.recoverySafety";
+    pub const RECOVERY_SAFETY_MUSIC: &str = "gpuiShell.recoverySafetyMusic";
     pub const RECOVERY_STOP: &str = "recovery.stop";
     pub const RECOVERY_DEVICE_STOP: &str = "gpuiShell.copyRecoveryDeviceStop";
     pub const RECOVERY_CHOOSE_DEVICE: &str = "recovery.chooseDevice";
@@ -840,8 +844,24 @@ pub mod keys {
     pub const GUARD_ACTIVE: &str = "gpuiShell.guardActive";
     pub const GUARD_WAITING: &str = "gpuiShell.guardWaiting";
     pub const VOICE_WAVE: &str = "gpuiShell.voiceWave";
+    pub const RAIL_EFFECTS: &str = "rail.effects";
+    pub const MUSIC_PATH: &str = "music.path";
+    pub const MUSIC_PATH_BYPASSED: &str = "music.pathBypassed";
+    pub const MUSIC_COMPARING: &str = "music.comparing";
+    pub const MUSIC_CONNECT_SETTINGS: &str = "music.connectSettings";
+    pub const MUSIC_NO_ROUTE: &str = "music.noRoute";
+    pub const MUSIC_ROUTE_LOADING: &str = "music.routeLoading";
+    pub const MUSIC_ROUTE_FAILED: &str = "music.routeFailed";
+    pub const MUSIC_STAGE_CALM: &str = "music.stageCalm";
+    pub const MUSIC_STAGE_OFF: &str = "music.stageOff";
+    pub const EFFECTS_OPEN: &str = "gpuiShell.effectsOpen";
+    pub const VISUALS_TITLE: &str = "gpuiShell.visualsTitle";
+    pub const VISUALS_NOTE: &str = "gpuiShell.visualsNote";
+    pub const VISUALS_SAVE_FAILED: &str = "gpuiShell.visualsSaveFailed";
+    pub const STARTUP_TITLE: &str = "gpuiShell.startupTitle";
+    pub const STARTUP_NOTE: &str = "gpuiShell.startupNote";
     #[cfg(test)]
-    pub const ALL: [&str; 828] = [
+    pub const ALL: [&str; 848] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -853,6 +873,7 @@ pub mod keys {
         WORKSPACE_VOICE_ONLY,
         WORKSPACE_FAILED,
         WORKSPACE_MISSING,
+        WORKSPACE_MISSING_MUSIC,
         WORKSPACE_QUARANTINE,
         WORKSPACE_RETRY,
         WORKSPACE_START_WITHOUT_MISSING,
@@ -1199,6 +1220,7 @@ pub mod keys {
         VST_RELOAD_MISSING,
         VST_RELOAD_MISSING_HINT,
         SOUND_UNREAD,
+        SOUND_UNREAD_MUSIC,
         OFF_UNTIL_ON,
         NOISE,
         NOISE_LEAD,
@@ -1324,6 +1346,7 @@ pub mod keys {
         TRAY_SHOW,
         TRAY_QUIT,
         HOTKEY_FAILED,
+        HOTKEY_FAILED_MUSIC,
         LIVE_TITLE,
         LIVE_SCOPE,
         LIVE_REFRESH,
@@ -1509,6 +1532,7 @@ pub mod keys {
         RECOVERY_RELOAD,
         RECOVERY_EMPTY,
         RECOVERY_SAFETY,
+        RECOVERY_SAFETY_MUSIC,
         RECOVERY_STOP,
         RECOVERY_DEVICE_STOP,
         RECOVERY_CHOOSE_DEVICE,
@@ -1670,6 +1694,22 @@ pub mod keys {
         MIX_DIAG_RATE,
         MIX_DIAG_TRANSPORT,
         MIX_DIAG_DECLARED,
+        RAIL_EFFECTS,
+        MUSIC_PATH,
+        MUSIC_PATH_BYPASSED,
+        MUSIC_COMPARING,
+        MUSIC_CONNECT_SETTINGS,
+        MUSIC_NO_ROUTE,
+        MUSIC_ROUTE_LOADING,
+        MUSIC_ROUTE_FAILED,
+        MUSIC_STAGE_CALM,
+        MUSIC_STAGE_OFF,
+        EFFECTS_OPEN,
+        VISUALS_TITLE,
+        VISUALS_NOTE,
+        VISUALS_SAVE_FAILED,
+        STARTUP_TITLE,
+        STARTUP_NOTE,
     ];
 }
 
