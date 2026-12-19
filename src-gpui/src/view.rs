@@ -105,6 +105,8 @@ pub struct MainView {
     engine: Engine,
     desktop: Rc<RefCell<Desktop>>,
     change: Switch,
+    /// 初回セットアップで使い道（音楽・声）を切り替えたときに、切替先へ引き継ぐ選択。
+    setup_goal: Option<auralyn_ui_model::setup::Goal>,
     next_draft: Option<auralyn_ui_model::connect::Saved>,
     /// 読めていない VST があって断られた開始（内側の `None` は保存した入出力）。除いて始めるときに送り直す。
     missing_start: Option<Option<StartWith>>,
@@ -533,6 +535,7 @@ impl MainView {
             engine,
             desktop: shared,
             change: Switch::Idle,
+            setup_goal: None,
             next_draft: None,
             missing_start: None,
             lang,
@@ -798,6 +801,7 @@ impl MainView {
             }
             Notice::Ready => self.advance(SessionEvent::Stopped),
             Notice::ChangeFailed(failure) => {
+                self.setup_goal = None;
                 self.change.finish();
                 // 開始を断られたときは、結果を待つ表示に残さない。始め直しを断られたときは、元の接続が流れたまま。
                 if matches!(self.phase, Phase::Starting) {
@@ -824,6 +828,7 @@ impl MainView {
             Notice::Changed(workspace) => {
                 // 切り替えの終わり際に押した緊急ミュートは、古いエンジンが受け取る前に閉じることがある。
                 let muted = self.muted;
+                let setup_goal = self.setup_goal.take();
                 let engine = Engine::open(self.config_dir.clone(), workspace);
                 let draft = self.change.finish();
                 *self = Self::session(
@@ -839,8 +844,20 @@ impl MainView {
                 if muted {
                     self.urgent_mute();
                 }
-                self.open(Page::Connect);
-                self.say(core(self.lang, keys::WORKSPACE_CHECK).to_owned());
+                if let Some(goal) = setup_goal {
+                    // 初回セットアップからの切替は、ホームのまま選んだ使い道の画面を出す。
+                    self.first_run = !self
+                        .engine
+                        .workspace
+                        .dir
+                        .join("last_audio_config.json")
+                        .exists();
+                    self.setup.set_goal(goal, window, cx);
+                    self.connect.handoff.pick(goal.purpose());
+                } else {
+                    self.open(Page::Connect);
+                    self.say(core(self.lang, keys::WORKSPACE_CHECK).to_owned());
+                }
             }
             Notice::Preparation {
                 observation,
@@ -2668,8 +2685,21 @@ impl Render for MainView {
                                                 let entity = entity.clone();
                                                 move |goal, window, cx| {
                                                     entity.update(cx, |this, cx| {
-                                                        this.setup.set_goal(goal, window, cx);
-                                                        this.connect.handoff.pick(goal.purpose());
+                                                        if let Some(target) = auralyn_ui_model::setup::should_switch_workspace(
+                                                            this.first_run,
+                                                            this.engine.workspace.purpose,
+                                                            goal,
+                                                            this.phase.can_start(),
+                                                            matches!(this.change, Switch::Idle),
+                                                        ) {
+                                                            if this.change.start_immediately() {
+                                                                this.setup_goal = Some(goal);
+                                                                this.engine.send(Command::Leave(target));
+                                                            }
+                                                        } else {
+                                                            this.setup.set_goal(goal, window, cx);
+                                                            this.connect.handoff.pick(goal.purpose());
+                                                        }
                                                         cx.notify();
                                                     })
                                                 }

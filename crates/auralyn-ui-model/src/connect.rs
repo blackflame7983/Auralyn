@@ -82,6 +82,15 @@ impl Switch {
         true
     }
 
+    /// 初回の使い道選びなど、確認画面を挟まずに切り替えるときに待つ状態へ移す。
+    pub fn start_immediately(&mut self) -> bool {
+        if !matches!(self, Self::Idle) {
+            return false;
+        }
+        *self = Self::Waiting(None);
+        true
+    }
+
     pub fn finish(&mut self) -> Option<Saved> {
         let Self::Waiting(draft) = self else {
             return None;
@@ -152,6 +161,19 @@ pub fn band_action(
             DevicesState::Ready | DevicesState::Failed => BandAction::StartSaved,
         },
     }
+}
+
+#[test]
+fn start_immediately_only_runs_from_idle() {
+    let mut change = Switch::default();
+    assert!(change.start_immediately());
+    assert!(matches!(change, Switch::Waiting(None)));
+    assert!(!change.start_immediately());
+    assert_eq!(change.finish(), None);
+    assert!(matches!(change, Switch::Idle));
+
+    change.ask(None);
+    assert!(!change.start_immediately());
 }
 
 #[test]

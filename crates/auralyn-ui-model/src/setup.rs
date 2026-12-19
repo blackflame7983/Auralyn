@@ -301,6 +301,19 @@ pub fn music_guide(choice: &Choice, selected: Option<&Device>, listed: bool) -> 
     }
 }
 
+/// 初回セットアップで使い道を変えたとき、設定フォルダ（ワークスペース）も切り替えるべきか。
+/// まだ音声を始めておらず、別の切り替え中でなければ切り替える。
+pub fn should_switch_workspace(
+    first_run: bool,
+    current: Purpose,
+    goal: Goal,
+    can_start: bool,
+    switch_idle: bool,
+) -> Option<Purpose> {
+    let target = goal.purpose();
+    (first_run && target != current && can_start && switch_idle).then_some(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,6 +429,38 @@ mod tests {
         assert_eq!(keep_or(Some("B"), &labels, Some(0)), Some(1));
         assert_eq!(keep_or(Some("C"), &labels, Some(0)), Some(0));
         assert_eq!(keep_or(None, &labels, None), None);
+    }
+
+    #[test]
+    fn first_run_switches_workspace_when_goal_crosses_purpose() {
+        assert_eq!(
+            should_switch_workspace(true, Purpose::Voice, Goal::Music, true, true),
+            Some(Purpose::Music)
+        );
+        assert_eq!(
+            should_switch_workspace(true, Purpose::Music, Goal::Obs, true, true),
+            Some(Purpose::Voice)
+        );
+        assert_eq!(
+            should_switch_workspace(true, Purpose::Music, Goal::Chat, true, true),
+            Some(Purpose::Voice)
+        );
+        assert_eq!(
+            should_switch_workspace(true, Purpose::Voice, Goal::Chat, true, true),
+            None
+        );
+        assert_eq!(
+            should_switch_workspace(false, Purpose::Voice, Goal::Music, true, true),
+            None
+        );
+        assert_eq!(
+            should_switch_workspace(true, Purpose::Voice, Goal::Music, false, true),
+            None
+        );
+        assert_eq!(
+            should_switch_workspace(true, Purpose::Voice, Goal::Music, true, false),
+            None
+        );
     }
 
     fn with_id(name: &str, id: Option<&str>) -> Device {
