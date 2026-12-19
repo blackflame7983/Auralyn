@@ -10,7 +10,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,13 +20,18 @@ use crate::engine::{Command, ProfileFile};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note, open_file, save_as, OnCommand};
 
-type Names = SelectState<Vec<SharedString>>;
-
 /// 行の中で確かめている操作。窓は出さず、行の操作の場所に「はい／キャンセル」を出す。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ask {
     Overwrite,
     Delete,
+}
+
+/// 行の切り替えのボタンの状態：かかっているプリセットの行か、適用の結果を待っているか。
+#[derive(Clone, Copy)]
+struct RowApply {
+    current: bool,
+    applying: bool,
 }
 
 /// 行の中の、確かめている操作と名前を変えている行。
@@ -40,8 +44,6 @@ struct RowState {
 pub struct PresetsPanel {
     music: bool,
     entries: Vec<Entry>,
-    /// 音楽を聴くホームの区画で選んだプリセット。
-    chosen: Entity<Names>,
     /// 新しく保存する名前。書き換えるたびに描き直し、Enter で保存する（`MainView` が購読する）。
     pub name: Entity<InputState>,
     /// 名前を変えている行の新しい名前。Enter で変える（`MainView` が購読する）。
@@ -58,7 +60,6 @@ impl PresetsPanel {
         Self {
             music,
             entries: Vec::new(),
-            chosen: cx.new(|cx| SelectState::new(Vec::new(), None, window, cx)),
             name: cx.new(|cx| InputState::new(window, cx)),
             rename: cx.new(|cx| InputState::new(window, cx)),
             with_vst: Rc::new(RefCell::new(true)),
@@ -71,13 +72,6 @@ impl PresetsPanel {
     /// 確かめていた行・名前を変えていた行が無くなったら、その状態も消す。
     pub fn set(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut App) {
         self.done = None;
-        let names: Vec<SharedString> = profile::choices(&entries)
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-        // 選んでいたプリセットが一覧に残っていれば、`set_items` が選んだままにする。
-        self.chosen
-            .update(cx, |state, cx| state.set_items(names, window, cx));
         let typed = self.name.read(cx).value();
         if profile::save_name(&typed, &entries) == Err(NameIssue::Exists) {
             self.name
@@ -133,20 +127,20 @@ impl PresetsPanel {
         (to != from).then_some(Command::RenameProfile { from, to })
     }
 
-    /// 音楽を聴くホームに置くプリセットの区画：かかっている名前・選んで切り替え・直前に戻す。
+    /// 音楽を聴くホームに置くプリセットの区画：かかっている名前・押すとすぐ切り替わるボタン・直前に戻す。
     /// 保存と管理は `on_manage`（音づくりのプリセット）へ。プリセットが無くても出す。
+    /// `applying` は適用の結果を待っている間（重ねて押させない）。
     pub fn render_music(
         &self,
         lang: Lang,
         current: Option<&str>,
-        cx: &App,
+        applying: bool,
         send: OnCommand,
         on_manage: impl Fn(&mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let names = profile::choices(&self.entries);
         // 「直前に戻す」のあとは退避の名前がかかるので、一覧にある名前だけを出す。
         let current = current.filter(|name| names.iter().any(|known| known == name));
-        let chosen = self.chosen.read(cx).selected_value().cloned();
         let backup = profile::backup_name(&self.entries).map(str::to_owned);
         let has_presets = !names.is_empty();
         let manage = Button::new("music-setup-manage")
@@ -160,6 +154,7 @@ impl PresetsPanel {
                 .label(core(lang, keys::MUSIC_PRESET_RESTORE))
                 .icon(IconName::Undo)
                 .outline()
+                .disabled(applying)
                 .on_click(move |_, _, cx| {
                     send(
                         Command::ApplyProfile {
@@ -199,36 +194,39 @@ impl PresetsPanel {
                 })
                 .child(
                     div()
+                        .id("music-presets")
+                        .role(Role::Group)
+                        .aria_label(core(lang, keys::MUSIC_PRESET_LABEL))
                         .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .when(has_presets, |this| {
-                            this.child(
-                                div().flex_1().min_w(color::width("flex-min")).child(
-                                    Select::new(&self.chosen)
-                                        .placeholder(core(lang, keys::MUSIC_PRESET_CHOOSE))
-                                        .accessibility_label(core(lang, keys::MUSIC_PRESET_LABEL)),
-                                ),
-                            )
-                            .child(
-                                Button::new("music-setup-apply")
-                                    .label(core(lang, keys::SETUPS_APPLY))
-                                    .outline()
-                                    .disabled(chosen.is_none())
-                                    .on_click(move |_, _, cx| {
-                                        if let Some(name) = chosen.clone() {
-                                            send(
-                                                Command::ApplyProfile {
-                                                    name: name.to_string(),
-                                                    restore: false,
-                                                },
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                            )
-                        })
+                        // 押すとすぐ切り替わる。かかっているプリセットは色と印で示す。
+                        .children(names.iter().map(|name| {
+                            let active = current == Some(name.as_str());
+                            let button =
+                                Button::new(SharedString::from(format!("music-preset-{name}")))
+                                    .label(SharedString::from(name.clone()))
+                                    .max_w_full()
+                                    .disabled(applying)
+                                    .toggled(active);
+                            let button = if active {
+                                button.primary().icon(IconName::Check)
+                            } else {
+                                button.outline()
+                            };
+                            let send = send.clone();
+                            let name = name.clone();
+                            button.on_click(move |_, _, cx| {
+                                send(
+                                    Command::ApplyProfile {
+                                        name: name.clone(),
+                                        restore: false,
+                                    },
+                                    cx,
+                                )
+                            })
+                        }))
                         .children(restore),
                 )
                 .when_some(
@@ -243,10 +241,12 @@ impl PresetsPanel {
     }
 
     /// 音づくりの「プリセット」。`current` はかかっているプリセット、`status` は切り替えの様子と復旧（`ModesPanel`）。
+    /// `applying` は適用の結果を待っている間（重ねて押させない）。
     pub fn render(
         &self,
         lang: Lang,
         current: Option<&str>,
+        applying: bool,
         status: impl IntoElement,
         cx: &App,
         send: OnCommand,
@@ -258,7 +258,10 @@ impl PresetsPanel {
                 entry,
                 index,
                 last,
-                current == Some(entry.name.as_str()),
+                RowApply {
+                    current: current == Some(entry.name.as_str()),
+                    applying,
+                },
                 lang,
                 send.clone(),
             )
@@ -309,7 +312,7 @@ impl PresetsPanel {
                                 .icon(IconName::Undo)
                                 .outline()
                                 .small()
-                                .disabled(backup.is_none())
+                                .disabled(applying || backup.is_none())
                                 .on_click(move |_, _, cx| {
                                     if let Some(name) = backup.clone() {
                                         send(
@@ -351,7 +354,7 @@ impl PresetsPanel {
         entry: &Entry,
         index: usize,
         last: usize,
-        current: bool,
+        RowApply { current, applying }: RowApply,
         lang: Lang,
         send: OnCommand,
     ) -> impl IntoElement {
@@ -371,6 +374,10 @@ impl PresetsPanel {
             let send = send.clone();
             let name = name.clone();
             move |cx: &mut App| {
+                // 行の名前を押す道もここを通るので、待つ間はここで止める。
+                if applying {
+                    return;
+                }
                 send(
                     Command::ApplyProfile {
                         name: name.clone(),
@@ -439,7 +446,7 @@ impl PresetsPanel {
                     })
                     .ghost()
                     .small()
-                    .disabled(current)
+                    .disabled(current || applying)
                     .tooltip(named(if current {
                         keys::PRESET_CURRENT_NAMED
                     } else {

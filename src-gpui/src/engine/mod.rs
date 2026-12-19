@@ -862,6 +862,8 @@ struct Control {
     modes_sequence: u64,
     /// 動いている間に VST ごと入れ替えている構成の名前と、退避から戻すときか（終われば `settle_profile` が知らせる）。
     applying: Option<(String, bool)>,
+    /// 最後にかけた構成の名前（手で並び・音づくりを変えるまで）。同じ構成をかけ直すときは退避を上書きしない。
+    applied_preset: Option<String>,
     /// プリセットの並びと、歌・雑談の役目（`gpui_presets.json`）。
     order: auralyn_ui_model::profile::Order,
     /// 最後に読んだミックス後の VST の状態（世代）。
@@ -922,6 +924,7 @@ impl Control {
             mixed: None,
             modes_sequence: 0,
             applying: None,
+            applied_preset: None,
             order: Default::default(),
             posted: None,
             trail: Default::default(),

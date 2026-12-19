@@ -271,6 +271,7 @@ impl PostMixPanel {
                         ops: OPS,
                         locked: audio_running,
                         lang,
+                        favoriting: None,
                     };
                     this.child(vst::list(&self.rack, &self.gains, look, send.clone()))
                 })

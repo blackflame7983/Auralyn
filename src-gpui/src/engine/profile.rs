@@ -115,6 +115,9 @@ impl Control {
     pub(super) fn delete_profile(&mut self, name: &str) {
         match presets::delete_preset(&self.config_dir, name) {
             Ok(()) => {
+                if self.applied_preset.as_deref() == Some(name) {
+                    self.applied_preset = None;
+                }
                 self.change_order(|order| order.remove(name));
                 let _ = self.notices.send(Notice::PresetDeleted(name.to_owned()));
             }
@@ -203,6 +206,7 @@ impl Control {
     }
 
     pub(super) fn save_profile(&mut self, name: &str, with_vst: bool) {
+        self.applied_preset = None;
         let result = self.capture_profile(name).and_then(|mut preset| {
             if !with_vst {
                 without_vst(&mut preset);
@@ -218,6 +222,7 @@ impl Control {
 
     /// 今の設定で上書きする。VST を含めないプリセットは、含めないまま。
     pub(super) fn overwrite_profile(&mut self, name: &str) {
+        self.applied_preset = None;
         let result = presets::load_preset(&self.config_dir, name)
             .map_err(anyhow::Error::msg)
             .and_then(|old| {
@@ -283,6 +288,9 @@ impl Control {
             });
         match result {
             Ok(()) => {
+                if self.applied_preset.as_deref() == Some(from) {
+                    self.applied_preset = Some(to.to_owned());
+                }
                 self.change_order(|order| order.rename(from, to));
                 let _ = self.notices.send(Notice::PresetRenamed {
                     from: from.to_owned(),
@@ -315,6 +323,14 @@ impl Control {
 
     /// 構成をかけ始める。VST の入れ替えをホストが進めるときは、終わりを `settle_profile` が知らせる。
     pub(super) fn start_profile(&mut self, name: &str, restore: bool) -> anyhow::Result<()> {
+        // 同じ指示の VST の入れ替えが進んでいる間の重ねての指示は、何もしない（終われば `settle_profile` が知らせる）。
+        if self
+            .applying
+            .as_ref()
+            .is_some_and(|(applying, back)| applying == name && *back == restore)
+        {
+            return Ok(());
+        }
         // 子が落ちていたら先に読み直す（あとで読み直すと、落ちる前の音づくりで構成の値を上書きしてしまう）。
         self.recover();
         let result = self.apply_profile_parts(name, restore);
@@ -337,6 +353,8 @@ impl Control {
         // 一覧を送ると前の結果は消えるので、適用できたことはそのあとに知らせる。
         self.list_profiles();
         if result.is_ok() {
+            // 退避から戻したあとは、次の適用でいまの状態を退避し直す。
+            self.applied_preset = (!restore).then(|| name.to_owned());
             self.tell(ProfileFile::Applied {
                 name: name.to_owned(),
                 restore,
@@ -363,7 +381,9 @@ impl Control {
         if profile.includes_plugin_category() {
             self.host.preflight_live_changes()?;
         }
-        if !restore {
+        // 同じ構成をかけ直すときと、入れ替えが進んでいる途中は、退避（かける前の状態）を上書きしない。
+        let keeps_backup = self.applying.is_some() || self.applied_preset.as_deref() == Some(name);
+        if !restore && !keeps_backup {
             let backup = self.capture_profile(presets::BACKUP_PROFILE_NAME)?;
             presets::save_preset(&self.config_dir, presets::BACKUP_PROFILE_NAME, &backup)
                 .map_err(anyhow::Error::msg)?;
@@ -664,6 +684,83 @@ mod tests {
             presets::list_presets(&control.config_dir).unwrap().len(),
             MAX_PRESETS + 1
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 子がいないので読めず、保存した中の設定だけを持つ VST。
+    fn plugin(name: &str) -> presets::PresetPlugin {
+        presets::PresetPlugin {
+            path: format!("C:/VST3/{name}.vst3"),
+            name: name.into(),
+            vendor: String::new(),
+            version: String::new(),
+            enabled: true,
+            muted: false,
+            gain: 1.0,
+            state: Some(name.into()),
+            class_id: None,
+        }
+    }
+
+    fn states(control: &Control) -> Vec<&str> {
+        control
+            .rack
+            .iter()
+            .filter_map(|slot| slot.state.as_deref())
+            .collect()
+    }
+
+    fn backup_states(control: &Control) -> Vec<String> {
+        presets::load_preset(&control.config_dir, presets::BACKUP_PROFILE_NAME)
+            .unwrap()
+            .plugins
+            .into_iter()
+            .filter_map(|plugin| plugin.state)
+            .collect()
+    }
+
+    #[test]
+    fn reapplying_a_preset_keeps_the_backup_until_something_is_changed_by_hand() {
+        let (mut control, received, root) = control("reapply", Purpose::Music);
+        let mut preset = voice_preset("B");
+        preset.plugins = vec![plugin("B")];
+        presets::save_preset(&control.config_dir, "B", &preset).unwrap();
+        control.restore(RestorePluginRequest {
+            path: "C:/VST3/A.vst3".into(),
+            state: Some("A".into()),
+            bypassed: false,
+            muted: false,
+            gain: 0.5,
+            class_id: None,
+        });
+
+        control.apply_profile("B", false);
+        control.apply_profile("B", false);
+        assert_eq!(states(&control), ["B"]);
+        assert_eq!(backup_states(&control), ["A"]);
+
+        control.apply_profile(presets::BACKUP_PROFILE_NAME, true);
+        assert_eq!(states(&control), ["A"]);
+        assert_eq!(control.applied_preset, None);
+
+        // 並びを手で変えたあとは、同じ構成でも退避し直す。
+        control.apply_profile("B", false);
+        let id = control.rack[0].id.clone();
+        control.remove(&id);
+        control.apply_profile("B", false);
+        assert!(backup_states(&control).is_empty());
+
+        // 音づくりを手で変えたあとも同じ。
+        control.set_sound(Change::NoiseOn(true));
+        control.apply_profile("B", false);
+        assert_eq!(backup_states(&control), ["B"]);
+
+        // VST の入れ替えが進んでいる間の同じ指示は、何も変えず、何も知らせない。
+        received.try_iter().for_each(drop);
+        control.applying = Some(("B".into(), false));
+        control.apply_profile("B", false);
+        assert!(received.try_iter().next().is_none());
+        assert_eq!(backup_states(&control), ["B"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -2,7 +2,7 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music", "Switch to voice", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings"]
+uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings"]
 ---
 
 ## What to do first {#first-steps}
@@ -13,7 +13,7 @@ If earlier settings exist and the use is unknown, Auralyn shows “Choose where 
 
 ### For streaming and calls {#first-steps-voice}
 
-1. When you start Auralyn for the first time, Home shows “Setup”. Choose your use under “What will you use it for?”, check the microphone and output, and press “Save settings and start”. To change devices later, open “Connection” on the left.
+1. When you start Auralyn for the first time, Home shows “Setup”. “Listen to music” is listed first under “What will you use it for?”. Choosing a streaming or calls use switches to the voice screens at once. Check the microphone and output, and press “Save settings and start”. To change devices later, open “Connection” on the left.
 2. If the status on the top band says “Running”, audio is on. If it is stopped, press “Start audio” on the top band.
 3. In OBS, the audio input capture meter moving with your voice means it arrived. In a calling app, check its input meter. With “Hear my own voice”, check by hearing your voice.
 
@@ -23,9 +23,9 @@ If it does not arrive, see [Others cannot hear you](./troubleshooting.md#not-rec
 
 If you use Voicemeeter Banana's main virtual input, follow the [VAIO steps](#banana-vaio) below. For a virtual cable or another playback input, follow these steps.
 
-1. On first launch, choose “Listen to music” in “Setup”. Select the playback input and the device you listen on, such as your headphones.
+1. On first launch, choose “Listen to music”, listed first in “Setup”. Choosing it switches to the music screens at once. Select the playback input and the device you listen on, such as your headphones.
 2. Follow the hint to check your player's output. For example, if Auralyn's input is CABLE Output, send your player to CABLE Input. Choose a different output for Auralyn to keep sound from feeding back into the same cable.
-3. Lower the volume on your listening device, then press “Save settings and start”. If a switch confirmation appears, read “This saves the current settings and stops audio. Check your devices and volume before starting again.” and press “Switch to music”. Press “Cancel” to stay. After the switch, Auralyn shows “Check your devices and volume before starting audio.” Check them, then press “Start audio”. When the top band says “Running”, play a song.
+3. Lower the volume on your listening device, then press “Save settings and start”. When the top band says “Running”, play a song.
 4. Check that the “Playback source” bar moves and you can hear the music. After adding a VST, press “Bypass VST” to hear the difference. To change devices later, open “Connection” under “Settings”.
 
 If Auralyn blocks a loop through the same virtual cable, change the output in “Connection” under “Settings”. Check for feedback paths yourself if you renamed a device or use an external mixer.
@@ -38,22 +38,22 @@ If there is no sound, see [No sound](./troubleshooting.md#no-sound).
 
 1. Stop playback and lower the volume on your listening device. Send your player to Voicemeeter Input. Route Banana's VAIO strip to the output connected to your listening device, such as A1. Other apps using VAIO will go through the same effects.
 2. In Banana's System Settings / Options, enable PATCH INSERT for both sides of VAIO. The main VAIO stereo pair is 7/8. AUX and other editions use different channel assignments.
-3. On first launch, select “Listen to music” and press “Choose ASIO in Connection”. If you already set up audio, open “Connection” under “Settings”. If the current use is voice, press “Switch to music”, confirm, then choose music listening, ASIO and the Voicemeeter Insert Virtual ASIO driver.
+3. On first launch, select “Listen to music”, listed first, and press “Choose ASIO in Connection”. If you already set up audio, open “Connection” under “Settings”. If the current use is voice, press “Switch to music listening” and confirm, then select ASIO and the Voicemeeter Insert Virtual ASIO driver.
 4. Set “Input channels” to 7/8 and “Return routing” to “Return to matching channels (Insert)”. Check both settings before starting audio, especially if you have a saved connection.
 5. Play a track quietly. If you still hear it when you mute Auralyn, stop playback and check PATCH INSERT and any other routes playing the original audio. Stop playback before quitting Auralyn, as the original audio may return at a different volume.
 
 ## Choose what to use it for {#purpose}
 
-“Setup” is a single card that appears on Home only while there is no saved connection yet. Once audio has started, it no longer appears. To change devices after that, open “Connection” on the left for voice, or “Connection” under “Settings” for listening to music. To change between music and voice, use “Switch to music” or “Switch to voice” in “Connection” for voice, or in “Connection” under “Settings” for music.
+“Setup” is a single card that appears on Home only while there is no saved connection yet. Once audio has started, it no longer appears. To change devices after that, open “Connection” on the left for voice, or “Connection” under “Settings” for listening to music. To change between music and voice, use “Switch to music listening” or “Switch to streaming & calls” in “Connection” for voice, or in “Connection” under “Settings” for music. The confirmation says “This saves the current settings and stops audio. Check your devices and volume before starting again.” Press the same button to continue, or “Cancel” to stay. After the switch, Auralyn shows “Check your devices and volume before starting audio.” and audio stays stopped.
 
-1. Under “What will you use it for?”, choose “Stream with OBS”, “Calls (Discord, etc.)”, “Hear my own voice” or “Listen to music”.
+1. Under “What will you use it for?”, “Listen to music” is listed first, then “Stream with OBS”, “Calls (Discord, etc.)” and “Hear my own voice”. Choosing music or a voice use switches to that workspace at once.
 2. Check the suggested input and output. Choose a device if a field is empty or shows the wrong one.
 
 “Hear my own voice” processes the microphone and plays it on headphones or speakers. To apply a VST to playback from an app, choose “Listen to music”. When listening to music, you choose a playback input (such as a virtual cable) instead of a microphone.
 
 Music and voice keep separate volume, loud-peak protection, VST chain and presets. Switching does not unmute.
 
-For ASIO, choose a use first, then press “Choose ASIO in Connection”. Check “Input purpose” and select the input and output channels of the same ASIO driver. To listen to music, your player's audio must reach those inputs.
+For ASIO, choose a use first, then press “Choose ASIO in Connection”. For voice, check “Input purpose” and select the input and output channels of the same ASIO driver. Listening “Connection” does not show “Input purpose”; change the use with “Switch to streaming & calls”. To listen to music, your player's audio must reach those inputs.
 
 ## Choose a microphone {#microphone}
 

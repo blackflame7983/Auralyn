@@ -101,6 +101,16 @@ impl EffectPart {
     }
 }
 
+/// 「いまの効き」を出す画面の状況。
+#[derive(Clone, Copy)]
+pub struct EffectScreen {
+    pub part: Part,
+    /// 音楽鑑賞（配信用の出力が無い）。
+    pub music: bool,
+    /// 音声が動いている。
+    pub running: bool,
+}
+
 pub struct SoundPage {
     /// エンジンから読んだ今の設定。まだ読めていなければ `None`（操作させない）。
     current: Option<Sound>,
@@ -461,9 +471,12 @@ impl SoundPage {
                 ))
             })
             .when(part == Part::Peak, |this| {
-                // 「いま抑えている量」は true-peak 制限だけが持つ。
-                this.child(self.peak.render(lang, locked, None, send.clone()))
-                    .child(self.true_peak.render(lang, locked, reduction, send))
+                // 「いま抑えている量」は true-peak 制限だけが持つ。音楽鑑賞は配信用出力が無いため true-peak 制限を出さないが、
+                // 以前の保存で ON のままなら、OFF にできるように出す。
+                this.child(self.peak.render(lang, music, locked, None, send.clone()))
+                    .when(!music || self.true_peak.enabled() == Some(true), |this| {
+                        this.child(self.true_peak.render(lang, music, locked, reduction, send))
+                    })
             })
     }
 
@@ -473,12 +486,16 @@ impl SoundPage {
     pub fn render_effect(
         &self,
         lang: Lang,
-        part: Part,
-        running: bool,
+        screen: EffectScreen,
         reduction: Option<peak::Reduction>,
         reductions: &Reductions,
         now: Instant,
     ) -> impl IntoElement {
+        let EffectScreen {
+            part,
+            music,
+            running,
+        } = screen;
         // 読めていない段は、声の通り道と同じく「—」にする（`effect_row`）。ゲージは ON と確かめた段だけに描く。
         let [noise_on, effects_on, peak_on] = self.stages_on();
         let row = |id: &'static str, key: &'static str, on: Option<bool>, stage: chain::Stage| {
@@ -534,8 +551,10 @@ impl SoundPage {
             }
         });
         // 配信の最大音量を抑えるの数は 0.8 秒の保持でなく 500ms ごとの読みなので、説明を分ける。
+        // 音楽鑑賞では配信の制限を出さないので（保存が ON のときは除く）、その説明も出さない。
+        let true_peak_shown = !music || self.true_peak.enabled() == Some(true);
         let hint: &[&'static str] = match part {
-            Part::Peak => &[keys::EFFECT_HINT, keys::EFFECT_TRUE_PEAK_HINT],
+            Part::Peak if true_peak_shown => &[keys::EFFECT_HINT, keys::EFFECT_TRUE_PEAK_HINT],
             _ => &[keys::EFFECT_HINT],
         };
         Card::new(core(lang, keys::EFFECT_TITLE), body)

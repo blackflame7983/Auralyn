@@ -5,11 +5,11 @@ use std::rc::Rc;
 
 use auralyn_ui_model::chain::Shown;
 use auralyn_ui_model::flow::{Flow, Mode, Sample};
-use auralyn_ui_model::music::VisualsMode;
+use auralyn_ui_model::music::{AuroraState, AURORA_HISTORY};
 use auralyn_ui_model::{meter, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::{Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -55,7 +55,19 @@ pub const STAGE_KEYS: [&str; 4] = [keys::NOISE, keys::EFFECTS, keys::RAIL_VST, k
 pub const MUSIC_STAGE_KEYS: [&str; 2] = [keys::RAIL_VST, keys::PEAK_TITLE];
 
 /// オーロラの舞台の高さ。静かなときと波形を描くときで同じにし、切り替わっても下の段を動かさない。
-const AURORA_HEIGHT: f32 = 76.;
+const AURORA_HEIGHT: f32 = 96.;
+/// 奥の幕と手前の幕が立ち上がる高さの上限（舞台の高さに対する割合）。
+const BACK_SPAN: f32 = 0.95;
+const FRONT_SPAN: f32 = 0.8;
+/// 音が小さくても残す、地平線の帯の高さ。
+const HORIZON_BAND: f32 = 4.;
+/// 起伏をならすとき、前後に見る点の数。
+const SMOOTHING: usize = 2;
+/// 奥の幕・手前の幕・稜線の不透明度（余韻を掛ける）と、稜線の太さ。
+const BACK_ALPHA: f32 = 0.22;
+const FRONT_ALPHA: f32 = 0.45;
+const CREST_ALPHA: f32 = 0.8;
+const CREST_WIDTH: f32 = 1.5;
 /// 舞台の地の緑→青緑の不透明度。静かなときの値と、音の大きさで足す分。
 const BACKDROP_ALPHA: f32 = 0.08;
 const BACKDROP_GLOW: f32 = 0.14;
@@ -322,41 +334,42 @@ fn cursor_quad(bounds: Bounds<Pixels>, at: f32) -> PaintQuad {
 
 /// 音楽鑑賞の舞台に渡す値。文言は呼ぶ側が選んで渡す。
 pub struct MusicStage {
-    pub mode: VisualsMode,
+    /// 利用者の演出の設定。
+    pub visuals_enabled: bool,
+    pub reduce_motion: bool,
+    /// この描画の時点のオーロラ。
+    pub aurora: AuroraState,
     /// 再生元と出力先（`入力 → 出力`）。接続していなければ `None`。
     pub route: Option<SharedString>,
     /// `route` が無いときに、経路の代わりに出す文。
     pub route_label: SharedString,
     /// 状態の札の文。比較中（`bypassed`）は、比較中と分かる文を渡す。
     pub status: SharedString,
-    /// オーロラの光の強さ（0〜1、`music::aurora_energy`）。
-    pub energy: f32,
-    pub samples: Vec<Sample>,
     /// VST を外して原音と比べている。
     pub bypassed: bool,
     pub connect_label: SharedString,
     pub visuals_label: SharedString,
-    /// 静かなオーロラの下の一言。
+    /// 静かなオーロラに重ねる一言。
     pub calm_note: SharedString,
     /// オーロラを切っているときに、代わりに出す文。
     pub off_note: SharedString,
     pub lang: Lang,
 }
 
-/// 音楽鑑賞のホームの主役の区画。経路と状態の行の下に、オーロラと波形を出す。
-/// `on_connect` は接続の設定へ、`on_visuals` は外観と表示の設定へ移る。
+/// 音楽鑑賞のホームの主役の区画。経路と状態の行の下に、多層のオーロラを出す。
+/// `on_connect` は接続の設定へ移り、`on_visuals` は演出の ON/OFF をその場で切り替える。
 pub fn music_stage(
     stage: MusicStage,
     on_connect: impl Fn(&mut Window, &mut App) + 'static,
     on_visuals: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let MusicStage {
-        mode,
+        visuals_enabled,
+        reduce_motion,
+        aurora,
         route,
         route_label,
         status,
-        energy,
-        samples,
         bypassed,
         connect_label,
         visuals_label,
@@ -411,10 +424,12 @@ pub fn music_stage(
         )
         .child(
             Button::new("music-stage-visuals")
-                .ghost()
+                .outline()
                 .small()
-                .icon(IconName::Palette)
+                .icon(IconName::Sparkles)
                 .label(visuals_label)
+                .selected(visuals_enabled)
+                .toggled(visuals_enabled)
                 .on_click(move |_, window, cx| on_visuals(window, cx)),
         );
     let panel = crate::part::panel()
@@ -422,52 +437,154 @@ pub fn music_stage(
         .role(Role::Region)
         .aria_label(core(lang, keys::FLOW_MUSIC))
         .child(header);
-    match mode {
-        VisualsMode::Off => panel.child(crate::part::note(off_note)),
-        VisualsMode::Calm => panel
-            .child(
-                div().w_full().h(px(AURORA_HEIGHT)).child(
-                    canvas(
-                        |_, _, _| {},
-                        |bounds, _, window, _| paint_aurora(bounds, 0., window),
-                    )
-                    .size_full(),
-                ),
-            )
-            .child(crate::part::note(calm_note)),
-        VisualsMode::Static | VisualsMode::Reactive => {
-            let reactive = mode == VisualsMode::Reactive;
-            // 流さないときは今の値だけを描く（直前までの波形が残っていても流れに見せない）。
-            let samples = if reactive {
-                samples
-            } else {
-                samples.last().copied().into_iter().collect()
-            };
-            let cursor = reactive.then_some(1.);
-            // 流さないとき（動きを減らす設定・無音）は、地の明るさを音の大きさで刻々と変えない。
-            let glow = if reactive { energy } else { 0. };
-            panel
-                .child(
-                    div()
-                        .id("music-stage-graph")
-                        .role(Role::Image)
-                        .aria_label(core(lang, keys::FLOW_GRAPH))
-                        .w_full()
-                        .h(px(AURORA_HEIGHT))
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, _| {
-                                    paint_aurora(bounds, glow, window);
-                                    paint_wave(bounds, &samples, cursor, false, window);
-                                },
-                            )
-                            .size_full(),
-                        ),
-                )
-                .child(legend(lang, false))
-        }
+    if !visuals_enabled {
+        return panel.child(crate::part::note(off_note));
     }
+    let has_wave = aurora.has_wave();
+    let graph = canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            paint_aurora(bounds, aurora.glow(), window);
+            if aurora.has_wave() {
+                let crest = if bypassed {
+                    color::warning()
+                } else {
+                    color::aurora_rose()
+                };
+                if reduce_motion {
+                    paint_horizon(bounds, &aurora, crest, window);
+                } else {
+                    paint_curtains(bounds, &aurora, crest, window);
+                }
+            }
+        },
+    )
+    .size_full();
+    // 静かなときも波があるときも同じ高さにして、一言は舞台の中に重ねる（下の段を動かさない）。
+    let area = div()
+        .id("music-stage-graph")
+        .relative()
+        .w_full()
+        .h(px(AURORA_HEIGHT))
+        .child(graph);
+    panel.child(if has_wave {
+        area.role(Role::Image)
+            .aria_label(core(lang, keys::FLOW_GRAPH))
+    } else {
+        area.child(
+            div()
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .px_2()
+                .pb_1()
+                .child(crate::part::note(calm_note)),
+        )
+    })
+}
+
+/// 地平線（下端）から `level`（0〜1）だけ立ち上がる高さの y。音が小さくても、地平の帯は残す。
+fn rise_y(bounds: Bounds<Pixels>, level: f32, span: f32) -> Pixels {
+    let room = bounds.size.height - px(HORIZON_BAND);
+    bounds.origin.y + bounds.size.height - px(HORIZON_BAND) - room * (level.clamp(0., 1.) * span)
+}
+
+/// 起伏の列を、舞台の横幅いっぱいの長さ（[`AURORA_HISTORY`]）にならす。
+/// 足りない古い側は地平（0）で埋め、左から立ち上がるように見せる。
+fn smoothed_history(aurora: &AuroraState) -> Vec<f32> {
+    let samples = aurora.samples();
+    let mut full = vec![0.; AURORA_HISTORY.saturating_sub(samples.len())];
+    full.extend(samples);
+    (0..full.len())
+        .map(|i| {
+            let around = &full[i.saturating_sub(SMOOTHING)..(i + SMOOTHING + 1).min(full.len())];
+            around.iter().sum::<f32>() / around.len() as f32
+        })
+        .collect()
+}
+
+/// 点を、隣り合う点の中点を通る曲線でつなぐ。
+fn trace(path: &mut PathBuilder, points: &[Point<Pixels>]) {
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+        return;
+    };
+    path.move_to(first);
+    for pair in points[1..].windows(2) {
+        let middle = point((pair[0].x + pair[1].x) * 0.5, (pair[0].y + pair[1].y) * 0.5);
+        path.curve_to(middle, pair[0]);
+    }
+    path.line_to(last);
+}
+
+/// 3層のオーロラ：奥の広い幕・手前の幕・手前の幕の稜線。位相が進むと、うねりが流れる。
+fn paint_curtains(bounds: Bounds<Pixels>, aurora: &AuroraState, crest: Hsla, window: &mut Window) {
+    let samples = smoothed_history(aurora);
+    let (phase, afterglow) = (aurora.phase(), aurora.afterglow());
+    let last = samples.len().saturating_sub(1).max(1) as f32;
+    // `wave` は横の位置（左端が 0、右端が 1 周ぶんの角度）から、起伏に掛ける割合を決める。
+    let curtain = |span: f32, wave: &dyn Fn(f32) -> f32| -> Vec<Point<Pixels>> {
+        samples
+            .iter()
+            .enumerate()
+            .map(|(i, &sample)| {
+                let at = i as f32 / last;
+                let level = sample * wave(at * std::f32::consts::TAU) * afterglow;
+                point(
+                    bounds.origin.x + bounds.size.width * at,
+                    rise_y(bounds, level, span),
+                )
+            })
+            .collect()
+    };
+    let back = curtain(BACK_SPAN, &|t| 0.65 + 0.35 * (t * 2.2 + phase * 0.7).sin());
+    let front = curtain(FRONT_SPAN, &|t| {
+        0.78 + 0.22 * (t * 3.8 - phase * 1.15).sin()
+    });
+    let bottom = bounds.origin.y + bounds.size.height;
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        for (points, paint) in [
+            (
+                &back,
+                Background::from(color::aurora_green().opacity(BACK_ALPHA * afterglow)),
+            ),
+            (&front, color::aurora_fill(FRONT_ALPHA * afterglow)),
+        ] {
+            let mut area = PathBuilder::fill();
+            trace(&mut area, points);
+            area.line_to(point(bounds.origin.x + bounds.size.width, bottom));
+            area.line_to(point(bounds.origin.x, bottom));
+            area.close();
+            if let Ok(path) = area.build() {
+                window.paint_path(path, paint);
+            }
+        }
+        let mut line = PathBuilder::stroke(px(CREST_WIDTH));
+        trace(&mut line, &front);
+        if let Ok(path) = line.build() {
+            window.paint_path(path, crest.opacity(CREST_ALPHA * afterglow));
+        }
+    });
+}
+
+/// 動きを減らす設定の絵：いまの音の高さの静かな帯だけを、流さず揺らさずに出す。
+fn paint_horizon(bounds: Bounds<Pixels>, aurora: &AuroraState, crest: Hsla, window: &mut Window) {
+    let Some(level) = aurora.samples().last() else {
+        return;
+    };
+    let afterglow = aurora.afterglow();
+    let top = rise_y(bounds, level, FRONT_SPAN);
+    let width = bounds.size.width;
+    window.paint_quad(fill(
+        Bounds::new(
+            point(bounds.origin.x, top),
+            size(width, bounds.origin.y + bounds.size.height - top),
+        ),
+        color::aurora_fill(FRONT_ALPHA * afterglow),
+    ));
+    window.paint_quad(fill(
+        Bounds::new(point(bounds.origin.x, top), size(width, px(CREST_WIDTH))),
+        crest.opacity(CREST_ALPHA * afterglow),
+    ));
 }
 
 /// オーロラの地。計器の溝の上に、緑→青緑の面・下端の緑の光・上端の赤紫を重ねる。`energy` が大きいほど明るい。

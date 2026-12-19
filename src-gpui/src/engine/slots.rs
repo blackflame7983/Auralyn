@@ -41,6 +41,8 @@ impl Control {
         if !self.exited.swap(false, Ordering::SeqCst) {
             return;
         }
+        // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
+        self.applied_preset = None;
         let old = std::mem::take(&mut self.rack);
         self.renamed = old.iter().map(|slot| slot.id.clone()).collect();
         let hold = self.hold.take();
@@ -201,12 +203,16 @@ impl Control {
         let Some((index, id)) = self.live(id) else {
             return;
         };
-        if let Err(e) = self.host.open_editor(&id) {
-            let _ = self.notices.send(Notice::EditorFailed {
-                name: self.rack[index].name.clone(),
-                id,
-                message: e.to_string(),
-            });
+        match self.host.open_editor(&id) {
+            // VST の窓の中の調整は見えないので、開いたら次の適用で退避し直す。
+            Ok(()) => self.applied_preset = None,
+            Err(e) => {
+                let _ = self.notices.send(Notice::EditorFailed {
+                    name: self.rack[index].name.clone(),
+                    id,
+                    message: e.to_string(),
+                });
+            }
         }
     }
 
@@ -291,7 +297,9 @@ impl Control {
 
     /// 並びを変えようとしたあと（成功でも失敗でも）。画面へ並び全体を送ってから保存する。
     /// 中の設定は取り直さない（変わるのは VST の窓の中だけで、窓を閉じたときと止めたときに取る）。
+    /// 並びが変わると、次の適用で退避し直す（構成の適用で通るときは、適用の終わりに名前を付け直す）。
     pub(super) fn changed(&mut self) {
+        self.applied_preset = None;
         self.send_rack();
         self.save(false);
     }

@@ -73,7 +73,6 @@ pub mod keys {
     pub const SAMPLES: &str = "settings.AudioSettingsModal.067";
     pub const AUTO: &str = "gpuiShell.auto";
     pub const SETUPS_EMPTY: &str = "presets.copy.070";
-    pub const SETUPS_APPLY: &str = "presets.copy.074";
     pub const SETUPS_RESTORE: &str = "presets.copy.052";
     pub const SETUPS_NAME: &str = "presets.copy.061";
     pub const SETUPS_SAVE: &str = "presets.copy.063";
@@ -173,6 +172,8 @@ pub mod keys {
     pub const VST_FAVORITE_REMOVE: &str = "vst.favoriteRemove";
     pub const VST_FAVORITE_FULL: &str = "vst.favoriteFull";
     pub const VST_FAVORITE_SAVE_FAILED: &str = "vst.favoriteSaveFailed";
+    pub const VST_FAVORITE_ADD_NAMED: &str = "vst.favoriteAddNamed";
+    pub const VST_FAVORITE_REMOVE_NAMED: &str = "vst.favoriteRemoveNamed";
     pub const VST_DETAILS: &str = "vst.details";
     pub const VST_DETAIL_VENDOR: &str = "vst.detailVendor";
     pub const VST_DETAIL_VERSION: &str = "vst.detailVersion";
@@ -268,7 +269,9 @@ pub mod keys {
     pub const QUIT_HELP: &str = "band.quitHelp";
     pub const PEAK_TITLE: &str = "peak.title";
     pub const PEAK_LEAD: &str = "peak.lead";
+    pub const PEAK_LEAD_MUSIC: &str = "peak.leadMusic";
     pub const PEAK_SCOPE: &str = "peak.scope";
+    pub const PEAK_SCOPE_MUSIC: &str = "peak.scopeMusic";
     pub const PEAK_RESETS: &str = "gpuiShell.peakResets";
     pub const PEAK_DETAILS: &str = "peak.details";
     pub const PEAK_CEILING: &str = "peak.ceiling";
@@ -759,7 +762,6 @@ pub mod keys {
     pub const USAGE_SWITCH_DEVICES: &str = "purpose.switchDevices";
     pub const MUSIC_PLAYBACK: &str = "music.playback";
     pub const MUSIC_PRESET_LABEL: &str = "music.presetLabel";
-    pub const MUSIC_PRESET_CHOOSE: &str = "music.presetChoose";
     pub const MUSIC_SOUND_HINT: &str = "music.soundHint";
     pub const MUSIC_COMPARE_ON: &str = "music.compareOn";
     pub const MUSIC_PRESET_ACTIVE: &str = "music.presetActive";
@@ -854,14 +856,16 @@ pub mod keys {
     pub const MUSIC_ROUTE_FAILED: &str = "music.routeFailed";
     pub const MUSIC_STAGE_CALM: &str = "music.stageCalm";
     pub const MUSIC_STAGE_OFF: &str = "music.stageOff";
+    pub const MUSIC_VISUALS_TOGGLE: &str = "music.visualsToggle";
     pub const EFFECTS_OPEN: &str = "gpuiShell.effectsOpen";
     pub const VISUALS_TITLE: &str = "gpuiShell.visualsTitle";
     pub const VISUALS_NOTE: &str = "gpuiShell.visualsNote";
     pub const VISUALS_SAVE_FAILED: &str = "gpuiShell.visualsSaveFailed";
-    pub const STARTUP_TITLE: &str = "gpuiShell.startupTitle";
-    pub const STARTUP_NOTE: &str = "gpuiShell.startupNote";
+    pub const AUTOSTART_TITLE: &str = "gpuiShell.autostartTitle";
+    pub const AUTOSTART_NOTE: &str = "gpuiShell.autostartNote";
+    pub const AUTOSTART_SAVE_FAILED: &str = "gpuiShell.autostartSaveFailed";
     #[cfg(test)]
-    pub const ALL: [&str; 848] = [
+    pub const ALL: [&str; 852] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1085,7 +1089,6 @@ pub mod keys {
         SAMPLES,
         AUTO,
         SETUPS_EMPTY,
-        SETUPS_APPLY,
         SETUPS_RESTORE,
         SETUPS_NAME,
         SETUPS_SAVE,
@@ -1185,6 +1188,8 @@ pub mod keys {
         VST_FAVORITE_REMOVE,
         VST_FAVORITE_FULL,
         VST_FAVORITE_SAVE_FAILED,
+        VST_FAVORITE_ADD_NAMED,
+        VST_FAVORITE_REMOVE_NAMED,
         VST_DETAILS,
         VST_DETAIL_VENDOR,
         VST_DETAIL_VERSION,
@@ -1280,7 +1285,9 @@ pub mod keys {
         QUIT_HELP,
         PEAK_TITLE,
         PEAK_LEAD,
+        PEAK_LEAD_MUSIC,
         PEAK_SCOPE,
+        PEAK_SCOPE_MUSIC,
         PEAK_RESETS,
         PEAK_DETAILS,
         PEAK_CEILING,
@@ -1660,7 +1667,6 @@ pub mod keys {
         USAGE_SWITCH_DEVICES,
         MUSIC_PLAYBACK,
         MUSIC_PRESET_LABEL,
-        MUSIC_PRESET_CHOOSE,
         MUSIC_SOUND_HINT,
         MUSIC_COMPARE_ON,
         MUSIC_PRESET_ACTIVE,
@@ -1704,12 +1710,14 @@ pub mod keys {
         MUSIC_ROUTE_FAILED,
         MUSIC_STAGE_CALM,
         MUSIC_STAGE_OFF,
+        MUSIC_VISUALS_TOGGLE,
         EFFECTS_OPEN,
         VISUALS_TITLE,
         VISUALS_NOTE,
         VISUALS_SAVE_FAILED,
-        STARTUP_TITLE,
-        STARTUP_NOTE,
+        AUTOSTART_TITLE,
+        AUTOSTART_NOTE,
+        AUTOSTART_SAVE_FAILED,
     ];
 }
 

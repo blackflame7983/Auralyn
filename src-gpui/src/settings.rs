@@ -1,7 +1,7 @@
 //! 設定の画面（声は外観・OBS連携・ホットキー・システム・困ったとき、音楽鑑賞は接続・プラグイン管理・外観・システム・困ったとき）：
 //! 表示言語・外観（テーマ）・オーロラと波形の演出、Windows との連携（トレイ・グローバルショートカット）の状態と、版。診断（稼働統計）と、読み込みを止めた VST のリセット。
 //! 困ったとき（症状ごとの次の1手と、公式サイトのドキュメントへのリンク）と、言葉の意味（user-docs の用語集から）。
-//! 自動起動・更新・音声処理の調整・再起動は、まだこの画面に無い。数え方の規則は `auralyn-ui-model` の `diagnostics`。
+//! Windows の起動時にアプリを開く設定・更新・音声処理の調整・再起動は、まだこの画面に無い。数え方の規則は `auralyn-ui-model` の `diagnostics`。
 
 use auralyn_core::design::Theme;
 use auralyn_ui_model::diagnostics::{self, Stats};
@@ -190,16 +190,19 @@ pub fn visuals(
     .icon(IconName::Sparkles)
 }
 
-/// 起動したときの動き。音声は自動で始めない。
-pub fn startup_note(lang: Lang) -> impl IntoElement {
+/// 音楽鑑賞で起動したときに、音声を自動で始めるか（はじめは OFF）。
+pub fn startup_music(
+    lang: Lang,
+    enabled: bool,
+    on_toggle: impl Fn(bool, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     card(
-        core(lang, keys::STARTUP_TITLE),
-        div(),
-        note(core_with(
-            lang,
-            keys::STARTUP_NOTE,
-            &[("start", &core(lang, keys::START))],
-        )),
+        core(lang, keys::AUTOSTART_TITLE),
+        Switch::new("autostart-music-toggle")
+            .checked(enabled)
+            .accessibility_label(core(lang, keys::AUTOSTART_TITLE))
+            .on_click(move |on, window, cx| on_toggle(*on, window, cx)),
+        note(core(lang, keys::AUTOSTART_NOTE)),
     )
     .icon(IconName::Play)
 }

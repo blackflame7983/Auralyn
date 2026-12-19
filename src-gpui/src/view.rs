@@ -59,7 +59,7 @@ use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
-use auralyn_ui_model::music::{aurora_energy, home_focus, visuals_mode, HomeFocus};
+use auralyn_ui_model::music::{home_focus, should_auto_start, AuroraState, AutoStart, HomeFocus};
 use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
@@ -138,6 +138,18 @@ pub struct MainView {
     /// 加工後（出力音量・ピーク保護・ミュートの前）。音の流れの帯だけが使う。
     processed: Meter,
     flow: Flow,
+    /// 音楽鑑賞のホームの多層オーロラと余韻。
+    aurora: AuroraState,
+    /// オーロラを最後に進めた時刻。
+    aurora_at: Instant,
+    /// 音楽鑑賞で起動したときに音声を自動で始める（`autostart_file`）。
+    auto_start_music: bool,
+    /// この画面を開いた時点の自動開始の設定。開いたあとに入れても、効くのは次に起動したとき。
+    auto_start_at_launch: bool,
+    /// 自動開始の判断を済ませた。手で始めた・止めたあとや、使い道の切り替えのあとは始めない。
+    auto_start_attempted: bool,
+    /// プリセットの適用を頼んで、結果を待っている。待つ間は切り替えを重ねて押させない。
+    applying_preset: bool,
     /// 声の通り道の各段が下げた量。
     reductions: Reductions,
     level_seq: u64,
@@ -256,6 +268,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let auto_start_music = crate::autostart_file::load(&config_dir);
         let music = engine.workspace.purpose == Purpose::Music;
         let levels = engine.workspace.levels;
         desktop::set_dark_title(window, color::theme() != Theme::Light);
@@ -558,6 +571,12 @@ impl MainView {
             output: Meter::stopped(now),
             processed: Meter::stopped(now),
             flow: Flow::default(),
+            aurora: AuroraState::new(),
+            aurora_at: now,
+            auto_start_music,
+            auto_start_at_launch: auto_start_music,
+            auto_start_attempted: false,
+            applying_preset: false,
             reductions: Reductions::default(),
             level_seq: 0,
             peak_polled: now,
@@ -750,6 +769,9 @@ impl MainView {
             changed |= self.output.tick(now);
             changed |= self.processed.tick(now);
             changed |= self.reductions.tick(now);
+            if self.music {
+                changed |= self.tick_aurora(now, cx.reduce_motion());
+            }
         }
         let quiet = self.source_hint.update(
             self.phase.running(),
@@ -760,8 +782,8 @@ impl MainView {
         let shown = self.music && quiet;
         changed |= std::mem::replace(&mut self.show_source_hint, shown) != shown;
         if changed {
-            // 演出を切った音楽鑑賞では波形を出さないので、履歴も積まない。
-            if !self.music || self.visuals_enabled {
+            // 音の流れの帯は声だけ。音楽鑑賞はオーロラ（`tick_aurora`）が受け持つ。
+            if !self.music {
                 self.flow.update(
                     self.phase.running(),
                     &self.input,
@@ -781,6 +803,48 @@ impl MainView {
             .and_then(|stats| stats.take(Instant::now()))
         {
             log::info!(target: "frame", "{line}");
+        }
+    }
+
+    /// オーロラを1周期進め、描き直すかを返す。余韻は音の値が変わらなくても進むので、毎周期呼ぶ。
+    fn tick_aurora(&mut self, now: Instant, reduce_motion: bool) -> bool {
+        let dt = now.saturating_duration_since(self.aurora_at).as_secs_f32();
+        self.aurora_at = now;
+        let (was_animating, had_wave) = (self.aurora.is_animating(), self.aurora.has_wave());
+        self.aurora.update(
+            self.visuals_enabled,
+            self.phase.running(),
+            self.processed.state() != MeterState::Live,
+            self.processed.smoothed(),
+            dt,
+            reduce_motion,
+        );
+        // 静まったあとは描き直さない。
+        was_animating || self.aurora.is_animating() || had_wave != self.aurora.has_wave()
+    }
+
+    /// 起動して最初に機器の一覧が届いたときに、音声を自動で始めるかを1回だけ決める。
+    /// あとから機器をつないだ・設定を入れただけでは、勝手に始めない。
+    fn try_auto_start(&mut self) {
+        let start = should_auto_start(AutoStart {
+            music: self.music,
+            opt_in_enabled: self.auto_start_at_launch,
+            already_attempted: self.auto_start_attempted,
+            phase: self.phase,
+            devices: self.connect.devices_state(),
+            can_resume: self.connect.can_resume(),
+            has_next_draft: self.next_draft.is_some(),
+            has_recovery: self.recovery.is_some(),
+            first_run: self.first_run,
+            from_app: self.connect.saved_uses_app(),
+            switch_idle: matches!(self.change, Switch::Idle),
+        });
+        self.auto_start_attempted = true;
+        if start {
+            // 帯の開始と同じ、保存した入出力での開始。ケーブルの折り返しはエンジンが断る。
+            // 起動時のお知らせ（ショートカットを登録できないなど）は消さない。
+            self.advance(SessionEvent::StartRequested);
+            self.engine.send(Command::Start);
         }
     }
 
@@ -841,6 +905,8 @@ impl MainView {
                     cx,
                 );
                 self.next_draft = draft;
+                // 使い道を切り替えたあとは、自動では始めない。
+                self.auto_start_attempted = true;
                 if muted {
                     self.urgent_mute();
                 }
@@ -914,6 +980,7 @@ impl MainView {
                 });
             }
             Notice::EngineExited(exit) => {
+                self.applying_preset = false;
                 self.audio_stopped();
                 self.recovery = Some(exit);
                 self.open(Page::Home);
@@ -1014,6 +1081,7 @@ impl MainView {
             Notice::ProfileFile(done) => {
                 // かかっているプリセットの名前は読み直すまで分からないので、適用の結果が届いたら読む。
                 if matches!(done, ProfileFile::Applied { .. }) {
+                    self.applying_preset = false;
                     self.engine.send(Command::Modes(ModeAction::Read));
                 }
                 self.presets.set_done(done);
@@ -1073,8 +1141,13 @@ impl MainView {
                 {
                     self.message = None;
                 }
+                self.try_auto_start();
             }
-            Notice::DevicesFailed => self.connect.devices_failed(),
+            Notice::DevicesFailed => {
+                self.connect.devices_failed();
+                // 起動時に読めなければ、あとで読めても自動では始めない。
+                self.auto_start_attempted = true;
+            }
             Notice::Mix(result) => self.mix.set(result, self.lang, window, cx),
             Notice::MixDone(result) => self.mix.done(result),
             Notice::Modes(result) => {
@@ -1112,6 +1185,10 @@ impl MainView {
                 // （出力は反映を確かめきれなかっただけで、子には新しい値が入っていることが多い）。
                 // 内部の命令の名前は画面に出さず、記録に残す。
                 log::warn!("{command}: {message}");
+                // 適用の失敗はこの名前で届く。途中の VST の読み込みの失敗などでは、待ちを解かない。
+                if command == "apply_profile" {
+                    self.applying_preset = false;
+                }
                 self.presets.forget_done();
                 self.say(if self.modes.armed() {
                     core(self.lang, keys::MODES_LOCKED).to_owned()
@@ -1132,6 +1209,15 @@ impl MainView {
         }
         if event == SessionEvent::StartFailed {
             self.connect.handoff.start_failed();
+        }
+        // 手で始めた・止めた・はじめての設定のあとは、自動では始めない。
+        if matches!(
+            event,
+            SessionEvent::StartRequested
+                | SessionEvent::StopRequested
+                | SessionEvent::NoSavedConfig
+        ) {
+            self.auto_start_attempted = true;
         }
         let was_running = self.phase.running();
         self.phase = self.phase.next(event);
@@ -1625,20 +1711,15 @@ impl MainView {
         let connect = entity.clone();
         home::music_stage(
             home::MusicStage {
-                mode: visuals_mode(
-                    self.visuals_enabled,
-                    cx.reduce_motion(),
-                    running,
-                    self.flow.mode(),
-                ),
+                visuals_enabled: self.visuals_enabled,
+                reduce_motion: cx.reduce_motion(),
+                aurora: self.aurora.clone(),
                 route,
                 route_label,
                 status: status.into(),
-                energy: aurora_energy(self.processed.smoothed()),
-                samples: self.flow.samples().collect(),
                 bypassed,
                 connect_label: core(lang, keys::MUSIC_CONNECT_SETTINGS).into(),
-                visuals_label: core(lang, keys::APPEARANCE).into(),
+                visuals_label: core(lang, keys::MUSIC_VISUALS_TOGGLE).into(),
                 calm_note: core(lang, keys::MUSIC_STAGE_CALM).into(),
                 off_note: core(lang, keys::MUSIC_STAGE_OFF).into(),
                 lang,
@@ -1651,7 +1732,7 @@ impl MainView {
             },
             move |_, cx| {
                 entity.update(cx, |this, cx| {
-                    this.open_settings(Section::Appearance);
+                    this.set_visuals(!this.visuals_enabled);
                     cx.notify();
                 })
             },
@@ -1712,6 +1793,7 @@ impl MainView {
             Part::Modes => crate::part::across(self.presets.render(
                 lang,
                 self.modes.current(),
+                self.applying_preset,
                 self.modes.render_status(lang, send.clone()),
                 cx,
                 send,
@@ -1742,8 +1824,11 @@ impl MainView {
                         ),
                         self.sound.render_effect(
                             lang,
-                            part,
-                            running,
+                            crate::sound::EffectScreen {
+                                part,
+                                music: self.music,
+                                running,
+                            },
                             reduction,
                             &self.reductions,
                             Instant::now(),
@@ -1790,9 +1875,13 @@ impl MainView {
         let entity = cx.entity();
         self.connect
             .render(
-                self.phase,
-                self.modes.armed(),
-                lang,
+                crate::connect::Screen {
+                    phase: self.phase,
+                    locked: self.modes.armed(),
+                    lang,
+                    // 音楽鑑賞の使い道は、上の切り替えのボタンで替える。
+                    hide_purpose: self.music,
+                },
                 self.asio_pair.filter(|_| self.channel_scan).map(|current| {
                     crate::connect::InputSignal {
                         current,
@@ -1970,11 +2059,18 @@ impl MainView {
                 let mix_diagnostics =
                     || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
                 if self.music {
-                    // 音楽鑑賞は起動の動きとキーの一覧も置く。配信ミックスの診断は、使っているときだけ出す。
+                    // 音楽鑑賞は起動時の自動開始とキーの一覧も置く。配信ミックスの診断は、使っているときだけ出す。
+                    let startup = settings::startup_music(lang, self.auto_start_music, {
+                        let entity = entity.clone();
+                        move |enabled, _, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.set_auto_start_music(enabled);
+                                cx.notify();
+                            })
+                        }
+                    });
                     crate::part::columns(
-                        crate::part::stack()
-                            .child(desktop)
-                            .child(settings::startup_note(lang)),
+                        crate::part::stack().child(desktop).child(startup),
                         crate::part::stack()
                             .child(diagnostics)
                             .child(settings::app_keys(lang, self.music))
@@ -2011,7 +2107,7 @@ impl MainView {
                 .map(|(name, vst)| shell::PresetItem {
                     name,
                     vst,
-                    enabled: !(armed && vst),
+                    enabled: !(armed && vst) && !self.applying_preset,
                 })
                 .collect(),
             on_pick: {
@@ -2097,6 +2193,9 @@ impl MainView {
     fn send(&mut self, command: Command) {
         if matches!(command, Command::ScanPlugins | Command::RetryPluginScan(_)) {
             self.vst.scan_started();
+        }
+        if matches!(command, Command::ApplyProfile { .. }) {
+            self.applying_preset = true;
         }
         // 足した結果は待たずに覚える（読み込めなかった VST も、もう一度足そうとする候補として先頭に出す）。
         if let Command::AddPlugin(candidate) | Command::PostMix(PostAction::Add(candidate), _) =
@@ -2357,10 +2456,17 @@ impl MainView {
     /// オーロラと波形の演出を切り替えて保存する。保存できなくても、この起動の間は替えたままにする。
     fn set_visuals(&mut self, enabled: bool) {
         self.visuals_enabled = enabled;
-        // 切っていた間は履歴を積まないので、戻したときに古い波形を出さない。
-        self.flow = Flow::default();
+        // 戻したときに、切る前の古い波形を出さない。
+        self.aurora = AuroraState::new();
         let result = crate::visuals_file::save(&self.config_dir, enabled);
         self.report_save(keys::VISUALS_SAVE_FAILED, result);
+    }
+
+    /// 音楽鑑賞の起動時の自動開始を切り替えて保存する。効くのは次に起動したとき。
+    fn set_auto_start_music(&mut self, enabled: bool) {
+        self.auto_start_music = enabled;
+        let result = crate::autostart_file::save(&self.config_dir, enabled);
+        self.report_save(keys::AUTOSTART_SAVE_FAILED, result);
     }
 
     /// 保存の結果を帯に出す。失敗は `failed` の文言で出し、成功したら同じ保存の前の警告だけを消す（ほかの警告は残す）。
@@ -2797,7 +2903,7 @@ impl Render for MainView {
                                                 this.child(self.presets.render_music(
                                                     lang,
                                                     self.modes.current(),
-                                                    cx,
+                                                    self.applying_preset,
                                                     send.clone(),
                                                     move |_, cx| {
                                                         entity.update(cx, |this, cx| {

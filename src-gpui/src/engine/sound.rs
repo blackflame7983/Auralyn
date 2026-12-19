@@ -170,6 +170,7 @@ impl Control {
                 self.fail("noise_measurement", e);
             } else if matches!(action, Action::Approve(_)) {
                 // 採用すると抑制の値が変わるので、音づくりも読み直す。
+                self.applied_preset = None;
                 self.read_sound();
             }
         }
@@ -229,6 +230,8 @@ impl Control {
         let Some(before) = self.sound else {
             return;
         };
+        // 手で変えた音づくりは、次の適用で退避し直す。
+        self.applied_preset = None;
         self.apply_sound(before.with(change), Some(before));
         self.reread_and_save_sound();
     }
@@ -259,6 +262,7 @@ impl Control {
             }
             next.noise_mode = Some(NoiseMode::Low);
         }
+        self.applied_preset = None;
         self.apply_sound(next, Some(before));
         self.reread_and_save_sound();
     }

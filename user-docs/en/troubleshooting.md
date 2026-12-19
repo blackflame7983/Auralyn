@@ -2,7 +2,7 @@
 title: "Troubleshooting"
 description: "Find checks and a next action for each symptom."
 order: 7
-uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music", "Switch to voice", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects"]
+uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music listening", "Switch to streaming & calls", "Start audio on launch", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects"]
 ---
 
 ## Settings will not open {#settings-open}
@@ -14,7 +14,7 @@ uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset
 ## No sound {#no-sound}
 
 1. Check “Emergency mute” and “Output volume”. Keep your headphones or speakers at a low volume.
-2. Check that the top band says “Running”. Right after launch, and after “Switch to music” or “Switch to voice”, audio stays stopped, so press “Start audio”. Press “Unmute” if it appears next to “Output”. Switching uses does not unmute. If you see “At 0%: reset to 100%”, raise the volume gradually or press the button if you want full volume.
+2. Check that the top band says “Running”. Right after launch (except when “Start audio on launch” is on for listening to music and the previous devices are ready), and after “Switch to music listening” or “Switch to streaming & calls”, audio stays stopped, so press “Start audio”. Press “Unmute” if it appears next to “Output”. Switching uses does not unmute. If you see “At 0%: reset to 100%”, raise the volume gradually or press the button if you want full volume.
 3. For music, play a track and watch “Playback source”. If the bar stays still, check [your player's output](./setup.md#first-steps-music). If it moves but you hear nothing, check the listening device in “Connection” under “Settings”. If you hear both versions, stop playback and check whether another route also plays the original audio.
 4. For voice, if the “Microphone” bar stays still, choose your microphone again in “Connection” on the left and check microphone permission and mute in Windows. For a virtual cable output, check your [local listening route](./obs.md#monitor) too.
 

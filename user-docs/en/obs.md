@@ -2,12 +2,12 @@
 title: "Send audio to OBS"
 description: "Receive Auralyn audio in OBS and check a recording."
 order: 3
-uiLabels: ["Voice Check", "Settings", "OBS", "Switch to voice", "Connection"]
+uiLabels: ["Voice Check", "Settings", "OBS", "Switch to streaming & calls", "Connection"]
 ---
 
 ## Choose a connection {#connect}
 
-Set up sending to OBS while using voice. Listening “Settings” does not include “OBS”. Open “Connection” under “Settings”, press “Switch to voice”, confirm, then set it up in “OBS” under “Settings” for voice.
+Set up sending to OBS while using voice. Listening “Settings” does not include “OBS”. Open “Connection” under “Settings”, press “Switch to streaming & calls”, confirm, then set it up in “OBS” under “Settings” for voice.
 
 Use a virtual cable, or send the device's PC return through hardware loopback. Loopback sends your PC's sound back to the PC after mixing it inside the device. Hardware loopback requires driver and device support.
 

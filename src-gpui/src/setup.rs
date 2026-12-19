@@ -167,7 +167,9 @@ impl SetupPanel {
                     crate::part::choices(
                         "setup-goal",
                         lang,
-                        &Goal::ALL.map(|choice| (choice, goal_label(choice))),
+                        // 音楽を聴くを先頭に出す。
+                        &[Goal::Music, Goal::Obs, Goal::Chat, Goal::Listen]
+                            .map(|choice| (choice, goal_label(choice))),
                         Some(goal),
                         on_goal,
                     ),

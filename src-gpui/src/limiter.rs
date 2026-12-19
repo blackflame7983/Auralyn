@@ -94,12 +94,14 @@ impl LimiterPanel {
         peak::polls(self.peak)
     }
 
+    /// `music` は音楽鑑賞（配信用の出力が無いので、適用先の説明を変える）。
     /// `locked` は操作ロック中。エンジンが断るので、先に操作を止めて理由を出す。
     /// `reduction` は画面が1回だけ決めた「いま抑えている量」の出し先（`peak::reduction`）。カードに出すのは
     /// `Card` のときだけで、「いまの効き」の列が出している間（`Effect`）は出さない。
     pub fn render(
         &self,
         lang: Lang,
+        music: bool,
         locked: bool,
         reduction: Option<peak::Reduction>,
         send: OnCommand,
@@ -206,6 +208,12 @@ impl LimiterPanel {
                         keys::TRUE_PEAK_LEAD,
                         keys::TRUE_PEAK_SCOPE,
                         keys::TRUE_PEAK_LIMITS,
+                    ]
+                } else if music {
+                    &[
+                        keys::PEAK_LEAD_MUSIC,
+                        keys::PEAK_SCOPE_MUSIC,
+                        keys::PEAK_RESETS,
                     ]
                 } else {
                     &[keys::PEAK_LEAD, keys::PEAK_SCOPE, keys::PEAK_RESETS]

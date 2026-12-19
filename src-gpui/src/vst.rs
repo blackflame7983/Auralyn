@@ -1,7 +1,7 @@
 //! VST の画面：並び（上から音が通る順）と、追加。
 //! 1つずつ ON/OFF・音量・ミュート・並べ替え（つまみのドラッグと上へ・下へ）・右クリックのメニュー・編集（VST の窓）・削除ができる。候補の検索と音量の範囲は `auralyn-ui-model` の `rack`。
 //! 並びと VST の中の設定は、エンジンが変わるたびに保存する（`engine/slots.rs`）。プリセットは音づくりの `presets`。テンプレートは、まだこの画面に無い。
-//! 追加の候補はお気に入り（`favorite_file`）を先頭にし、選んだ候補の詳細を畳んで出す。読み込めなかった VST は1つずつ調べ直せる。
+//! 追加の候補はお気に入り（`favorite_file`）を先頭にし、選んだ候補の詳細を畳んで出す。お気に入りは並びの行の ★ で足す・外す。読み込めなかった VST は1つずつ調べ直せる。
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -77,12 +77,23 @@ const VOICE: Ops = Ops {
     preview_gain: |id, gain| Command::PreviewPluginGain { id, gain },
 };
 
-/// 並びの描き方：どの並びか、追加・削除・並べ替えを止めるか（ミックス後の VST は音声を止めてから）、表示言語。
+/// 並びの行で、VST のファイルをお気に入りに足す・外す。
+pub type OnFavorite = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// 並びの行に出すお気に入り（`favorite_file`）。
+pub struct Favoriting<'a> {
+    pub favorites: &'a [String],
+    pub on_toggle: OnFavorite,
+}
+
+/// 並びの描き方：どの並びか、追加・削除・並べ替えを止めるか（ミックス後の VST は音声を止めてから）、表示言語、
+/// お気に入りの切り替え（ミックス後の VST には出さないので `None`）。
 #[derive(Clone, Copy)]
-pub struct Look {
+pub struct Look<'a> {
     pub ops: Ops,
     pub locked: bool,
     pub lang: Lang,
+    pub favoriting: Option<&'a Favoriting<'a>>,
 }
 
 /// 読めている VST ごとの音量のスライダー（ID で引く）。動かしている間は送るだけ、離したら保存する。
@@ -155,7 +166,7 @@ pub fn fill_catalog(
 }
 
 /// 並びの一覧。
-pub fn list(rack: &[Slot], gains: &Gains, look: Look, send: OnCommand) -> impl IntoElement {
+pub fn list(rack: &[Slot], gains: &Gains, look: Look<'_>, send: OnCommand) -> impl IntoElement {
     let last = rack.len().saturating_sub(1);
     // 今の並びの ID。ドラッグ中に並びが変わっても、差し込む線を落としたときの位置で引く。
     let order: Rc<[String]> = rack.iter().map(|slot| slot.id.clone()).collect();
@@ -309,7 +320,7 @@ impl VstPage {
 
     /// VST のページの左：上に候補の検索と追加、下に並び（音が通る順）。
     /// 狭い窓で1列に折り返しても、足す操作が並びより先に（Tab でも先に）来るよう、並びのカードの先頭に置く。
-    /// `on_favorite` は、選んだ候補のファイルをお気に入りに足す・外す。
+    /// `on_favorite` は、並びの行の VST のファイルをお気に入りに足す・外す。
     pub fn render(
         &self,
         lang: Lang,
@@ -320,17 +331,10 @@ impl VstPage {
     ) -> impl IntoElement {
         let scanning = self.scanning == Some(true);
         let chosen = self.catalog.read(cx).selected_value().cloned();
-        let favorite = chosen
-            .as_ref()
-            .is_some_and(|c| rack::is_favorite(favorites, &c.path));
-        let favorite_label = core(
-            lang,
-            if favorite {
-                keys::VST_FAVORITE_REMOVE
-            } else {
-                keys::VST_FAVORITE_ADD
-            },
-        );
+        let favoriting = Favoriting {
+            favorites,
+            on_toggle: Rc::new(on_favorite),
+        };
         let details = chosen.as_ref().map(|candidate| {
             let open = self.details.is_open();
             // 開閉の行と中身を1つの入れ物にまとめ、閉じている間にカードの間隔が2つ分にならないようにする。
@@ -350,7 +354,25 @@ impl VstPage {
                     &self.details,
                     open,
                     rems(0.5),
-                    candidate_details(candidate, lang),
+                    // お気に入りを足すのは並びの行からだけ。外すのは、並びに足さなくてもここでできる。
+                    candidate_details(candidate, lang).when(
+                        rack::is_favorite(favorites, &candidate.path),
+                        |this| {
+                            let on_toggle = favoriting.on_toggle.clone();
+                            let path = candidate.path.clone();
+                            this.child(
+                                div().flex().child(
+                                    Button::new("vst-candidate-unfavorite")
+                                        .label(core(lang, keys::VST_FAVORITE_REMOVE))
+                                        .outline()
+                                        .small()
+                                        .on_click(move |_, window, cx| {
+                                            on_toggle(&path, window, cx)
+                                        }),
+                                ),
+                            )
+                        },
+                    ),
                 ))
         });
         crate::part::panel()
@@ -369,20 +391,6 @@ impl VstPage {
                                 .disabled(scanning),
                         ),
                     )
-                    .child({
-                        let path = chosen.as_ref().map(|c| c.path.clone());
-                        Button::new("vst-favorite")
-                            .label(if favorite { "★" } else { "☆" })
-                            .outline()
-                            .tooltip(favorite_label)
-                            .accessibility_label(favorite_label)
-                            .disabled(path.is_none())
-                            .on_click(move |_, window, cx| {
-                                if let Some(path) = &path {
-                                    on_favorite(path, window, cx);
-                                }
-                            })
-                    })
                     .child({
                         let send = send.clone();
                         Button::new("vst-add")
@@ -414,6 +422,7 @@ impl VstPage {
                         ops: VOICE,
                         locked: false,
                         lang,
+                        favoriting: Some(&favoriting),
                     };
                     this.child(list(&self.rack, &self.gains, look, send))
                 }
@@ -623,11 +632,16 @@ fn row(
     gain: Option<&Level>,
     index: usize,
     last: bool,
-    look: Look,
+    look: Look<'_>,
     order: Rc<[String]>,
     send: OnCommand,
 ) -> impl IntoElement {
-    let Look { ops, locked, lang } = look;
+    let Look {
+        ops,
+        locked,
+        lang,
+        favoriting,
+    } = look;
     let prefix = ops.prefix;
     let name = slot.name.as_str();
     let named = |key| core_with(lang, key, &[("arg0", &name)]);
@@ -752,6 +766,38 @@ fn row(
                 slot.path().to_owned(),
             ))
         })
+        .when_some(favoriting, |this, favoriting| {
+            let starred = rack::is_favorite(favoriting.favorites, slot.path());
+            let label = core(
+                lang,
+                if starred {
+                    keys::VST_FAVORITE_REMOVE
+                } else {
+                    keys::VST_FAVORITE_ADD
+                },
+            );
+            // 読み上げは、どの VST の印かが分かる名前にする。
+            let named_label = core_with(
+                lang,
+                if starred {
+                    keys::VST_FAVORITE_REMOVE_NAMED
+                } else {
+                    keys::VST_FAVORITE_ADD_NAMED
+                },
+                &[("name", &name)],
+            );
+            let on_toggle = favoriting.on_toggle.clone();
+            let path = slot.path().to_owned();
+            this.child(
+                Button::new(SharedString::from(format!("{prefix}-favorite-{}", slot.id)))
+                    .label(if starred { "★" } else { "☆" })
+                    .ghost()
+                    .small()
+                    .tooltip(label)
+                    .accessibility_label(SharedString::from(named_label))
+                    .on_click(move |_, window, cx| on_toggle(&path, window, cx)),
+            )
+        })
         .child(div().flex_1())
         .child(
             icon_button("remove", IconName::Trash, named(keys::VST_REMOVE_NAMED))
@@ -805,7 +851,16 @@ fn row(
         .when(!locked, |this| {
             this.child(drop_target(index, order, ops, send.clone()))
         })
-        .context_menu(move |popup, _, _| menu.build(popup, look, send.clone()))
+        .context_menu(move |popup, _, _| {
+            // メニューは行の描画のあとも残るので、借りたお気に入りは持ち込まない。
+            let look = Look {
+                ops,
+                locked,
+                lang,
+                favoriting: None,
+            };
+            menu.build(popup, look, send.clone())
+        })
 }
 
 /// つまみ（16px）・間（8px）・番号（20px）・間（8px）。2段目と音量を名前にそろえる字下げ。
@@ -871,8 +926,10 @@ impl Render for Dragged {
 
 /// 並べ替えのつまみ。押したまま動かすと、ほかの枠へ落とせる（キーでは上へ・下へのボタン）。
 /// 並べ替えを止めている間と読めていない VST（削除だけ）は、場所は残して色だけ薄くする。
-fn grip(slot: &Slot, look: Look) -> impl IntoElement {
-    let Look { ops, locked, lang } = look;
+fn grip(slot: &Slot, look: Look<'_>) -> impl IntoElement {
+    let Look {
+        ops, locked, lang, ..
+    } = look;
     let movable = slot.loaded && !locked;
     let dragged = Dragged {
         prefix: ops.prefix,
@@ -913,8 +970,10 @@ struct Menu {
 
 impl Menu {
     /// 編集・有効・ミュート・上へ・下へ・削除。読めていない VST は削除だけ。
-    fn build(&self, popup: PopupMenu, look: Look, send: OnCommand) -> PopupMenu {
-        let Look { ops, locked, lang } = look;
+    fn build(&self, popup: PopupMenu, look: Look<'_>, send: OnCommand) -> PopupMenu {
+        let Look {
+            ops, locked, lang, ..
+        } = look;
         let item = |label: &'static str, command: Command, disabled: bool| {
             let send = send.clone();
             PopupMenuItem::new(core(lang, label))
@@ -962,7 +1021,7 @@ impl Menu {
 }
 
 /// 下の行：音量（0〜200%）と、ミュート。番号の幅だけ字下げして名前にそろえる。
-fn volume(slot: &Slot, gain: &Level, look: Look, send: OnCommand) -> impl IntoElement {
+fn volume(slot: &Slot, gain: &Level, look: Look<'_>, send: OnCommand) -> impl IntoElement {
     let Look { ops, lang, .. } = look;
     let name = slot.name.as_str();
     let named = |key| core_with(lang, key, &[("arg0", &name)]);

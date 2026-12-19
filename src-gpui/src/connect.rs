@@ -146,6 +146,13 @@ impl ConnectPage {
         self.devices_state = DevicesState::Failed;
     }
 
+    /// 保存した接続（保存した入出力での開始が使う）の入力がアプリの音声か。
+    pub fn saved_uses_app(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|route| route.app.is_some())
+    }
+
     pub fn can_resume(&self) -> bool {
         self.running
             .as_ref()
@@ -686,13 +693,17 @@ impl ConnectPage {
     /// `signal` は動いている ASIO の入力の信号を見ている間だけ渡す。
     pub fn render(
         &self,
-        phase: Phase,
-        locked: bool,
-        lang: Lang,
+        screen: Screen,
         signal: Option<InputSignal>,
         cx: &App,
         actions: Actions,
     ) -> impl IntoElement {
+        let Screen {
+            phase,
+            locked,
+            lang,
+            hide_purpose,
+        } = screen;
         let Actions {
             on_start,
             on_apps,
@@ -717,38 +728,44 @@ impl ConnectPage {
         let empty = crate::setup::device_placeholder(lang, &self.devices);
         // 見出しはページの題名（接続）なので、区画はカードの面だけにする。
         crate::part::panel()
-            .child(field(core(lang, keys::PURPOSE), Select::new(&self.purpose)))
-            .when_some(self.other_usage(cx), |this, other| {
-                let input = other
-                    .app
-                    .as_ref()
-                    .map(|app| app.name.clone())
-                    .or_else(|| other.input.clone())
-                    .unwrap_or_default();
-                let output = other.output.clone().unwrap_or_default();
-                let name = core(lang, purpose_label(other.purpose));
-                this.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(div().flex_1().min_w(color::width("flex-min")).child(note(
-                            core_with(
-                                lang,
-                                keys::USAGE_SWITCH_DEVICES,
-                                &[("input", &input), ("output", &output), ("name", &name)],
-                            ),
-                        )))
-                        .child(
-                            Button::new("connect-switch-purpose")
-                                .label(core(lang, keys::USAGE_LOAD))
-                                .outline()
-                                .small()
-                                .on_click(move |_, window, cx| on_switch(window, cx)),
-                        ),
-                )
+            .when(!hide_purpose, |this| {
+                this.child(field(core(lang, keys::PURPOSE), Select::new(&self.purpose)))
             })
+            // もう一方の使い道の読み込みも使い道を替える操作なので、欄と一緒に隠す。
+            .when_some(
+                self.other_usage(cx).filter(|_| !hide_purpose),
+                |this, other| {
+                    let input = other
+                        .app
+                        .as_ref()
+                        .map(|app| app.name.clone())
+                        .or_else(|| other.input.clone())
+                        .unwrap_or_default();
+                    let output = other.output.clone().unwrap_or_default();
+                    let name = core(lang, purpose_label(other.purpose));
+                    this.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w(color::width("flex-min")).child(note(
+                                core_with(
+                                    lang,
+                                    keys::USAGE_SWITCH_DEVICES,
+                                    &[("input", &input), ("output", &output), ("name", &name)],
+                                ),
+                            )))
+                            .child(
+                                Button::new("connect-switch-purpose")
+                                    .label(core(lang, keys::USAGE_LOAD))
+                                    .outline()
+                                    .small()
+                                    .on_click(move |_, window, cx| on_switch(window, cx)),
+                            ),
+                    )
+                },
+            )
             .child(field(
                 core(lang, keys::CONNECTION_METHOD),
                 Select::new(&self.host).placeholder(empty),
@@ -1031,6 +1048,16 @@ impl ConnectPage {
                 this.child(note(core(lang, keys::ROUTING_UNVERIFIED)))
             })
     }
+}
+
+/// 接続の欄を出す場面。
+pub struct Screen {
+    pub phase: Phase,
+    /// 操作ロック中。
+    pub locked: bool,
+    pub lang: Lang,
+    /// 使い道の欄を出さない（音楽鑑賞は、上の切り替えのボタンで替える）。
+    pub hide_purpose: bool,
 }
 
 /// 画面の操作。`MainView` がエンジンへの命令にする。
