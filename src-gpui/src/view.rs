@@ -24,7 +24,8 @@ use crate::color;
 use crate::connect::ConnectPage;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
-    Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith, SwitchFailure,
+    Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, ProfileFile, StartWith,
+    SwitchFailure,
 };
 use crate::frame_stats::FrameStats;
 use crate::home;
@@ -79,13 +80,23 @@ const MOTION_POLL: Duration = Duration::from_secs(1);
 pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
 /// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか、
-/// `allow_missing` は「VSTの画面へ」と、読めていないVSTを除いた開始を添えるか。
+/// `allow_missing` は「VSTの画面へ」と、読めていないVSTを除いた開始を添えるか、`recovery` は立て直しの操作。
 #[derive(Clone)]
 struct Message {
     text: String,
     detail: Option<String>,
     connect: bool,
     allow_missing: bool,
+    recovery: Option<Recovery>,
+}
+
+/// お知らせに添える立て直しの操作。
+#[derive(Clone)]
+enum Recovery {
+    /// VST の画面を開けなかった。「VSTの画面へ」と、通している VST ならその ID を切る操作を添える。
+    Editor(Option<String>),
+    /// 音声が途切れた。止まっている間は、同じ設定で再開する操作を添える。
+    Resume,
 }
 
 pub struct MainView {
@@ -155,6 +166,8 @@ pub struct MainView {
     recent: Vec<String>,
     /// 足したので、次に並びが届いたら候補を並べ直す（送るときは窓に触れないため）。
     resort: bool,
+    /// お気に入りの VST の場所（`favorite_file`）。使い道で分けない。
+    favorites: Vec<String>,
     connect: ConnectPage,
     vst: VstPage,
     scan_folders: crate::vst_folders::ScanFolders,
@@ -468,6 +481,7 @@ impl MainView {
             detail: None,
             connect: false,
             allow_missing: false,
+            recovery: None,
         });
         drop(desktop);
         let hotkeys = Hotkeys::new(lang, window, cx);
@@ -544,6 +558,7 @@ impl MainView {
             candidates: Vec::new(),
             recent: crate::recent_file::load(&config_dir),
             resort: false,
+            favorites: crate::favorite_file::load(&config_dir),
             config_dir,
             connect,
             vst,
@@ -827,6 +842,13 @@ impl MainView {
                 self.first_run = false;
                 self.recovery = None;
                 self.prep.audio_changed();
+                // 流れ始めたので、途切れたお知らせは古い。
+                if matches!(
+                    self.message.as_ref().and_then(|m| m.recovery.as_ref()),
+                    Some(Recovery::Resume)
+                ) {
+                    self.message = None;
+                }
                 self.advance(SessionEvent::Started);
                 // 始めた接続を保存したので読み直す（接続の画面の切り替え先と、音楽を聴くかで変わるホーム・音づくり）。
                 self.send(Command::ListDevices);
@@ -842,7 +864,13 @@ impl MainView {
             }
             Notice::StreamError(message) => {
                 self.audio_stopped();
-                self.say(message);
+                self.message = Some(Message {
+                    text: core(self.lang, keys::WORKSPACE_STREAM_ERROR).to_owned(),
+                    detail: Some(message),
+                    connect: true,
+                    allow_missing: false,
+                    recovery: Some(Recovery::Resume),
+                });
             }
             Notice::EngineExited(exit) => {
                 self.audio_stopped();
@@ -884,6 +912,14 @@ impl MainView {
             Notice::Bypassed(bypassed) => self.bypassed = bypassed,
             Notice::Rack(rack) => {
                 self.vst.set_rack(rack, window, cx, Self::send);
+                // 切った・消えた VST には、切る操作を出し続けない。
+                if let Some(Recovery::Editor(id)) =
+                    self.message.as_mut().and_then(|m| m.recovery.as_mut())
+                {
+                    if id.as_ref().is_some_and(|id| !self.vst.passing(id)) {
+                        *id = None;
+                    }
+                }
                 self.resort_catalog(window, cx);
             }
             Notice::Sound(sound) => self.sound.set(sound, window, cx),
@@ -893,11 +929,19 @@ impl MainView {
                 answered,
             } => self.sound.limiter(limit).set(peak, answered, window, cx),
             Notice::Measurement(reading) => self.sound.measure.set(reading),
-            Notice::Catalog(Ok((candidates, skipped))) => {
-                self.candidates = candidates;
+            Notice::Catalog(Ok(catalog)) => {
+                for failure in &catalog.failures {
+                    log::info!(
+                        "読み込めなかった VST: {}（{}）",
+                        failure.name,
+                        failure.reason
+                    );
+                }
+                self.candidates = catalog.candidates;
+                self.vst.set_failures(catalog.failures);
                 self.vst.scan_done();
                 self.fill_catalogs(window, cx);
-                self.scan_folders.set_skipped(skipped);
+                self.scan_folders.set_skipped(catalog.skipped_roots);
             }
             Notice::Profiles(entries) => {
                 self.presets.set(entries, window, cx);
@@ -926,7 +970,13 @@ impl MainView {
                 self.scenes.drop_preset(&name);
                 self.follow_presets(shortcuts::drop_preset(&bindings, &name));
             }
-            Notice::ProfileFile(done) => self.presets.set_done(done),
+            Notice::ProfileFile(done) => {
+                // かかっているプリセットの名前は読み直すまで分からないので、適用の結果が届いたら読む。
+                if matches!(done, ProfileFile::Applied { .. }) {
+                    self.engine.send(Command::Modes(ModeAction::Read));
+                }
+                self.presets.set_done(done);
+            }
             Notice::Recording(recording) => self.voice.set(recording),
             Notice::Envelope(envelope) => self.voice.set_envelope(envelope),
             Notice::Listening(result) => {
@@ -951,7 +1001,6 @@ impl MainView {
             }
             Notice::Catalog(Err(message)) => {
                 self.vst.scan_failed();
-                self.scan_folders.set_skipped(Vec::new());
                 log::warn!("scan_plugins: {message}");
                 self.say(format!("{} {message}", core(self.lang, keys::SCAN_FAILED)));
             }
@@ -1005,6 +1054,18 @@ impl MainView {
             }
             Notice::Live(result) => self.live.set(result, self.lang, window, cx),
             Notice::LiveSaved(result) => self.live.saved(result),
+            Notice::EditorFailed { id, name, message } => {
+                log::warn!("open_editor {id}（{name}）: {message}");
+                self.presets.forget_done();
+                let passing = self.vst.passing(&id);
+                self.message = Some(Message {
+                    text: core_with(self.lang, keys::VST_EDITOR_FAILED, &[("name", &name)]),
+                    detail: Some(message),
+                    connect: false,
+                    allow_missing: false,
+                    recovery: Some(Recovery::Editor(passing.then_some(id))),
+                });
+            }
             Notice::Failed { command, message } => {
                 // 並び・音づくり・ピーク保護は、エンジンが送り直す状態で表示が戻る。入出力の音量のスライダーは戻さない
                 // （出力は反映を確かめきれなかっただけで、子には新しい値が入っていることが多い）。
@@ -1069,6 +1130,7 @@ impl MainView {
             detail: Some(detail),
             connect: event == SessionEvent::StartFailed,
             allow_missing: false,
+            recovery: None,
         });
     }
 
@@ -1079,6 +1141,7 @@ impl MainView {
             detail: None,
             connect: false,
             allow_missing: false,
+            recovery: None,
         });
     }
 
@@ -1439,7 +1502,7 @@ impl MainView {
 
     /// 画面からの命令。候補を探し始めたら、終わるまで探し直しのボタンを止める。
     fn send(&mut self, command: Command) {
-        if matches!(command, Command::ScanPlugins) {
+        if matches!(command, Command::ScanPlugins | Command::RetryPluginScan(_)) {
             self.vst.scan_started();
         }
         // 足した結果は待たずに覚える（読み込めなかった VST も、もう一度足そうとする候補として先頭に出す）。
@@ -1468,12 +1531,34 @@ impl MainView {
         self.engine.send(command);
     }
 
-    /// 声用とミックス後の VST の追加の候補を、最近足したものを先頭にして入れる。
+    /// 声用とミックス後の VST の追加の候補を、お気に入り・最近足したもの・ほかの順にして入れる。
     fn fill_catalogs(&mut self, window: &mut Window, cx: &mut App) {
         let mut candidates = self.candidates.clone();
-        rack::recent_first(&mut candidates, &self.recent);
-        self.vst.refill(&candidates, window, cx);
-        self.post.set_catalog(&candidates, window, cx);
+        rack::order_candidates(&mut candidates, &self.favorites, &self.recent);
+        self.vst.refill(&candidates, &self.favorites, window, cx);
+        self.post
+            .set_catalog(&candidates, &self.favorites, window, cx);
+    }
+
+    /// 選んだ候補のファイルをお気に入りに足す・外す。上限なら足さずに知らせる。
+    fn toggle_favorite(&mut self, path: &str, window: &mut Window, cx: &mut App) {
+        let full = |lang| core_with(lang, keys::VST_FAVORITE_FULL, &[("max", &rack::FAVORITES)]);
+        let was = rack::is_favorite(&self.favorites, path);
+        if !rack::toggle_favorite(&mut self.favorites, path) && !was {
+            self.say(full(self.lang));
+            return;
+        }
+        // 外して空きができたら、上限のお知らせは消す。
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| m.text == full(self.lang))
+        {
+            self.message = None;
+        }
+        let result = crate::favorite_file::save(&self.config_dir, &self.favorites);
+        self.report_save(keys::VST_FAVORITE_SAVE_FAILED, result);
+        self.fill_catalogs(window, cx);
     }
 
     /// 足したあとの並びが届いたら、候補を並べ直す。
@@ -1930,10 +2015,12 @@ impl Render for MainView {
         let banner = {
             let message = self.message.clone();
             let entity = entity.clone();
+            let can_start = self.phase.can_start();
             move |inset| {
                 Banner {
                     message,
                     lang,
+                    can_start,
                     entity,
                     inset,
                 }
@@ -2071,7 +2158,19 @@ impl Render for MainView {
                                                 )
                                             })
                                             .when(self.music, |this| {
-                                                this.children(self.presets.render_music(lang, cx, send.clone()))
+                                                let entity = entity.clone();
+                                                this.child(self.presets.render_music(
+                                                    lang,
+                                                    self.modes.current(),
+                                                    cx,
+                                                    send.clone(),
+                                                    move |_, cx| {
+                                                        entity.update(cx, |this, cx| {
+                                                            this.open_sound_part(Part::Modes);
+                                                            cx.notify();
+                                                        })
+                                                    },
+                                                ))
                                             })
                                             // 接続の確認は声の送り先（OBS・通話）を確かめるので、音楽を聴くときは出さない。
                                             .when(!self.music, |this| {
@@ -2221,14 +2320,23 @@ impl Render for MainView {
                                     lang,
                                 )),
                                 Page::Vst => this.child(crate::part::columns(
-                                    self.vst.render(lang, cx, send.clone()),
+                                    self.vst.render(lang, &self.favorites, cx, send.clone(), {
+                                        let entity = entity.clone();
+                                        move |path, window, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                this.toggle_favorite(path, window, cx);
+                                                cx.notify();
+                                            })
+                                        }
+                                    }),
                                     crate::part::stack()
                                         .child(self.vst.render_scan(lang, send.clone()))
                                         .child(self.scan_folders.render(
                                             lang,
                                             self.vst.scanning(),
-                                            send,
-                                        )),
+                                            send.clone(),
+                                        ))
+                                        .children(self.vst.render_failures(lang, send)),
                                 )),
                                 Page::Sound => this.child(match self.shown_part() {
                                     // 1つの区画の子も、広い窓では2列と同じ幅まで広げる（中央の半分以上を空けない、DESIGN 10.8）。
@@ -2367,6 +2475,8 @@ impl Render for MainView {
 struct Banner {
     message: Option<Message>,
     lang: Lang,
+    /// 音声が止まっていて、始められる。
+    can_start: bool,
     entity: Entity<MainView>,
     inset: Pixels,
 }
@@ -2380,10 +2490,16 @@ impl RenderOnce for Banner {
         let live = self.message.is_some();
         let progress = crate::part::arrival("message", live, window, cx);
         match (progress, self.message.or_else(|| last.read(cx).clone())) {
-            (Some(progress), Some(message)) => {
-                message_banner(message, self.lang, &self.entity, self.inset, progress, live)
-                    .into_any_element()
-            }
+            (Some(progress), Some(message)) => message_banner(
+                message,
+                self.lang,
+                self.can_start,
+                &self.entity,
+                self.inset,
+                progress,
+                live,
+            )
+            .into_any_element(),
             _ => Empty.into_any_element(),
         }
     }
@@ -2396,6 +2512,7 @@ impl RenderOnce for Banner {
 fn message_banner(
     message: Message,
     lang: Lang,
+    can_start: bool,
     entity: &Entity<MainView>,
     inset: Pixels,
     progress: f32,
@@ -2471,6 +2588,60 @@ fn message_banner(
                                         })
                                     }),
                             )
+                        })
+                        .when_some(message.recovery.filter(|_| live), |this, recovery| {
+                            match recovery {
+                                Recovery::Editor(id) => this
+                                    .when_some(id, |this, id| {
+                                        let entity = entity.clone();
+                                        this.child(
+                                            Button::new("message-disable-vst")
+                                                .label(core(lang, keys::VST_DISABLE_FAILED))
+                                                .outline()
+                                                .xsmall()
+                                                .on_click(move |_, _, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.message = None;
+                                                        this.send(Command::SetPluginEnabled {
+                                                            id: id.clone(),
+                                                            enabled: false,
+                                                        });
+                                                        cx.notify();
+                                                    })
+                                                }),
+                                        )
+                                    })
+                                    .child({
+                                        let entity = entity.clone();
+                                        Button::new("message-editor-open-vst")
+                                            .label(core(lang, keys::VST_OPEN_PAGE))
+                                            .icon(IconName::ChevronRight)
+                                            .outline()
+                                            .xsmall()
+                                            .on_click(move |_, _, cx| {
+                                                entity.update(cx, |this, cx| {
+                                                    this.open(Page::Vst);
+                                                    cx.notify();
+                                                })
+                                            })
+                                    }),
+                                Recovery::Resume => this.when(can_start, |this| {
+                                    let entity = entity.clone();
+                                    this.child(
+                                        Button::new("message-resume")
+                                            .label(core(lang, keys::WORKSPACE_RESUME))
+                                            .icon(IconName::Play)
+                                            .outline()
+                                            .xsmall()
+                                            .on_click(move |_, _, cx| {
+                                                entity.update(cx, |this, cx| {
+                                                    this.press_band();
+                                                    cx.notify();
+                                                })
+                                            }),
+                                    )
+                                }),
+                            }
                         })
                         .when(message.connect && live, |this| {
                             let entity = entity.clone();

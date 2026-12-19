@@ -84,6 +84,8 @@ pub enum Command {
     SetOutputGain(f32),
     /// 追加の候補を探す（スキャン）。命令のスレッドとは別のスレッドで行う。
     ScanPlugins,
+    /// 読み込めなかった VST の1つを、もう一度調べる（パス）。結果は `Notice::Catalog`。
+    RetryPluginScan(String),
     /// 並びの末尾に足す。
     AddPlugin(Candidate),
     RemovePlugin(String),
@@ -135,6 +137,8 @@ pub enum Command {
     },
     /// プリセットを今の設定で上書きする。VST を含めるかは、そのプリセットのまま。結果は `Notice::ProfileFile`。
     OverwriteProfile(String),
+    /// プリセットを別の名前で複製する。結果は `Notice::ProfileFile`。
+    DuplicateProfile(String),
     /// プリセットの名前を変える（並びと歌・雑談の役目も）。
     RenameProfile {
         from: String,
@@ -335,6 +339,11 @@ pub enum ProfileFile {
     },
     /// 今の設定で上書きした。
     Overwritten(String),
+    /// `from` を `to` の名前で複製した。
+    Duplicated {
+        from: String,
+        to: String,
+    },
     Exported(String),
     Imported(String),
     NotImported(ImportIssue),
@@ -415,8 +424,14 @@ pub enum Notice {
     MixApps(Result<Vec<auralyn_ui_model::mix::App>, String>),
     /// 構成の書き出し・読み込みが終わった（失敗は `Failed`）。
     ProfileFile(ProfileFile),
-    /// 追加の候補と、探さなかった追加のフォルダー。失敗したときは理由。
-    Catalog(Result<(Vec<Candidate>, Vec<scanner::SkippedScanRoot>), String>),
+    /// スキャンの結果。失敗したときは理由。
+    Catalog(Result<CatalogSnapshot, String>),
+    /// VST の画面を開けなかった。並びは変えていないので、画面はその VST を切るなどの手当てを出せる。
+    EditorFailed {
+        id: String,
+        name: String,
+        message: String,
+    },
     /// プリセットの名前を変えた（ショートカットと OBS の割り当ても付け替える）。
     PresetRenamed {
         from: String,
@@ -449,6 +464,17 @@ pub enum Notice {
         /// 使い道ごとに、最後に始めた接続。
         remembered: Vec<Saved>,
     },
+}
+
+/// スキャンで分かったこと。
+#[derive(Debug, Clone)]
+pub struct CatalogSnapshot {
+    /// 追加の候補。
+    pub candidates: Vec<Candidate>,
+    /// 探さなかった追加のフォルダー。
+    pub skipped_roots: Vec<scanner::SkippedScanRoot>,
+    /// 読み込めなかった VST。
+    pub failures: Vec<rack::ScanFailure>,
 }
 
 /// 使い道を切り替えられなかった理由。画面がその言語の文にする。
@@ -501,6 +527,11 @@ pub struct Slot {
 }
 
 impl Slot {
+    /// VST のファイルの場所（画面に出す）。
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// 音を消している（読めていて、通していて、ミュートしている）。
     pub fn silenced(&self) -> bool {
         rack::silences(self.loaded, self.enabled, self.muted)
@@ -1293,6 +1324,7 @@ impl Control {
             Command::SetInputGain(value) => ("set_input_gain", self.change_input(value)),
             Command::SetOutputGain(value) => ("set_output_gain", self.change_output(value)),
             Command::ScanPlugins => return self.scan(),
+            Command::RetryPluginScan(ref path) => return self.retry_scan(path),
             Command::AddPlugin(ref candidate) => {
                 return self.add(&candidate.path, candidate.class_id.as_deref())
             }
@@ -1332,10 +1364,7 @@ impl Control {
                 }
                 return;
             }
-            Command::OpenEditor(ref id) => match self.live(id) {
-                Some((_, id)) => ("open_editor", self.host.open_editor(&id)),
-                None => return,
-            },
+            Command::OpenEditor(ref id) => return self.open_editor(id),
             Command::ReadSound => return self.read_sound(),
             Command::ReadPeak(limit) => return self.peak(limit, None),
             Command::Measure(ref action) => return self.measure(action),
@@ -1344,6 +1373,7 @@ impl Control {
                 return self.save_profile(name, with_vst)
             }
             Command::OverwriteProfile(ref name) => return self.overwrite_profile(name),
+            Command::DuplicateProfile(ref name) => return self.duplicate_profile(name),
             Command::RenameProfile { ref from, ref to } => return self.rename_profile(from, to),
             Command::MoveProfile { ref name, up } => return self.move_profile(name, up),
             Command::ApplyProfile { ref name, restore } => {
@@ -2197,6 +2227,26 @@ mod tests {
         assert!(control
             .capture_states_with(true, |_, _| anyhow::bail!("timeout"))
             .is_err());
+    }
+
+    #[test]
+    fn a_failed_editor_names_the_slot_and_leaves_the_saved_rack() {
+        let root = Root::new("editor");
+        // 途中の切り替えがある状態にして、子を起こさずに失敗させる。
+        let (mut control, received) = control(&root, true);
+        control.rack = vec![plugin("kept")];
+        control.execute(&Command::OpenEditor("a".into()));
+        let failed: Vec<Notice> = received
+            .try_iter()
+            .filter(|notice| matches!(notice, Notice::EditorFailed { .. }))
+            .collect();
+        assert!(matches!(
+            &failed[..],
+            [Notice::EditorFailed { id, name, message }]
+                if id == "a" && name == "Comp" && !message.is_empty()
+        ));
+        assert_eq!(control.rack.len(), 1);
+        assert_eq!(root.text(&format!("{VOICE}/gpui_rack.json")), None);
     }
 
     #[test]

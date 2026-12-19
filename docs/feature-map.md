@@ -9,7 +9,7 @@
 | 接続の確認（経路・送り先・履歴） | ホーム | `prep.rs`、`prep_file.rs` | `preparation.rs`、`diagnostics.rs` | `routing_diag.rs` |
 | 接続・ASIO・周波数とバッファ・入力のペア | 接続 | `connect.rs`、`setup.rs`、`usage_file.rs` | `connect.rs`、`setup.rs`、`channel_signal.rs` | `audio_engine/devices.rs`、`audio_engine/channel_scan.rs` |
 | 音づくり・ノイズ低減・ピーク保護・プリセット（歌／雑談を含む） | 音づくり | `sound.rs`、`limiter.rs`、`measure.rs`、`presets.rs`、`preset_file.rs`、`modes.rs` | `sound.rs`、`peak.rs`、`chain.rs`、`measurement.rs`、`profile.rs`、`live_modes.rs` | `audio_engine/`、`profile/` |
-| VSTの追加・並び・音量 | VST | `vst.rs`、`vst_folders.rs`、`scan_file.rs`、`recent_file.rs`、`store.rs`、`recovery.rs` | `rack.rs`、`scan_folders.rs`、`recovery.rs` | `vst_host/`、`bundle/` |
+| VSTの追加・並び・音量 | VST | `vst.rs`、`vst_folders.rs`、`scan_file.rs`、`recent_file.rs`、`favorite_file.rs`、`store.rs`、`recovery.rs` | `rack.rs`、`scan_folders.rs`、`recovery.rs` | `vst_host/`、`bundle/` |
 | 配信ミックス・ミックス後の VST | ホーム | `mix.rs`、`post_mix.rs` | `mix.rs`、`post_mix.rs`、`music.rs`、`live_output.rs` | `audio_engine/mixing/`、`audio/post_mix.rs` |
 | 自分用と配信用の分離出力 | 接続 | `live.rs` | `live_output.rs` | `audio_engine/live_output.rs` |
 | ボイスチェック（録音・試聴） | 音づくり | `voice.rs` | `voice_check.rs` | `audio_engine/` |
@@ -37,7 +37,7 @@
 | ノイズ低減と内蔵ボイスチェーンはホーム、外部 VST は VST のページ | 声のホームは声の通り道を出す。ノイズと声の調整は音づくり。音楽ではその子を出さない。VST のページは共通 |
 | 遅延などの数値は外観の設定 | 外観は言語とテーマ。数値は設定のシステム（診断のジッタ・グリッチ、畳んだ配信ミックス診断のフレーム数）。true-peak の先読みサンプルは音づくりのピーク |
 | LUFS・true peak をもとにゲインを提案・適用・復元 | `src-gpui` に自動ゲインとラウドネスの参照は無い。処理は `crates/vst-host` の `audio_engine`（`auto_gain`、`loudness`）。画面からは行えない |
-| ボイスチェックや原音比較で調整前後を聞く | 原音比較は全ページ右列の全体バイパス（`SetBypass`）。停止中と本番ロック中は比較を始められない。解除はいつでもできる。ボイスチェックは声の音づくりだけ。解析と候補の比較は未実装 |
+| ボイスチェックや原音比較で調整前後を聞く | 原音比較は全ページ右列の VST バイパス（`SetBypass`）。ボタン名は「VSTを外して比較」に固定し、音楽で比較中は下の文で VST を一時オフにして原音と比較中であることとピーク保護の設定が変わらないことを示す。停止中と本番ロック中は比較を始められない。解除はいつでもできる。ボイスチェックは声の音づくりだけ。解析と候補の比較は未実装 |
 | ラックを保存し、プリセットや用途別テンプレートから呼ぶ | プリセットはある。VST 画面の注釈は、テンプレートはまだこの画面に無い、と書く。接続、ラック、音量・ミュート・ピーク保護、プリセットは用途ごとに分ける（`workspaces/music` と `workspaces/voice`）。共通の `gpui_usage_devices.json` は接続候補の履歴 |
 | 自動起動・更新 | 現行の GPUI の設定画面には自動起動と更新の操作がない（`settings.rs`）。配布形式の案内と区別する |
 | ホットキーでミュート・原音比較・出力ゲイン | `shortcuts.json` の操作はミュート、バイパス、ノイズ、ゲイン上下、プリセット。専用の Stream Deck 同期は README のとおり画面に無い |
@@ -60,17 +60,17 @@
 | 機能 | 分類 | 判断 | 画面と処理 | 保存 | 試験 | 制約・未確認 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 右列の音量・メーター・緊急ミュート | 共通 | 継続利用 | 全ページ `view/safety.rs`。`SetInputGain`、`SetOutputGain`、ミュート。音楽の入力見出しは再生元 | 用途別の `gpui_levels.json`。開始前に入出力音量とミュートを送る | `meter.rs`、`session.rs`、`preparation.rs`。中核 `audio_engine/core/meter.rs` | ミュートは切替で解除しない。停止中の表示・解除操作は[実機確認済み](verification/listening-foundation.md) |
-| 聴き比べ | 共通 | 継続利用 | 右列の比較は全体バイパス。ホットキーは `BypassToggle` ほか | 実行時。設定ファイルは未検出 | `session.rs` の `compare_blocker`、`shortcuts.rs` | 停止中とロック中は比較の開始のみ不可。遅延を揃えた比較は未実装（開発保留） |
+| 聴き比べ | 共通 | 継続利用 | 右列の比較は VST だけを外す。ボタン名は固定し、音楽で比較中は下の文で VST 一時オフとピーク保護の設定が変わらないことを示す。ホットキーは `BypassToggle` ほか | 実行時。設定ファイルは未検出 | `session.rs` の `compare_blocker`、`shortcuts.rs` | 停止中とロック中は比較の開始のみ不可。遅延を揃えた比較は未実装（開発保留） |
 | 遅延の数値 | 共通 | 改善 | 設定のシステム。true-peak の先読みサンプルは音づくりのピーク | 表示のみ | `diagnostics.rs`。中核の計測は `audio_engine` | 経路全体の遅延をミリ秒で出す画面は未確認。実測は未実施 |
 | 自動ゲイン | 声 | 開発保留 | GPUI に入口なし。エンジンは `auto_gain` と `loudness` | 画面の保存なし。エンジン内の履歴の寿命は未確認 | `audio_engine/core/auto_gain_commands.rs` ほか。ui-model には無い | README の提案・適用・復元は画面からできない。呼び出しを見るまで残す |
-| ホームと初回 | 音楽・声 | 改善 | 保存が無い初回は `setup.rs` だけ（WASAPI を勧め、ASIO は接続へ）。音楽は流れ、再生元の案内、プリセットの切替。声は流れ、声の通り道、接続の確認 | 各行の保存に従う | `flow.rs`、`music.rs`、`home.rs`、`setup.rs` | Listening の3画面は後の段階。初回設定は日英で実機確認 |
+| ホームと初回 | 音楽・声 | 改善 | 保存が無い初回は `setup.rs` だけ（WASAPI を勧め、ASIO は接続へ）。音楽は流れ、再生元の案内、プリセットの切替・「直前に戻す」・「保存・管理」。声は流れ、声の通り道、接続の確認 | 各行の保存に従う | `flow.rs`、`music.rs`、`home.rs`、`setup.rs` | Listening の3画面は後の段階。初回設定は日英で実機確認 |
 | 接続と前回の機器 | 共通 | 改善 | `connect.rs`。開始と再起動。ASIO は入力ペアと、音が来ているペアの案内 | 用途別の `last_audio_config.json`。共通の `gpui_usage_devices.json` は接続候補の履歴 | `connect.rs`、`setup.rs`、`channel_signal.rs`、`usage_file.rs`。中核 `audio_engine/devices.rs`、`channel_scan.rs` | 二重再生、終了後の機器、聴感は未確認。アプリ入力は原音の出力先を選ぶ。別の出力先で原音のミュートが必要。`process_capture/sessions.rs` と `process_capture/mod.rs` が開始前と稼働中に確認する |
 | 分離出力 | 声 | 継続利用 | 接続の `live.rs`。下書きを確認して `LiveOutput` | `live_output.json` | `live_output.rs`。中核 `audio_engine/live_output.rs` | 自分用の歌・雑談の値はこの画面で変えない。受け側への到達は未確認 |
 | 接続の確認 | 声 | 継続利用 | ホーム `prep.rs`。音楽のホームには出さない | `gpui_preparation.json`（場所、入力の種類、送り先）。確認の成否はこのセッションだけ | `preparation.rs`、`prep_file.rs`、`diagnostics.rs` | 実音声の手順は未実施 |
 | 音づくり | 声 | 再設計 | 音づくり。操作のたびにエンジンへ送り、受理した結果で描く。測定は3秒、中止、採用。その子を離れると測定を止める | `gpui_sound.json`（声だけ。ノイズ、声、歌、残響、ディエッサー） | `sound.rs`、`measurement.rs`、`chain.rs`、`engine/sound.rs` | 音楽入力は `output.rs` がノイズ、声のチェーン、残響をスキップする。画面もその子を出さない。ラックは用途別 |
 | ピーク保護と true-peak | 共通。true-peak は配信向け | 改善 | 音づくりのピーク。ON/OFF は即時。数値はドラッグ中もエンジンへ送り、離して確定する。ロック中は無効 | 用途別の `gpui_levels.json`。確定した設定を開始前に復元 | `peak.rs`。中核 `peak_protection`、`true_peak_limiter` | 音楽のピーク画面にも true-peak のカードがある |
-| プリセット | 用途別。歌と雑談の役目は声 | 改善 | 音づくりのモードで保存、上書き、改名、並べ替え、書き出し、削除（行の中で確認）。音楽でも音づくりで管理でき、ホームからも適用できる | `gpui_presets.json`（並びと歌・雑談の名前）と `presets/` | `profile.rs`、`preset_file.rs`、`engine/profile.rs` | テンプレートの画面は無い（開発保留）。モジュール注釈の対象は VST、ノイズ低減、声の処理。ファイルの全フィールドは未展開 |
-| VST | 共通 | 継続利用 | VST のページと、ホームの短い一覧。追加、削除、並べ替え、ON/OFF、音量、ミュート、編集 | `gpui_rack.json`（起動・切替前に形式を確認し、破損時は上書きせず中止）。追加フォルダは `gpui_scan_folders.json`。最近は `gpui_recent_plugins.json` | `rack.rs`、`scan_folders.rs`、`recovery.rs`、`engine/slots.rs`。中核 `vst_host/` | 音楽入力でもラック処理は、声向け処理を飛ばす分岐の外にある。VST2 と MIDI は README が対象外と書く |
+| プリセット | 用途別。歌と雑談の役目は声 | 改善 | 音づくりで保存、上書き、改名、複製、並べ替え、書き出し、削除（行の中で確認）。音楽のホームは、かかっている名前、切り替え、「直前に戻す」、「保存・管理」（音づくりのプリセットへ）を出す。プリセットが無くてもこの欄は出る | `gpui_presets.json`（並びと歌・雑談の名前）と `presets/` | `profile.rs`、`preset_file.rs`、`engine/profile.rs` | テンプレートの画面は無い（開発保留）。複製は10個の上限ではできない。モジュール注釈の対象は VST、ノイズ低減、声の処理。ファイルの全フィールドは未展開 |
+| VST | 共通 | 継続利用 | VST のページと、ホームの短い一覧。追加、削除、並べ替え、ON/OFF、音量、ミュート、編集。候補はお気に入り、最近（8件）、詳細。スキャン失敗は1件ずつ再試行。編集画面が開けないときは「このVSTをOFFにする」と「VSTの画面へ」。欠けた VST がある開始は「欠けたVSTを除いて開始」で、保存した並びは残す | `gpui_rack.json`（起動・切替前に形式を確認し、破損時は上書きせず中止）。追加フォルダは `gpui_scan_folders.json`。最近は `gpui_recent_plugins.json`。お気に入りは使い道共通の `gpui_favorite_plugins.json` | `rack.rs`、`scan_folders.rs`、`recovery.rs`、`engine/slots.rs`。中核 `vst_host/` | 音楽入力でもラック処理は、声向け処理を飛ばす分岐の外にある。VST2 と MIDI は README が対象外と書く。設定を開けないときは「壊れたファイルを退避して続ける」で `.bad` へ退ける。音声が途切れたあとは「同じ設定で再開」 |
 | 配信ミックス | 声 | 継続利用 | ホーム `mix.rs`。声に、機器かアプリの音を混ぜて配信用の出力へ送る。音楽では使っているときだけ出す | `mixing.json` | `mix.rs`、`engine/mix.rs`。中核 `audio_engine/mixing/` | アプリ一覧は接続のアプリ入力と共有。再設計は後の候補で、今は残す。実ミックスは未確認 |
 | ミックス後の VST | 声 | 継続利用 | ホーム `post_mix.rs`。追加、削除、並べ替え、有効化は止めてから。ON/OFF、ミュート、音量、編集は動かしたまま。見た世代と違えばホストが断る | `post-mix.json`。起動後は保存した VST の復元。読めない保存は復旧で脇へ退ける | `post_mix.rs`、`engine/post_mix.rs`。中核 `audio/post_mix.rs` | 拡張は後の候補。音楽ではミックスを使っているときだけ、同じ条件で出る |
 | ボイスチェック | 声 | 改善 | 音づくり。最大10秒録り、加工前と加工後を WAV にし、配信に乗らない出力で聴く。失敗理由を残す | 利用者が WAV を書く。録音状態の設定ファイルはモジュールに無い | `voice_check.rs`。中核 `audio_engine/voice_check.rs` | 解析と候補の比較は無い。録音試聴の音量補正（`voice_check_preview.rs`）とは条件が違う。実録音は未実施 |

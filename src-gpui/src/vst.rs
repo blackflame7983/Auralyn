@@ -1,6 +1,7 @@
 //! VST の画面：並び（上から音が通る順）と、追加。
 //! 1つずつ ON/OFF・音量・ミュート・並べ替え（つまみのドラッグと上へ・下へ）・右クリックのメニュー・編集（VST の窓）・削除ができる。候補の検索と音量の範囲は `auralyn-ui-model` の `rack`。
 //! 並びと VST の中の設定は、エンジンが変わるたびに保存する（`engine/slots.rs`）。プリセットは音づくりの `presets`。テンプレートは、まだこの画面に無い。
+//! 追加の候補はお気に入り（`favorite_file`）を先頭にし、選んだ候補の詳細を畳んで出す。読み込めなかった VST は1つずつ調べ直せる。
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -21,25 +22,28 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::{Command, Slot};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, Level, OnCommand};
+use crate::part::{card, disclosure, note, Fold, Level, OnCommand, Unfold};
 
-/// 追加の候補の1行。検索は [`Candidate::matches`] に任せる。
+/// 追加の候補の1行。お気に入りには印を付ける。検索は [`Candidate::matches`] に任せる。
 #[derive(Clone)]
-pub struct Choice(Candidate);
+pub struct Choice {
+    candidate: Candidate,
+    favorite: bool,
+}
 
 impl SelectItem for Choice {
     type Value = Candidate;
 
     fn title(&self) -> SharedString {
-        self.0.title().into()
+        rack::candidate_title(&self.candidate, self.favorite).into()
     }
 
     fn value(&self) -> &Candidate {
-        &self.0
+        &self.candidate
     }
 
     fn matches(&self, query: &str) -> bool {
-        self.0.matches(query)
+        self.candidate.matches(query)
     }
 }
 
@@ -134,10 +138,19 @@ pub fn new_catalog<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Enti
 pub fn fill_catalog(
     catalog: &Entity<Choices>,
     candidates: &[Candidate],
+    favorites: &[String],
     window: &mut Window,
     cx: &mut App,
 ) {
-    let choices = SearchableVec::new(candidates.iter().cloned().map(Choice).collect::<Vec<_>>());
+    let choices = SearchableVec::new(
+        candidates
+            .iter()
+            .map(|candidate| Choice {
+                candidate: candidate.clone(),
+                favorite: rack::is_favorite(favorites, &candidate.path),
+            })
+            .collect::<Vec<_>>(),
+    );
     catalog.update(cx, |state, cx| state.set_items(choices, window, cx));
 }
 
@@ -171,6 +184,10 @@ pub struct VstPage {
     catalog: Entity<Choices>,
     /// 候補を探している。`None` はまだ一度も探していない。
     scanning: Option<bool>,
+    /// 直前のスキャンで読み込めなかった VST。
+    failures: Vec<rack::ScanFailure>,
+    /// 選んだ候補の詳細の開閉（普段は畳む）。
+    details: Fold,
 }
 
 impl VstPage {
@@ -180,6 +197,8 @@ impl VstPage {
             gains: Gains::default(),
             catalog: new_catalog(window, cx),
             scanning: None,
+            failures: Vec::new(),
+            details: Fold::default(),
         }
     }
 
@@ -224,9 +243,27 @@ impl VstPage {
         self.scanning = Some(false);
     }
 
+    /// 読み込めなかった VST を、届いたスキャンの結果に替える。
+    pub fn set_failures(&mut self, failures: Vec<rack::ScanFailure>) {
+        self.failures = failures;
+    }
+
     /// 候補を並べ直す（スキャン中かどうかは変えない）。
-    pub fn refill(&self, candidates: &[Candidate], window: &mut Window, cx: &mut App) {
-        fill_catalog(&self.catalog, candidates, window, cx);
+    pub fn refill(
+        &self,
+        candidates: &[Candidate],
+        favorites: &[String],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        fill_catalog(&self.catalog, candidates, favorites, window, cx);
+    }
+
+    /// その ID の VST が、読めていて音を通す設定になっている。
+    pub fn passing(&self, id: &str) -> bool {
+        self.rack
+            .iter()
+            .any(|slot| slot.id == id && slot.loaded && slot.enabled)
     }
 
     pub fn scanning(&self) -> bool {
@@ -270,9 +307,50 @@ impl VstPage {
 
     /// VST のページの左：上に候補の検索と追加、下に並び（音が通る順）。
     /// 狭い窓で1列に折り返しても、足す操作が並びより先に（Tab でも先に）来るよう、並びのカードの先頭に置く。
-    pub fn render(&self, lang: Lang, cx: &App, send: OnCommand) -> impl IntoElement {
+    /// `on_favorite` は、選んだ候補のファイルをお気に入りに足す・外す。
+    pub fn render(
+        &self,
+        lang: Lang,
+        favorites: &[String],
+        cx: &App,
+        send: OnCommand,
+        on_favorite: impl Fn(&str, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
         let scanning = self.scanning == Some(true);
         let chosen = self.catalog.read(cx).selected_value().cloned();
+        let favorite = chosen
+            .as_ref()
+            .is_some_and(|c| rack::is_favorite(favorites, &c.path));
+        let favorite_label = core(
+            lang,
+            if favorite {
+                keys::VST_FAVORITE_REMOVE
+            } else {
+                keys::VST_FAVORITE_ADD
+            },
+        );
+        let details = chosen.as_ref().map(|candidate| {
+            let open = self.details.is_open();
+            // 開閉の行と中身を1つの入れ物にまとめ、閉じている間にカードの間隔が2つ分にならないようにする。
+            div()
+                .flex()
+                .flex_col()
+                .child(disclosure(
+                    "vst-details",
+                    &self.details,
+                    open,
+                    core(lang, keys::VST_DETAILS),
+                    div().text_sm().child(core(lang, keys::VST_DETAILS)),
+                    cx,
+                ))
+                .child(Unfold::new(
+                    "vst-details-body",
+                    &self.details,
+                    open,
+                    rems(0.5),
+                    candidate_details(candidate, lang),
+                ))
+        });
         crate::part::panel()
             .child(
                 div()
@@ -290,6 +368,20 @@ impl VstPage {
                         ),
                     )
                     .child({
+                        let path = chosen.as_ref().map(|c| c.path.clone());
+                        Button::new("vst-favorite")
+                            .label(if favorite { "★" } else { "☆" })
+                            .outline()
+                            .tooltip(favorite_label)
+                            .accessibility_label(favorite_label)
+                            .disabled(path.is_none())
+                            .on_click(move |_, window, cx| {
+                                if let Some(path) = &path {
+                                    on_favorite(path, window, cx);
+                                }
+                            })
+                    })
+                    .child({
                         let send = send.clone();
                         Button::new("vst-add")
                             .label(core(lang, keys::VST_ADD))
@@ -302,6 +394,7 @@ impl VstPage {
                             })
                     }),
             )
+            .children(details)
             .map(|this| {
                 if self.rack.is_empty() {
                     this.child(
@@ -367,7 +460,159 @@ impl VstPage {
                 )
             })
     }
+
+    /// 読み込めなかった VST の一覧。1つずつ調べ直せる（スキャン中は押せない）。無ければ出さない。
+    pub fn render_failures(&self, lang: Lang, send: OnCommand) -> Option<impl IntoElement> {
+        if self.failures.is_empty() {
+            return None;
+        }
+        let scanning = self.scanning == Some(true);
+        let rows = self.failures.iter().enumerate().map(|(index, failure)| {
+            let (reason, detail) = failure_reason(&failure.reason);
+            let retry = {
+                let send = send.clone();
+                let path = failure.path.clone();
+                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                    send(Command::RetryPluginScan(path.clone()), cx)
+                }
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_3()
+                .py_2()
+                .rounded(px(color::radius("sm")))
+                .bg(color::background())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(failure.name.clone()),
+                        )
+                        .child(
+                            Button::new(SharedString::from(format!("vst-retry-{index}")))
+                                .label(core(lang, keys::WORKSPACE_RETRY))
+                                .outline()
+                                .small()
+                                .accessibility_label(core_with(
+                                    lang,
+                                    keys::VST_FAILED_RETRY_NAMED,
+                                    &[("name", &failure.name)],
+                                ))
+                                .disabled(scanning)
+                                .on_click(retry),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().min_w_0().text_sm().child(core(lang, reason)))
+                        // 技術的な原文は ⓘ の奥に置く（DESIGN 6）。
+                        .when_some(detail, |this, detail| {
+                            this.child(crate::part::hint(
+                                format!("vst-failure-{index}"),
+                                lang,
+                                detail.to_owned(),
+                            ))
+                        }),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(color::muted())
+                        .child(failure.path.clone()),
+                )
+        });
+        Some(
+            card(
+                core(lang, keys::VST_FAILED_TITLE),
+                div(),
+                div().flex().flex_col().gap_2().children(rows),
+            )
+            .icon(IconName::TriangleAlert),
+        )
+    }
 }
+
+/// 読み込めなかった理由（「分類: 詳しい内容」）を、分類の文言と詳しい内容に分ける。
+fn failure_reason(reason: &str) -> (&'static str, Option<&str>) {
+    let (kind, detail) = match reason.split_once(": ") {
+        Some((kind, detail)) => (kind, Some(detail)),
+        None => (reason, None),
+    };
+    let key = match kind {
+        "crashed" => keys::VST_FAILED_CRASHED,
+        "timed_out" => keys::VST_FAILED_TIMED_OUT,
+        "load_failed" => keys::VST_FAILED_LOAD,
+        "no_factory" => keys::VST_FAILED_NO_FACTORY,
+        "invalid_output" => keys::VST_FAILED_INVALID_OUTPUT,
+        "spawn_failed" => keys::VST_FAILED_SPAWN,
+        "legacy_blacklisted" => keys::VST_FAILED_LEGACY,
+        _ => keys::VST_FAILED_UNKNOWN,
+    };
+    (key, detail)
+}
+
+/// 選んだ候補の詳細：メーカー・バージョン・種類・場所と、あればクラス ID。
+fn candidate_details(candidate: &Candidate, lang: Lang) -> Div {
+    let known = |value: &str| {
+        if value.is_empty() {
+            core(lang, keys::VST_DETAIL_UNKNOWN).to_owned()
+        } else {
+            value.to_owned()
+        }
+    };
+    let category = candidate.category.as_deref().unwrap_or_default();
+    let rows = [
+        (keys::VST_DETAIL_VENDOR, known(&candidate.vendor)),
+        (keys::VST_DETAIL_VERSION, known(&candidate.version)),
+        (
+            keys::VST_DETAIL_CATEGORY,
+            known(&category.replace('|', " / ")),
+        ),
+        (keys::VST_DETAIL_PATH, candidate.path.clone()),
+    ]
+    .into_iter()
+    .chain(
+        candidate
+            .class_id
+            .clone()
+            .map(|class_id| (keys::VST_DETAIL_CLASS, class_id)),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .text_xs()
+        .children(rows.map(|(label, value)| {
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(DETAIL_LABEL_WIDTH))
+                        .text_color(color::muted())
+                        .child(core(lang, label)),
+                )
+                .child(div().flex_1().min_w_0().child(value))
+        }))
+}
+
+/// 詳細の項目名の幅（日英の項目名がどれも1行で収まる）。
+const DETAIL_LABEL_WIDTH: f32 = 80.;
 
 /// 並びの1枠。1段目は番号・名前（OFF・ミュートの札）・ON/OFF、2段目は編集・上へ・下へ・削除、3段目は音量とミュート。
 /// 1024 幅の2列（1列 約 320px）でも名前が読めるよう、1段目には名前と ON/OFF だけを置く。
@@ -497,6 +742,14 @@ fn row(
                 .on_click(move |_, _, cx| down_send(down.clone(), cx)),
             )
         })
+        // 読めている VST の場所は ⓘ の奥に置く（読めていない VST は、下の行に常に出す）。
+        .when(loaded, |this| {
+            this.child(crate::part::hint(
+                format!("{prefix}-path-{}", slot.id),
+                lang,
+                slot.path().to_owned(),
+            ))
+        })
         .child(div().flex_1())
         .child(
             icon_button("remove", IconName::Trash, named(keys::VST_REMOVE_NAMED))
@@ -533,6 +786,16 @@ fn row(
         // 並びはカードの中に置くので、枠を重ねず地の色の面で1つずつ区切る（DESIGN 5.1）。
         .bg(color::background())
         .child(top)
+        .when(!loaded, |this| {
+            this.child(
+                div()
+                    .pl(px(INDENT))
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(color::muted())
+                    .child(slot.path().to_owned()),
+            )
+        })
         .child(tools)
         .when_some(gain, |this, gain| {
             this.child(volume(slot, gain, look, send.clone()))
@@ -815,4 +1078,39 @@ fn confirm_remove(
                 true
             })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
+    use super::failure_reason;
+    use crate::i18n::keys;
+    use vst_host_lib::vst_host::catalog::FailureKind;
+
+    #[test]
+    fn every_failure_kind_has_its_own_text_and_keeps_the_detail() {
+        let kinds = [
+            FailureKind::Crashed,
+            FailureKind::TimedOut,
+            FailureKind::LoadFailed,
+            FailureKind::NoFactory,
+            FailureKind::InvalidOutput,
+            FailureKind::SpawnFailed,
+            FailureKind::LegacyBlacklisted,
+        ];
+        let mut seen = vec![keys::VST_FAILED_UNKNOWN];
+        for kind in kinds {
+            let name = serde_json::to_value(kind).unwrap();
+            let name = name.as_str().unwrap();
+            let (key, detail) = failure_reason(name);
+            assert!(!seen.contains(&key), "{name}");
+            assert_eq!(detail, None);
+            seen.push(key);
+        }
+        assert_eq!(
+            failure_reason("timed_out: 30s: more"),
+            (keys::VST_FAILED_TIMED_OUT, Some("30s: more"))
+        );
+        assert_eq!(failure_reason("unknown"), (keys::VST_FAILED_UNKNOWN, None));
+    }
 }

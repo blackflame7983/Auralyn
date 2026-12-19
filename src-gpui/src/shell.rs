@@ -497,11 +497,7 @@ fn preset_chip(preset: PresetChip, lang: Lang) -> impl IntoElement {
             let (label, current, dim) = match &chip {
                 Chip::Current { name, stopped } => (name.clone(), Some(name.clone()), *stopped),
                 Chip::Switching(name) => (
-                    core_with(
-                        lang,
-                        keys::MODES_SWITCHING,
-                        &[("mode", &name.as_deref().unwrap_or_default())],
-                    ),
+                    crate::modes::switching_label(lang, name.as_deref().unwrap_or_default()),
                     None,
                     false,
                 ),

@@ -196,6 +196,20 @@ impl Control {
         self.changed();
     }
 
+    /// VST の画面を開く。開けないときは、どの枠かを添えて知らせる（並びは変えない）。
+    pub(super) fn open_editor(&mut self, id: &str) {
+        let Some((index, id)) = self.live(id) else {
+            return;
+        };
+        if let Err(e) = self.host.open_editor(&id) {
+            let _ = self.notices.send(Notice::EditorFailed {
+                name: self.rack[index].name.clone(),
+                id,
+                message: e.to_string(),
+            });
+        }
+    }
+
     /// 並びを保存する。`fresh` なら各 VST の中の設定も取り直す（取れなかった VST は前の設定のまま）。
     /// 読めない保存は、通常の終了でも空で上書きしない。
     pub(super) fn save(&mut self, fresh: bool) {
@@ -394,40 +408,86 @@ impl Control {
 
     /// スキャンは VST ごとに別のプロセスで調べるので時間がかかる。命令のスレッドを塞がないよう、別のスレッドで行う。
     pub(super) fn scan(&self) {
+        self.catalog_in_background("gpui-scan", |root, extra| {
+            scanner::scan_plugin_catalog(
+                root,
+                vst_host_lib::vst_host::catalog::ScanMode::Incremental,
+                extra,
+            )
+        });
+    }
+
+    /// 読み込めなかった VST の1つだけを調べ直す。結果はスキャンと同じく一覧の全体で届く。
+    pub(super) fn retry_scan(&self, path: &str) {
+        log::info!("VST を調べ直します: {path}");
+        let path = path.to_owned();
+        self.catalog_in_background("gpui-scan-retry", move |root, extra| {
+            scanner::retry_plugin_scan(root, &path, extra)
+        });
+    }
+
+    fn catalog_in_background(
+        &self,
+        thread: &str,
+        run: impl FnOnce(&Path, &[String]) -> Result<scanner::PluginCatalogView, String>
+            + Send
+            + 'static,
+    ) {
         let root = self.root.clone();
         let notices = self.notices.clone();
         let spawned = std::thread::Builder::new()
-            .name("gpui-scan".into())
+            .name(thread.into())
             .spawn(move || {
                 let result = std::fs::create_dir_all(&root)
                     .map_err(|e| e.to_string())
-                    .and_then(|()| {
-                        let extra = crate::scan_file::load(&root);
-                        scanner::scan_plugin_catalog(
-                            &root,
-                            vst_host_lib::vst_host::catalog::ScanMode::Incremental,
-                            &extra,
-                        )
-                    })
-                    .map(|catalog| {
-                        let candidates = catalog
-                            .plugins
-                            .into_iter()
-                            .map(|p| Candidate {
-                                name: p.name,
-                                vendor: p.vendor,
-                                category: p.sub_categories,
-                                path: p.path,
-                                class_id: p.class_id,
-                            })
-                            .collect();
-                        (candidates, catalog.skipped_roots)
-                    });
+                    .and_then(|()| run(&root, &crate::scan_file::load(&root)))
+                    .map(snapshot);
+                if let Err(e) = &result {
+                    log::warn!("VST のスキャンに失敗しました: {e}");
+                }
                 let _ = notices.send(Notice::Catalog(result));
             });
         if let Err(e) = spawned {
             let _ = self.notices.send(Notice::Catalog(Err(e.to_string())));
         }
+    }
+}
+
+/// スキャンの結果を画面の形にする。
+fn snapshot(catalog: scanner::PluginCatalogView) -> CatalogSnapshot {
+    let candidates = catalog
+        .plugins
+        .into_iter()
+        .map(|p| Candidate {
+            name: p.name,
+            vendor: p.vendor,
+            category: p.sub_categories,
+            path: p.path,
+            class_id: p.class_id,
+            version: p.version.unwrap_or_default(),
+        })
+        .collect();
+    let failures = catalog.failures.into_iter().map(scan_failure).collect();
+    CatalogSnapshot {
+        candidates,
+        skipped_roots: catalog.skipped_roots,
+        failures,
+    }
+}
+
+/// 理由は「分類: 詳しい内容」。詳しい内容が無ければ分類だけ。
+fn scan_failure(failure: scanner::PluginScanFailure) -> rack::ScanFailure {
+    let kind = serde_json::to_value(failure.kind)
+        .ok()
+        .and_then(|kind| kind.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    rack::ScanFailure {
+        name: rack::failure_name(&failure.path),
+        path: failure.path,
+        reason: match failure.detail {
+            Some(detail) => format!("{kind}: {detail}"),
+            None => kind,
+        },
     }
 }
 
@@ -471,6 +531,42 @@ mod tests {
     fn placeholders_and_held_slots_keep_the_saved_state() {
         assert!(keeps_saved_state(false));
         assert!(!keeps_saved_state(true));
+    }
+
+    #[test]
+    fn a_scan_keeps_versions_and_names_failures() {
+        use vst_host_lib::vst_host::catalog::FailureKind;
+        let failure = |detail: Option<&str>| scanner::PluginScanFailure {
+            path: "C:/VST3/Broken.vst3".into(),
+            name: "Broken.vst3".into(),
+            kind: FailureKind::TimedOut,
+            detail: detail.map(str::to_owned),
+            scanned_at: String::new(),
+            attempts: 1,
+        };
+        let plugin = |version: Option<&str>| scanner::VstPlugin {
+            name: "Comp".into(),
+            path: "C:/VST3/Comp.vst3".into(),
+            vendor: String::new(),
+            version: version.map(str::to_owned),
+            class_id: None,
+            sub_categories: None,
+            name_source: None,
+        };
+        let view = snapshot(scanner::PluginCatalogView {
+            plugins: vec![plugin(Some("1.2")), plugin(None)],
+            failures: vec![failure(Some("30s")), failure(None)],
+            stats: Default::default(),
+            generation: 1,
+            recovered_from_corrupt: false,
+            save_error: None,
+            skipped_roots: Vec::new(),
+        });
+        let versions: Vec<&str> = view.candidates.iter().map(|c| c.version.as_str()).collect();
+        assert_eq!(versions, ["1.2", ""]);
+        assert_eq!(view.failures[0].name, "Broken");
+        assert_eq!(view.failures[0].reason, "timed_out: 30s");
+        assert_eq!(view.failures[1].reason, "timed_out");
     }
 
     #[test]

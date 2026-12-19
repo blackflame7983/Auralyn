@@ -2,7 +2,7 @@
 title: "Home overview"
 description: "Understand live status, volume and entry points for checks."
 order: 5
-uiLabels: ["Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Unmute", "At 0%: reset to 100%", "Sound flow", "Playback source", "Choose a preset", "Switch", "Source volume", "Switch to music", "Switch to voice"]
+uiLabels: ["Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Unmute", "At 0%: reset to 100%", "Sound flow", "Playback source", "Choose a preset", "Switch", "Source volume", "Switch to music", "Switch to voice", "Save & manage", "Restore previous", "Bypassing all VSTs to compare with the original sound. Peak protection settings are unchanged."]
 ---
 
 This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see follows the use that is open. When Auralyn starts, it opens the last use, and audio stays stopped. To change uses, press “Switch to music” or “Switch to voice” in “Connection” on the left.
@@ -81,7 +81,7 @@ Press “Lock controls” to stop device and VST setup changes; the button then 
 
 Read the top band the same way as for streaming and calls. The audio path shows the playback source and output names joined by an arrow. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. The band has no Voice Check button, and “Voice path” does not appear.
 
-The middle of Home has two columns: “Sound flow” and, only when you have presets, “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
+The middle of Home has two columns: “Sound flow” and “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
 
 After a few seconds of silence, a hint appears under “Sound flow”. If Auralyn recognizes the virtual cable pair, the hint names the output to select in your player. The hint stays hidden while sound is arriving, while processing is stopped, or when you capture application audio directly.
 
@@ -99,7 +99,7 @@ The bar's scale and colors, what appears while stopped, and “A bit low”, “
 
 Read the “VST” card the same way as [for streaming and calls](#sound). The noise reduction and voice shaping guidance for streaming and calls is not shown.
 
-“Presets” is a switch-only card: choose with “Choose a preset” and press “Switch”. When there are no presets, the card does not appear. Save, rename and delete presets in “Presets” under “Sound”. For listening to music, you can use “Reduce loud peaks” and “Presets”. Music and voice keep separate presets, and switching uses does not mix them.
+“Presets” shows the active preset name, “Choose a preset” with “Switch”, “Restore previous”, and “Save & manage”. The card appears even when there are no presets yet. In that case, save the current sound from “Save & manage”. “Save & manage” opens “Presets” under “Sound”, where you can save, rename, duplicate and delete presets. For listening to music, you can use “Reduce loud peaks” and “Presets”. Music and voice keep separate presets, and switching uses does not mix them.
 
 ### Check the connection (see whether it is connected) {#music-audio-check}
 
@@ -111,7 +111,7 @@ From the top, the column on the right of the screen shows “Emergency mute”, 
 
 You can turn bypass off at any time, but you cannot turn it on while audio is stopped or controls are locked.
 
-“Bypass VST” bypasses only VSTs.
+“Bypass VST” bypasses only VSTs. While comparing, the note reads “Bypassing all VSTs to compare with the original sound. Peak protection settings are unchanged.”
 
 ## Related pages {#related}
 

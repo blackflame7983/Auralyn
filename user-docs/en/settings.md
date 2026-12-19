@@ -2,7 +2,7 @@
 title: "Settings reference"
 description: "Find the right page and understand when to change it."
 order: 8
-uiLabels: ["Connection", "Input purpose", "Connection method", "Input source", "Output", "Quality and latency", "Separate monitor and broadcast outputs", "Voice (streaming, calls)", "Music listening", "Switch", "Start audio", "Apply changes", "No changes yet", "Unavailable while locked", "Application audio (WASAPI)", "Presets", "Sound", "Noise reduction", "Shape voice", "Reduce loud peaks", "Voice Check", "Reverb", "Sibilance (s sounds)", "Current effect", "Limit the broadcast peak level", "Detailed settings", "Lock controls", "Settings", "OBS", "Connect to OBS", "Not connected", "Connected", "Scene routing", "No routing", "Preset with the same name", "Choose per scene", "Choose preset", "Appearance", "Gaming", "Hotkeys", "System", "Windows integration", "Diagnostics", "Stream mix diagnostics", "Plugin management", "Refresh statistics", "Reset blocklist", "Switch to music", "Switch to voice", "Cancel", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Switch to voice to edit OBS settings and shortcuts."]
+uiLabels: ["Connection", "Input purpose", "Connection method", "Input source", "Output", "Quality and latency", "Separate monitor and broadcast outputs", "Voice (streaming, calls)", "Music listening", "Switch", "Start audio", "Apply changes", "No changes yet", "Unavailable while locked", "Application audio (WASAPI)", "Presets", "Sound", "Noise reduction", "Shape voice", "Reduce loud peaks", "Voice Check", "Reverb", "Sibilance (s sounds)", "Current effect", "Limit the broadcast peak level", "Detailed settings", "Lock controls", "Settings", "OBS", "Connect to OBS", "Not connected", "Connected", "Scene routing", "No routing", "Preset with the same name", "Choose per scene", "Choose preset", "Appearance", "Gaming", "Hotkeys", "System", "Windows integration", "Diagnostics", "Stream mix diagnostics", "Plugin management", "Refresh statistics", "Reset blocklist", "VSTs that couldn’t load", "Retry", "Switch to music", "Switch to voice", "Cancel", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Switch to voice to edit OBS settings and shortcuts."]
 ---
 
 ## Connection {#audio}
@@ -51,7 +51,7 @@ Assign keys in “Settings” → “Hotkeys”. Keys are saved and work as soon
 
 ## System {#system}
 
-“Settings” → “System” contains “Windows integration” (the notification area icon), “Diagnostics”, “Stream mix diagnostics” and “Plugin management”. In “Diagnostics”, check how many processing delays and dropouts happened, and use “Refresh statistics” to read them again. “Reset blocklist” in “Plugin management” clears the record of plugins that could not be read, so the next scan checks those files again.
+“Settings” → “System” contains “Windows integration” (the notification area icon), “Diagnostics”, “Stream mix diagnostics” and “Plugin management”. In “Diagnostics”, check how many processing delays and dropouts happened, and use “Refresh statistics” to read them again. “Reset blocklist” in “Plugin management” clears the record of plugins that could not be read, so the next scan checks those files again. To check one file again, press “Retry” on that row under “VSTs that couldn’t load” on the VST page.
 
 ## Related pages {#related}
 

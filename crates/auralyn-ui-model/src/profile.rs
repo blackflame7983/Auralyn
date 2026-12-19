@@ -180,6 +180,25 @@ pub fn rename_name(input: &str, from: &str, entries: &[Entry]) -> Result<String,
     }
 }
 
+/// 複製の名前（「元の名前 (2)」から順に空きを探す）。長さの上限に収まるように元の名前を縮める。
+pub fn duplicate_name(source: &str, entries: &[Entry]) -> Result<String, NameIssue> {
+    if choices(entries).len() >= MAX_PRESETS {
+        return Err(NameIssue::Full);
+    }
+    let mut number = 2usize;
+    loop {
+        let suffix = format!(" ({number})");
+        let base: String = source
+            .chars()
+            .take(MAX_NAME_CHARS.saturating_sub(suffix.len()))
+            .collect();
+        match save_name(&format!("{}{suffix}", base.trim_end()), entries) {
+            Err(NameIssue::Exists) => number += 1,
+            result => return result,
+        }
+    }
+}
+
 /// 歌・雑談を移すときの名前。候補の先頭から空いている名前を使い、どれも埋まっていれば最後の候補に番号を付ける。
 /// 数の上限は見ない（移行では何も捨てない）。
 pub fn free_name(candidates: &[&str], entries: &[Entry]) -> String {
@@ -296,6 +315,50 @@ mod tests {
         assert_eq!(rename_name("New", "P0", &full), Ok("New".into()));
         assert_eq!(rename_name("P1", "P0", &full), Err(NameIssue::Exists));
         assert_eq!(rename_name("", "P0", &full), Err(NameIssue::Empty));
+    }
+
+    #[test]
+    fn duplicates_are_numbered_from_two() {
+        let mut entries = vec![entry("Talk", true, false)];
+        assert_eq!(duplicate_name("Talk", &entries), Ok("Talk (2)".into()));
+        entries.push(entry("Talk (2)", true, false));
+        assert_eq!(duplicate_name("Talk", &entries), Ok("Talk (3)".into()));
+        // Windows のファイル名と同じく、大文字・小文字は区別しない。
+        entries.push(entry("TALK (3)", true, false));
+        assert_eq!(duplicate_name("talk", &entries), Ok("talk (4)".into()));
+        // 一覧に出ない構成の名前も使わない。
+        entries.push(entry("Talk (4)", false, false));
+        assert_eq!(duplicate_name("Talk", &entries), Ok("Talk (5)".into()));
+    }
+
+    #[test]
+    fn long_names_are_shortened_on_character_boundaries() {
+        for source in ["あ".repeat(16), "a".repeat(16), "🎤".repeat(16)] {
+            let mut entries = vec![entry(&source, true, false)];
+            for number in 2..4 {
+                let name = duplicate_name(&source, &entries).unwrap();
+                let base: String = source.chars().take(12).collect();
+                assert_eq!(name, format!("{base} ({number})"));
+                assert_eq!(name.chars().count(), MAX_NAME_CHARS);
+                entries.push(entry(&name, true, false));
+            }
+        }
+        // 縮めた末尾の空白は詰める。
+        assert_eq!(
+            duplicate_name("abcdefghijk lmnop", &[]),
+            Ok("abcdefghijk (2)".into())
+        );
+    }
+
+    #[test]
+    fn duplicating_needs_room_for_one_more() {
+        let mut full: Vec<Entry> = (0..MAX_PRESETS)
+            .map(|n| entry(&format!("P{n}"), true, false))
+            .collect();
+        assert_eq!(duplicate_name("P0", &full), Err(NameIssue::Full));
+        full.pop();
+        full.push(entry("__backup_previous", true, true));
+        assert_eq!(duplicate_name("P0", &full), Ok("P0 (2)".into()));
     }
 
     #[test]

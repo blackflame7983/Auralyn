@@ -125,7 +125,12 @@ pub fn chip(modes: Option<&LiveModes>, presets: usize) -> Chip {
     if presets == 0 {
         return Chip::Add;
     }
-    match (&modes.preset, modes.phase.as_str()) {
+    // 「直前に戻す」でかけた退避は一覧に無い内部の名前なので、札には出さない。
+    let preset = modes
+        .preset
+        .as_ref()
+        .filter(|name| *name != crate::profile::BACKUP_NAME);
+    match (preset, modes.phase.as_str()) {
         (Some(name), "settled") => Chip::Current {
             name: name.clone(),
             stopped: false,
@@ -257,6 +262,13 @@ mod tests {
         assert_eq!(chip(Some(&named("settled")), 2), current(false));
         assert_eq!(chip(Some(&named("stopped")), 2), current(true));
         assert_eq!(chip(Some(&named("custom")), 2), Chip::Choose);
+        for phase in ["settled", "stopped"] {
+            let restored = LiveModes {
+                preset: Some(crate::profile::BACKUP_NAME.to_owned()),
+                ..named(phase)
+            };
+            assert_eq!(chip(Some(&restored), 2), Chip::Choose);
+        }
         assert_eq!(chip(Some(&named("settled")), 0), Chip::Add);
         assert_eq!(
             chip(Some(&named("transitioning")), 2),

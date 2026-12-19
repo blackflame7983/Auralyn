@@ -17,6 +17,9 @@ struct Journal {
     id: String,
     phase: String,
     plugins: Vec<PresetPlugin>,
+    /// `plugins` のうち、状態の取得に対応しない（`kNotImplemented`）VST の番号。ここだけは状態が無くてよい。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stateless: Vec<usize>,
     builtin: builtin::Config,
     #[serde(default)]
     monitor: Option<split_monitor::State>,
@@ -29,7 +32,7 @@ impl Journal {
             self.schema_version == 1 && !self.id.is_empty() && self.id.len() <= 256,
             "復旧記録の形式が不正です"
         );
-        validate_plugins(&self.plugins, true)?;
+        validate_plugins(&self.plugins, Some(&self.stateless))?;
         self.builtin.clone().normalize().map_err(|e| anyhow!(e))?;
         if let Some(monitor) = &self.monitor {
             monitor.validate()?;
@@ -112,14 +115,15 @@ fn read_journal(path: &std::path::Path) -> Result<Journal> {
     journal.validate()?;
     Ok(journal)
 }
-fn validate_plugins(plugins: &[PresetPlugin], require_state: bool) -> Result<()> {
+/// `stateless` が `Some`（復旧の原本）なら、そこに挙げた番号のほかは状態が必須。
+fn validate_plugins(plugins: &[PresetPlugin], stateless: Option<&[usize]>) -> Result<()> {
     anyhow::ensure!(plugins.len() <= 32, "VSTは32件までです");
     let mut bytes = 0usize;
-    for plugin in plugins {
+    for (index, plugin) in plugins.iter().enumerate() {
         let request = restore_request(plugin);
         request.validate().map_err(|e| anyhow!(e))?;
         anyhow::ensure!(
-            !require_state || plugin.state.is_some(),
+            stateless.is_none_or(|listed| plugin.state.is_some() || listed.contains(&index)),
             "復旧用VST状態がありません"
         );
         bytes = bytes.saturating_add(plugin.state.as_ref().map_or(0, String::len));
@@ -151,7 +155,7 @@ pub(super) fn load_binding(
         profile.includes_plugin_category(),
         "VSTカテゴリを含むプロファイルを選んでください"
     );
-    validate_plugins(&profile.plugins, false)?;
+    validate_plugins(&profile.plugins, None)?;
     // 機器・NR・ゲイン・プロファイルの内蔵処理を指紋にも適用にも混ぜない。
     let canonical = serde_json::to_vec(&(true, &profile.plugins))?;
     let revision = format!("{:x}", Sha256::digest(canonical));
@@ -364,7 +368,7 @@ impl AudioHost {
     ) -> Result<model::Snapshot> {
         self.guard_mode_vst()?;
         self.preflight_live_changes()?;
-        validate_plugins(&plugins, false)?;
+        validate_plugins(&plugins, None)?;
         let desired = config.normalize().map_err(|e| anyhow!(e))?;
         self.begin_vst_switch(model::Mode::of(&desired), Some(name), plugins, desired)
     }
@@ -393,6 +397,7 @@ impl AudioHost {
             id: id.clone(),
             phase: "preparing".into(),
             plugins: Vec::new(),
+            stateless: Vec::new(),
             builtin: Default::default(),
             monitor: None,
             origin_mode: self.live_modes.target,
@@ -1069,7 +1074,12 @@ impl AudioHost {
     }
     fn mode_step_response(&mut self, tx: &mut Transaction, response: IpcResponse) -> Result<()> {
         if let IpcResponse::Error(error) = &response {
-            anyhow::bail!(error.clone());
+            // 状態の取得に対応しない VST は、状態を取る段でだけ下の分岐で受ける。ほかの失敗は中止する。
+            if !matches!(tx.step, Step::SourceState(_) | Step::VerifyState(_))
+                || !crate::vst_host::is_state_not_implemented(error)
+            {
+                anyhow::bail!(error.clone());
+            }
         }
         match (tx.step, response) {
             (Step::Configure, IpcResponse::LiveModes(snapshot)) => {
@@ -1116,26 +1126,13 @@ impl AudioHost {
                 };
             }
             (Step::SourceState(index), IpcResponse::PluginState { id, state }) => {
-                let plugin = &tx.source_rack[index];
-                anyhow::ensure!(id == plugin.id, "元ラック状態のIDが一致しません");
-                tx.source.plugins.push(PresetPlugin {
-                    path: plugin.path.clone(),
-                    name: plugin.name.clone(),
-                    vendor: String::new(),
-                    version: String::new(),
-                    enabled: plugin.enabled,
-                    muted: plugin.muted,
-                    gain: plugin.gain,
-                    state: Some(state),
-                    class_id: plugin.class_id.clone(),
-                });
-                validate_plugins(&tx.source.plugins, true)?;
-                tx.step = if index + 1 == tx.source_rack.len() {
-                    Step::ConfirmSource
-                } else {
-                    Step::SourceState(index + 1)
-                };
+                anyhow::ensure!(
+                    id == tx.source_rack[index].id,
+                    "元ラック状態のIDが一致しません"
+                );
+                record_source(tx, index, Some(state))?;
             }
+            (Step::SourceState(index), IpcResponse::Error(_)) => record_source(tx, index, None)?,
             (
                 Step::ConfirmSource,
                 IpcResponse::PluginRack {
@@ -1247,11 +1244,15 @@ impl AudioHost {
                             .is_none_or(|expected| expected == &state),
                     "VST状態の復元結果が一致しません"
                 );
-                tx.step = if index + 1 == tx.current_rack.len() {
-                    Step::BuiltinCurrent
-                } else {
-                    Step::VerifyState(index + 1)
-                };
+                verified(tx, index);
+            }
+            (Step::VerifyState(index), IpcResponse::Error(_)) => {
+                // 戻すはずの状態がある VST が未対応を返したら、復元を確かめられない。
+                anyhow::ensure!(
+                    tx.destination[index].state.is_none(),
+                    "VST状態の復元結果が一致しません"
+                );
+                verified(tx, index);
             }
             (Step::BuiltinCurrent, IpcResponse::BuiltinEffects(snapshot)) => {
                 anyhow::ensure!(!snapshot.pending, "内蔵処理の反映待ちです");
@@ -1372,6 +1373,39 @@ impl AudioHost {
         self.spawn_mode_disk(tx, DiskKind::Commit);
         Ok(())
     }
+}
+/// 元ラックの1件を原本へ足して、次の段へ進む。`state` が `None` は、状態の取得に対応しない VST。
+fn record_source(tx: &mut Transaction, index: usize, state: Option<String>) -> Result<()> {
+    let plugin = &tx.source_rack[index];
+    if state.is_none() {
+        tx.source.stateless.push(index);
+    }
+    tx.source.plugins.push(PresetPlugin {
+        path: plugin.path.clone(),
+        name: plugin.name.clone(),
+        vendor: String::new(),
+        version: String::new(),
+        enabled: plugin.enabled,
+        muted: plugin.muted,
+        gain: plugin.gain,
+        state,
+        class_id: plugin.class_id.clone(),
+    });
+    validate_plugins(&tx.source.plugins, Some(&tx.source.stateless))?;
+    tx.step = if index + 1 == tx.source_rack.len() {
+        Step::ConfirmSource
+    } else {
+        Step::SourceState(index + 1)
+    };
+    Ok(())
+}
+/// 復元後の状態を1件確かめ終えて、次の段へ進む。
+fn verified(tx: &mut Transaction, index: usize) {
+    tx.step = if index + 1 == tx.current_rack.len() {
+        Step::BuiltinCurrent
+    } else {
+        Step::VerifyState(index + 1)
+    };
 }
 fn racks_equal(a: &[crate::ipc::RackPlugin], b: &[crate::ipc::RackPlugin]) -> bool {
     a.len() == b.len()
@@ -1497,6 +1531,7 @@ pub(super) mod tests {
             id: "tx-test".into(),
             phase: "preparing".into(),
             plugins: vec![],
+            stateless: vec![],
             builtin: Default::default(),
             monitor: None,
             origin_mode: Some(model::Mode::Talk),
@@ -1672,6 +1707,256 @@ pub(super) mod tests {
         assert!(source.validate().is_err());
         source.plugins = (0..33).map(|_| plugin()).collect();
         assert!(source.validate().is_err());
+    }
+    /// 状態の保存を実装していない VST に、子が返す応答。
+    fn not_implemented() -> IpcResponse {
+        IpcResponse::Error(format!(
+            "Failed to get state: Failed to get state from component: {}",
+            vst3::Steinberg::kNotImplemented
+        ))
+    }
+    fn rack_plugin(id: &str, path: &str) -> crate::ipc::RackPlugin {
+        crate::ipc::RackPlugin {
+            id: id.into(),
+            path: path.into(),
+            name: "unit".into(),
+            enabled: true,
+            muted: false,
+            gain: 1.0,
+            class_id: None,
+            channel_layout: crate::ipc::ChannelLayout::Stereo,
+        }
+    }
+    #[test]
+    fn a_state_that_is_not_implemented_is_recorded_as_absent_and_accepted_on_verify() {
+        let mut host = host();
+        let mut transaction = tx(Step::SourceState(0));
+        transaction.source_rack = vec![rack_plugin("a", "a.vst3"), rack_plugin("b", "b.vst3")];
+        let tagged = format!(
+            "{}: Failed to get state from component: 1",
+            crate::vst_host::STATE_NOT_IMPLEMENTED_TAG
+        );
+        host.mode_step_response(&mut transaction, IpcResponse::Error(tagged))
+            .unwrap();
+        assert!(matches!(transaction.step, Step::SourceState(1)));
+        host.mode_step_response(
+            &mut transaction,
+            IpcResponse::PluginState {
+                id: "b".into(),
+                state: "kept".into(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(transaction.step, Step::ConfirmSource));
+        assert_eq!(transaction.source.stateless, [0]);
+        assert_eq!(transaction.source.plugins[0].state, None);
+        assert_eq!(transaction.source.plugins[1].state.as_deref(), Some("kept"));
+        // 原本は再起動後の復旧でも読める。番号に無い VST の状態の欠けは、今のとおり断る。
+        let back: Journal =
+            serde_json::from_value(serde_json::to_value(&transaction.source).unwrap()).unwrap();
+        assert!(back.validate().is_ok());
+        transaction.source.plugins[1].state = None;
+        assert!(transaction.source.validate().is_err());
+
+        let mut transaction = tx(Step::VerifyState(0));
+        let mut absent = plugin();
+        absent.state = None;
+        transaction.destination = vec![absent.clone(), absent];
+        transaction.current_rack = vec![rack_plugin("a", "a.vst3"), rack_plugin("b", "b.vst3")];
+        host.mode_step_response(&mut transaction, not_implemented())
+            .unwrap();
+        assert!(matches!(transaction.step, Step::VerifyState(1)));
+        host.mode_step_response(&mut transaction, not_implemented())
+            .unwrap();
+        assert!(matches!(transaction.step, Step::BuiltinCurrent));
+        // 状態を取る段でなければ、同じ文言でも中止する。
+        let mut transaction = tx(Step::SourceRack);
+        assert!(host
+            .mode_step_response(&mut transaction, not_implemented())
+            .is_err());
+    }
+    #[test]
+    fn other_state_errors_still_fail_or_roll_back() {
+        let other = "Failed to get state: Failed to get state from component: 1";
+        // 取得の段：ラックを変える前なので、原本に足さずに失敗にする。
+        let mut host = open_link_host();
+        let mut transaction = tx(Step::SourceState(0));
+        transaction.source_rack = vec![rack_plugin("a", "a.vst3")];
+        transaction.pending = Some(pending(&host, Some(WriteResult::Ok)));
+        host.mode_vst.transaction = Some(transaction);
+        assert!(host.link.deliver(IpcResponse::Error(other.into())));
+        host.poll_mode_vst();
+        assert!(!host.mode_vst.busy() && !host.mode_vst.blocked());
+        let status = host.mode_vst.status.as_ref().unwrap();
+        assert_eq!(status.phase, "failed");
+        assert_eq!(status.error.as_deref(), Some(other));
+        // 照合の段：元へ戻す。状態があるはずの VST が未対応を返したときも同じ。
+        for (response, expected, message) in [
+            (IpcResponse::Error(other.into()), None, other),
+            (
+                not_implemented(),
+                Some("state".to_string()),
+                "VST状態の復元結果が一致しません",
+            ),
+        ] {
+            let mut host = open_link_host();
+            let mut transaction = journaled(Step::VerifyState(0));
+            let mut target = plugin();
+            target.state = expected;
+            transaction.destination = vec![target];
+            transaction.current_rack = vec![rack_plugin("a", "a.vst3")];
+            transaction.pending = Some(pending(&host, Some(WriteResult::Ok)));
+            host.mode_vst.transaction = Some(transaction);
+            assert!(host.link.deliver(response));
+            host.poll_mode_vst();
+            let rolled = host.mode_vst.transaction.as_ref().unwrap();
+            assert!(rolled.rollback && matches!(rolled.step, Step::ClearRack));
+            assert_eq!(rolled.error.as_deref(), Some(message));
+        }
+    }
+    #[test]
+    fn a_preset_switch_completes_when_plugins_cannot_report_their_state() {
+        // (元の VST が未対応, 行き先の VST が未対応, 行き先の読み込みが失敗して元へ戻す)
+        for (source_absent, target_absent, fail_load) in [
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (true, false, true),
+        ] {
+            let case = format!("{source_absent} {target_absent} {fail_load}");
+            let mut host = host();
+            host.live_modes.engine_epoch = "engine".into();
+            let mut transaction = tx(Step::Configure);
+            transaction.preset = Some("ロック".into());
+            let mut target = plugin();
+            target.path = "target.vst3".into();
+            target.state = (!target_absent).then(|| "target-state".into());
+            transaction.destination = vec![target];
+            let mut actual = vec![rack_plugin("source-id", "source.vst3")];
+            let mut states = std::collections::BTreeMap::from([(
+                "source-id".to_string(),
+                (!source_absent).then(|| "source-state".to_string()),
+            )]);
+            let mut config = builtin::Config::default();
+            let mut monitor_state = None;
+            let mut failed = false;
+            for tick in 0.. {
+                assert!(tick < 99, "終わらない: {case}");
+                await_disk(&mut host, &mut transaction).unwrap();
+                if host
+                    .mode_vst
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.phase == "completed")
+                {
+                    break;
+                }
+                let step = transaction.step;
+                let response = match host.mode_step_command(&mut transaction).unwrap() {
+                    IpcCommand::ConfigureLiveModes { .. } => {
+                        let mut snapshot = host.mode_vst_snapshot();
+                        snapshot.epoch = "engine".into();
+                        IpcResponse::LiveModes(Box::new(snapshot))
+                    }
+                    IpcCommand::LiveMode { .. } => {
+                        let mut snapshot = host.mode_vst_snapshot();
+                        snapshot.epoch = "engine".into();
+                        snapshot.running = true;
+                        snapshot.target = transaction.mode;
+                        snapshot.applied = transaction.mode;
+                        snapshot.preset = transaction.preset.clone();
+                        snapshot.phase = "settled".into();
+                        IpcResponse::LiveModes(Box::new(snapshot))
+                    }
+                    IpcCommand::GetPluginRack => rack(actual.clone(), 3),
+                    IpcCommand::GetPluginState { id } => match &states[&id] {
+                        Some(state) => IpcResponse::PluginState {
+                            state: state.clone(),
+                            id,
+                        },
+                        None => not_implemented(),
+                    },
+                    IpcCommand::ModeSilence { .. } => {
+                        // 無音にする前に、復旧で読める原本が保存してある。
+                        if matches!(step, Step::SilenceBegin) {
+                            let saved = read_journal(&host.mode_vst.path).unwrap();
+                            assert_eq!(saved.stateless.len(), usize::from(source_absent), "{case}");
+                        }
+                        silence(!matches!(step, Step::Finish), true)
+                    }
+                    IpcCommand::UnloadPlugin { id } => {
+                        actual.retain(|p| p.id != id);
+                        states.remove(&id);
+                        IpcResponse::Success
+                    }
+                    IpcCommand::RestorePlugin {
+                        request,
+                        operation_id,
+                        ..
+                    } => {
+                        if fail_load && !failed && request.path == "target.vst3" {
+                            failed = true;
+                            IpcResponse::Error("load refused".into())
+                        } else {
+                            let id = format!("restored-{operation_id}");
+                            let absent = if request.path == "source.vst3" {
+                                source_absent
+                            } else {
+                                target_absent
+                            };
+                            states.insert(
+                                id.clone(),
+                                (!absent).then(|| request.state.clone().unwrap_or_default()),
+                            );
+                            actual.push(rack_plugin(&id, &request.path));
+                            IpcResponse::PluginRestored {
+                                operation_id,
+                                plugin: crate::ipc::RestoredPlugin {
+                                    id,
+                                    name: "unit".into(),
+                                    prepared: true,
+                                    class_id: None,
+                                    legacy_class_ambiguous: false,
+                                    channel_layout: crate::ipc::ChannelLayout::Stereo,
+                                },
+                            }
+                        }
+                    }
+                    IpcCommand::BuiltinEffects { request } => {
+                        if let builtin::Request::Apply { config: next, .. } = request {
+                            config = next;
+                        }
+                        builtin(config.clone(), false)
+                    }
+                    IpcCommand::ModeMonitor { request } => {
+                        if let split_monitor::Request::Restore { state } = request {
+                            monitor_state = state;
+                        }
+                        monitor(monitor_state.clone(), false)
+                    }
+                    _ => panic!("想定外の命令: {case}"),
+                };
+                if let Err(error) = host.mode_step_response(&mut transaction, response) {
+                    assert!(failed && !transaction.rollback, "{case}: {error}");
+                    host.fail_mode_transaction(transaction, error.to_string(), false);
+                    transaction = host.mode_vst.transaction.take().unwrap();
+                }
+            }
+            let expected = if fail_load {
+                "source.vst3"
+            } else {
+                "target.vst3"
+            };
+            assert_eq!(actual.len(), 1, "{case}");
+            assert_eq!(actual[0].path, expected, "{case}");
+            host.complete_mode_transaction(transaction);
+            assert!(!host.mode_vst.path.exists() && !host.mode_vst.blocked());
+            assert_eq!(
+                host.live_modes.preset_name(),
+                (!fail_load).then(|| "ロック".to_string()),
+                "{case}"
+            );
+        }
     }
     #[test]
     fn journal_write_failure_prevents_silence() {

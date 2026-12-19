@@ -28,6 +28,8 @@ pub mod keys {
     pub const WORKSPACE_FAILED_BUSY: &str = "workspace.failed_busy";
     pub const WORKSPACE_FAILED_STOP: &str = "workspace.failed_stop";
     pub const WORKSPACE_PURPOSE_MISMATCH: &str = "workspace.purpose_mismatch";
+    pub const WORKSPACE_RESUME: &str = "workspace.resume";
+    pub const WORKSPACE_STREAM_ERROR: &str = "workspace.streamError";
     pub const FLOW_VOICE: &str = "home.flowVoice";
     pub const FLOW_BEFORE: &str = "home.flowBefore";
     pub const FLOW_AFTER: &str = "home.flowAfter";
@@ -93,6 +95,7 @@ pub mod keys {
     pub const PRESET_RENAME_NAMED: &str = "gpuiShell.presetRenameNamed";
     pub const PRESET_UP_NAMED: &str = "gpuiShell.presetUpNamed";
     pub const PRESET_DOWN_NAMED: &str = "gpuiShell.presetDownNamed";
+    pub const PRESET_DUPLICATE_NAMED: &str = "gpuiShell.presetDuplicateNamed";
     pub const PRESET_EXPORT_NAMED: &str = "gpuiShell.presetExportNamed";
     pub const PRESET_DELETE_NAMED: &str = "gpuiShell.presetDeleteNamed";
     pub const PRESET_ASK_OVERWRITE: &str = "gpuiShell.presetAskOverwrite";
@@ -101,6 +104,7 @@ pub mod keys {
     pub const PRESET_RENAME_OK: &str = "gpuiShell.presetRenameOk";
     pub const PRESET_WITH_VST: &str = "gpuiShell.presetWithVst";
     pub const PRESET_OVERWRITTEN: &str = "gpuiShell.presetOverwritten";
+    pub const PRESET_DUPLICATED: &str = "gpuiShell.presetDuplicated";
     pub const PRESET_BAND_NAMED: &str = "gpuiShell.presetBandNamed";
     pub const PRESET_BAND_ADD: &str = "gpuiShell.presetBandAdd";
     pub const PRESET_BAND_CHOOSE: &str = "gpuiShell.presetBandChoose";
@@ -162,6 +166,29 @@ pub mod keys {
     pub const VST_EMPTY: &str = "rack.empty.title";
     pub const VST_EMPTY_SCOPE: &str = "rack.empty.scope";
     pub const VST_OFF: &str = "vst.off";
+    pub const VST_EDITOR_FAILED: &str = "vst.editorFailed";
+    pub const VST_DISABLE_FAILED: &str = "vst.disableFailed";
+    pub const VST_FAVORITE_ADD: &str = "vst.favoriteAdd";
+    pub const VST_FAVORITE_REMOVE: &str = "vst.favoriteRemove";
+    pub const VST_FAVORITE_FULL: &str = "vst.favoriteFull";
+    pub const VST_FAVORITE_SAVE_FAILED: &str = "vst.favoriteSaveFailed";
+    pub const VST_DETAILS: &str = "vst.details";
+    pub const VST_DETAIL_VENDOR: &str = "vst.detailVendor";
+    pub const VST_DETAIL_VERSION: &str = "vst.detailVersion";
+    pub const VST_DETAIL_CATEGORY: &str = "vst.detailCategory";
+    pub const VST_DETAIL_PATH: &str = "vst.detailPath";
+    pub const VST_DETAIL_CLASS: &str = "vst.detailClass";
+    pub const VST_DETAIL_UNKNOWN: &str = "vst.detailUnknown";
+    pub const VST_FAILED_TITLE: &str = "vst.failedTitle";
+    pub const VST_FAILED_RETRY_NAMED: &str = "vst.failedRetryNamed";
+    pub const VST_FAILED_CRASHED: &str = "vst.failedCrashed";
+    pub const VST_FAILED_TIMED_OUT: &str = "vst.failedTimedOut";
+    pub const VST_FAILED_LOAD: &str = "vst.failedLoad";
+    pub const VST_FAILED_NO_FACTORY: &str = "vst.failedNoFactory";
+    pub const VST_FAILED_INVALID_OUTPUT: &str = "vst.failedInvalidOutput";
+    pub const VST_FAILED_SPAWN: &str = "vst.failedSpawn";
+    pub const VST_FAILED_LEGACY: &str = "vst.failedLegacy";
+    pub const VST_FAILED_UNKNOWN: &str = "vst.failedUnknown";
     pub const VST_ENABLE: &str = "rack.card.enable";
     pub const VST_MUTE: &str = "rack.card.mute";
     pub const VST_MUTE_NAMED: &str = "rack.card.muteAccessible";
@@ -730,6 +757,12 @@ pub mod keys {
     pub const MUSIC_PRESET_LABEL: &str = "music.presetLabel";
     pub const MUSIC_PRESET_CHOOSE: &str = "music.presetChoose";
     pub const MUSIC_SOUND_HINT: &str = "music.soundHint";
+    pub const MUSIC_COMPARE_ON: &str = "music.compareOn";
+    pub const MUSIC_PRESET_ACTIVE: &str = "music.presetActive";
+    pub const MUSIC_PRESET_RESTORE: &str = "music.presetRestore";
+    pub const MUSIC_PRESET_RESTORING: &str = "music.presetRestoring";
+    pub const MUSIC_PRESET_MANAGE: &str = "music.presetManage";
+    pub const MUSIC_PRESET_EMPTY: &str = "music.presetEmpty";
     pub const MUSIC_SOURCE_HINT: &str = "music.sourceHint";
     pub const MUSIC_SOURCE_HINT_GENERIC: &str = "music.sourceHintGeneric";
     pub const SETTINGS_OBS: &str = "settings.obs";
@@ -808,7 +841,7 @@ pub mod keys {
     pub const GUARD_WAITING: &str = "gpuiShell.guardWaiting";
     pub const VOICE_WAVE: &str = "gpuiShell.voiceWave";
     #[cfg(test)]
-    pub const ALL: [&str; 795] = [
+    pub const ALL: [&str; 828] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -827,6 +860,8 @@ pub mod keys {
         WORKSPACE_FAILED_BUSY,
         WORKSPACE_FAILED_STOP,
         WORKSPACE_PURPOSE_MISMATCH,
+        WORKSPACE_RESUME,
+        WORKSPACE_STREAM_ERROR,
         VOICE_WAVE,
         EFFECT_TITLE,
         EFFECT_HINT,
@@ -1052,6 +1087,7 @@ pub mod keys {
         PRESET_RENAME_NAMED,
         PRESET_UP_NAMED,
         PRESET_DOWN_NAMED,
+        PRESET_DUPLICATE_NAMED,
         PRESET_EXPORT_NAMED,
         PRESET_DELETE_NAMED,
         PRESET_ASK_OVERWRITE,
@@ -1060,6 +1096,7 @@ pub mod keys {
         PRESET_RENAME_OK,
         PRESET_WITH_VST,
         PRESET_OVERWRITTEN,
+        PRESET_DUPLICATED,
         PRESET_BAND_NAMED,
         PRESET_BAND_ADD,
         PRESET_BAND_CHOOSE,
@@ -1121,6 +1158,29 @@ pub mod keys {
         VST_EMPTY,
         VST_EMPTY_SCOPE,
         VST_OFF,
+        VST_EDITOR_FAILED,
+        VST_DISABLE_FAILED,
+        VST_FAVORITE_ADD,
+        VST_FAVORITE_REMOVE,
+        VST_FAVORITE_FULL,
+        VST_FAVORITE_SAVE_FAILED,
+        VST_DETAILS,
+        VST_DETAIL_VENDOR,
+        VST_DETAIL_VERSION,
+        VST_DETAIL_CATEGORY,
+        VST_DETAIL_PATH,
+        VST_DETAIL_CLASS,
+        VST_DETAIL_UNKNOWN,
+        VST_FAILED_TITLE,
+        VST_FAILED_RETRY_NAMED,
+        VST_FAILED_CRASHED,
+        VST_FAILED_TIMED_OUT,
+        VST_FAILED_LOAD,
+        VST_FAILED_NO_FACTORY,
+        VST_FAILED_INVALID_OUTPUT,
+        VST_FAILED_SPAWN,
+        VST_FAILED_LEGACY,
+        VST_FAILED_UNKNOWN,
         VST_ENABLE,
         VST_MUTE,
         VST_MUTE_NAMED,
@@ -1578,6 +1638,12 @@ pub mod keys {
         MUSIC_PRESET_LABEL,
         MUSIC_PRESET_CHOOSE,
         MUSIC_SOUND_HINT,
+        MUSIC_COMPARE_ON,
+        MUSIC_PRESET_ACTIVE,
+        MUSIC_PRESET_RESTORE,
+        MUSIC_PRESET_RESTORING,
+        MUSIC_PRESET_MANAGE,
+        MUSIC_PRESET_EMPTY,
         MUSIC_SOURCE_HINT,
         MUSIC_SOURCE_HINT_GENERIC,
         SETTINGS_OBS,

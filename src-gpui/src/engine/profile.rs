@@ -2,7 +2,9 @@
 
 use super::*;
 use auralyn_ui_model::live_modes::Mode;
-use auralyn_ui_model::profile::{choices, free_name, Order};
+use auralyn_ui_model::profile::{
+    choices, duplicate_name, free_name, NameIssue, Order, MAX_PRESETS,
+};
 use vst_host_lib::audio_engine::live_modes::Request as ModesRequest;
 use vst_host_lib::ipc::{SessionRackReply, SessionRackRequest};
 
@@ -230,6 +232,44 @@ impl Control {
             Ok(()) => self.tell(ProfileFile::Overwritten(name.to_owned())),
             Err(e) => self.fail("overwrite_profile", e),
         }
+    }
+
+    /// 保存してある中身を、番号を付けた名前で複製する。今の並びや音づくりは読まない。
+    pub(super) fn duplicate_profile(&mut self, from: &str) {
+        match self.duplicate_parts(from) {
+            Ok(to) => {
+                self.change_order(|order| order.add(to.clone()));
+                // 一覧を送ると前の結果は消えるので、複製できたことはそのあとに知らせる。
+                self.list_profiles();
+                self.tell(ProfileFile::Duplicated {
+                    from: from.to_owned(),
+                    to,
+                });
+            }
+            Err(e) => self.fail("duplicate_profile", e),
+        }
+    }
+
+    fn duplicate_parts(&mut self, from: &str) -> anyhow::Result<String> {
+        let mut preset =
+            presets::load_preset(&self.config_dir, from).map_err(anyhow::Error::msg)?;
+        let to = duplicate_name(from, &self.profile_entries()?).map_err(|issue| match issue {
+            NameIssue::Full => anyhow::anyhow!("プリセットは{MAX_PRESETS}個までです"),
+            issue => anyhow::anyhow!("複製の名前を作れません: {issue:?}"),
+        })?;
+        // 音楽の側へは、声向けの設定を持ち込まない。
+        if self.purpose == Purpose::Music {
+            preset.builtin_fx = None;
+            preset.noise_control = None;
+        }
+        preset.name = to.clone();
+        // 中身が残らない複製は一覧に出ないので、作らない。
+        anyhow::ensure!(
+            entry(preset.to_meta()).listed(),
+            "複製できる設定がありません"
+        );
+        presets::save_preset(&self.config_dir, &to, &preset).map_err(anyhow::Error::msg)?;
+        Ok(to)
     }
 
     /// 名前を変える。新しい名前で書いてから古いファイルを消す（途中で止まっても中身は残る）。
@@ -519,6 +559,112 @@ mod tests {
             auralyn_ui_model::profile::BACKUP_NAME,
             presets::BACKUP_PROFILE_NAME
         );
+    }
+
+    /// 子を起こさない制御と、試験ごとの設定のフォルダ。
+    fn control(name: &str, purpose: Purpose) -> (Control, flume::Receiver<Notice>, PathBuf) {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "auralyn-duplicate-{}-{stamp}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let workspace = Workspace::load(&root, purpose).unwrap();
+        let (notices, received) = flume::unbounded();
+        let host = AudioHost::new(workspace.dir.clone());
+        let control = Control::new(
+            host,
+            root.clone(),
+            &workspace,
+            notices,
+            Arc::default(),
+            Arc::default(),
+        );
+        (control, received, root)
+    }
+
+    fn voice_preset(name: &str) -> presets::Preset {
+        presets::Preset {
+            schema_version: 2,
+            name: name.into(),
+            plugins: Vec::new(),
+            plugins_included: Some(true),
+            audio_config: None,
+            noise_control: Some(presets::ProfileNoiseControl {
+                enabled: true,
+                mode: "standard".into(),
+                strength: 0.5,
+                voice_guard: true,
+                learned_profile: None,
+            }),
+            builtin_fx: Some(presets::ProfileBuiltinFx::from_config(&Default::default())),
+        }
+    }
+
+    #[test]
+    fn duplicating_keeps_the_contents_and_music_drops_the_voice_settings() {
+        for purpose in [Purpose::Voice, Purpose::Music] {
+            let (mut control, received, root) = control("copy", purpose);
+            let source = voice_preset("Talk");
+            presets::save_preset(&control.config_dir, "Talk", &source).unwrap();
+            control.duplicate_profile("Talk");
+
+            let copy = presets::load_preset(&control.config_dir, "Talk (2)").unwrap();
+            assert_eq!(copy.name, "Talk (2)");
+            assert!(copy.includes_plugin_category());
+            let keeps_voice = purpose == Purpose::Voice;
+            assert_eq!(copy.builtin_fx.is_some(), keeps_voice);
+            assert_eq!(copy.noise_control.is_some(), keeps_voice);
+            assert_eq!(control.order.names, ["Talk (2)"]);
+            // 元は変えない。
+            assert_eq!(
+                presets::load_preset(&control.config_dir, "Talk").unwrap(),
+                source
+            );
+            let notices: Vec<Notice> = received.try_iter().collect();
+            assert!(matches!(
+                &notices[..],
+                [
+                    Notice::Profiles(_),
+                    Notice::ProfileFile(ProfileFile::Duplicated { from, to }),
+                ] if from == "Talk" && to == "Talk (2)"
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn duplicating_is_refused_at_the_limit_or_when_nothing_would_remain() {
+        let (mut control, received, root) = control("limit", Purpose::Music);
+        // 声向けの設定だけの構成は、音楽の側では中身が残らない。
+        let mut voice_only = voice_preset("Voice");
+        voice_only.plugins_included = Some(false);
+        presets::save_preset(&control.config_dir, "Voice", &voice_only).unwrap();
+        control.duplicate_profile("Voice");
+        for n in 0..MAX_PRESETS {
+            let name = format!("P{n}");
+            presets::save_preset(&control.config_dir, &name, &voice_preset(&name)).unwrap();
+        }
+        control.duplicate_profile("P0");
+        control.duplicate_profile("missing");
+
+        let notices: Vec<Notice> = received.try_iter().collect();
+        assert_eq!(notices.len(), 3);
+        assert!(notices.iter().all(|notice| matches!(
+            notice,
+            Notice::Failed {
+                command: "duplicate_profile",
+                ..
+            }
+        )));
+        assert_eq!(
+            presets::list_presets(&control.config_dir).unwrap().len(),
+            MAX_PRESETS + 1
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

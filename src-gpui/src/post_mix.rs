@@ -100,8 +100,14 @@ impl PostMixPanel {
         self.failed = result.err();
     }
 
-    pub fn set_catalog(&self, candidates: &[Candidate], window: &mut Window, cx: &mut App) {
-        vst::fill_catalog(&self.catalog, candidates, window, cx);
+    pub fn set_catalog(
+        &self,
+        candidates: &[Candidate],
+        favorites: &[String],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        vst::fill_catalog(&self.catalog, candidates, favorites, window, cx);
     }
 
     /// `mix_active` はオケを適用中、`audio_running` は音声が止まっていない、`scanning` は VST の候補を探している。

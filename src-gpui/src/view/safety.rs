@@ -230,6 +230,8 @@ impl MainView {
                 CompareBlocker::Stopped => keys::REASON_START_AUDIO,
                 CompareBlocker::Locked => keys::REASON_LOCKED,
             });
+        // 音楽を聴くときは、比較中の下の文を音楽向けにする（ボタン名は DESIGN 2.5 に従い固定）。
+        let original = self.music && bypassed;
         div()
             .flex()
             .flex_col()
@@ -247,7 +249,9 @@ impl MainView {
                     })),
             )
             .map(|this| {
-                let text = if bypassed {
+                let text = if original {
+                    Some(keys::MUSIC_COMPARE_ON)
+                } else if bypassed {
                     Some(keys::COMPARE_ON)
                 } else {
                     blocker
@@ -257,7 +261,8 @@ impl MainView {
                     div()
                         .min_h(px(COMPARE_NOTE_HEIGHT))
                         .line_height(px(COMPARE_NOTE_HEIGHT))
-                        .truncate()
+                        // 音楽向けの文は、全文が読めるよう折り返す。
+                        .when(!original, |this| this.truncate())
                         .text_xs()
                         .text_color(color::muted())
                         .children(text.map(|key| core(lang, key))),
