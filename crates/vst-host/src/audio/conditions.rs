@@ -178,6 +178,8 @@ pub(super) fn command_changes(command: &Command) -> bool {
         | Command::GetPluginRack
         | Command::SetLoudnessMeasurement { .. }
         | Command::SetChannelScan { .. }
+        | Command::StartPassThroughTest { .. }
+        | Command::CancelPassThroughTest
         // 録音tapの停止は通常送出の処理・経路を変えない。画面の後始末で
         // 同期witnessや新しい独立試聴を自己失効させない。
         | Command::StopVoiceCheckRecording

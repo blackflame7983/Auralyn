@@ -1,17 +1,19 @@
 use ringbuf::traits::Producer;
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-/// 制御側から入力callbackへ有効状態・世代・ゲインを渡す。
+/// 制御側から入力callbackへ有効状態・世代・ゲイン・前段計測フラグを渡す。
 pub(super) struct Control {
     ticket: AtomicU64,
     gain: AtomicU32,
+    pre_gain: AtomicBool,
 }
 impl Control {
     pub(super) fn new(enabled: bool, generation: u64, gain: f32) -> Self {
         Self {
             ticket: AtomicU64::new((generation << 1) | u64::from(enabled)),
             gain: AtomicU32::new(gain.to_bits()),
+            pre_gain: AtomicBool::new(false),
         }
     }
     pub(super) fn set_enabled(&self, enabled: bool, generation: u64) {
@@ -21,10 +23,18 @@ impl Control {
     pub(super) fn set_gain(&self, gain: f32) {
         self.gain.store(gain.to_bits(), Ordering::Release);
     }
+    /// 音楽探索などで `input_gain` 適用前の生入力ピークを観測するかを切り替える。
+    pub(super) fn set_pre_gain(&self, pre_gain: bool) {
+        self.pre_gain.store(pre_gain, Ordering::Release);
+    }
     pub(super) fn sync(&self, scan: &mut ChannelScan) -> f32 {
         let ticket = self.ticket.load(Ordering::Acquire);
         scan.set_enabled(ticket & 1 != 0, ticket >> 1);
-        f32::from_bits(self.gain.load(Ordering::Acquire))
+        if self.pre_gain.load(Ordering::Acquire) {
+            1.0
+        } else {
+            f32::from_bits(self.gain.load(Ordering::Acquire))
+        }
     }
 }
 
@@ -248,5 +258,23 @@ mod tests {
             true,
         );
         assert_eq!(result.unwrap()[1], 0.8);
+    }
+
+    #[test]
+    fn pre_gain_mode_observes_raw_input_even_when_input_gain_is_zero_without_allocating() {
+        let control = Control::new(true, 1, 0.0);
+        control.set_pre_gain(true);
+        let mut scan = ChannelScan::new(100, true, 1);
+        let (mut tx, mut rx) = HeapRb::new(2).split();
+        assert_eq!(
+            allocation_counts(|| {
+                let gain = control.sync(&mut scan);
+                assert_eq!(gain, 1.0);
+                scan.observe(6, -0.5 * gain);
+                scan.finish_block(10, &mut tx);
+            }),
+            (0, 0)
+        );
+        assert_eq!(rx.try_pop().unwrap().peaks[6], 0.5);
     }
 }

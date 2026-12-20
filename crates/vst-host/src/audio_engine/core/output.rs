@@ -65,6 +65,9 @@ pub(super) struct OutputCallback {
     pub(super) queue_recovery: crate::audio_engine::queue_recovery::Recovery,
     pub(super) measurement_processed: u64,
     pub(super) rt_output_gain: Smoother,
+    pub(super) pass_through_control:
+        Arc<crate::audio_engine::pass_through_test::PassThroughControl>,
+    pub(super) rt_pass_through: crate::audio_engine::pass_through_test::PassThroughAttenuator,
     pub(super) rt_capture: auto_gain::RtCapture,
     pub(super) rt_voice_check: RtVoiceCheck,
     pub(super) rt_test_tone: RtTestTone,
@@ -117,6 +120,7 @@ impl OutputCallback {
             return;
         }
         self.rt_peak.sync(&self.peak_shared);
+        self.rt_pass_through.sync(&self.pass_through_control);
         if let Some(sender) = &mut self.live_sender {
             sender.get_mut().begin_block();
         }
@@ -678,9 +682,11 @@ impl OutputCallback {
             )
         };
         let (input, output) = if self.rt_global_mute {
-            // ミュート中もゲインの反映を完了させる。出力は無音のまま。
+            // ミュート中もゲイン・一時減衰の反映を完了させる。出力は無音のまま（ミュートは解除しない）。
             for _ in 0..frames {
                 self.rt_output_gain.next();
+                self.rt_pass_through
+                    .next_frame_gain(&self.pass_through_control);
                 self.rt_peak.process([0.0; 2]);
             }
             write_device_silence(data);
@@ -758,7 +764,10 @@ impl OutputCallback {
             let mut out_max_l = 0.0f32;
             let mut out_max_r = 0.0f32;
             for i in 0..frames {
-                let gain = self.rt_output_gain.next();
+                let gain = self.rt_output_gain.next()
+                    * self
+                        .rt_pass_through
+                        .next_frame_gain(&self.pass_through_control);
                 let main_l = final_buf
                     .first()
                     .and_then(|buf| buf.get(i))
@@ -954,6 +963,12 @@ mod tests {
             queue_recovery: crate::audio_engine::queue_recovery::Recovery::new(4096, 48_000, 1, 3),
             measurement_processed: 0,
             rt_output_gain: Smoother::new(1.0),
+            pass_through_control: Arc::new(
+                crate::audio_engine::pass_through_test::PassThroughControl::new(),
+            ),
+            rt_pass_through: crate::audio_engine::pass_through_test::PassThroughAttenuator::new(
+                RATE, 0,
+            ),
             rt_capture: auto_gain::RtCapture::new(Arc::default(), capture_tx, RATE),
             rt_voice_check: RtVoiceCheck::new(Arc::default(), RATE),
             rt_test_tone: RtTestTone::new(RATE),

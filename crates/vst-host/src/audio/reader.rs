@@ -163,6 +163,29 @@ impl Reader {
                     }
                 });
             }
+            EngineEvent::ChannelScanSample {
+                generation,
+                seq,
+                peaks,
+            } => {
+                #[derive(Clone, Serialize)]
+                #[serde(rename_all = "camelCase")]
+                struct ChannelScanSamplePayload {
+                    generation: u64,
+                    seq: u64,
+                    peaks: Vec<f32>,
+                }
+                self.emit_chain(|c| {
+                    let _ = c.emit(
+                        "audio-channel-scan-sample",
+                        ChannelScanSamplePayload {
+                            generation,
+                            seq,
+                            peaks: peaks.clone(),
+                        },
+                    );
+                });
+            }
             EngineEvent::Started {
                 sample_rate,
                 buffer_size,

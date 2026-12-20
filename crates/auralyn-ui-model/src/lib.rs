@@ -2,6 +2,7 @@
 //!
 //! このクレートは GPUI・音声エンジンのどちらにも依存しない。部品（GPUI）はここの結果を描くだけにする。
 pub mod chain;
+pub mod channel_probe;
 pub mod channel_signal;
 pub mod connect;
 pub mod diagnostics;

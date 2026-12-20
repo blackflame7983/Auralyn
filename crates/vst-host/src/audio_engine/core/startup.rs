@@ -1152,6 +1152,8 @@ impl Engine {
         };
         let measure_output = self.round_trip.bridge();
         let measure_input = self.round_trip.bridge();
+        let pass_through_control = self.pass_through_control.clone();
+        let pass_through_stream_generation = self.current_stream_generation().unwrap_or(0);
         let build_output = || {
             let output_build_started = Instant::now();
             let mut output_cadence = OutputCadence::new(callback_rate);
@@ -1165,6 +1167,10 @@ impl Engine {
             };
             let monitor_trim =
                 super::super::gain_ramp::GainRamp::new(initial_monitor_gain, callback_rate);
+            let rt_pass_through = super::super::pass_through_test::PassThroughAttenuator::new(
+                callback_rate,
+                pass_through_stream_generation,
+            );
             // スイープ用の領域はストリーム構築時に確保し、コールバックでは再利用する。
             let measure_bridge = measure_output;
             let measure_dry = vec![0.0f32; max_frames_per_callback.max(1)];
@@ -1223,6 +1229,8 @@ impl Engine {
                 queue_recovery,
                 measurement_processed,
                 rt_output_gain,
+                pass_through_control,
+                rt_pass_through,
                 rt_capture,
                 rt_voice_check,
                 rt_test_tone,

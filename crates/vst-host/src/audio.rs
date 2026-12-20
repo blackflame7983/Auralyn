@@ -2236,6 +2236,27 @@ impl AudioHost {
         }
     }
 
+    /// 通過確認テスト（独立 −24 dB 一時減衰・エンジン側 TTL）を開始する。
+    pub fn start_pass_through_test(&mut self, test_id: u64, duration_secs: u32) -> Result<()> {
+        match self.execute_command(IpcCommand::StartPassThroughTest {
+            test_id,
+            duration_secs,
+        })? {
+            IpcResponse::Success => Ok(()),
+            IpcResponse::Error(e) => Err(anyhow!(e)),
+            _ => Err(anyhow!("Unexpected response type")),
+        }
+    }
+
+    /// 通過確認テストを解除する（`muted`・`output_gain` は一切変更しない）。
+    pub fn cancel_pass_through_test(&mut self) -> Result<()> {
+        match self.execute_command(IpcCommand::CancelPassThroughTest)? {
+            IpcResponse::Success => Ok(()),
+            IpcResponse::Error(e) => Err(anyhow!(e)),
+            _ => Err(anyhow!("Unexpected response type")),
+        }
+    }
+
     pub fn start_voice_check(&mut self, max_ms: u32) -> Result<()> {
         match self.execute_command(IpcCommand::StartVoiceCheckRecording { max_ms })? {
             IpcResponse::Success => {

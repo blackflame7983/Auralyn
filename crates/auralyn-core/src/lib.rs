@@ -5,4 +5,5 @@
 pub mod design;
 pub mod event;
 pub mod i18n;
+pub mod route_eval;
 pub mod routing;

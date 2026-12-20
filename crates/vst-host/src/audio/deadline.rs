@@ -35,6 +35,8 @@ pub(super) fn reply_deadline(command: &Command) -> Duration {
         | Command::ProcessInputCapability
         | Command::SetLoudnessMeasurement { .. }
         | Command::SetChannelScan { .. }
+        | Command::StartPassThroughTest { .. }
+        | Command::CancelPassThroughTest
         | Command::GetFrameTimingTrace { .. }
         | Command::StopVoiceCheckRecording
         | Command::StopVoiceCheckPlayback => A,

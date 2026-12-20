@@ -954,10 +954,13 @@ impl Engine {
                     self.send_response(Response::Success);
                 }
             }
-            Command::SetOutputGain { value } => match self.request_output_gain(value) {
-                Ok(()) => self.send_response(Response::Success),
-                Err(e) => self.send_error(e.to_string()),
-            },
+            Command::SetOutputGain { value } => {
+                self.invalidate_pass_through_test();
+                match self.request_output_gain(value) {
+                    Ok(()) => self.send_response(Response::Success),
+                    Err(e) => self.send_error(e.to_string()),
+                }
+            }
             Command::SetInputChannels { left, right } => {
                 let Some([left, right]) = requested_channels(
                     self.current_host_is_asio,
@@ -984,7 +987,20 @@ impl Engine {
                 self.send_response(Response::Success);
             }
             Command::SetChannelScan { active } => {
+                // 音楽用途では入力音量 0% でも到達信号を正しく観測できるよう前段ピークを使う。
+                self.scan_control.set_pre_gain(music);
                 self.set_channel_scan(active);
+                self.send_response(Response::Success);
+            }
+            Command::StartPassThroughTest {
+                test_id,
+                duration_secs,
+            } => match self.start_pass_through_test_internal(test_id, duration_secs) {
+                Ok(()) => self.send_response(Response::Success),
+                Err(e) => self.send_error(e.to_string()),
+            },
+            Command::CancelPassThroughTest => {
+                self.invalidate_pass_through_test();
                 self.send_response(Response::Success);
             }
             Command::StartVoiceCheckRecording { max_ms } => {

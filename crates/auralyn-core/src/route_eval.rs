@@ -1,0 +1,1576 @@
+//! Listening 接続経路の評価・推奨エンジンと共通診断ルール（UI 非依存・JSON 契約）。
+//!
+//! - Voicemeeter Insert Virtual ASIO（物理 DAC 選択時の A1 橋渡し・エディション別チャンネル案内）
+//! - VB-CABLE ＋ WASAPI（同一ケーブル循環除外・共有モード周波数不一致検出・複数ケーブル時のアプリ一致優先）
+//! - 再生アプリ音声の直接取り込み（Process Loopback・空きミュート出力前提・OS ビルド要件注記）
+//! - 0 候補時のフォールバック（マイクを絶対に勧めず、VB-CABLE 導入手順・詳細設定を案内）
+//! - 動作中経路の 2 軸（`Confidence` × `HealthStatus`）評価
+//!   ※ 12 症状のうち、本モジュールは接続状態・通過確認・バイパス/VST 0件・周波数不一致・循環・無音・ミュートを評価する。
+//!   前回正常時差分（USB 挿し直し・既定出力変化）は Stage 3 の LKG 差分、音切れ・遅着は Stage 5 の統計診断で補完する。
+
+use crate::routing::{
+    cable_loops, cable_playback_name, is_asio_driver_voicemeeter, ActiveAppSession, Confidence,
+    DeviceKind, EndpointDirection, EndpointId, EndpointState, EnvironmentEndpoint,
+    EnvironmentSnapshot, HealthStatus, PeakReading,
+};
+use serde::{Deserialize, Serialize};
+
+/// 再生中とみなす実測ピーク閾値（約 −46 dBFS）。
+pub const ACTIVE_PEAK_THRESHOLD: f32 = 0.005;
+
+/// Step 1「何を聴きたいか」の利用者選択。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SourceGoal {
+    /// 特定の再生中アプリ（`app_key` で識別）。
+    App { app_key: String, app_name: String },
+    /// PC の音をまとめて（Voicemeeter / 仮想ケーブル経由）。
+    SystemBus,
+}
+
+/// Step 2「どこから聴きたいか」の利用者選択。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum OutputGoal {
+    /// 特定の物理出力または仮想機器を ID 指定。
+    Endpoint { id: EndpointId, name: String },
+    /// いま音が出ている機器（既定出力または再生中アプリの出力先）をそのまま使う。
+    CurrentActiveOutput,
+}
+
+/// Step 1・Step 2 を合わせた利用者の接続目的。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteGoal {
+    pub source: SourceGoal,
+    pub output: OutputGoal,
+    /// Auralyn が狙うサンプルレート（共有モード不一致の事前確認に使う）。
+    pub target_sample_rate_hz: Option<u32>,
+}
+
+/// 提案される接続経路の種類。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RouteKind {
+    VoicemeeterInsertAsio,
+    VbCableWasapi,
+    ProcessLoopbackWasapi,
+}
+
+/// 接続マップ上の各ノード種別。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RouteSegmentKind {
+    SourceApp,
+    VirtualBus,
+    AuralynInput,
+    AuralynEngine,
+    OutputTarget,
+}
+
+/// 接続マップ上の 1 区間（確度と健全性を 2 軸で分離）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteSegment {
+    pub kind: RouteSegmentKind,
+    pub label: String,
+    pub confidence: Confidence,
+    pub health: HealthStatus,
+    /// 根拠または確認すべき内容（簡潔な説明・コードと併用）。
+    pub detail: String,
+}
+
+/// 機械可読な診断コード（経路評価・LKG 差分・動作中診断の共通コード）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiagnosticCode {
+    DeviceNotPresent,
+    DeviceUnplugged,
+    DeviceDisabled,
+    DefaultOutputChanged,
+    AppOutputNeedsRouting,
+    SampleRateMismatch,
+    CableLoopBlocked,
+    VoicemeeterPatchInsertCheck,
+    VoicemeeterA1OutputCheck,
+    VoicemeeterNotRunning,
+    BusWideProcessingNotice,
+    ProcessLoopbackNeedsMutedSink,
+    NoVirtualRouteAvailable,
+    PossibleDoublePlayback,
+    BypassedOrNoActiveVst,
+    PassThroughNotConfirmed,
+    PassThroughNotAffectingOutput,
+    InputSilent,
+    OutputMutedOrZero,
+    ExclusiveOrExternalUnverified,
+}
+
+/// 構造化された推奨アクション（閉じた enum・将来 MCP / GPUI の共通契約）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RecommendedAction {
+    StartRecommendedRoute,
+    RunChannelProbe,
+    RunPassThroughTest,
+    RescanDevices,
+    OpenAdvancedConnect,
+    GuideInstallVbCable,
+    GuideStartVoicemeeter,
+    GuideCheckVoicemeeterPatchInsert {
+        /// Banana 等で既知の組が分かるときだけ提示（Potato や不明時は `None` で探索誘導）。
+        channel_pair: Option<[u16; 2]>,
+    },
+    GuideCheckVoicemeeterA1 {
+        target_output: String,
+    },
+    GuideRouteAppOutput {
+        target_endpoint: String,
+    },
+    GuideMatchSampleRate {
+        device_name: String,
+        device_hz: u32,
+        target_hz: u32,
+    },
+    GuideStopOriginalPlayback,
+    DisableCompareBypass,
+    UnmuteOrRaiseOutput,
+}
+
+/// 優先度つき診断項目。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticIssue {
+    pub code: DiagnosticCode,
+    pub confidence: Confidence,
+    pub health: HealthStatus,
+    pub recommended_action: Option<RecommendedAction>,
+}
+
+/// 1 つの成立経路候補。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteCandidate {
+    pub kind: RouteKind,
+    /// ホスト名（`"ASIO"` / `"WASAPI"`）。
+    pub host: String,
+    pub input_id: Option<EndpointId>,
+    pub input_name: Option<String>,
+    pub output_id: Option<EndpointId>,
+    pub output_name: Option<String>,
+    /// 推奨入力ステレオ対（1 始まりのチャンネル番号。Banana のみ `[7, 8]`、Potato/不明時は `None`）。
+    pub suggested_channels: Option<[u16; 2]>,
+    /// 選択したアプリだけでなく同じ仮想バスへ送る全アプリへ影響するか。
+    pub affects_all_bus_apps: bool,
+    pub confidence: Confidence,
+    pub health: HealthStatus,
+    pub segments: Vec<RouteSegment>,
+    pub checklist: Vec<DiagnosticIssue>,
+    pub actions: Vec<RecommendedAction>,
+}
+
+/// 候補が 0 件のときの明示フォールバック（マイク入力は絶対に勧めない）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FallbackGuidance {
+    pub code: DiagnosticCode,
+    pub actions: Vec<RecommendedAction>,
+}
+
+/// 経路提案の最終結果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutePlan {
+    pub recommended: Option<RouteCandidate>,
+    pub alternatives: Vec<RouteCandidate>,
+    pub fallback: Option<FallbackGuidance>,
+}
+
+/// 通過確認テストの利用者回答。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PassThroughAnswer {
+    /// はっきり小さくなった（正常に Auralyn を経由している）。
+    ClearlyQuieter,
+    /// 少しだけ小さくなった（原音と加工音の二重再生の疑い）。
+    SlightlyQuieter,
+    /// 変化がない（PATCH INSERT OFF や別経路の疑い）。
+    NoChange,
+    /// 分からない。
+    Unsure,
+}
+
+/// 動作中（または保存済み）接続の 2 軸評価に渡す現在状態。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveRouteInput {
+    pub host: String,
+    pub input_id: Option<EndpointId>,
+    pub input_name: Option<String>,
+    pub output_id: Option<EndpointId>,
+    pub output_name: Option<String>,
+    pub running: bool,
+    pub muted: bool,
+    pub output_gain_zero: bool,
+    pub compare_bypassed: bool,
+    pub active_vst_count: usize,
+    /// 入力信号が届いているか。`false`（無音）は 5 秒以上の無音継続（`SOURCE_HINT_AFTER`）確認後に呼び出し側が渡すこと。
+    pub input_signal_present: bool,
+    pub sample_rate_hz: Option<u32>,
+    pub pass_through_answer: Option<PassThroughAnswer>,
+}
+
+/// 動作中経路の接続マップ評価と診断結果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveRouteEvaluation {
+    pub segments: Vec<RouteSegment>,
+    pub issues: Vec<DiagnosticIssue>,
+}
+
+/// 環境スナップショットと目的から、安全な Listening 接続候補を順位付けして返す。
+pub fn evaluate_listening_routes(snapshot: &EnvironmentSnapshot, goal: &RouteGoal) -> RoutePlan {
+    let selected_session = match &goal.source {
+        SourceGoal::App { app_key, .. } => snapshot
+            .sessions
+            .iter()
+            .filter(|s| s.app_key == *app_key)
+            .max_by(|a, b| peak_score(a.peak).total_cmp(&peak_score(b.peak))),
+        SourceGoal::SystemBus => None,
+    };
+
+    let target_output = resolve_output_endpoint(snapshot, &goal.output, selected_session);
+    let mut candidates: Vec<(u8, RouteCandidate)> = Vec::new();
+
+    if let Some((score, candidate)) =
+        build_voicemeeter_candidate(snapshot, goal, selected_session, target_output)
+    {
+        candidates.push((score, candidate));
+    }
+
+    if let Some((score, candidate)) =
+        build_vb_cable_candidate(snapshot, goal, selected_session, target_output)
+    {
+        candidates.push((score, candidate));
+    }
+
+    if let Some((score, candidate)) =
+        build_process_loopback_candidate(snapshot, goal, selected_session, target_output)
+    {
+        candidates.push((score, candidate));
+    }
+
+    // 高スコア優先（同点は既存の列挙順を維持）。
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
+    let mut ordered: Vec<RouteCandidate> = candidates.into_iter().map(|(_, c)| c).collect();
+
+    if ordered.is_empty() {
+        return RoutePlan {
+            recommended: None,
+            alternatives: Vec::new(),
+            fallback: Some(FallbackGuidance {
+                code: DiagnosticCode::NoVirtualRouteAvailable,
+                actions: vec![
+                    RecommendedAction::GuideInstallVbCable,
+                    RecommendedAction::OpenAdvancedConnect,
+                ],
+            }),
+        };
+    }
+
+    let recommended = Some(ordered.remove(0));
+    RoutePlan {
+        recommended,
+        alternatives: ordered,
+        fallback: None,
+    }
+}
+
+/// 現在選択・動作中の経路を 2 軸（確度×健全性）で評価し、接続マップと診断項目を返す。
+pub fn evaluate_active_route(
+    snapshot: &EnvironmentSnapshot,
+    active: &ActiveRouteInput,
+) -> ActiveRouteEvaluation {
+    let mut issues = Vec::new();
+    let mut segments = Vec::new();
+
+    let is_asio = active.host.eq_ignore_ascii_case("asio");
+    let is_voicemeeter_insert = is_asio
+        && (active
+            .input_name
+            .as_deref()
+            .is_some_and(is_voicemeeter_insert_driver)
+            || active
+                .output_name
+                .as_deref()
+                .is_some_and(is_voicemeeter_insert_driver));
+
+    // 1. 循環チェック（WASAPI のみ）
+    if !is_asio {
+        if let (Some(in_name), Some(out_name)) =
+            (active.input_name.as_deref(), active.output_name.as_deref())
+        {
+            if cable_loops(in_name, out_name) {
+                issues.push(DiagnosticIssue {
+                    code: DiagnosticCode::CableLoopBlocked,
+                    confidence: Confidence::Verified,
+                    health: HealthStatus::Problem,
+                    recommended_action: Some(RecommendedAction::OpenAdvancedConnect),
+                });
+            }
+        }
+    }
+
+    // 2. 入力・出力エンドポイントの OS 状態確認（WASAPI の場合）
+    let input_ep = find_endpoint_by_id_or_name(
+        snapshot,
+        active.input_id.as_ref(),
+        active.input_name.as_deref(),
+        EndpointDirection::Capture,
+    );
+    let output_ep = find_endpoint_by_id_or_name(
+        snapshot,
+        active.output_id.as_ref(),
+        active.output_name.as_deref(),
+        EndpointDirection::Render,
+    );
+
+    if let Some(ep) = output_ep {
+        push_endpoint_state_issue(ep, &mut issues);
+    }
+    if let Some(ep) = input_ep {
+        push_endpoint_state_issue(ep, &mut issues);
+        if let (Some(ep_hz), Some(engine_hz)) =
+            (ep.mix_format_sample_rate_hz, active.sample_rate_hz)
+        {
+            if ep_hz != engine_hz {
+                issues.push(DiagnosticIssue {
+                    code: DiagnosticCode::SampleRateMismatch,
+                    confidence: Confidence::Verified,
+                    health: HealthStatus::Problem,
+                    recommended_action: Some(RecommendedAction::GuideMatchSampleRate {
+                        device_name: ep.name.clone(),
+                        device_hz: ep_hz,
+                        target_hz: engine_hz,
+                    }),
+                });
+            }
+        }
+    }
+
+    // 3. 再生元ノード（入力と対になる Render 端点上の再生中セッションだけを Verified とする）
+    let playing_sessions: Vec<&ActiveAppSession> = snapshot
+        .sessions
+        .iter()
+        .filter(|s| s.peak.is_above(ACTIVE_PEAK_THRESHOLD))
+        .collect();
+    let paired_session = playing_sessions
+        .iter()
+        .copied()
+        .find(|s| session_feeds_active_input(snapshot, active, is_voicemeeter_insert, s));
+
+    let source_segment = if let Some(paired) = paired_session {
+        RouteSegment {
+            kind: RouteSegmentKind::SourceApp,
+            label: paired.name.clone(),
+            confidence: Confidence::Verified,
+            health: HealthStatus::Ok,
+            detail: paired.endpoint_name.clone(),
+        }
+    } else if let Some(other) = playing_sessions.first() {
+        RouteSegment {
+            kind: RouteSegmentKind::SourceApp,
+            label: other.name.clone(),
+            confidence: Confidence::Inferred,
+            health: if active.running && !active.input_signal_present {
+                HealthStatus::ActionNeeded
+            } else {
+                HealthStatus::Ok
+            },
+            detail: format!("別端点（{}）で再生中", other.endpoint_name),
+        }
+    } else {
+        RouteSegment {
+            kind: RouteSegmentKind::SourceApp,
+            label: "再生アプリ".to_string(),
+            confidence: Confidence::Unverified,
+            health: if active.running && !active.input_signal_present {
+                HealthStatus::ActionNeeded
+            } else {
+                HealthStatus::Ok
+            },
+            detail: "再生中ピーク未観測".to_string(),
+        }
+    };
+    segments.push(source_segment);
+
+    // 4. 入口ノード
+    let input_label = active
+        .input_name
+        .clone()
+        .unwrap_or_else(|| "未選択".to_string());
+    let input_health = if input_ep.is_some_and(|e| e.state != EndpointState::Active) {
+        HealthStatus::Problem
+    } else if active.running && !active.input_signal_present {
+        issues.push(DiagnosticIssue {
+            code: DiagnosticCode::InputSilent,
+            confidence: Confidence::Verified,
+            health: HealthStatus::Problem,
+            recommended_action: Some(if is_asio {
+                RecommendedAction::RunChannelProbe
+            } else {
+                RecommendedAction::OpenAdvancedConnect
+            }),
+        });
+        HealthStatus::Problem
+    } else {
+        HealthStatus::Ok
+    };
+    segments.push(RouteSegment {
+        kind: RouteSegmentKind::AuralynInput,
+        label: input_label,
+        confidence: if active.running {
+            Confidence::Verified
+        } else {
+            Confidence::Inferred
+        },
+        health: input_health,
+        detail: if active.input_signal_present {
+            "入力信号あり".to_string()
+        } else {
+            "入力信号なし".to_string()
+        },
+    });
+
+    // 5. Auralyn エンジンノード（ミュートとバイパス／VST 0 件を独立して診断する）
+    let mut engine_health = HealthStatus::Ok;
+    if active.muted || active.output_gain_zero {
+        issues.push(DiagnosticIssue {
+            code: DiagnosticCode::OutputMutedOrZero,
+            confidence: Confidence::Verified,
+            health: HealthStatus::Problem,
+            recommended_action: Some(RecommendedAction::UnmuteOrRaiseOutput),
+        });
+        engine_health = HealthStatus::Problem;
+    }
+    if active.compare_bypassed {
+        issues.push(DiagnosticIssue {
+            code: DiagnosticCode::BypassedOrNoActiveVst,
+            confidence: Confidence::Verified,
+            health: HealthStatus::ActionNeeded,
+            recommended_action: Some(RecommendedAction::DisableCompareBypass),
+        });
+        if engine_health == HealthStatus::Ok {
+            engine_health = HealthStatus::ActionNeeded;
+        }
+    } else if active.active_vst_count == 0 {
+        issues.push(DiagnosticIssue {
+            code: DiagnosticCode::BypassedOrNoActiveVst,
+            confidence: Confidence::Verified,
+            health: HealthStatus::ActionNeeded,
+            recommended_action: None,
+        });
+        if engine_health == HealthStatus::Ok {
+            engine_health = HealthStatus::ActionNeeded;
+        }
+    }
+    segments.push(RouteSegment {
+        kind: RouteSegmentKind::AuralynEngine,
+        label: "Auralyn".to_string(),
+        confidence: Confidence::Verified,
+        health: engine_health,
+        detail: format!("有効 VST: {}", active.active_vst_count),
+    });
+
+    // 6. 出口ノード（まず端点の状態を確認し、非 ACTIVE なら古い通過回答より優先して異常とする）
+    let (out_conf, out_health, out_detail) =
+        if output_ep.is_some_and(|e| e.state != EndpointState::Active) {
+            (
+                Confidence::Verified,
+                HealthStatus::Problem,
+                "出力機器が利用不可".to_string(),
+            )
+        } else {
+            match active.pass_through_answer {
+                Some(PassThroughAnswer::ClearlyQuieter) => (
+                    Confidence::Verified,
+                    HealthStatus::Ok,
+                    "通過確認済み".to_string(),
+                ),
+                Some(PassThroughAnswer::SlightlyQuieter) => {
+                    issues.push(DiagnosticIssue {
+                        code: DiagnosticCode::PossibleDoublePlayback,
+                        confidence: Confidence::Verified,
+                        health: HealthStatus::Problem,
+                        recommended_action: Some(RecommendedAction::GuideStopOriginalPlayback),
+                    });
+                    (
+                        Confidence::Verified,
+                        HealthStatus::Problem,
+                        "二重再生の疑い".to_string(),
+                    )
+                }
+                Some(PassThroughAnswer::NoChange) => {
+                    let action = if is_voicemeeter_insert {
+                        RecommendedAction::GuideCheckVoicemeeterPatchInsert {
+                            channel_pair: voicemeeter_suggested_pair(
+                                snapshot.voicemeeter.edition_hint.as_deref(),
+                            ),
+                        }
+                    } else {
+                        RecommendedAction::OpenAdvancedConnect
+                    };
+                    issues.push(DiagnosticIssue {
+                        code: DiagnosticCode::PassThroughNotAffectingOutput,
+                        confidence: Confidence::Verified,
+                        health: HealthStatus::Problem,
+                        recommended_action: Some(action),
+                    });
+                    (
+                        Confidence::Verified,
+                        HealthStatus::Problem,
+                        "Auralyn を経由していない疑い".to_string(),
+                    )
+                }
+                Some(PassThroughAnswer::Unsure) | None => {
+                    if active.running && active.input_signal_present && !active.muted {
+                        issues.push(DiagnosticIssue {
+                            code: DiagnosticCode::PassThroughNotConfirmed,
+                            confidence: Confidence::Unverified,
+                            health: HealthStatus::ActionNeeded,
+                            recommended_action: Some(RecommendedAction::RunPassThroughTest),
+                        });
+                    }
+                    (
+                        Confidence::Unverified,
+                        HealthStatus::ActionNeeded,
+                        if is_asio || is_voicemeeter_insert {
+                            "外部出力先（通過確認で確定可能）".to_string()
+                        } else {
+                            "耳での通過確認前".to_string()
+                        },
+                    )
+                }
+            }
+        };
+    segments.push(RouteSegment {
+        kind: RouteSegmentKind::OutputTarget,
+        label: active
+            .output_name
+            .clone()
+            .unwrap_or_else(|| "未選択".to_string()),
+        confidence: out_conf,
+        health: out_health,
+        detail: out_detail,
+    });
+
+    ActiveRouteEvaluation { segments, issues }
+}
+
+fn is_voicemeeter_insert_driver(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    is_asio_driver_voicemeeter(name) && lower.contains("insert")
+}
+
+/// エディション既知（Banana のみ）の既定 VAIO Insert チャンネル対。Potato や不明時は決め打ちせず `None`。
+fn voicemeeter_suggested_pair(edition_hint: Option<&str>) -> Option<[u16; 2]> {
+    match edition_hint {
+        Some(ed) if ed.eq_ignore_ascii_case("Banana") => Some([7, 8]),
+        _ => None,
+    }
+}
+
+fn session_feeds_active_input(
+    snapshot: &EnvironmentSnapshot,
+    active: &ActiveRouteInput,
+    is_voicemeeter_insert: bool,
+    session: &ActiveAppSession,
+) -> bool {
+    if is_voicemeeter_insert {
+        return snapshot
+            .endpoints
+            .iter()
+            .any(|ep| ep.id == session.endpoint_id && ep.kind == DeviceKind::Voicemeeter)
+            || session.endpoint_name.to_lowercase().contains("voicemeeter");
+    }
+    if let Some(in_name) = active.input_name.as_deref() {
+        if cable_loops(in_name, &session.endpoint_name) {
+            return true;
+        }
+    }
+    false
+}
+
+fn peak_score(peak: PeakReading) -> f32 {
+    match peak {
+        PeakReading::Measured { peak } if peak.is_finite() => peak,
+        _ => -1.0,
+    }
+}
+
+fn resolve_output_endpoint<'a>(
+    snapshot: &'a EnvironmentSnapshot,
+    output: &OutputGoal,
+    selected_session: Option<&ActiveAppSession>,
+) -> Option<&'a EnvironmentEndpoint> {
+    match output {
+        OutputGoal::Endpoint { id, name } => find_endpoint_by_id_or_name(
+            snapshot,
+            Some(id),
+            Some(name.as_str()),
+            EndpointDirection::Render,
+        ),
+        OutputGoal::CurrentActiveOutput => {
+            if let Some(session) = selected_session {
+                if let Some(ep) = find_endpoint_by_id_or_name(
+                    snapshot,
+                    Some(&session.endpoint_id),
+                    Some(&session.endpoint_name),
+                    EndpointDirection::Render,
+                ) {
+                    return Some(ep);
+                }
+            }
+            snapshot
+                .endpoints
+                .iter()
+                .find(|ep| {
+                    ep.direction == EndpointDirection::Render
+                        && ep.state == EndpointState::Active
+                        && ep.is_default
+                })
+                .or_else(|| {
+                    snapshot.endpoints.iter().find(|ep| {
+                        ep.direction == EndpointDirection::Render
+                            && ep.state == EndpointState::Active
+                            && ep.kind == DeviceKind::Physical
+                    })
+                })
+        }
+    }
+}
+
+fn find_endpoint_by_id_or_name<'a>(
+    snapshot: &'a EnvironmentSnapshot,
+    id: Option<&EndpointId>,
+    name: Option<&str>,
+    direction: EndpointDirection,
+) -> Option<&'a EnvironmentEndpoint> {
+    if let Some(target_id) = id {
+        if let Some(ep) = snapshot
+            .endpoints
+            .iter()
+            .find(|ep| ep.direction == direction && ep.id == *target_id)
+        {
+            return Some(ep);
+        }
+    }
+    if let Some(target_name) = name {
+        if let Some(ep) = snapshot
+            .endpoints
+            .iter()
+            .find(|ep| ep.direction == direction && ep.name.eq_ignore_ascii_case(target_name))
+        {
+            return Some(ep);
+        }
+    }
+    None
+}
+
+fn push_endpoint_state_issue(ep: &EnvironmentEndpoint, issues: &mut Vec<DiagnosticIssue>) {
+    let code = match ep.state {
+        EndpointState::Active => return,
+        EndpointState::NotPresent => DiagnosticCode::DeviceNotPresent,
+        EndpointState::Unplugged => DiagnosticCode::DeviceUnplugged,
+        EndpointState::Disabled => DiagnosticCode::DeviceDisabled,
+        EndpointState::Unknown => DiagnosticCode::DeviceNotPresent,
+    };
+    issues.push(DiagnosticIssue {
+        code,
+        confidence: Confidence::Verified,
+        health: HealthStatus::Problem,
+        recommended_action: Some(RecommendedAction::RescanDevices),
+    });
+}
+
+fn build_voicemeeter_candidate(
+    snapshot: &EnvironmentSnapshot,
+    goal: &RouteGoal,
+    selected_session: Option<&ActiveAppSession>,
+    target_output: Option<&EnvironmentEndpoint>,
+) -> Option<(u8, RouteCandidate)> {
+    let insert_driver = snapshot
+        .asio_drivers
+        .iter()
+        .find(|d| is_voicemeeter_insert_driver(d))
+        .cloned()?;
+
+    let vm_running = snapshot.voicemeeter.running;
+    let suggested_channels =
+        voicemeeter_suggested_pair(snapshot.voicemeeter.edition_hint.as_deref());
+    let app_already_on_vm = selected_session.is_some_and(|s| {
+        snapshot
+            .endpoints
+            .iter()
+            .any(|ep| ep.id == s.endpoint_id && ep.kind == DeviceKind::Voicemeeter)
+            || s.endpoint_name.to_lowercase().contains("voicemeeter")
+    });
+    // 特定アプリの送り先が観測できているときは、Windows 既定が Voicemeeter でも加点・Ok 扱いにしない。
+    let default_vm_applies = selected_session.is_none()
+        && snapshot.endpoints.iter().any(|ep| {
+            ep.direction == EndpointDirection::Render
+                && ep.state == EndpointState::Active
+                && ep.is_default
+                && ep.kind == DeviceKind::Voicemeeter
+        });
+    let chosen_physical_output = target_output.filter(|ep| ep.kind == DeviceKind::Physical);
+
+    let score = if vm_running && (app_already_on_vm || default_vm_applies) {
+        100
+    } else if vm_running {
+        80
+    } else {
+        40
+    };
+
+    let mut checklist = vec![DiagnosticIssue {
+        code: DiagnosticCode::VoicemeeterPatchInsertCheck,
+        confidence: Confidence::Unverified,
+        health: HealthStatus::ActionNeeded,
+        recommended_action: Some(RecommendedAction::GuideCheckVoicemeeterPatchInsert {
+            channel_pair: suggested_channels,
+        }),
+    }];
+    if matches!(goal.source, SourceGoal::App { .. }) {
+        checklist.push(DiagnosticIssue {
+            code: DiagnosticCode::BusWideProcessingNotice,
+            confidence: Confidence::Inferred,
+            health: HealthStatus::ActionNeeded,
+            recommended_action: None,
+        });
+    }
+    if let Some(physical) = chosen_physical_output {
+        checklist.push(DiagnosticIssue {
+            code: DiagnosticCode::VoicemeeterA1OutputCheck,
+            confidence: Confidence::Unverified,
+            health: HealthStatus::ActionNeeded,
+            recommended_action: Some(RecommendedAction::GuideCheckVoicemeeterA1 {
+                target_output: physical.name.clone(),
+            }),
+        });
+    }
+    if !vm_running {
+        checklist.push(DiagnosticIssue {
+            code: DiagnosticCode::VoicemeeterNotRunning,
+            confidence: Confidence::Verified,
+            health: HealthStatus::Problem,
+            recommended_action: Some(RecommendedAction::GuideStartVoicemeeter),
+        });
+    }
+
+    let output_label = chosen_physical_output
+        .map(|ep| format!("Voicemeeter A1（{}）", ep.name))
+        .unwrap_or_else(|| "Voicemeeter A1 出力".to_string());
+    let input_segment_label = match suggested_channels {
+        Some([l, r]) => format!("{insert_driver} ({l}/{r})"),
+        None => format!("{insert_driver}（探索で確認）"),
+    };
+
+    let segments = vec![
+        RouteSegment {
+            kind: RouteSegmentKind::SourceApp,
+            label: match &goal.source {
+                SourceGoal::App { app_name, .. } => app_name.clone(),
+                SourceGoal::SystemBus => "PC の再生音".to_string(),
+            },
+            confidence: if app_already_on_vm {
+                Confidence::Verified
+            } else {
+                Confidence::Inferred
+            },
+            health: if app_already_on_vm || default_vm_applies {
+                HealthStatus::Ok
+            } else {
+                HealthStatus::ActionNeeded
+            },
+            detail: if app_already_on_vm {
+                "Voicemeeter へ出力中".to_string()
+            } else {
+                "Voicemeeter VAIO への出力を確認".to_string()
+            },
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::AuralynInput,
+            label: input_segment_label,
+            confidence: Confidence::Inferred,
+            health: HealthStatus::ActionNeeded,
+            detail: "再生中の音でチャンネル探索可能".to_string(),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::AuralynEngine,
+            label: "Auralyn".to_string(),
+            confidence: Confidence::Verified,
+            health: HealthStatus::Ok,
+            detail: "Insert 経由で加工".to_string(),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::OutputTarget,
+            label: output_label,
+            confidence: Confidence::Unverified,
+            health: HealthStatus::ActionNeeded,
+            detail: "PATCH INSERT ON と A1 出力を外部確認".to_string(),
+        },
+    ];
+
+    let actions = if vm_running {
+        vec![
+            RecommendedAction::StartRecommendedRoute,
+            RecommendedAction::RunChannelProbe,
+            RecommendedAction::RunPassThroughTest,
+        ]
+    } else {
+        vec![
+            RecommendedAction::GuideStartVoicemeeter,
+            RecommendedAction::RescanDevices,
+        ]
+    };
+
+    let driver_id = EndpointId::Asio(insert_driver.clone());
+    let candidate = RouteCandidate {
+        kind: RouteKind::VoicemeeterInsertAsio,
+        host: "ASIO".to_string(),
+        input_id: Some(driver_id.clone()),
+        input_name: Some(insert_driver.clone()),
+        output_id: Some(driver_id),
+        output_name: Some(insert_driver),
+        suggested_channels,
+        affects_all_bus_apps: true,
+        confidence: Confidence::Inferred,
+        health: if vm_running {
+            HealthStatus::ActionNeeded
+        } else {
+            HealthStatus::Problem
+        },
+        segments,
+        checklist,
+        actions,
+    };
+    Some((score, candidate))
+}
+
+fn build_vb_cable_candidate(
+    snapshot: &EnvironmentSnapshot,
+    goal: &RouteGoal,
+    selected_session: Option<&ActiveAppSession>,
+    target_output: Option<&EnvironmentEndpoint>,
+) -> Option<(u8, RouteCandidate)> {
+    let mut checklist = Vec::new();
+    let requested_unavailable = target_output.filter(|ep| ep.state != EndpointState::Active);
+    if let Some(unavailable) = requested_unavailable {
+        push_endpoint_state_issue(unavailable, &mut checklist);
+    }
+
+    // 出力先は非仮想ケーブルかつ Active な Render 端点を選ぶ（利用不可時は物理出力へ代替しつつ警告を残す）。
+    let chosen_out = target_output
+        .filter(|ep| ep.state == EndpointState::Active && ep.kind != DeviceKind::VirtualCable)
+        .or_else(|| {
+            snapshot.endpoints.iter().find(|ep| {
+                ep.direction == EndpointDirection::Render
+                    && ep.state == EndpointState::Active
+                    && ep.kind == DeviceKind::Physical
+            })
+        })?;
+    let substituted_output = requested_unavailable.is_some();
+
+    // 複数 VB-CABLE がある場合、選択アプリが既に出力しているケーブル（または信号があるケーブル）を優先する。
+    let active_cables: Vec<&EnvironmentEndpoint> = snapshot
+        .endpoints
+        .iter()
+        .filter(|ep| {
+            ep.direction == EndpointDirection::Capture
+                && ep.state == EndpointState::Active
+                && cable_playback_name(&ep.name).is_some()
+                && !cable_loops(&ep.name, &chosen_out.name)
+        })
+        .collect();
+    if active_cables.is_empty() {
+        return None;
+    }
+
+    let cable_capture = active_cables.iter().copied().max_by_key(|ep| {
+        let matching_render = snapshot.endpoints.iter().find(|r| {
+            r.direction == EndpointDirection::Render
+                && r.state == EndpointState::Active
+                && cable_loops(&ep.name, &r.name)
+        });
+        let app_here = selected_session.is_some_and(|s| {
+            matching_render.is_some_and(|r| r.id == s.endpoint_id)
+                || cable_loops(&ep.name, &s.endpoint_name)
+        });
+        let signal_here = matching_render.is_some_and(|r| r.peak.is_above(ACTIVE_PEAK_THRESHOLD));
+        (u8::from(app_here), u8::from(signal_here))
+    })?;
+
+    let expected_playback = cable_playback_name(&cable_capture.name)?;
+    let matching_render = snapshot.endpoints.iter().find(|ep| {
+        ep.direction == EndpointDirection::Render
+            && ep.state == EndpointState::Active
+            && cable_loops(&cable_capture.name, &ep.name)
+    });
+
+    let app_on_cable = selected_session.is_some_and(|s| {
+        matching_render.is_some_and(|r| r.id == s.endpoint_id)
+            || cable_loops(&cable_capture.name, &s.endpoint_name)
+    });
+    // 特定アプリのセッションがあるときは「そのアプリが CABLE へ出ているか」だけで判定する（他アプリの信号で誤認しない）。
+    let source_confirmed_on_cable = if selected_session.is_some() {
+        app_on_cable
+    } else {
+        matching_render.is_some_and(|r| r.peak.is_above(ACTIVE_PEAK_THRESHOLD))
+    };
+
+    if !source_confirmed_on_cable {
+        checklist.push(DiagnosticIssue {
+            code: DiagnosticCode::AppOutputNeedsRouting,
+            confidence: Confidence::Verified,
+            health: HealthStatus::ActionNeeded,
+            recommended_action: Some(RecommendedAction::GuideRouteAppOutput {
+                target_endpoint: matching_render
+                    .map(|r| r.name.clone())
+                    .unwrap_or_else(|| expected_playback.clone()),
+            }),
+        });
+    }
+    if matches!(goal.source, SourceGoal::App { .. }) {
+        checklist.push(DiagnosticIssue {
+            code: DiagnosticCode::BusWideProcessingNotice,
+            confidence: Confidence::Inferred,
+            health: HealthStatus::ActionNeeded,
+            recommended_action: None,
+        });
+    }
+    if let Some(target_hz) = goal.target_sample_rate_hz {
+        for ep in [Some(cable_capture), matching_render].into_iter().flatten() {
+            if let Some(rate) = ep.mix_format_sample_rate_hz {
+                if rate != target_hz {
+                    checklist.push(DiagnosticIssue {
+                        code: DiagnosticCode::SampleRateMismatch,
+                        confidence: Confidence::Verified,
+                        health: HealthStatus::Problem,
+                        recommended_action: Some(RecommendedAction::GuideMatchSampleRate {
+                            device_name: ep.name.clone(),
+                            device_hz: rate,
+                            target_hz,
+                        }),
+                    });
+                }
+            }
+        }
+    }
+
+    let has_problem = checklist.iter().any(|i| i.health == HealthStatus::Problem);
+    let score = if source_confirmed_on_cable { 95 } else { 75 };
+
+    let out_detail = match chosen_out.kind {
+        DeviceKind::Physical => {
+            if substituted_output {
+                "代替の物理出力（選択機器は利用不可）".to_string()
+            } else {
+                "物理出力へ再生".to_string()
+            }
+        }
+        DeviceKind::Voicemeeter => "Voicemeeter へ出力".to_string(),
+        DeviceKind::VirtualCable | DeviceKind::Unknown => "出力先へ再生".to_string(),
+    };
+
+    let segments = vec![
+        RouteSegment {
+            kind: RouteSegmentKind::SourceApp,
+            label: match &goal.source {
+                SourceGoal::App { app_name, .. } => app_name.clone(),
+                SourceGoal::SystemBus => "PC の再生音".to_string(),
+            },
+            confidence: if source_confirmed_on_cable {
+                Confidence::Verified
+            } else {
+                Confidence::Inferred
+            },
+            health: if source_confirmed_on_cable {
+                HealthStatus::Ok
+            } else {
+                HealthStatus::ActionNeeded
+            },
+            detail: format!("送り先: {expected_playback}"),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::AuralynInput,
+            label: cable_capture.name.clone(),
+            confidence: Confidence::Verified,
+            health: if has_problem && !substituted_output {
+                HealthStatus::Problem
+            } else {
+                HealthStatus::Ok
+            },
+            detail: "WASAPI 仮想ケーブル入力".to_string(),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::AuralynEngine,
+            label: "Auralyn".to_string(),
+            confidence: Confidence::Verified,
+            health: HealthStatus::Ok,
+            detail: "VST・出力保護を適用".to_string(),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::OutputTarget,
+            label: chosen_out.name.clone(),
+            confidence: if substituted_output {
+                Confidence::Inferred
+            } else {
+                Confidence::Verified
+            },
+            health: if substituted_output {
+                HealthStatus::ActionNeeded
+            } else {
+                HealthStatus::Ok
+            },
+            detail: out_detail,
+        },
+    ];
+
+    let candidate = RouteCandidate {
+        kind: RouteKind::VbCableWasapi,
+        host: "WASAPI".to_string(),
+        input_id: Some(cable_capture.id.clone()),
+        input_name: Some(cable_capture.name.clone()),
+        output_id: Some(chosen_out.id.clone()),
+        output_name: Some(chosen_out.name.clone()),
+        suggested_channels: None,
+        affects_all_bus_apps: true,
+        confidence: if source_confirmed_on_cable && !substituted_output {
+            Confidence::Verified
+        } else {
+            Confidence::Inferred
+        },
+        health: if has_problem {
+            HealthStatus::Problem
+        } else if substituted_output || checklist.iter().any(|i| i.health != HealthStatus::Ok) {
+            HealthStatus::ActionNeeded
+        } else {
+            HealthStatus::Ok
+        },
+        segments,
+        checklist,
+        actions: vec![
+            RecommendedAction::StartRecommendedRoute,
+            RecommendedAction::RunPassThroughTest,
+        ],
+    };
+    Some((score, candidate))
+}
+
+fn build_process_loopback_candidate(
+    snapshot: &EnvironmentSnapshot,
+    goal: &RouteGoal,
+    selected_session: Option<&ActiveAppSession>,
+    target_output: Option<&EnvironmentEndpoint>,
+) -> Option<(u8, RouteCandidate)> {
+    let SourceGoal::App { app_name, .. } = &goal.source else {
+        return None;
+    };
+    let physical_out = target_output.filter(|ep| ep.state == EndpointState::Active)?;
+
+    // Process Loopback は原音側を「本人用とは別の出力先＋ミュート」にする必要がある（Windows Build 20348+ 要件あり）。
+    let spare_sink = snapshot.endpoints.iter().find(|ep| {
+        ep.direction == EndpointDirection::Render
+            && ep.state == EndpointState::Active
+            && ep.id != physical_out.id
+    })?;
+
+    let app_is_playing = selected_session.is_some_and(|s| s.peak.is_above(ACTIVE_PEAK_THRESHOLD));
+    let already_on_muted_spare = selected_session
+        .is_some_and(|s| s.endpoint_id != physical_out.id && s.endpoint_muted == Some(true));
+
+    let mut checklist = Vec::new();
+    if !already_on_muted_spare {
+        checklist.push(DiagnosticIssue {
+            code: DiagnosticCode::ProcessLoopbackNeedsMutedSink,
+            confidence: Confidence::Verified,
+            health: HealthStatus::ActionNeeded,
+            recommended_action: Some(RecommendedAction::GuideRouteAppOutput {
+                target_endpoint: spare_sink.name.clone(),
+            }),
+        });
+    }
+
+    let segments = vec![
+        RouteSegment {
+            kind: RouteSegmentKind::SourceApp,
+            label: app_name.clone(),
+            confidence: if app_is_playing {
+                Confidence::Verified
+            } else {
+                Confidence::Inferred
+            },
+            health: if already_on_muted_spare {
+                HealthStatus::Ok
+            } else {
+                HealthStatus::ActionNeeded
+            },
+            detail: format!("原音用ミュート出力: {}", spare_sink.name),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::AuralynInput,
+            label: "アプリ音声直接取り込み".to_string(),
+            confidence: Confidence::Inferred,
+            health: HealthStatus::Ok,
+            detail: "Process Loopback（Windows 11 等）".to_string(),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::AuralynEngine,
+            label: "Auralyn".to_string(),
+            confidence: Confidence::Verified,
+            health: HealthStatus::Ok,
+            detail: "単一アプリに適用".to_string(),
+        },
+        RouteSegment {
+            kind: RouteSegmentKind::OutputTarget,
+            label: physical_out.name.clone(),
+            confidence: Confidence::Verified,
+            health: HealthStatus::Ok,
+            detail: "出力先へ再生".to_string(),
+        },
+    ];
+
+    let score = if already_on_muted_spare { 70 } else { 55 };
+    Some((
+        score,
+        RouteCandidate {
+            kind: RouteKind::ProcessLoopbackWasapi,
+            host: "WASAPI".to_string(),
+            input_id: None,
+            input_name: Some(app_name.clone()),
+            output_id: Some(physical_out.id.clone()),
+            output_name: Some(physical_out.name.clone()),
+            suggested_channels: None,
+            affects_all_bus_apps: false,
+            confidence: if app_is_playing {
+                Confidence::Verified
+            } else {
+                Confidence::Inferred
+            },
+            health: if checklist.is_empty() {
+                HealthStatus::Ok
+            } else {
+                HealthStatus::ActionNeeded
+            },
+            segments,
+            checklist,
+            actions: vec![
+                RecommendedAction::StartRecommendedRoute,
+                RecommendedAction::RunPassThroughTest,
+            ],
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routing::VoicemeeterStatus;
+
+    fn render_ep(
+        raw_id: &str,
+        name: &str,
+        kind: DeviceKind,
+        state: EndpointState,
+        is_default: bool,
+        rate: Option<u32>,
+    ) -> EnvironmentEndpoint {
+        EnvironmentEndpoint {
+            id: EndpointId::from_raw_mmdevice_id(raw_id),
+            name: name.to_string(),
+            direction: EndpointDirection::Render,
+            state,
+            kind,
+            mix_format_sample_rate_hz: rate,
+            is_default,
+            is_default_communications: false,
+            endpoint_muted: Some(false),
+            peak: PeakReading::Unverified,
+        }
+    }
+
+    fn capture_ep(
+        raw_id: &str,
+        name: &str,
+        kind: DeviceKind,
+        state: EndpointState,
+        rate: Option<u32>,
+    ) -> EnvironmentEndpoint {
+        EnvironmentEndpoint {
+            id: EndpointId::from_raw_mmdevice_id(raw_id),
+            name: name.to_string(),
+            direction: EndpointDirection::Capture,
+            state,
+            kind,
+            mix_format_sample_rate_hz: rate,
+            is_default: false,
+            is_default_communications: false,
+            endpoint_muted: Some(false),
+            peak: PeakReading::Unverified,
+        }
+    }
+
+    #[test]
+    fn voicemeeter_a1_bridge_and_edition_specific_channel_guidance() {
+        let vm_render = render_ep(
+            "{0.0.0.00000000}.{vm}",
+            "Voicemeeter Input (VB-Audio Voicemeeter VAIO)",
+            DeviceKind::Voicemeeter,
+            EndpointState::Active,
+            true,
+            Some(48_000),
+        );
+        let topping = render_ep(
+            "{0.0.0.00000000}.{dac}",
+            "TOPPING USB Audio Device",
+            DeviceKind::Physical,
+            EndpointState::Active,
+            false,
+            Some(48_000),
+        );
+        let base_snapshot = EnvironmentSnapshot {
+            collected_at_unix_ms: 1,
+            endpoints: vec![vm_render.clone(), topping.clone()],
+            sessions: vec![ActiveAppSession {
+                app_key: "amazon".to_string(),
+                name: "Amazon Music.exe".to_string(),
+                endpoint_id: vm_render.id.clone(),
+                endpoint_name: vm_render.name.clone(),
+                endpoint_muted: Some(false),
+                session_muted: Some(false),
+                peak: PeakReading::Measured { peak: 0.35 },
+            }],
+            asio_drivers: vec!["Voicemeeter Insert Virtual ASIO".to_string()],
+            voicemeeter: VoicemeeterStatus {
+                installed_driver: true,
+                running: true,
+                edition_hint: Some("Banana".to_string()),
+            },
+            warnings: Vec::new(),
+        };
+        let goal = RouteGoal {
+            source: SourceGoal::App {
+                app_key: "amazon".to_string(),
+                app_name: "Amazon Music.exe".to_string(),
+            },
+            output: OutputGoal::Endpoint {
+                id: topping.id.clone(),
+                name: topping.name.clone(),
+            },
+            target_sample_rate_hz: Some(48_000),
+        };
+
+        // Banana は 7/8 を提案＋A1 橋渡し＋バス全体影響通知。
+        let banana = evaluate_listening_routes(&base_snapshot, &goal)
+            .recommended
+            .expect("Banana Insert");
+        assert_eq!(banana.kind, RouteKind::VoicemeeterInsertAsio);
+        assert_eq!(banana.suggested_channels, Some([7, 8]));
+        assert!(banana.affects_all_bus_apps);
+        assert!(banana
+            .checklist
+            .iter()
+            .any(|i| i.code == DiagnosticCode::VoicemeeterA1OutputCheck));
+        assert_eq!(
+            banana.segments.last().unwrap().confidence,
+            Confidence::Unverified
+        );
+
+        // Potato は 7/8 を決め打ちせず探索へ誘導する。
+        let mut potato_snapshot = base_snapshot.clone();
+        potato_snapshot.voicemeeter.edition_hint = Some("Potato".to_string());
+        let potato = evaluate_listening_routes(&potato_snapshot, &goal)
+            .recommended
+            .expect("Potato Insert");
+        assert_eq!(potato.suggested_channels, None);
+    }
+
+    #[test]
+    fn app_already_on_vb_cable_beats_default_voicemeeter_and_picks_matching_cable() {
+        let vm_render = render_ep(
+            "{0.0.0.00000000}.{vm}",
+            "Voicemeeter Input (VB-Audio Voicemeeter VAIO)",
+            DeviceKind::Voicemeeter,
+            EndpointState::Active,
+            true, // 既定は Voicemeeter
+            Some(48_000),
+        );
+        let cable_a_in = render_ep(
+            "{0.0.0.00000000}.{cain}",
+            "CABLE-A Input (VB-Audio Cable A)",
+            DeviceKind::VirtualCable,
+            EndpointState::Active,
+            false,
+            Some(48_000),
+        );
+        let cable_a_out = capture_ep(
+            "{0.0.1.00000000}.{caout}",
+            "CABLE-A Output (VB-Audio Cable A)",
+            DeviceKind::VirtualCable,
+            EndpointState::Active,
+            Some(48_000),
+        );
+        let cable_b_in = render_ep(
+            "{0.0.0.00000000}.{cbin}",
+            "CABLE-B Input (VB-Audio Cable B)",
+            DeviceKind::VirtualCable,
+            EndpointState::Active,
+            false,
+            Some(48_000),
+        );
+        let cable_b_out = capture_ep(
+            "{0.0.1.00000000}.{cbout}",
+            "CABLE-B Output (VB-Audio Cable B)",
+            DeviceKind::VirtualCable,
+            EndpointState::Active,
+            Some(48_000),
+        );
+        let dac = render_ep(
+            "{0.0.0.00000000}.{dac}",
+            "TOPPING USB Audio Device",
+            DeviceKind::Physical,
+            EndpointState::Active,
+            false,
+            Some(48_000),
+        );
+
+        let snapshot = EnvironmentSnapshot {
+            collected_at_unix_ms: 1,
+            endpoints: vec![
+                vm_render,
+                cable_a_in,
+                cable_a_out,
+                cable_b_in.clone(),
+                cable_b_out,
+                dac.clone(),
+            ],
+            sessions: vec![ActiveAppSession {
+                app_key: "music".to_string(),
+                name: "Amazon Music.exe".to_string(),
+                endpoint_id: cable_b_in.id.clone(),
+                endpoint_name: cable_b_in.name.clone(),
+                endpoint_muted: Some(false),
+                session_muted: Some(false),
+                peak: PeakReading::Measured { peak: 0.4 },
+            }],
+            asio_drivers: vec!["Voicemeeter Insert Virtual ASIO".to_string()],
+            voicemeeter: VoicemeeterStatus {
+                installed_driver: true,
+                running: true,
+                edition_hint: Some("Banana".to_string()),
+            },
+            warnings: Vec::new(),
+        };
+
+        let plan = evaluate_listening_routes(
+            &snapshot,
+            &RouteGoal {
+                source: SourceGoal::App {
+                    app_key: "music".to_string(),
+                    app_name: "Amazon Music.exe".to_string(),
+                },
+                output: OutputGoal::Endpoint {
+                    id: dac.id.clone(),
+                    name: dac.name.clone(),
+                },
+                target_sample_rate_hz: Some(48_000),
+            },
+        );
+        // 既定が Voicemeeter でも、実測で CABLE-B へ出ているアプリには VB-CABLE (CABLE-B) が勝つ。
+        let rec = plan.recommended.expect("should prefer active CABLE-B");
+        assert_eq!(rec.kind, RouteKind::VbCableWasapi);
+        assert_eq!(
+            rec.input_name.as_deref(),
+            Some("CABLE-B Output (VB-Audio Cable B)")
+        );
+        assert!(rec
+            .checklist
+            .iter()
+            .any(|i| i.code == DiagnosticCode::BusWideProcessingNotice));
+    }
+
+    #[test]
+    fn unavailable_selected_output_is_flagged_even_when_substituted_or_previously_verified() {
+        let removed_dac = render_ep(
+            "{0.0.0.00000000}.{dac}",
+            "TOPPING USB Audio Device",
+            DeviceKind::Physical,
+            EndpointState::NotPresent,
+            false,
+            None,
+        );
+        let fallback_spk = render_ep(
+            "{0.0.0.00000000}.{spk}",
+            "Speakers",
+            DeviceKind::Physical,
+            EndpointState::Active,
+            true,
+            Some(48_000),
+        );
+        let cable_out = capture_ep(
+            "{0.0.1.00000000}.{cout}",
+            "CABLE Output (VB-Audio Virtual Cable)",
+            DeviceKind::VirtualCable,
+            EndpointState::Active,
+            Some(48_000),
+        );
+        let snapshot = EnvironmentSnapshot {
+            collected_at_unix_ms: 1,
+            endpoints: vec![removed_dac.clone(), fallback_spk, cable_out],
+            sessions: Vec::new(),
+            asio_drivers: Vec::new(),
+            voicemeeter: VoicemeeterStatus::default(),
+            warnings: Vec::new(),
+        };
+
+        // 1. 選択出力が抜去済みなら、代替時でも DeviceNotPresent を含み Ok にしない。
+        let plan = evaluate_listening_routes(
+            &snapshot,
+            &RouteGoal {
+                source: SourceGoal::SystemBus,
+                output: OutputGoal::Endpoint {
+                    id: removed_dac.id.clone(),
+                    name: removed_dac.name.clone(),
+                },
+                target_sample_rate_hz: Some(48_000),
+            },
+        );
+        let rec = plan.recommended.expect("fallback physical route");
+        assert!(rec
+            .checklist
+            .iter()
+            .any(|i| i.code == DiagnosticCode::DeviceNotPresent));
+        assert_ne!(rec.health, HealthStatus::Ok);
+
+        // 2. 動作中評価でも、古い ClearlyQuieter より出力機器の NotPresent が優先される。
+        let eval = evaluate_active_route(
+            &snapshot,
+            &ActiveRouteInput {
+                host: "WASAPI".to_string(),
+                input_id: None,
+                input_name: Some("CABLE Output (VB-Audio Virtual Cable)".to_string()),
+                output_id: Some(removed_dac.id.clone()),
+                output_name: Some(removed_dac.name.clone()),
+                running: true,
+                muted: false,
+                output_gain_zero: false,
+                compare_bypassed: false,
+                active_vst_count: 0,
+                input_signal_present: true,
+                sample_rate_hz: Some(48_000),
+                pass_through_answer: Some(PassThroughAnswer::ClearlyQuieter),
+            },
+        );
+        assert_eq!(eval.segments.last().unwrap().health, HealthStatus::Problem);
+        assert!(eval
+            .issues
+            .iter()
+            .any(|i| i.code == DiagnosticCode::BypassedOrNoActiveVst));
+    }
+
+    #[test]
+    fn zero_virtual_devices_and_no_spare_sink_falls_back_without_recommending_microphone() {
+        let speaker = render_ep(
+            "{0.0.0.00000000}.{spk}",
+            "Realtek Speakers",
+            DeviceKind::Physical,
+            EndpointState::Active,
+            true,
+            Some(48_000),
+        );
+        let mic = capture_ep(
+            "{0.0.1.00000000}.{mic}",
+            "USB Microphone",
+            DeviceKind::Physical,
+            EndpointState::Active,
+            Some(48_000),
+        );
+        let snapshot = EnvironmentSnapshot {
+            collected_at_unix_ms: 1,
+            endpoints: vec![speaker.clone(), mic],
+            sessions: vec![ActiveAppSession {
+                app_key: "chrome".to_string(),
+                name: "chrome.exe".to_string(),
+                endpoint_id: speaker.id.clone(),
+                endpoint_name: speaker.name.clone(),
+                endpoint_muted: Some(false),
+                session_muted: Some(false),
+                peak: PeakReading::Measured { peak: 0.4 },
+            }],
+            asio_drivers: Vec::new(),
+            voicemeeter: VoicemeeterStatus::default(),
+            warnings: Vec::new(),
+        };
+
+        let plan = evaluate_listening_routes(
+            &snapshot,
+            &RouteGoal {
+                source: SourceGoal::App {
+                    app_key: "chrome".to_string(),
+                    app_name: "chrome.exe".to_string(),
+                },
+                output: OutputGoal::CurrentActiveOutput,
+                target_sample_rate_hz: Some(48_000),
+            },
+        );
+        assert!(plan.recommended.is_none());
+        let fb = plan.fallback.expect("must return explicit fallback");
+        assert_eq!(fb.code, DiagnosticCode::NoVirtualRouteAvailable);
+        assert!(fb.actions.contains(&RecommendedAction::GuideInstallVbCable));
+    }
+
+    #[test]
+    fn json_enum_struct_variants_use_camel_case_fields() {
+        let goal = SourceGoal::App {
+            app_key: "k1".to_string(),
+            app_name: "app.exe".to_string(),
+        };
+        let goal_json = serde_json::to_string(&goal).expect("serialize SourceGoal");
+        assert!(goal_json.contains("\"appKey\""), "got: {goal_json}");
+        assert!(goal_json.contains("\"appName\""), "got: {goal_json}");
+        assert!(!goal_json.contains("app_key"));
+
+        let action = RecommendedAction::GuideCheckVoicemeeterPatchInsert {
+            channel_pair: Some([7, 8]),
+        };
+        let action_json = serde_json::to_string(&action).expect("serialize Action");
+        assert!(
+            action_json.contains("\"channelPair\""),
+            "got: {action_json}"
+        );
+        assert!(!action_json.contains("channel_pair"));
+
+        let rate_action = RecommendedAction::GuideMatchSampleRate {
+            device_name: "CABLE Input".to_string(),
+            device_hz: 44_100,
+            target_hz: 48_000,
+        };
+        let rate_json = serde_json::to_string(&rate_action).expect("serialize rate action");
+        assert!(rate_json.contains("\"deviceName\""), "got: {rate_json}");
+        assert!(rate_json.contains("\"deviceHz\""), "got: {rate_json}");
+        assert!(rate_json.contains("\"targetHz\""), "got: {rate_json}");
+    }
+}

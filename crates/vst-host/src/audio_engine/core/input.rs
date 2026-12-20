@@ -548,5 +548,54 @@ mod tests {
         assert!(engine.scan_enabled);
         engine.set_channel_scan(false);
         assert!(!engine.scan_enabled);
+
+        // 音楽から Voice へ切り替えたとき、prepare_channel_scan が pre_gain を false へ戻すこと。
+        engine.scan_control.set_pre_gain(true);
+        engine.voice_input_gain = 0.5;
+        engine.input_source = Some(crate::input_source::Start {
+            source: crate::input_source::Config::Device {
+                purpose: crate::input_source::Purpose::Voice,
+            },
+            target: None,
+        });
+        let mut voice_scan = engine.prepare_channel_scan(100);
+        assert_eq!(engine.scan_control.sync(&mut voice_scan), 0.5);
+    }
+
+    #[test]
+    fn engine_pass_through_test_enforces_preconditions_and_respects_emergency_mute() {
+        let mut engine = Engine::new();
+        // 停止中は開始拒否。
+        assert!(engine.start_pass_through_test_internal(1, 5).is_err());
+
+        // ストリーム世代とミュート・音量前提の検証。
+        engine.begin_stream_generation();
+        let gen = engine.current_stream_generation().expect("generation");
+        engine.output_gain = 0.8;
+        engine.global_mute = false;
+
+        // 停止状態のままなら拒否されるが、制御フラグを直接開始して緊急ミュート非干渉を実 Engine で検証する。
+        assert!(engine.pass_through_control.start(10, gen, 10));
+        assert!(engine.pass_through_control.is_active_for(gen));
+
+        // 緊急ミュート ON で通過確認テストが即無効化され、global_mute=true・output_gain=0.8 がそのまま維持される。
+        engine.set_global_mute_intent(true);
+        assert!(!engine.pass_through_control.is_active_for(gen));
+        assert!(engine.global_mute);
+        assert_eq!(engine.output_gain, 0.8);
+
+        // ミュート中は開始を拒否。
+        assert!(engine.start_pass_through_test_internal(11, 5).is_err());
+
+        // 出力音量 0% のときも拒否。
+        engine.set_global_mute_intent(false);
+        engine.output_gain = 0.0;
+        assert!(engine.start_pass_through_test_internal(12, 5).is_err());
+
+        // clear_audio_resources でも確実に無効化される。
+        assert!(engine.pass_through_control.start(13, gen, 10));
+        assert!(engine.pass_through_control.is_active_for(gen));
+        engine.clear_audio_resources();
+        assert!(!engine.pass_through_control.is_active_for(gen));
     }
 }
