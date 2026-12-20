@@ -123,6 +123,7 @@ mod class_id_serde_tests;
 mod desktop_integration;
 #[cfg(any(test, feature = "dsp-verification"))]
 mod dsp_verification_allocator;
+pub mod environment_diag;
 pub mod input_source;
 pub mod ipc;
 mod json_file;

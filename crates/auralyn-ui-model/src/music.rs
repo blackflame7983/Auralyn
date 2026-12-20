@@ -12,67 +12,7 @@ use crate::session::Phase;
 /// 届かない状態がこの時間続いたときだけ出す（曲の合間の無音では出さない）。
 pub const SOURCE_HINT_AFTER: Duration = Duration::from_secs(5);
 
-/// 名前の末尾の「 [48kHz]」「 [44/48/96kHz]」のような周波数の札を除く（札のあとに空白があれば除かない）。
-pub fn without_rate(name: &str) -> &str {
-    let Some(body) = name
-        .len()
-        .checked_sub(4)
-        .filter(|&end| name.is_char_boundary(end) && name[end..].eq_ignore_ascii_case("kHz]"))
-        .map(|end| &name[..end])
-    else {
-        return name;
-    };
-    let Some(open) = body.rfind('[') else {
-        return name;
-    };
-    let inner = &body[open + 1..];
-    if inner.is_empty()
-        || !inner
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '/' | '.' | ',') || c.is_whitespace())
-    {
-        return name;
-    }
-    body[..open].trim_end()
-}
-
-/// VB-CABLE（CABLE / CABLE-A / CABLE-B）の組の印（"" / "-A" / "-B"）。ほかの機器は推測しない。
-fn cable_family(name: &str, side: &str) -> Option<String> {
-    let name = without_rate(name).trim();
-    let rest = name
-        .get(..5)
-        .filter(|head| head.eq_ignore_ascii_case("CABLE"))
-        .map(|_| &name[5..])?;
-    let (family, rest) = match rest.get(..2) {
-        Some(tag) if tag.eq_ignore_ascii_case("-A") || tag.eq_ignore_ascii_case("-B") => {
-            (tag.to_ascii_uppercase(), &rest[2..])
-        }
-        _ => (String::new(), rest),
-    };
-    let rest = rest.strip_prefix(char::is_whitespace)?.trim_start();
-    let rest = rest
-        .get(..side.len())
-        .filter(|word| word.eq_ignore_ascii_case(side))
-        .map(|_| &rest[side.len()..])?
-        .trim_start();
-    let tail_ok = rest.is_empty()
-        || (rest.starts_with('(') && rest.ends_with(')') && !rest[1..rest.len() - 1].contains(')'));
-    tail_ok.then_some(family)
-}
-
-/// 録音側（CABLE Output）を再生元にしているとき、再生アプリが出力する先（CABLE Input）。
-pub fn cable_playback_name(input: &str) -> Option<String> {
-    cable_family(input, "Output").map(|family| format!("CABLE{family} Input"))
-}
-
-/// 再生元の録音側と出力先が同じ VB-CABLE か（音が回り続ける）。名前で分かる組だけを判定する。
-pub fn cable_loops(input: &str, output: &str) -> bool {
-    cable_family(input, "Output").is_some_and(|family| {
-        ["Input", "In 16ch"]
-            .iter()
-            .any(|side| cable_family(output, side).as_ref() == Some(&family))
-    })
-}
+pub use auralyn_core::routing::{cable_loops, cable_playback_name, without_rate};
 
 /// 再生元から届かない状態がどれだけ続いたか。
 #[derive(Clone, Copy, Debug, Default)]

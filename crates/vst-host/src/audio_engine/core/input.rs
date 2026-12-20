@@ -192,6 +192,7 @@ impl Engine {
             input_source,
             host,
             input,
+            output,
             input_id,
             output_id,
             ..
@@ -231,6 +232,34 @@ impl Engine {
                 anyhow::ensure!(host.eq_ignore_ascii_case("wasapi") && input.is_none() && input_id.is_none() && output_id.is_some(),
                     "アプリ入力はWASAPIの単独入力で使用してください。機器入力を同時に指定できません");
             }
+            if matches!(
+                source.source,
+                crate::input_source::Config::Device {
+                    purpose: crate::input_source::Purpose::Music
+                }
+            ) && host.eq_ignore_ascii_case("wasapi")
+            {
+                // 呼び出し元の指定名に循環があれば即座に拒否する。
+                validate_music_wasapi_cable_loop(
+                    &source.source,
+                    host,
+                    input.as_deref(),
+                    output.as_deref(),
+                )?;
+                // ID・名前（任意接尾辞含む）・省略時（既定機器）を実機へ解決し、実デバイス名で検証する。
+                let (resolved_in, resolved_out) = resolve_wasapi_device_names(
+                    input_id.as_deref(),
+                    input.as_deref(),
+                    output_id.as_deref(),
+                    output.as_deref(),
+                )?;
+                validate_music_wasapi_cable_loop(
+                    &source.source,
+                    host,
+                    resolved_in.as_deref().or(input.as_deref()),
+                    resolved_out.as_deref().or(output.as_deref()),
+                )?;
+            }
         }
         Ok(())
     }
@@ -260,6 +289,89 @@ impl Engine {
         }
         self.noise_input_identity = identity;
     }
+}
+
+/// 音楽用途かつ WASAPI の機器入力で、同一 VB-CABLE の循環開始を拒否する純粋ガード。
+/// Voice 用途および ASIO には適用しない。
+pub(super) fn validate_music_wasapi_cable_loop(
+    source: &crate::input_source::Config,
+    host: &str,
+    input_name: Option<&str>,
+    output_name: Option<&str>,
+) -> Result<()> {
+    if !matches!(
+        source,
+        crate::input_source::Config::Device {
+            purpose: crate::input_source::Purpose::Music
+        }
+    ) || !host.eq_ignore_ascii_case("wasapi")
+    {
+        return Ok(());
+    }
+    if let (Some(input), Some(output)) = (input_name, output_name) {
+        anyhow::ensure!(
+            !auralyn_core::routing::cable_loops(input, output),
+            "同じ仮想ケーブルを入出力に指定すると音が循環します。別の出力先を選んでください"
+        );
+    }
+    Ok(())
+}
+
+/// WASAPI 起動時と同じ解決順（ID → 名前 → 既定機器）で OS 側の実デバイス名を解決する。
+/// 解決できた機器の名前が取得不能な場合はフェイルクローズでエラーを返し、循環チェック回避を防ぐ。
+fn resolve_wasapi_device_names(
+    input_id: Option<&str>,
+    input_name: Option<&str>,
+    output_id: Option<&str>,
+    output_name: Option<&str>,
+) -> Result<(Option<String>, Option<String>)> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+
+    let Ok(host) = cpal::host_from_id(cpal::HostId::Wasapi) else {
+        return Ok((None, None));
+    };
+    let in_dev = if let Some(id) = input_id {
+        crate::audio_engine::devices::DeviceManager::resolve_input_device_by_id(&host, id)
+    } else if let Some(name) = input_name {
+        crate::audio_engine::devices::DeviceManager::resolve_input_device(&host, name)
+    } else {
+        host.default_input_device()
+    };
+    let out_dev = if let Some(id) = output_id {
+        crate::audio_engine::devices::DeviceManager::resolve_output_device_by_id(&host, id)
+    } else if let Some(name) = output_name {
+        crate::audio_engine::devices::DeviceManager::resolve_output_device(&host, name)
+    } else {
+        host.default_output_device()
+    };
+
+    let resolved_in = match in_dev {
+        Some(device) => Some(
+            device
+                .description()
+                .map(|desc| desc.name().to_string())
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "入力機器名を確認できないため循環チェックを完了できません。機器を選び直してください"
+                    )
+                })?,
+        ),
+        None => None,
+    };
+    let resolved_out = match out_dev {
+        Some(device) => Some(
+            device
+                .description()
+                .map(|desc| desc.name().to_string())
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "出力機器名を確認できないため循環チェックを完了できません。機器を選び直してください"
+                    )
+                })?,
+        ),
+        None => None,
+    };
+    Ok((resolved_in, resolved_out))
 }
 
 #[cfg(test)]
@@ -342,5 +454,99 @@ mod tests {
         assert_eq!(engine.noise_learning.profile_rms(), 0.008485);
         assert_eq!(engine.noise_learning.applied_mix(), 0.68);
         assert!(!engine.noise_learning.profile_valid.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn music_wasapi_cable_loop_is_blocked_but_voice_and_asio_are_unchanged() {
+        use crate::input_source::{Config, Purpose};
+
+        let music = Config::Device {
+            purpose: Purpose::Music,
+        };
+        let voice = Config::Device {
+            purpose: Purpose::Voice,
+        };
+
+        // 音楽用途 + WASAPI の同一 VB-CABLE 循環はサイドカー側で拒否する。
+        assert!(validate_music_wasapi_cable_loop(
+            &music,
+            "WASAPI",
+            Some("CABLE Output (VB-Audio Virtual Cable) [48kHz]"),
+            Some("CABLE Input (VB-Audio Virtual Cable)"),
+        )
+        .is_err());
+        assert!(validate_music_wasapi_cable_loop(
+            &music,
+            "wasapi",
+            Some("CABLE-A Output (VB-Audio Cable A)"),
+            Some("CABLE-A In 16ch (VB-Audio Cable A)"),
+        )
+        .is_err());
+
+        // 別ケーブルや物理 DAC への出力は許可する。
+        assert!(validate_music_wasapi_cable_loop(
+            &music,
+            "wasapi",
+            Some("CABLE-A Output (VB-Audio Cable A)"),
+            Some("CABLE-B Input (VB-Audio Cable B)"),
+        )
+        .is_ok());
+        assert!(validate_music_wasapi_cable_loop(
+            &music,
+            "wasapi",
+            Some("CABLE Output (VB-Audio Virtual Cable)"),
+            Some("TOPPING USB Audio Device"),
+        )
+        .is_ok());
+
+        // Voice と ASIO は現行挙動を維持する。
+        assert!(validate_music_wasapi_cable_loop(
+            &voice,
+            "wasapi",
+            Some("CABLE Output (VB-Audio Virtual Cable)"),
+            Some("CABLE Input (VB-Audio Virtual Cable)"),
+        )
+        .is_ok());
+        assert!(validate_music_wasapi_cable_loop(
+            &music,
+            "ASIO",
+            Some("CABLE Output (VB-Audio Virtual Cable)"),
+            Some("CABLE Input (VB-Audio Virtual Cable)"),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn music_input_allows_channel_scan_but_still_rejects_voice_learning() {
+        let mut engine = Engine::new();
+        engine.input_source = Some(crate::input_source::Start {
+            source: crate::input_source::Config::Device {
+                purpose: crate::input_source::Purpose::Music,
+            },
+            target: None,
+        });
+
+        assert!(!super::commands::is_voice_only_measurement_command(
+            &Command::SetChannelScan { active: true }
+        ));
+        assert!(super::commands::is_voice_only_measurement_command(
+            &Command::StartNoiseLearning { duration_ms: 1000 }
+        ));
+        assert!(super::commands::is_voice_only_measurement_command(
+            &Command::StartVoiceCheckRecording { max_ms: 5000 }
+        ));
+
+        // 音楽入力でも SetChannelScan { active: true } は用途検証を通過する。
+        assert!(engine
+            .validate_command_for_input_purpose(&Command::SetChannelScan { active: true })
+            .is_ok());
+        assert!(engine
+            .validate_command_for_input_purpose(&Command::StartNoiseLearning { duration_ms: 1000 })
+            .is_err());
+        assert!(!engine.scan_enabled);
+        engine.set_channel_scan(true);
+        assert!(engine.scan_enabled);
+        engine.set_channel_scan(false);
+        assert!(!engine.scan_enabled);
     }
 }

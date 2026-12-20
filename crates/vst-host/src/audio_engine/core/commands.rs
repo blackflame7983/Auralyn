@@ -37,27 +37,8 @@ impl Engine {
             .input_source
             .as_ref()
             .is_some_and(|s| s.source.purpose() == crate::input_source::Purpose::Music);
-        if music
-            && matches!(
-                &cmd,
-                Command::StartNoiseLearning { .. }
-                    | Command::StartVoiceCheckRecording { .. }
-                    | Command::PlayVoiceCheck { .. }
-                    | Command::NoiseMeasurement {
-                        request: noise_learning::Request::Start { .. }
-                    }
-                    | Command::AutoGain {
-                        request: auto_gain::Request::Begin { .. }
-                    }
-                    | Command::AutoGain {
-                        request: auto_gain::Request::Apply { .. }
-                    }
-                    | Command::SetChannelScan { active: true }
-            )
-        {
-            self.send_error(
-                "音楽の入力では声向けの測定を使用できません。入力の用途を確認してください".into(),
-            );
+        if let Err(error) = self.validate_command_for_input_purpose(&cmd) {
+            self.send_error(error.to_string());
             return;
         }
         if self
@@ -1384,4 +1365,38 @@ impl Engine {
             level_db,
         }
     }
+    /// 入力用途に応じたコマンド実行可否を検証する。
+    /// `Command::SetChannelScan` は音楽鑑賞のチャンネル探索でも使用するため許可する。
+    pub(super) fn validate_command_for_input_purpose(&self, cmd: &Command) -> Result<()> {
+        let music = self
+            .input_source
+            .as_ref()
+            .is_some_and(|s| s.source.purpose() == crate::input_source::Purpose::Music);
+        if music && is_voice_only_measurement_command(cmd) {
+            anyhow::bail!(
+                "音楽の入力では声向けの測定を使用できません。入力の用途を確認してください"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// 音楽用途（`Purpose::Music`）では使用を禁止する声専用の測定・自動調整コマンドかを判定する。
+/// `Command::SetChannelScan` は音楽鑑賞のチャンネル探索にも使うため対象外。
+pub(super) fn is_voice_only_measurement_command(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::StartNoiseLearning { .. }
+            | Command::StartVoiceCheckRecording { .. }
+            | Command::PlayVoiceCheck { .. }
+            | Command::NoiseMeasurement {
+                request: noise_learning::Request::Start { .. }
+            }
+            | Command::AutoGain {
+                request: auto_gain::Request::Begin { .. }
+            }
+            | Command::AutoGain {
+                request: auto_gain::Request::Apply { .. }
+            }
+    )
 }
