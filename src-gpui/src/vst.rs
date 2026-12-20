@@ -201,6 +201,9 @@ pub struct VstPage {
     details: Fold,
 }
 
+/// 音楽鑑賞で「設定 ＞ プラグイン管理」へ移るためのコールバック。
+pub type OnOpenPlugins = Rc<dyn Fn(&mut Window, &mut App)>;
+
 impl VstPage {
     pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
@@ -321,6 +324,8 @@ impl VstPage {
     /// VST のページの左：上に候補の検索と追加、下に並び（音が通る順）。
     /// 狭い窓で1列に折り返しても、足す操作が並びより先に（Tab でも先に）来るよう、並びのカードの先頭に置く。
     /// `on_favorite` は、並びの行の VST のファイルをお気に入りに足す・外す。
+    /// `on_open_plugins` が `Some`（音楽鑑賞）のときは、右列の再スキャンカードを置かず、
+    /// 検索欄の横に再スキャンのアイコンボタンと、異常時だけの短い案内をここへ集約する。
     pub fn render(
         &self,
         lang: Lang,
@@ -328,6 +333,7 @@ impl VstPage {
         cx: &App,
         send: OnCommand,
         on_favorite: impl Fn(&str, &mut Window, &mut App) + 'static,
+        on_open_plugins: Option<OnOpenPlugins>,
     ) -> impl IntoElement {
         let scanning = self.scanning == Some(true);
         let chosen = self.catalog.read(cx).selected_value().cloned();
@@ -375,6 +381,9 @@ impl VstPage {
                     ),
                 ))
         });
+        let compact_scan = on_open_plugins.is_some();
+        let has_missing = self.rack.iter().any(|slot| !slot.loaded);
+        let failure_count = self.failures.len();
         crate::part::panel()
             .child(
                 div()
@@ -402,8 +411,61 @@ impl VstPage {
                                     send(Command::AddPlugin(candidate), cx);
                                 }
                             })
+                    })
+                    .when(compact_scan, |this| {
+                        let send = send.clone();
+                        this.child(
+                            Button::new("vst-refresh")
+                                .icon(IconName::RefreshCw)
+                                .outline()
+                                .loading(scanning)
+                                .disabled(scanning)
+                                .tooltip(core(lang, keys::VST_REFRESH))
+                                .accessibility_label(core(lang, keys::VST_REFRESH))
+                                .on_click(move |_, _, cx| send(Command::ScanPlugins, cx)),
+                        )
                     }),
             )
+            .when(compact_scan && (has_missing || failure_count > 0), |this| {
+                let send = send.clone();
+                this.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .when(has_missing, |this| {
+                            let send = send.clone();
+                            this.child(
+                                Button::new("vst-reload-missing")
+                                    .label(core(lang, keys::VST_RELOAD_MISSING))
+                                    .outline()
+                                    .small()
+                                    .on_click(move |_, _, cx| send(Command::ReloadMissing, cx)),
+                            )
+                        })
+                        .when(failure_count > 0, |this| {
+                            this.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(color::warning())
+                                    .child(core(lang, keys::VST_FAILED_TITLE)),
+                            )
+                            .when_some(
+                                on_open_plugins.clone(),
+                                |this, open| {
+                                    this.child(
+                                        Button::new("vst-open-plugins-settings")
+                                            .label(core(lang, keys::PLUGINS_TITLE))
+                                            .outline()
+                                            .small()
+                                            .on_click(move |_, window, cx| open(window, cx)),
+                                    )
+                                },
+                            )
+                        }),
+                )
+            })
             .children(details)
             .map(|this| {
                 if self.rack.is_empty() {

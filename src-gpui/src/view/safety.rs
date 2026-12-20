@@ -78,6 +78,14 @@ impl MainView {
         } else {
             self.setup.goal().purpose() == Purpose::Music
         };
+        let gain_label = core(
+            lang,
+            if music {
+                keys::SOURCE_VOLUME
+            } else {
+                keys::MIC_VOLUME
+            },
+        );
         section()
             .child(heading(core(
                 lang,
@@ -91,18 +99,42 @@ impl MainView {
                 this.child(device(name))
             })
             .child(meter_bar("input-meter", &self.input, lang))
-            .child(volume(
-                &self.input_gain,
-                core(
-                    lang,
-                    if music {
-                        keys::SOURCE_VOLUME
-                    } else {
-                        keys::MIC_VOLUME
-                    },
-                ),
-                lang,
-            ))
+            .map(|this| {
+                if !music {
+                    return this.child(volume(&self.input_gain, gain_label, lang));
+                }
+                // 音楽鑑賞では主に「出力音量」を操作するため、VST 前の入力音量は 100% のあいだ畳み、
+                // 100% 以外の値または利用者が開いたときだけスライダーを出す。
+                let open = self.input_gain_fold.is_open() || self.input_gain.value(cx) != 100.0;
+                this.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(crate::part::disclosure(
+                            "source-gain-fold",
+                            &self.input_gain_fold,
+                            open,
+                            gain_label,
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(color::muted())
+                                .child(gain_label)
+                                .child(crate::part::percent(self.input_gain.value(cx))),
+                            cx,
+                        ))
+                        .child(crate::part::Unfold::new(
+                            "source-gain-body",
+                            &self.input_gain_fold,
+                            open,
+                            rems(0.25),
+                            volume(&self.input_gain, gain_label, lang),
+                        )),
+                )
+            })
     }
 
     fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {

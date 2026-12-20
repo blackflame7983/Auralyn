@@ -177,6 +177,8 @@ pub struct MainView {
     /// 窓をトレイへ隠している。隠れている間はメーターを計算しない（DESIGN.md 10.6）。
     hidden: Rc<Cell<bool>>,
     input_gain: crate::part::Level,
+    /// 音楽鑑賞で「再生元の音量」（VST 前の入力音量）を畳んでおく開閉状態。
+    input_gain_fold: crate::part::Fold,
     output_gain: crate::part::Level,
     /// 表示言語を保存するフォルダ。
     config_dir: PathBuf,
@@ -273,6 +275,10 @@ impl MainView {
         let levels = engine.workspace.levels;
         desktop::set_dark_title(window, color::theme() != Theme::Light);
         let input_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        let input_gain_fold = crate::part::Fold::default();
+        if (levels.input - 1.0).abs() > f32::EPSILON {
+            input_gain_fold.set(true);
+        }
         let output_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
         // 既定位置（目印・ダブルクリック・↶ で戻る先）は常に 100% に保ち、保存済みの値だけを初期位置に反映する。
         input_gain.set(levels.input * 100.0, window, cx);
@@ -595,6 +601,7 @@ impl MainView {
             elapsed_shown: None,
             hidden,
             input_gain,
+            input_gain_fold,
             output_gain,
             candidates: Vec::new(),
             recent: crate::recent_file::load(&config_dir),
@@ -1655,8 +1662,20 @@ impl MainView {
                 goto: home::MusicGoto::Peak,
             },
         ];
+        let active = match self.effect_part {
+            EffectPart::Vst => home::MusicGoto::Vst,
+            EffectPart::Presets => home::MusicGoto::Presets,
+            EffectPart::Peak => home::MusicGoto::Peak,
+        };
+        let presets = home::MusicPresetsTab {
+            label: core(lang, EffectPart::Presets.label()),
+            count: self.presets.listed().len(),
+            active: self.effect_part == EffectPart::Presets,
+        };
         home::music_path(
             stages,
+            active,
+            presets,
             lang,
             core(lang, keys::MUSIC_PATH),
             move |goto, _, cx| {
@@ -1664,6 +1683,7 @@ impl MainView {
                     this.open_effect_part(match goto {
                         home::MusicGoto::Vst => EffectPart::Vst,
                         home::MusicGoto::Peak => EffectPart::Peak,
+                        home::MusicGoto::Presets => EffectPart::Presets,
                     });
                     cx.notify();
                 })
@@ -1671,59 +1691,49 @@ impl MainView {
         )
     }
 
-    /// 音楽鑑賞のホームの主役の区画。再生元（アプリ音声を含む）と出力先、取得状態を区別して表示する。
+    /// 音楽鑑賞のホームの主役の区画。通常の状態と経路は上の帯と重複させず、
+    /// 比較中・無音・経路の未取得や未選択など、上の帯とは別に伝えたい注意だけを札で出す。
     fn render_music_stage(&self, lang: Lang, entity: Entity<Self>, cx: &App) -> impl IntoElement {
         let running = self.phase.running();
         let bypassed = self.bypassed && running;
         let silent =
             self.input.state() == MeterState::Silent && self.processed.state() != MeterState::Live;
         let focus = home_focus(self.first_run, self.recovery.is_some(), running, silent);
-        let status = if bypassed {
-            core(lang, keys::MUSIC_COMPARING)
-        } else if self.phase == Phase::Running && focus == HomeFocus::Silent {
-            core(lang, keys::STATE_SILENT)
-        } else {
-            shell::status_label(self.phase, lang)
+        let route_alert: Option<SharedString> = match auralyn_ui_model::music::stage_route(
+            running,
+            self.input_name.as_deref(),
+            self.output_name.as_deref(),
+            self.connect.running.as_ref(),
+            self.connect.devices_state(),
+        ) {
+            auralyn_ui_model::music::StageRoute::Known { .. } => None,
+            auralyn_ui_model::music::StageRoute::Loading => {
+                Some(core(lang, keys::MUSIC_ROUTE_LOADING).into())
+            }
+            auralyn_ui_model::music::StageRoute::Failed => {
+                Some(core(lang, keys::MUSIC_ROUTE_FAILED).into())
+            }
+            auralyn_ui_model::music::StageRoute::Unselected => {
+                Some(core(lang, keys::MUSIC_NO_ROUTE).into())
+            }
         };
-        let (route, route_label): (Option<SharedString>, SharedString) =
-            match auralyn_ui_model::music::stage_route(
-                running,
-                self.input_name.as_deref(),
-                self.output_name.as_deref(),
-                self.connect.running.as_ref(),
-                self.connect.devices_state(),
-            ) {
-                auralyn_ui_model::music::StageRoute::Known { text, flowing } => {
-                    let shown = if flowing {
-                        text.into()
-                    } else {
-                        core_with(lang, keys::BAND_NEXT_ROUTE, &[("route", &text)]).into()
-                    };
-                    (Some(shown), core(lang, keys::MUSIC_NO_ROUTE).into())
-                }
-                auralyn_ui_model::music::StageRoute::Loading => {
-                    (None, core(lang, keys::MUSIC_ROUTE_LOADING).into())
-                }
-                auralyn_ui_model::music::StageRoute::Failed => {
-                    (None, core(lang, keys::MUSIC_ROUTE_FAILED).into())
-                }
-                auralyn_ui_model::music::StageRoute::Unselected => {
-                    (None, core(lang, keys::MUSIC_NO_ROUTE).into())
-                }
-            };
+        let notice = if bypassed {
+            Some(core(lang, keys::MUSIC_COMPARING).into())
+        } else if self.phase == Phase::Running && focus == HomeFocus::Silent {
+            Some(core(lang, keys::STATE_SILENT).into())
+        } else {
+            route_alert
+        };
         let connect = entity.clone();
         home::music_stage(
             home::MusicStage {
                 visuals_enabled: self.visuals_enabled,
                 reduce_motion: cx.reduce_motion(),
                 aurora: self.aurora.clone(),
-                route,
-                route_label,
-                status: status.into(),
+                notice,
                 bypassed,
                 connect_label: core(lang, keys::MUSIC_CONNECT_SETTINGS).into(),
                 visuals_label: core(lang, keys::MUSIC_VISUALS_TOGGLE).into(),
-                off_note: core(lang, keys::MUSIC_STAGE_OFF).into(),
                 lang,
             },
             move |_, cx| {
@@ -1753,7 +1763,8 @@ impl MainView {
         )
     }
 
-    /// VST の並びと追加。`folders` は探すフォルダーも右の列に置く（音楽鑑賞では設定のプラグイン管理に置く）。
+    /// VST の並びと追加。`folders` が真（声）は右列にスキャン・フォルダ管理を並べる。
+    /// `folders` が偽（音楽鑑賞）は重複する右列を省いてラックを全幅にし、検索欄横に再スキャンのアイコンを置く。
     fn render_rack(
         &self,
         lang: Lang,
@@ -1762,6 +1773,28 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let entity = cx.entity();
+        if !folders {
+            let plugins = entity.clone();
+            return crate::part::across(self.vst.render(
+                lang,
+                &self.favorites,
+                cx,
+                send,
+                move |path, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.toggle_favorite(path, window, cx);
+                        cx.notify();
+                    })
+                },
+                Some(Rc::new(move |_, cx| {
+                    plugins.update(cx, |this, cx| {
+                        this.open_settings(Section::Plugins);
+                        cx.notify();
+                    })
+                })),
+            ))
+            .into_any_element();
+        }
         crate::part::columns(
             self.vst.render(
                 lang,
@@ -1774,15 +1807,14 @@ impl MainView {
                         cx.notify();
                     })
                 },
+                None,
             ),
             crate::part::stack()
                 .child(self.vst.render_scan(lang, send.clone()))
-                .when(folders, |this| {
-                    this.child(
-                        self.scan_folders
-                            .render(lang, self.vst.scanning(), send.clone()),
-                    )
-                })
+                .child(
+                    self.scan_folders
+                        .render(lang, self.vst.scanning(), send.clone()),
+                )
                 .children(self.vst.render_failures(lang, send)),
         )
         .into_any_element()
@@ -1806,6 +1838,24 @@ impl MainView {
                     self.voice
                         .render(lang, self.phase == Phase::Running, cx, send),
                 )
+                .into_any_element()
+            }
+            // 音楽鑑賞の「大きな音を抑える」は独立の「いまの効き」カードを置かず、
+            // 同じカード内へ抑制量ゲージを統合して3重表示を無くす。
+            Part::Peak if self.music => {
+                let running = self.phase.running();
+                let reduction = peak::reduction(self.sound.true_peak.reading(), running);
+                crate::part::across(self.sound.render_music_peak(
+                    lang,
+                    crate::sound::MusicPeakView {
+                        locked: self.modes.armed(),
+                        running,
+                        reduction,
+                        reductions: &self.reductions,
+                        now: Instant::now(),
+                    },
+                    send,
+                ))
                 .into_any_element()
             }
             // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。補足は2列の上。
@@ -2603,11 +2653,9 @@ impl Render for MainView {
                 }
             },
         );
+        // 音楽鑑賞のエフェクトは上部の「音の通り道＋プリセット」1本に統合し、左サブ一覧との二重ナビを無くす。
         let children = match self.page {
-            Page::Sound if self.music => Some(shell::Children {
-                labels: EffectPart::ALL.map(|p| core(lang, p.label())).to_vec(),
-                selected: index_of(&EffectPart::ALL, self.effect_part),
-            }),
+            Page::Sound if self.music => None,
             Page::Sound => Some(shell::Children {
                 labels: Part::ALL.map(|p| core(lang, p.label())).to_vec(),
                 selected: index_of(&Part::ALL, self.sound_part),
@@ -2689,6 +2737,7 @@ impl Render for MainView {
         let band = shell::band(
             shell::Band {
                 phase: self.phase,
+                show_elapsed: !self.music,
                 elapsed: self
                     .elapsed_shown
                     .map(|seconds| elapsed_label(seconds).into()),

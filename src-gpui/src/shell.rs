@@ -312,6 +312,8 @@ pub enum Route {
 /// `on_open_muted` は音を消している VST があるときだけ渡す（押すとその VST を開く）。
 pub struct Band {
     pub phase: Phase,
+    /// 経過時間の欄を出すか（配信・通話では常設し、音楽鑑賞では省いて経路を広く見せる）。
+    pub show_elapsed: bool,
     pub elapsed: Option<SharedString>,
     pub preset: PresetChip,
     pub badges: Vec<SharedString>,
@@ -331,6 +333,7 @@ pub fn band(
 ) -> impl IntoElement {
     let Band {
         phase,
+        show_elapsed,
         elapsed,
         preset,
         badges,
@@ -350,30 +353,32 @@ pub fn band(
         .border_b_1()
         .border_color(color::border())
         .child(status_chip(phase, lang))
-        .child(
-            div()
-                .id("band-elapsed")
-                .flex_none()
-                .w(color::width("clock"))
-                .text_sm()
-                .text_color(color::muted())
-                .map(|this| {
-                    let what = core(lang, keys::BAND_ELAPSED);
-                    match elapsed {
-                        Some(elapsed) => this
-                            .aria_label(format!("{what} {elapsed}"))
-                            .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
-                            .child(elapsed),
-                        // 止まっている間も時計の場所を空けたままにせず、低いコントラストの印で埋める（監査 S4）。
-                        // 印の文字は読ませず、名前だけを読む。
-                        None => this
-                            .role(Role::Label)
-                            .aria_label(what)
-                            .opacity(color::opacity("half"))
-                            .child(ELAPSED_IDLE),
-                    }
-                }),
-        )
+        .when(show_elapsed, |this| {
+            this.child(
+                div()
+                    .id("band-elapsed")
+                    .flex_none()
+                    .w(color::width("clock"))
+                    .text_sm()
+                    .text_color(color::muted())
+                    .map(|this| {
+                        let what = core(lang, keys::BAND_ELAPSED);
+                        match elapsed {
+                            Some(elapsed) => this
+                                .aria_label(format!("{what} {elapsed}"))
+                                .tooltip(move |window, cx| Tooltip::new(what).build(window, cx))
+                                .child(elapsed),
+                            // 止まっている間も時計の場所を空けたままにせず、低いコントラストの印で埋める（監査 S4）。
+                            // 印の文字は読ませず、名前だけを読む。
+                            None => this
+                                .role(Role::Label)
+                                .aria_label(what)
+                                .opacity(color::opacity("half"))
+                                .child(ELAPSED_IDLE),
+                        }
+                    }),
+            )
+        })
         .child(preset_chip(preset, lang))
         .children(badges.into_iter().map(badge))
         .when_some(on_open_muted, |this, on_open| {

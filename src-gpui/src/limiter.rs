@@ -98,12 +98,14 @@ impl LimiterPanel {
     /// `locked` は操作ロック中。エンジンが断るので、先に操作を止めて理由を出す。
     /// `reduction` は画面が1回だけ決めた「いま抑えている量」の出し先（`peak::reduction`）。カードに出すのは
     /// `Card` のときだけで、「いまの効き」の列が出している間（`Effect`）は出さない。
+    /// `inline_meter` は音楽鑑賞で独立の「いまの効き」カードを出さず、このカード内に1本の抑制量バーを統合する値。
     pub fn render(
         &self,
         lang: Lang,
         music: bool,
         locked: bool,
         reduction: Option<peak::Reduction>,
+        inline_meter: Option<(SharedString, f32)>,
         send: OnCommand,
     ) -> impl IntoElement {
         let limit = self.limit;
@@ -165,6 +167,38 @@ impl LimiterPanel {
                         keys::TRUE_PEAK_REDUCTION,
                         &[("db", &tenth(db))],
                     )))
+                })
+                .when_some(inline_meter, |this, (shown, db)| {
+                    this.child(
+                        div()
+                            .id("peak-inline-effect")
+                            .role(Role::Meter)
+                            .aria_label(core(lang, keys::EFFECT_TITLE))
+                            .aria_value(shown.clone())
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .text_sm()
+                                    .child(
+                                        div()
+                                            .text_color(crate::color::muted())
+                                            .child(core(lang, keys::EFFECT_TITLE)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(shown),
+                                    ),
+                            )
+                            .child(crate::part::gauge(Some(db))),
+                    )
                 })
                 .child(
                     div()

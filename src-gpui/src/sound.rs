@@ -111,6 +111,15 @@ pub struct EffectScreen {
     pub running: bool,
 }
 
+/// 音楽鑑賞の「大きな音を抑える」へ渡す画面の状態。
+pub struct MusicPeakView<'a> {
+    pub locked: bool,
+    pub running: bool,
+    pub reduction: Option<peak::Reduction>,
+    pub reductions: &'a Reductions,
+    pub now: Instant,
+}
+
 pub struct SoundPage {
     /// エンジンから読んだ今の設定。まだ読めていなければ `None`（操作させない）。
     current: Option<Sound>,
@@ -473,11 +482,57 @@ impl SoundPage {
             .when(part == Part::Peak, |this| {
                 // 「いま抑えている量」は true-peak 制限だけが持つ。音楽鑑賞は配信用出力が無いため true-peak 制限を出さないが、
                 // 以前の保存で ON のままなら、OFF にできるように出す。
-                this.child(self.peak.render(lang, music, locked, None, send.clone()))
-                    .when(!music || self.true_peak.enabled() == Some(true), |this| {
-                        this.child(self.true_peak.render(lang, music, locked, reduction, send))
-                    })
+                this.child(
+                    self.peak
+                        .render(lang, music, locked, None, None, send.clone()),
+                )
+                .when(!music || self.true_peak.enabled() == Some(true), |this| {
+                    this.child(
+                        self.true_peak
+                            .render(lang, music, locked, reduction, None, send),
+                    )
+                })
             })
+    }
+
+    /// 音楽鑑賞の「大きな音を抑える」。独立した「いまの効き」カードは出さず、ON で動作中のときだけ
+    /// 抑制量ゲージを同じカード内へ統合して3重表示を無くす。
+    pub fn render_music_peak(
+        &self,
+        lang: Lang,
+        view: MusicPeakView<'_>,
+        send: OnCommand,
+    ) -> impl IntoElement {
+        let MusicPeakView {
+            locked,
+            running,
+            reduction,
+            reductions,
+            now,
+        } = view;
+        let Some(_) = self.current else {
+            return div()
+                .text_sm()
+                .text_color(color::muted())
+                .child(core(lang, keys::SOUND_UNREAD_MUSIC))
+                .into_any_element();
+        };
+        let inline = (running && self.peak.enabled() == Some(true)).then(|| {
+            let shown = crate::home::value(chain::shown(true, reductions.peak.held(now)), lang);
+            (shown, reductions.peak.gauge())
+        });
+        crate::part::stack()
+            .child(
+                self.peak
+                    .render(lang, true, locked, None, inline, send.clone()),
+            )
+            .when(self.true_peak.enabled() == Some(true), |this| {
+                this.child(
+                    self.true_peak
+                        .render(lang, true, locked, reduction, None, send),
+                )
+            })
+            .into_any_element()
     }
 
     /// 右の列の「いまの効き」（DESIGN.md 10.9）。その子の処理がいま下げている量を、ゲージと数で出す。

@@ -333,29 +333,24 @@ fn cursor_quad(bounds: Bounds<Pixels>, at: f32) -> PaintQuad {
 }
 
 /// 音楽鑑賞の舞台に渡す値。文言は呼ぶ側が選んで渡す。
+/// 通常の実行状態と経路は上の帯と重複するためここには重ねず、比較中・無音・未接続などの注意だけを `notice` で出す。
 pub struct MusicStage {
     /// 利用者の演出の設定。
     pub visuals_enabled: bool,
     pub reduce_motion: bool,
     /// この描画の時点のオーロラ。
     pub aurora: AuroraState,
-    /// 再生元と出力先（`入力 → 出力`）。接続していなければ `None`。
-    pub route: Option<SharedString>,
-    /// `route` が無いときに、経路の代わりに出す文。
-    pub route_label: SharedString,
-    /// 状態の札の文。比較中（`bypassed`）は、比較中と分かる文を渡す。
-    pub status: SharedString,
+    /// 比較中・無音・経路の未設定など、上の帯とは別に伝えたい短い札。通常時は `None`。
+    pub notice: Option<SharedString>,
     /// VST を外して原音と比べている。
     pub bypassed: bool,
     pub connect_label: SharedString,
     pub visuals_label: SharedString,
-    /// オーロラを切っているときに、代わりに出す文。
-    pub off_note: SharedString,
     pub lang: Lang,
 }
 
-/// 音楽鑑賞のホームの主役の区画。経路と状態の行の下に、多層のオーロラを出す。
-/// `on_connect` は接続の設定へ移り、`on_visuals` は演出の ON/OFF をその場で切り替える。
+/// 音楽鑑賞のホームの主役の区画。見出しの右にアイコンの操作（接続設定・演出ON/OFF）を置き、
+/// 演出 ON のときだけ多層のオーロラを出す（OFF のときは見出しの1行だけに畳む）。
 pub fn music_stage(
     stage: MusicStage,
     on_connect: impl Fn(&mut Window, &mut App) + 'static,
@@ -365,16 +360,12 @@ pub fn music_stage(
         visuals_enabled,
         reduce_motion,
         aurora,
-        route,
-        route_label,
-        status,
+        notice,
         bypassed,
         connect_label,
         visuals_label,
-        off_note,
         lang,
     } = stage;
-    let connected = route.is_some();
     let badge = if bypassed {
         color::warning()
     } else {
@@ -390,33 +381,27 @@ pub fn music_stage(
                 .text_color(color::muted())
                 .flex_shrink_0(),
         )
-        .child(
-            div()
-                .flex_1()
-                // 狭い窓では経路の名前をつぶさず、札とボタンを次の行へ送る。
-                .min_w(color::width("flex-min"))
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .when(!connected, |this| this.text_color(color::muted()))
-                .child(route.unwrap_or(route_label)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .px_2()
-                .rounded_full()
-                .border_1()
-                .border_color(badge)
-                .text_xs()
-                .text_color(color::foreground())
-                .child(status),
-        )
+        .when_some(notice, |this, text| {
+            this.child(
+                div()
+                    .flex_none()
+                    .px_2()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(badge)
+                    .text_xs()
+                    .text_color(color::foreground())
+                    .child(text),
+            )
+        })
+        .child(div().flex_1())
         .child(
             Button::new("music-stage-connect")
                 .outline()
                 .small()
                 .icon(IconName::Cable)
-                .label(connect_label)
+                .tooltip(connect_label.clone())
+                .accessibility_label(connect_label)
                 .on_click(move |_, window, cx| on_connect(window, cx)),
         )
         .child(
@@ -424,7 +409,8 @@ pub fn music_stage(
                 .outline()
                 .small()
                 .icon(IconName::Sparkles)
-                .label(visuals_label)
+                .tooltip(visuals_label.clone())
+                .accessibility_label(visuals_label)
                 .selected(visuals_enabled)
                 .toggled(visuals_enabled)
                 .on_click(move |_, window, cx| on_visuals(window, cx)),
@@ -435,7 +421,7 @@ pub fn music_stage(
         .aria_label(core(lang, keys::FLOW_MUSIC))
         .child(header);
     if !visuals_enabled {
-        return panel.child(crate::part::note(off_note));
+        return panel;
     }
     let has_wave = aurora.has_wave();
     let graph = canvas(
@@ -604,17 +590,25 @@ fn paint_aurora(bounds: Bounds<Pixels>, energy: f32, window: &mut Window) {
 }
 
 /// 声の通り道の段を押した先。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Goto {
     Sound(Part),
     Vst,
 }
 
-/// 音楽の通り道の段を押した先。
+/// 音楽のエフェクト画面の上部バーの行き先（音の通り道の各段＋右端のプリセット）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MusicGoto {
     Vst,
     Peak,
+    Presets,
+}
+
+/// 音楽のエフェクト画面の上部バー右端に置くプリセットのタブ。
+pub struct MusicPresetsTab {
+    pub label: &'static str,
+    pub count: usize,
+    pub active: bool,
 }
 
 /// 音楽の通り道の1段。
@@ -655,41 +649,140 @@ pub fn voice_path(
     on_open: impl Fn(Goto, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     signal_path(
-        "voice-path",
-        core(lang, keys::VOICE_PATH),
-        [IconName::MicVocal, IconName::Cast],
-        stages,
-        lang,
+        PathBar {
+            id: "voice-path",
+            label: core(lang, keys::VOICE_PATH),
+            ends: [IconName::MicVocal, IconName::Cast],
+            stages,
+            active: None,
+            trailing: None,
+            lang,
+        },
         on_open,
     )
 }
 
-/// 再生元から聴く先まで、音楽が通る順に段を並べる。`label` は区画の読み上げの名前。
+/// 再生元から聴く先まで、音楽が通る順に段を並べ、右端にプリセットへの切り替えを統合する。
+/// 左サブ一覧との二重ナビを無くし、今開いている項目（`active`）を選択状態で示す。
 pub fn music_path(
     stages: Vec<MusicStageItem>,
+    active: MusicGoto,
+    presets: MusicPresetsTab,
     lang: Lang,
     label: &'static str,
     on_open: impl Fn(MusicGoto, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    signal_path(
-        "music-path",
-        label,
-        [IconName::Music, IconName::Headphones],
-        stages,
+    let on_open = Rc::new(on_open);
+    let on_presets = on_open.clone();
+    let presets_tint = if presets.active {
+        color::primary()
+    } else {
+        color::muted()
+    };
+    let presets_count = presets.count.to_string();
+    let presets_spoken = core_with(
         lang,
-        on_open,
+        keys::VOICE_PATH_STAGE,
+        &[("name", &presets.label), ("value", &presets_count.as_str())],
+    );
+    let presets_tab = div()
+        .flex()
+        .items_center()
+        .gap(px(PATH_GAP))
+        .pl_1()
+        .child(
+            div()
+                .w(px(1.))
+                .h(px(28.))
+                .bg(color::border())
+                .flex_shrink_0(),
+        )
+        .child(
+            Button::new("path-presets")
+                .ghost()
+                .selected(presets.active)
+                .h(px(STAGE_HEIGHT))
+                .tooltip(presets_spoken.clone())
+                .accessibility_label(presets_spoken)
+                .on_click(move |_, window, cx| on_presets(MusicGoto::Presets, window, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Icon::new(IconName::ListMusic)
+                                        .small()
+                                        .text_color(presets_tint),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(presets_tint)
+                                        .child(presets_count),
+                                ),
+                        )
+                        .child(div().w(px(STAGE_GAUGE_WIDTH)).my_0p5().h(px(2.)))
+                        .child(
+                            div()
+                                .h(px(STAGE_NAME_HEIGHT))
+                                .text_xs()
+                                .line_height(relative(1.5))
+                                .when(presets.active, |this| {
+                                    this.font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(color::foreground())
+                                })
+                                .when(!presets.active, |this| this.text_color(color::muted()))
+                                .child(presets.label),
+                        ),
+                ),
+        )
+        .into_any_element();
+    signal_path(
+        PathBar {
+            id: "music-path",
+            label,
+            ends: [IconName::Music, IconName::Headphones],
+            stages,
+            active: Some(active),
+            trailing: Some(presets_tab),
+            lang,
+        },
+        move |goto, window, cx| on_open(goto, window, cx),
     )
 }
 
-/// 通り道の帯。両端のアイコン（入り口と送り先）の間に、矢印で段をつなぐ。
-fn signal_path<G: Copy + 'static>(
+/// `signal_path` の表示内容。
+struct PathBar<G> {
     id: &'static str,
     label: &'static str,
-    [from, to]: [IconName; 2],
+    ends: [IconName; 2],
     stages: Vec<Stage<G>>,
+    active: Option<G>,
+    trailing: Option<AnyElement>,
     lang: Lang,
+}
+
+/// 通り道の帯。両端のアイコン（入り口と送り先）の間に、矢印で段をつなぐ。
+fn signal_path<G: Copy + PartialEq + 'static>(
+    bar: PathBar<G>,
     on_open: impl Fn(G, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let PathBar {
+        id,
+        label,
+        ends: [from, to],
+        stages,
+        active,
+        trailing,
+        lang,
+    } = bar;
     let on_open = Rc::new(on_open);
     let arrow = || {
         Icon::new(IconName::ChevronRight)
@@ -707,13 +800,14 @@ fn signal_path<G: Copy + 'static>(
         .child(Icon::new(from).text_color(color::muted()).flex_shrink_0())
         .children(stages.into_iter().flat_map(|stage| {
             let on_open = on_open.clone();
+            let chosen = active == Some(stage.goto);
             let (value, spoken) = unread_or(stage.value, lang);
             let label = core_with(
                 lang,
                 keys::VOICE_PATH_STAGE,
                 &[("name", &stage.name), ("value", &spoken)],
             );
-            let tint = if stage.on {
+            let tint = if stage.on || chosen {
                 color::primary()
             } else {
                 color::muted()
@@ -723,6 +817,7 @@ fn signal_path<G: Copy + 'static>(
                 arrow().into_any_element(),
                 Button::new(stage.id)
                     .ghost()
+                    .selected(chosen)
                     .flex_1()
                     .when(wraps, |this| this.min_w_0())
                     .h(px(STAGE_HEIGHT))
@@ -764,7 +859,11 @@ fn signal_path<G: Copy + 'static>(
                                     .h(px(STAGE_NAME_HEIGHT))
                                     .text_xs()
                                     .line_height(relative(1.5))
-                                    .text_color(color::muted())
+                                    .when(chosen, |this| {
+                                        this.font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(color::foreground())
+                                    })
+                                    .when(!chosen, |this| this.text_color(color::muted()))
                                     .text_center()
                                     // Button の中は折り返さない（whitespace_nowrap）ので、空白のある名前だけ折り返す。
                                     .when(wraps, |this| this.whitespace_normal().line_clamp(2))
@@ -776,6 +875,7 @@ fn signal_path<G: Copy + 'static>(
         }))
         .child(arrow())
         .child(Icon::new(to).text_color(color::muted()).flex_shrink_0())
+        .children(trailing)
 }
 
 #[cfg(test)]
@@ -842,6 +942,14 @@ mod tests {
             &MUSIC_STAGE_KEYS,
             HOME_PAGE_AT_MIN_WINDOW - shell::SUBNAV_WIDTH,
         );
+    }
+
+    /// 音楽のエフェクト画面は左サブ一覧を廃して上部バーに「VST → 大きな音を抑える ｜ プリセット」を統合した。
+    /// 3つの項目が最小の窓幅（左レールと右の安全列を除く）に日英とも収まることを確認する。
+    #[test]
+    fn unified_music_effects_bar_fits_at_the_min_window() {
+        let all = [MUSIC_STAGE_KEYS[0], MUSIC_STAGE_KEYS[1], keys::MODES_TITLE];
+        assert_stage_names_fit(&all, HOME_PAGE_AT_MIN_WINDOW);
     }
 
     fn assert_stage_names_fit(stage_keys: &[&'static str], page: f32) {

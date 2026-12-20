@@ -145,6 +145,7 @@ impl PresetsPanel {
         let has_presets = !names.is_empty();
         let manage = Button::new("music-setup-manage")
             .label(core(lang, keys::MUSIC_PRESET_MANAGE))
+            .icon(IconName::SlidersHorizontal)
             .ghost()
             .small()
             .on_click(move |_, window, cx| on_manage(window, cx));
@@ -172,23 +173,6 @@ impl PresetsPanel {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .when_some(current, |this, name| {
-                    this.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .min_w_0()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(Icon::new(IconName::Check).xsmall())
-                            .child(div().min_w_0().truncate().child(core_with(
-                                lang,
-                                keys::MUSIC_PRESET_ACTIVE,
-                                &[("name", &name)],
-                            ))),
-                    )
-                })
                 .when(!has_presets, |this| {
                     this.child(note(core(lang, keys::MUSIC_PRESET_EMPTY)))
                 })

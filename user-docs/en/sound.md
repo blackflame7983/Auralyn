@@ -25,7 +25,7 @@ uiLabels: ["Sound", "Noise reduction", "Shape voice", "Standard", "Warm", "Brigh
 4. Adjust values in each VST's editor. For a loaded VST, open “Learn more” on the row to see the file location. A VST that cannot be loaded shows the location under the row.
 5. Use “Bypass VST” to listen with and without external VST effects.
 
-VSTs that failed during the scan appear under “VSTs that couldn’t load” on the right, with the reason and location. After you fix the cause, press “Retry” on that row to check that file again. Retry is unavailable while a scan is running.
+VSTs that failed during the scan appear under “VSTs that couldn’t load” on the right for voice, or in “Plugin management” under “Settings” for listening to music (with a notice on the music “VST” screen), showing the reason and location. After you fix the cause, press “Retry” on that row to check that file again. Retry is unavailable while a scan is running.
 
 While the saved chain is protected, current VST changes are not saved automatically. Read the notice on screen.
 
