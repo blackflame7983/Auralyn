@@ -71,7 +71,9 @@ impl Engine {
                         .as_ref()
                         .is_some_and(|s| !s.source.supports_bundle_capture()))
                 || matches!(&cmd, Command::LiveMode { request } if !matches!(request,
-                    crate::audio_engine::live_modes::Request::Snapshot | crate::audio_engine::live_modes::Request::Disarm { .. })))
+                    crate::audio_engine::live_modes::Request::Snapshot
+                    | crate::audio_engine::live_modes::Request::Disarm { .. }
+                    | crate::audio_engine::live_modes::Request::Select { .. })))
         {
             self.send_error("この入力は歌・雑談モードや配信状態の保存に未対応です。音声設定で入力を確認してください".into());
             return;
@@ -521,7 +523,15 @@ impl Engine {
                         self.select_live_mode(crate::audio_engine::live_modes::Mode::Talk)
                     }
                     crate::audio_engine::live_modes::Request::Select { name, config, .. } => {
-                        self.select_live_preset(name, config)
+                        if music {
+                            // 音楽入力では声向け内蔵処理を通さないため、プリセット適用の完了だけを即時反映する。
+                            let running = self.processing_running();
+                            self.live_modes
+                                .select_preset(name, config)
+                                .map(|_| self.live_modes.settle_immediately(running))
+                        } else {
+                            self.select_live_preset(name, config)
+                        }
                     }
                     crate::audio_engine::live_modes::Request::Save { .. }
                     | crate::audio_engine::live_modes::Request::BindProfile { .. }
@@ -607,6 +617,12 @@ impl Engine {
                             .as_ref()
                             .and_then(|d| d.id.clone());
                         self.live_modes.bound = Some(bound);
+                        if self.input_source.as_ref().is_some_and(|s| {
+                            s.source.purpose() == crate::input_source::Purpose::Music
+                        }) {
+                            self.live_modes
+                                .settle_immediately(self.processing_running());
+                        }
                         self.send_response(Response::Started {
                             sample_rate: self.current_sample_rate as u32,
                             buffer_size: self.current_block_size as u32,

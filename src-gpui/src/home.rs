@@ -349,8 +349,6 @@ pub struct MusicStage {
     pub bypassed: bool,
     pub connect_label: SharedString,
     pub visuals_label: SharedString,
-    /// 静かなオーロラに重ねる一言。
-    pub calm_note: SharedString,
     /// オーロラを切っているときに、代わりに出す文。
     pub off_note: SharedString,
     pub lang: Lang,
@@ -373,7 +371,6 @@ pub fn music_stage(
         bypassed,
         connect_label,
         visuals_label,
-        calm_note,
         off_note,
         lang,
     } = stage;
@@ -460,7 +457,7 @@ pub fn music_stage(
         },
     )
     .size_full();
-    // 静かなときも波があるときも同じ高さにして、一言は舞台の中に重ねる（下の段を動かさない）。
+    // 静かなときも波があるときも同じ高さにし、停止中・無音時は静かなオーロラの地平だけを見せる。
     let area = div()
         .id("music-stage-graph")
         .relative()
@@ -471,15 +468,7 @@ pub fn music_stage(
         area.role(Role::Image)
             .aria_label(core(lang, keys::FLOW_GRAPH))
     } else {
-        area.child(
-            div()
-                .absolute()
-                .left_0()
-                .bottom_0()
-                .px_2()
-                .pb_1()
-                .child(crate::part::note(calm_note)),
-        )
+        area
     })
 }
 
@@ -489,15 +478,15 @@ fn rise_y(bounds: Bounds<Pixels>, level: f32, span: f32) -> Pixels {
     bounds.origin.y + bounds.size.height - px(HORIZON_BAND) - room * (level.clamp(0., 1.) * span)
 }
 
-/// 起伏の列を、舞台の横幅いっぱいの長さ（[`AURORA_HISTORY`]）にならす。
-/// 足りない古い側は地平（0）で埋め、左から立ち上がるように見せる。
-fn smoothed_history(aurora: &AuroraState) -> Vec<f32> {
+/// 起伏の列を、舞台の横幅いっぱいの長さ（[`AURORA_HISTORY`]）に並べ、指定幅の移動平均でならす。
+/// 足りない古い側は地平（0）で埋め、右端（いまの音）から左へ流れるように見せる。
+fn smoothed_history(aurora: &AuroraState, radius: usize) -> Vec<f32> {
     let samples = aurora.samples();
     let mut full = vec![0.; AURORA_HISTORY.saturating_sub(samples.len())];
     full.extend(samples);
     (0..full.len())
         .map(|i| {
-            let around = &full[i.saturating_sub(SMOOTHING)..(i + SMOOTHING + 1).min(full.len())];
+            let around = &full[i.saturating_sub(radius)..(i + radius + 1).min(full.len())];
             around.iter().sum::<f32>() / around.len() as f32
         })
         .collect()
@@ -516,19 +505,20 @@ fn trace(path: &mut PathBuilder, points: &[Point<Pixels>]) {
     path.line_to(last);
 }
 
-/// 3層のオーロラ：奥の広い幕・手前の幕・手前の幕の稜線。位相が進むと、うねりが流れる。
+/// 3層のオーロラ：奥の広いフレーズ幕・手前のリズム幕・稜線。
+/// 人工的なサイン波は掛けず、実際の音の強弱（右端がいま、左が直前）をそのまま2つの時間幅で描く。
 fn paint_curtains(bounds: Bounds<Pixels>, aurora: &AuroraState, crest: Hsla, window: &mut Window) {
-    let samples = smoothed_history(aurora);
-    let (phase, afterglow) = (aurora.phase(), aurora.afterglow());
-    let last = samples.len().saturating_sub(1).max(1) as f32;
-    // `wave` は横の位置（左端が 0、右端が 1 周ぶんの角度）から、起伏に掛ける割合を決める。
-    let curtain = |span: f32, wave: &dyn Fn(f32) -> f32| -> Vec<Point<Pixels>> {
+    let front_samples = smoothed_history(aurora, SMOOTHING);
+    let back_samples = smoothed_history(aurora, SMOOTHING * 3);
+    let afterglow = aurora.afterglow();
+    let last = front_samples.len().saturating_sub(1).max(1) as f32;
+    let curtain = |samples: &[f32], span: f32| -> Vec<Point<Pixels>> {
         samples
             .iter()
             .enumerate()
             .map(|(i, &sample)| {
                 let at = i as f32 / last;
-                let level = sample * wave(at * std::f32::consts::TAU) * afterglow;
+                let level = sample * afterglow;
                 point(
                     bounds.origin.x + bounds.size.width * at,
                     rise_y(bounds, level, span),
@@ -536,10 +526,8 @@ fn paint_curtains(bounds: Bounds<Pixels>, aurora: &AuroraState, crest: Hsla, win
             })
             .collect()
     };
-    let back = curtain(BACK_SPAN, &|t| 0.65 + 0.35 * (t * 2.2 + phase * 0.7).sin());
-    let front = curtain(FRONT_SPAN, &|t| {
-        0.78 + 0.22 * (t * 3.8 - phase * 1.15).sin()
-    });
+    let back = curtain(&back_samples, BACK_SPAN);
+    let front = curtain(&front_samples, FRONT_SPAN);
     let bottom = bounds.origin.y + bounds.size.height;
     window.with_content_mask(Some(ContentMask { bounds }), |window| {
         for (points, paint) in [

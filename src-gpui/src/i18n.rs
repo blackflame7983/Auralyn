@@ -854,7 +854,6 @@ pub mod keys {
     pub const MUSIC_NO_ROUTE: &str = "music.noRoute";
     pub const MUSIC_ROUTE_LOADING: &str = "music.routeLoading";
     pub const MUSIC_ROUTE_FAILED: &str = "music.routeFailed";
-    pub const MUSIC_STAGE_CALM: &str = "music.stageCalm";
     pub const MUSIC_STAGE_OFF: &str = "music.stageOff";
     pub const MUSIC_VISUALS_TOGGLE: &str = "music.visualsToggle";
     pub const EFFECTS_OPEN: &str = "gpuiShell.effectsOpen";
@@ -865,7 +864,7 @@ pub mod keys {
     pub const AUTOSTART_NOTE: &str = "gpuiShell.autostartNote";
     pub const AUTOSTART_SAVE_FAILED: &str = "gpuiShell.autostartSaveFailed";
     #[cfg(test)]
-    pub const ALL: [&str; 852] = [
+    pub const ALL: [&str; 851] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1708,7 +1707,6 @@ pub mod keys {
         MUSIC_NO_ROUTE,
         MUSIC_ROUTE_LOADING,
         MUSIC_ROUTE_FAILED,
-        MUSIC_STAGE_CALM,
         MUSIC_STAGE_OFF,
         MUSIC_VISUALS_TOGGLE,
         EFFECTS_OPEN,

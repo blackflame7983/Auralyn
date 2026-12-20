@@ -178,3 +178,28 @@ fn only_part_sets_max_widths_in_px() {
         "color::width の名前か part::columns を使ってください: {offenders:?}"
     );
 }
+
+/// GPUI のプリセット保存は接続設定（`audio_config`）を含めないため、接続込み検査を行う
+/// `capture_current_profile` を直接呼ばない（音楽用途の保存が拒否される再発を防ぐ）。
+#[test]
+fn gpui_does_not_call_capture_current_profile() {
+    let offenders = outside_part(|text| text.contains("capture_current_profile("));
+    assert!(
+        offenders.is_empty(),
+        "src-gpui から capture_current_profile を呼ばないでください: {offenders:?}"
+    );
+}
+
+/// `Level::new` の第3引数は既定位置（目印・ダブルクリック・↶ で戻る先）であり、保存済みの現在値ではない。
+/// 保存済みの音量（`levels.`）を渡すと再起動のたびに 100% に戻らなくなるため、`.set` / `.sync` で反映する。
+#[test]
+fn level_default_is_not_saved_levels() {
+    let offenders = outside_part(|text| {
+        text.lines()
+            .any(|line| line.contains("Level::new(") && line.contains("levels."))
+    });
+    assert!(
+        offenders.is_empty(),
+        "Level::new には既定値（100.0 等）を渡し、保存済みの値は .set() で反映してください: {offenders:?}"
+    );
+}

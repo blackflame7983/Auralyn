@@ -302,12 +302,17 @@ impl AudioHost {
     }
     pub fn live_modes(&mut self, mut request: Request) -> Result<Snapshot> {
         anyhow::ensure!(
-            matches!(&request, Request::Snapshot | Request::Disarm { .. })
-                || self
-                    .active_config
-                    .as_ref()
-                    .and_then(|c| c.input_source.as_ref())
-                    .is_none_or(|s| *s == crate::input_source::Config::default()),
+            matches!(
+                &request,
+                Request::Snapshot
+                    | Request::Disarm { .. }
+                    | Request::Select { .. }
+                    | Request::Recover { .. }
+            ) || self
+                .active_config
+                .as_ref()
+                .and_then(|c| c.input_source.as_ref())
+                .is_none_or(|s| *s == crate::input_source::Config::default()),
             "この入力は歌・雑談モードに未対応です。音声設定で入力を確認してください"
         );
         if matches!(request, Request::Snapshot) && self.mode_vst.blocked() {
@@ -724,5 +729,63 @@ mod tests {
         assert!(host.builtin_effects(make()).is_err());
         assert!(host.child.is_none());
         assert!(!host.live_modes.armed); // 既存engine不在の確実終了回収は従来どおり失効する。
+    }
+    #[test]
+    fn music_input_allows_select_and_recover_but_blocks_voice_modes() {
+        let mut host = AudioHost::new(std::env::temp_dir().join("auralyn-music-live-modes-test"));
+        host.active_config = Some(ActiveAudioConfig {
+            input_source: Some(crate::input_source::Config::Device {
+                purpose: crate::input_source::Purpose::Music,
+            }),
+            host: "ASIO".into(),
+            input: Some("VAIO".into()),
+            output: Some("Headphones".into()),
+            input_id: None,
+            output_id: None,
+            buffer_size: Some(256),
+            sample_rate: Some(48_000),
+            routing: None,
+        });
+        for voice_request in [
+            Request::SingingOn {
+                intent: intent(&host, 1),
+            },
+            Request::TalkOn {
+                intent: intent(&host, 2),
+            },
+            Request::Arm {
+                intent: intent(&host, 3),
+            },
+        ] {
+            let err = host.live_modes(voice_request).unwrap_err().to_string();
+            assert!(
+                err.contains("歌・雑談モードに未対応"),
+                "声専用操作は音楽入力で拒否されること: {err}"
+            );
+        }
+        // プリセット切替（Select）と復旧（Recover）は入力種別ガードで弾かれない。
+        let select_err = host
+            .live_modes(Request::Select {
+                intent: intent(&host, 4),
+                name: "MusicPreset".into(),
+                config: Default::default(),
+                plugins: Some(vec![]),
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !select_err.contains("歌・雑談モードに未対応"),
+            "音楽入力のプリセット適用は入力種別で拒否されないこと: {select_err}"
+        );
+        let recover_err = host
+            .live_modes(Request::Recover {
+                expected_epoch: host.live_modes.epoch.clone(),
+            })
+            .unwrap_err()
+            .to_string();
+        assert!(
+            !recover_err.contains("歌・雑談モードに未対応"),
+            "音楽入力の復旧は入力種別で拒否されないこと: {recover_err}"
+        );
     }
 }

@@ -272,8 +272,11 @@ impl MainView {
         let music = engine.workspace.purpose == Purpose::Music;
         let levels = engine.workspace.levels;
         desktop::set_dark_title(window, color::theme() != Theme::Light);
-        let input_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), levels.input * 100.0);
-        let output_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), levels.output * 100.0);
+        let input_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        let output_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        // 既定位置（目印・ダブルクリック・↶ で戻る先）は常に 100% に保ち、保存済みの値だけを初期位置に反映する。
+        input_gain.set(levels.input * 100.0, window, cx);
+        output_gain.set(levels.output * 100.0, window, cx);
         cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             this.engine.send(Command::SetInputGain(value.end() / 100.0));
@@ -814,7 +817,7 @@ impl MainView {
         self.aurora.update(
             self.visuals_enabled,
             self.phase.running(),
-            self.processed.state() != MeterState::Live,
+            self.muted || self.processed.state() != MeterState::Live,
             self.processed.smoothed(),
             dt,
             reduce_motion,
@@ -1720,7 +1723,6 @@ impl MainView {
                 bypassed,
                 connect_label: core(lang, keys::MUSIC_CONNECT_SETTINGS).into(),
                 visuals_label: core(lang, keys::MUSIC_VISUALS_TOGGLE).into(),
-                calm_note: core(lang, keys::MUSIC_STAGE_CALM).into(),
                 off_note: core(lang, keys::MUSIC_STAGE_OFF).into(),
                 lang,
             },

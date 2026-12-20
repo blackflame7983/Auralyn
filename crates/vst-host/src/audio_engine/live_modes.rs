@@ -402,6 +402,23 @@ impl Controller {
         self.shared.completed.store(0, Ordering::Release);
         self.revision
     }
+    /// 音楽入力のように声向け内蔵処理（`RtVoice`）を通さない経路で、選択済みプリセットを即時完了にする。
+    pub(crate) fn settle_immediately(&mut self, running: bool) {
+        if !running {
+            return;
+        }
+        if let Some(mode) = self.target {
+            self.applied = Some(mode);
+            self.completed = self.revision;
+            self.in_flight = None;
+            self.shared
+                .accepted
+                .fetch_max(self.revision, Ordering::Release);
+            self.shared
+                .completed
+                .fetch_max(self.revision, Ordering::Release);
+        }
+    }
     pub(crate) fn next(&mut self, running: bool) -> Option<Job> {
         if let Some(job) = &self.in_flight {
             if self.shared.completed.load(Ordering::Acquire) == job.revision {
@@ -1123,5 +1140,18 @@ mod tests {
         ] {
             assert!(guard(true, Some(&bound), &command).is_ok());
         }
+    }
+
+    #[test]
+    fn music_preset_settles_immediately_without_rt_voice() {
+        let mut controller = Controller::new();
+        controller
+            .select_preset("MusicWarm".into(), Config::default())
+            .unwrap();
+        controller.settle_immediately(true);
+        let snap = controller.snapshot("e1".into(), true);
+        assert_eq!(snap.phase, "settled");
+        assert_eq!(snap.preset.as_deref(), Some("MusicWarm"));
+        assert!(controller.next(true).is_none());
     }
 }

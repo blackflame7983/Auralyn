@@ -170,7 +170,7 @@ impl Control {
     }
 
     /// 今の並び（中の設定を取り直す）と音づくりを、構成の形にする。接続は含めない
-    /// （GPUI 版は入出力の音量・チャンネルを 保存した構成の形（dB）で持たないので、違う値を保存しないため）。
+    /// （GPUI 版は入出力の音量・チャンネルを保存した構成の形（dB）で持たないので、違う値を保存しないため）。
     pub(super) fn capture_profile(&mut self, name: &str) -> anyhow::Result<presets::Preset> {
         // 子が落ちていると既定の音づくりが読めてしまうので、先に読み直す。
         self.recover();
@@ -190,19 +190,44 @@ impl Control {
                 class_id: slot.class_id.clone(),
             })
             .collect();
-        let mut preset = vst_host_lib::profile::capture_current_profile(
-            &mut self.host,
-            name.to_owned(),
-            plugins,
-            None,
-        )
-        .map_err(anyhow::Error::msg)?;
-        preset.audio_config = None;
+        // 音楽鑑賞は接続・声向け内蔵処理を含めず、VST の並びだけを保存する。
         if self.purpose == Purpose::Music {
-            preset.builtin_fx = None;
-            preset.noise_control = None;
+            return Ok(presets::Preset {
+                schema_version: 2,
+                name: name.to_owned(),
+                plugins_included: Some(true),
+                plugins,
+                audio_config: None,
+                noise_control: None,
+                builtin_fx: None,
+            });
         }
-        Ok(preset)
+        // 声も接続設定は含めないため、`capture_current_profile`（接続込みの検査）を通さずランタイム統計から組み立てる。
+        let stats = self.host.get_engine_runtime_stats()?;
+        let noise_control = presets::ProfileNoiseControl {
+            enabled: stats.noise_reduction_enabled,
+            mode: stats.noise_reduction_mode,
+            strength: stats.noise_control_strength,
+            voice_guard: stats.noise_voice_guard,
+            learned_profile: None,
+        };
+        let builtin_fx = presets::ProfileBuiltinFx {
+            preset: stats.built_in_effects_preset,
+            enabled: stats.built_in_effects_enabled,
+            amount: stats.built_in_effects_amount,
+            singing: stats.built_in_singing,
+            reverb: stats.built_in_reverb,
+            deesser: stats.built_in_deesser,
+        };
+        Ok(presets::Preset {
+            schema_version: 2,
+            name: name.to_owned(),
+            plugins_included: Some(true),
+            plugins,
+            audio_config: None,
+            noise_control: Some(noise_control),
+            builtin_fx: Some(builtin_fx),
+        })
     }
 
     pub(super) fn save_profile(&mut self, name: &str, with_vst: bool) {
@@ -761,6 +786,29 @@ mod tests {
         control.apply_profile("B", false);
         assert!(received.try_iter().next().is_none());
         assert_eq!(backup_states(&control), ["B"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn music_profile_capture_omits_audio_and_voice_fields() {
+        let (mut control, _received, root) = control("music-save", Purpose::Music);
+        control.restore(RestorePluginRequest {
+            path: "C:/VST3/Nova.vst3".into(),
+            state: Some("state-nova".into()),
+            bypassed: false,
+            muted: false,
+            gain: 0.75,
+            class_id: None,
+        });
+        control.save_profile("Night", true);
+        let saved = presets::load_preset(&control.config_dir, "Night").unwrap();
+        assert_eq!(saved.name, "Night");
+        assert!(saved.includes_plugin_category());
+        assert_eq!(saved.plugins.len(), 1);
+        assert_eq!(saved.plugins[0].state.as_deref(), Some("state-nova"));
+        assert!(saved.audio_config.is_none());
+        assert!(saved.builtin_fx.is_none());
+        assert!(saved.noise_control.is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

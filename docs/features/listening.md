@@ -1,6 +1,6 @@
 # Listening の機能仕様
 
-[製品方針](../PRODUCT.md)に沿った目標。実装の範囲は[機能マップ](../feature-map.md)、試験結果は[受入記録](../verification/listening-foundation.md)を参照する。
+[製品方針](../PRODUCT.md)に沿った目標。実装の範囲は[機能マップ](../feature-map.md)、各パネルの棚卸しと導線点検は[パネル棚卸しと導線マップ](listening-ux-map.md)、試験結果は[受入記録](../verification/listening-foundation.md)を参照する。
 
 ## 最初の1曲
 

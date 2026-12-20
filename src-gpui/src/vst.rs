@@ -790,8 +790,23 @@ fn row(
             let path = slot.path().to_owned();
             this.child(
                 Button::new(SharedString::from(format!("{prefix}-favorite-{}", slot.id)))
-                    .label(if starred { "★" } else { "☆" })
-                    .ghost()
+                    .when(starred, |button| {
+                        button
+                            .outline()
+                            .border_color(color::warning().opacity(0.6))
+                            .bg(color::warning().opacity(0.14))
+                            .child(
+                                div()
+                                    .text_color(color::warning())
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("★"),
+                            )
+                    })
+                    .when(!starred, |button| {
+                        button
+                            .ghost()
+                            .child(div().text_color(color::muted()).child("☆"))
+                    })
                     .small()
                     .tooltip(label)
                     .accessibility_label(SharedString::from(named_label))
