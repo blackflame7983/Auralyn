@@ -23,6 +23,7 @@ use auralyn_core::design::Theme;
 
 use crate::color;
 use crate::connect::ConnectPage;
+use crate::connect_assist::{AssistAction, ConnectAssist, RouteKey, VerifyContext};
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, ProfileFile, StartWith,
@@ -182,6 +183,11 @@ pub struct MainView {
     output_gain: crate::part::Level,
     /// 表示言語を保存するフォルダ。
     config_dir: PathBuf,
+    /// 音楽鑑賞の非同期環境観測ワーカー（UI スレッドをブロックしない）。
+    env_diag: vst_host_lib::environment_diag::EnvironmentDiagWorker,
+    env_diag_pending: bool,
+    /// 音楽鑑賞の 3 ステップ接続案内・通過確認・チャンネル探索・LKG 差分復旧。
+    connect_assist: ConnectAssist,
     /// スキャンで見つかった VST（届いた順）。追加の候補は、最近足したものを先頭にして入れる。
     candidates: Vec<Candidate>,
     /// 最近足した VST の場所（新しい順、`recent_file`）。
@@ -292,6 +298,7 @@ impl MainView {
         .detach();
         cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+            this.interrupt_pass_through_now();
             this.engine
                 .send(Command::SetOutputGain(value.end() / 100.0));
         })
@@ -609,6 +616,9 @@ impl MainView {
             recent: crate::recent_file::load(&config_dir),
             resort: false,
             favorites: crate::favorite_file::load(&config_dir),
+            connect_assist: ConnectAssist::new(&config_dir, music),
+            env_diag: vst_host_lib::environment_diag::EnvironmentDiagWorker::new(),
+            env_diag_pending: false,
             config_dir,
             connect,
             vst,
@@ -671,8 +681,8 @@ impl MainView {
                 self.engine.send(command);
             }
         }
-        // 接続の画面で ASIO が動いている間だけ、入力チャンネルごとの信号を送らせる。
-        let scan = self.showing_connect()
+        // 接続の画面（またはチャンネル探索中）で ASIO が動いている間だけ、入力チャンネルごとの信号を送らせる。
+        let scan = (self.showing_connect() || self.connect_assist.probe_active())
             && !self.hidden.get()
             && self.phase == Phase::Running
             && self.asio_pair.is_some();
@@ -680,6 +690,15 @@ impl MainView {
             self.channel_scan = scan;
             self.channel_signal.clear();
             self.engine.send(Command::ChannelScan(scan));
+        }
+        // 非同期環境観測ワーカーの完了をノンブロッキングで取り込む。
+        if self.env_diag_pending {
+            if let vst_host_lib::environment_diag::DiagPoll::Ready(snapshot) = self.env_diag.poll()
+            {
+                self.env_diag_pending = false;
+                self.connect_assist.set_snapshot(snapshot);
+                changed = true;
+            }
         }
         // 保持の時間が切れて「来ていない」に変わったときも描き直す。
         let heard = self.channel_signal.heard(Instant::now());
@@ -761,7 +780,7 @@ impl MainView {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         if !self.hidden.get() {
-            if slot.seq != self.level_seq {
+            let fresh_peaks = if slot.seq != self.level_seq {
                 self.level_seq = slot.seq;
                 let at = slot.received_at.unwrap_or_else(Instant::now);
                 self.input.receive(slot.input, at);
@@ -776,7 +795,13 @@ impl MainView {
                     self.sound.guards_voice(),
                     at,
                 );
-            }
+                Some((
+                    slot.input[0].abs().max(slot.input[1].abs()),
+                    slot.output[0].abs().max(slot.output[1].abs()),
+                ))
+            } else {
+                None
+            };
             let now = Instant::now();
             changed |= self.input.tick(now);
             changed |= self.output.tick(now);
@@ -784,7 +809,34 @@ impl MainView {
             changed |= self.reductions.tick(now);
             if self.music {
                 changed |= self.tick_aurora(now, cx.reduce_motion());
+                let should_save_flowing = self.connect_assist.tick(
+                    now,
+                    self.phase == Phase::Running,
+                    self.muted,
+                    self.output_gain.value(cx) > 0.0,
+                    fresh_peaks,
+                    false,
+                );
+                if should_save_flowing {
+                    self.connect_assist.record_flowing(
+                        &self.config_dir,
+                        self.connect.running.as_ref(),
+                        self.asio_pair,
+                    );
+                }
+                if self.connect_assist.is_freezing_lkg() {
+                    changed = true;
+                }
             }
+        } else if self.music {
+            self.connect_assist.tick(
+                Instant::now(),
+                self.phase == Phase::Running,
+                self.muted,
+                self.output_gain.value(cx) > 0.0,
+                None,
+                true,
+            );
         }
         let quiet = self.source_hint.update(
             self.phase.running(),
@@ -793,7 +845,12 @@ impl MainView {
             Instant::now(),
         );
         let shown = self.music && quiet;
-        changed |= std::mem::replace(&mut self.show_source_hint, shown) != shown;
+        let prev_shown = std::mem::replace(&mut self.show_source_hint, shown);
+        if shown && !prev_shown {
+            // 5 秒無音が成立したタイミングで環境スナップショットを更新し、LKG 差分を最新化する。
+            self.refresh_environment(true);
+        }
+        changed |= prev_shown != shown;
         if changed {
             // 音の流れの帯は声だけ。音楽鑑賞はオーロラ（`tick_aurora`）が受け持つ。
             if !self.music {
@@ -970,6 +1027,7 @@ impl MainView {
                     self.message = None;
                 }
                 self.advance(SessionEvent::Started);
+                self.connect_assist.on_route_changed();
                 // 始めた接続を保存したので読み直す（接続の画面の切り替え先と、音楽を聴くかで変わるホーム・音づくり）。
                 self.send(Command::ListDevices);
                 self.reread_peak();
@@ -981,6 +1039,18 @@ impl MainView {
             }
             Notice::ChannelLevels(levels) => {
                 self.channel_signal.record(&levels, Instant::now());
+            }
+            Notice::ChannelScanSample {
+                generation,
+                seq,
+                peaks,
+            } => {
+                self.connect_assist
+                    .ingest_channel_sample(generation, seq, &peaks, Instant::now());
+            }
+            Notice::PassThroughStarted { test_id, result } => {
+                self.connect_assist
+                    .on_pass_through_started(test_id, result, Instant::now());
             }
             Notice::StreamError(message) => {
                 self.audio_stopped();
@@ -1010,6 +1080,9 @@ impl MainView {
             Notice::NotStarted(message) => {
                 self.fail(SessionEvent::StartFailed, keys::START_FAILED, message);
                 self.reread_mix();
+                if self.music {
+                    self.refresh_environment(false);
+                }
             }
             Notice::CableLoop => {
                 let reason = core(self.lang, keys::REASON_CABLE_LOOP).to_owned();
@@ -1029,7 +1102,12 @@ impl MainView {
                 self.first_run = true;
                 self.advance(SessionEvent::NoSavedConfig);
             }
-            Notice::Muted(muted) => self.muted = muted,
+            Notice::Muted(muted) => {
+                self.muted = muted;
+                if muted {
+                    self.connect_assist.interrupt_pass_through();
+                }
+            }
             Notice::Bypassed(bypassed) => self.bypassed = bypassed,
             Notice::Rack(rack) => {
                 self.vst.set_rack(rack, window, cx, Self::send);
@@ -1326,6 +1404,7 @@ impl MainView {
     fn audio_stopped(&mut self) {
         self.restarting = false;
         self.asio_pair = None;
+        self.connect_assist.on_audio_stopped();
         self.prep.audio_changed();
         self.advance(SessionEvent::Stopped);
         self.voice.audio_stopped();
@@ -1428,6 +1507,9 @@ impl MainView {
                 Page::Home | Page::Sound | Page::Settings => {}
             }
         }
+        if self.showing_connect() && page != Page::Settings && page != Page::Connect {
+            self.interrupt_pass_through_now();
+        }
         if self.page == Page::Sound && page != Page::Sound {
             self.leave_sound();
         }
@@ -1476,6 +1558,9 @@ impl MainView {
 
     /// 設定の区切りを決めて、設定の画面を開く。
     fn open_settings(&mut self, section: Section) {
+        if self.showing_connect() && section != Section::Connect {
+            self.interrupt_pass_through_now();
+        }
         if section != self.settings_section {
             self.turn_page();
             self.settings_section = section;
@@ -1506,7 +1591,12 @@ impl MainView {
     /// 音楽鑑賞の設定の区切り（接続・プラグイン管理）を出すときに要る読み直し。
     fn read_section(&mut self) {
         match self.settings_section {
-            Section::Connect => self.engine.send(Command::ListDevices),
+            Section::Connect => {
+                self.engine.send(Command::ListDevices);
+                if self.music {
+                    self.refresh_environment(false);
+                }
+            }
             Section::Plugins => {
                 self.cleared = None;
                 if self.vst.needs_scan() {
@@ -2004,6 +2094,7 @@ impl MainView {
         match self.settings_section {
             Section::Connect => crate::part::stack()
                 .child(self.render_change_purpose(lang, cx))
+                .child(crate::part::across(self.render_connect_assist(lang, cx)))
                 .child(crate::part::across(self.render_connect_form(lang, cx)))
                 .into_any_element(),
             // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
@@ -2245,8 +2336,169 @@ impl MainView {
         }
     }
 
+    fn refresh_environment(&mut self, force: bool) {
+        match self.env_diag.begin(force) {
+            vst_host_lib::environment_diag::DiagPoll::Ready(snapshot) => {
+                self.env_diag_pending = false;
+                self.connect_assist.set_snapshot(snapshot);
+            }
+            vst_host_lib::environment_diag::DiagPoll::Pending => {
+                self.env_diag_pending = true;
+            }
+        }
+    }
+
+    fn interrupt_pass_through_now(&mut self) {
+        if self.connect_assist.pass_through_active() {
+            self.connect_assist.interrupt_pass_through();
+            if self.phase == Phase::Running {
+                self.engine.send(Command::CancelPassThroughTest);
+            }
+        }
+    }
+
+    fn verify_context(&self, cx: &App) -> VerifyContext {
+        VerifyContext {
+            running: self.phase == Phase::Running,
+            muted: self.muted,
+            output_gain_positive: self.output_gain.value(cx) > 0.0,
+            input_silent: self.show_source_hint,
+            can_probe_asio: self.phase == Phase::Running && self.asio_pair.is_some(),
+        }
+    }
+
+    fn handle_assist_action(
+        &mut self,
+        action: AssistAction,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        match action {
+            AssistAction::RefreshEnvironment => {
+                self.refresh_environment(true);
+                self.engine.send(Command::ListDevices);
+            }
+            AssistAction::SelectSource(source) => {
+                self.connect_assist.set_source(source);
+            }
+            AssistAction::SelectOutput(output) => {
+                self.connect_assist.set_output(output);
+            }
+            AssistAction::StartCandidate(candidate) => {
+                if let Some(start) =
+                    ConnectAssist::candidate_to_start_with(&candidate, self.connect.devices_slice())
+                {
+                    self.connect_assist.on_route_changed();
+                    if self.phase == Phase::Running {
+                        self.restarting = true;
+                        self.send(Command::Restart(start));
+                    } else if self.phase.can_start() {
+                        self.advance(SessionEvent::StartRequested);
+                        self.message = None;
+                        self.send(Command::StartWith(start));
+                    }
+                }
+            }
+            AssistAction::StartPassThrough => {
+                let vctx = self.verify_context(cx);
+                if vctx.can_start_pass_through(self.connect_assist.probe_active()) {
+                    let route_key =
+                        RouteKey::from_saved(self.connect.running.as_ref(), self.asio_pair);
+                    let (test_id, duration_secs) =
+                        self.connect_assist.begin_pass_through(route_key);
+                    self.send(Command::StartPassThroughTest {
+                        test_id,
+                        duration_secs,
+                    });
+                }
+            }
+            AssistAction::CancelPassThrough => {
+                self.connect_assist.reset_pass_through();
+                self.send(Command::CancelPassThroughTest);
+            }
+            AssistAction::AnswerPassThrough(answer) => {
+                let current_route =
+                    RouteKey::from_saved(self.connect.running.as_ref(), self.asio_pair);
+                let (accepted, should_record) = self
+                    .connect_assist
+                    .answer_pass_through(answer, &current_route);
+                if accepted {
+                    self.send(Command::CancelPassThroughTest);
+                    if should_record {
+                        self.connect_assist.record_verified(
+                            &self.config_dir,
+                            self.connect.running.as_ref(),
+                            self.asio_pair,
+                        );
+                    }
+                }
+            }
+            AssistAction::StartProbe => {
+                let vctx = self.verify_context(cx);
+                if vctx.can_start_probe(self.connect_assist.is_freezing_lkg()) {
+                    self.connect_assist.start_probe(now);
+                    self.channel_scan = true;
+                    self.engine.send(Command::ChannelScan(true));
+                }
+            }
+            AssistAction::VerifySingleWithPause => {
+                self.connect_assist.verify_single_with_pause(now);
+            }
+            AssistAction::MarkProbePaused => {
+                self.connect_assist.mark_probe_paused(now);
+            }
+            AssistAction::MarkProbeResumed => {
+                self.connect_assist.mark_probe_resumed(now);
+            }
+            AssistAction::CancelProbe => {
+                self.connect_assist.cancel_probe();
+            }
+            AssistAction::UseProbePair(pair) => {
+                self.connect_assist.on_route_changed();
+                if self.phase == Phase::Running {
+                    self.restarting = true;
+                    self.send(Command::UseInputPair(pair));
+                }
+            }
+            AssistAction::RescanDevices => {
+                self.connect_assist.reload_known_good(&self.config_dir);
+                self.refresh_environment(true);
+                self.engine.send(Command::ListDevices);
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_connect_assist(&self, lang: Lang, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let vctx = self.verify_context(cx);
+        self.connect_assist.render(
+            lang,
+            vctx,
+            self.connect.devices_slice(),
+            move |action, window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.handle_assist_action(action, window, cx);
+                });
+            },
+        )
+    }
+
     /// 画面からの命令。候補を探し始めたら、終わるまで探し直しのボタンを止める。
     fn send(&mut self, command: Command) {
+        if matches!(
+            command,
+            Command::SetOutputGain(_) | Command::SetMute(true) | Command::Stop
+        ) {
+            self.interrupt_pass_through_now();
+        }
+        if matches!(
+            command,
+            Command::Restart(_) | Command::UseInputPair(_) | Command::StartWith(_)
+        ) {
+            self.connect_assist.on_route_changed();
+        }
         if matches!(command, Command::ScanPlugins | Command::RetryPluginScan(_)) {
             self.vst.scan_started();
         }
@@ -2413,7 +2665,10 @@ impl MainView {
                 return;
             }
             BandAction::StartSaved => (SessionEvent::StartRequested, Command::Start),
-            BandAction::Stop => (SessionEvent::StopRequested, Command::Stop),
+            BandAction::Stop => {
+                self.interrupt_pass_through_now();
+                (SessionEvent::StopRequested, Command::Stop)
+            }
         };
         self.advance(event);
         self.message = None;
@@ -2439,11 +2694,16 @@ impl MainView {
     }
 
     fn toggle_mute(&mut self) {
-        self.engine.send(Command::SetMute(!self.muted));
+        let next = !self.muted;
+        if next {
+            self.interrupt_pass_through_now();
+        }
+        self.engine.send(Command::SetMute(next));
     }
 
     /// 長い命令の途中でも効く緊急ミュート。結果を待たずに表示を合わせる（続けて押しても解除にならない）。
     fn urgent_mute(&mut self) {
+        self.interrupt_pass_through_now();
         self.engine.request_urgent_mute();
         self.muted = true;
     }
@@ -2473,7 +2733,13 @@ impl MainView {
         }
         match action {
             A::MuteToggle => self.toggle_mute(),
-            A::MuteOn | A::MuteOff => self.engine.send(Command::SetMute(action == A::MuteOn)),
+            A::MuteOn | A::MuteOff => {
+                let on = action == A::MuteOn;
+                if on {
+                    self.interrupt_pass_through_now();
+                }
+                self.engine.send(Command::SetMute(on));
+            }
             A::BypassToggle | A::BypassOn | A::BypassOff => {
                 let bypass = match action {
                     A::BypassOn => true,
@@ -2488,6 +2754,7 @@ impl MainView {
             A::GainUp | A::GainDown => {
                 let current = self.output_gain.value(cx) / 100.0;
                 let next = shortcuts::gain_step(current, action == A::GainUp);
+                self.interrupt_pass_through_now();
                 // 押した操作なので、動かしている間でもつまみを動かす（次の押下はこの値から数える）。
                 self.output_gain.set(next * 100.0, window, cx);
                 self.engine.send(Command::SetOutputGain(next));

@@ -73,6 +73,13 @@ pub enum Command {
     ListDevices,
     /// ASIO の入力チャンネルごとの信号を送らせるか。届いたピークは `Notice::ChannelLevels`。
     ChannelScan(bool),
+    /// 通過確認テスト（エンジン側独立 −24 dB 一時減衰）を開始する。
+    StartPassThroughTest {
+        test_id: u64,
+        duration_secs: u32,
+    },
+    /// 通過確認テストの一時減衰を解除する（`muted` や `output_gain` は変えない）。
+    CancelPassThroughTest,
     /// 動いている接続のまま、入力のペアだけを替えて始め直す（替えた割り当ては保存される）。
     UseInputPair([usize; 2]),
     /// 動いている接続を、選び直した機器で始め直す。始まらなければ元の接続へ戻す（`UseInputPair` と同じ）。
@@ -371,6 +378,17 @@ pub enum Notice {
     Stopped,
     /// 入力チャンネルごとのピーク（`Command::ChannelScan` の間だけ）。
     ChannelLevels(Vec<f32>),
+    /// 世代・連番付きのチャンネル探索サンプル（全ゼロ抑止なし）。
+    ChannelScanSample {
+        generation: u64,
+        seq: u64,
+        peaks: Vec<f32>,
+    },
+    /// 通過確認テスト開始要求へのエンジン応答。
+    PassThroughStarted {
+        test_id: u64,
+        result: Result<(), String>,
+    },
     /// 子の異常・ストリームの異常。音声は止まっている。
     StreamError(String),
     Muted(bool),
@@ -1314,6 +1332,31 @@ impl Control {
                 }
                 if let Err(e) = self.host.set_channel_scan(active) {
                     log::warn!("チャンネルの信号の監視を切り替えられません: {e}");
+                }
+                return;
+            }
+            Command::StartPassThroughTest {
+                test_id,
+                duration_secs,
+            } => {
+                let result =
+                    if !self.host.get_state().is_running || self.exited.load(Ordering::SeqCst) {
+                        Err("not_running".to_string())
+                    } else {
+                        self.host
+                            .start_pass_through_test(test_id, duration_secs)
+                            .map_err(|e| e.to_string())
+                    };
+                let _ = self
+                    .notices
+                    .send(Notice::PassThroughStarted { test_id, result });
+                return;
+            }
+            Command::CancelPassThroughTest => {
+                if self.host.get_state().is_running && !self.exited.load(Ordering::SeqCst) {
+                    if let Err(e) = self.host.cancel_pass_through_test() {
+                        log::warn!("通過確認テストを解除できません: {e}");
+                    }
                 }
                 return;
             }

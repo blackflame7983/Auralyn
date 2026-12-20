@@ -47,7 +47,7 @@ export function checkRust() {
     const baseline = JSON.parse(fs.readFileSync(path.join(root, 'config/gardening-rust-baseline.json'), 'utf8'));
     const errors = reconcile(rustFindings(), baseline.entries);
     const rtGuard = '#![cfg_attr(not(test), deny(clippy::disallowed_methods, clippy::disallowed_types))]';
-    for (const file of ['gain_ramp.rs', 'comparison.rs']) {
+    for (const file of ['gain_ramp.rs', 'comparison.rs', 'pass_through_test.rs']) {
         if (!fs.readFileSync(path.join(root, 'crates/vst-host/src/audio_engine', file), 'utf8').includes(rtGuard)) errors.push(`${file}: RT用の禁止API/型検査を削除しないでください。`);
     }
     const native = fs.readFileSync(path.join(root, 'crates/vst-host/src/audio_engine/core/native_stream.rs'), 'utf8').replaceAll('\r\n', '\n');

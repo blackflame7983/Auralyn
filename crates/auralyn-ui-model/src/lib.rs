@@ -8,6 +8,7 @@ pub mod connect;
 pub mod diagnostics;
 pub mod docs;
 pub mod flow;
+pub mod known_good;
 pub mod live_modes;
 pub mod live_output;
 pub mod measurement;

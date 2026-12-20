@@ -141,6 +141,11 @@ impl ConnectPage {
         self.devices_state
     }
 
+    /// 最後に取得した機器一覧（目的別接続の推奨候補を実機 `StartWith` へ変換するのに使う）。
+    pub fn devices_slice(&self) -> &[Device] {
+        &self.devices
+    }
+
     /// 機器の一覧を読めなかった。前に届いた一覧と選択はそのまま残す。
     pub fn devices_failed(&mut self) {
         self.devices_state = DevicesState::Failed;

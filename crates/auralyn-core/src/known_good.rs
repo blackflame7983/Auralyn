@@ -1,0 +1,509 @@
+//! 前回正常時スナップショット（Last-Known-Good）の 2 層保存契約と差分診断エンジン。
+//!
+//! - `last_verified_good`: 通過確認テストで「はっきり小さくなった」を確認した構成（最優先・未確認で降格しない）。
+//! - `last_flowing_good`: −40 dBFS 以上の実信号を 60 秒以上継続した構成（`last_verified_good` は絶対に上書きしない）。
+//! - 差分診断 `diff_known_good` は異常時に「前回と変わった点」を優先度順で最大 2 件へ絞って返す。
+
+use crate::route_eval::{DiagnosticCode, RecommendedAction};
+use crate::routing::{
+    EndpointDirection, EndpointId, EndpointState, EnvironmentEndpoint, EnvironmentSnapshot,
+};
+use serde::{Deserialize, Serialize};
+
+/// `gpui_known_good.json` のスキーマ版。
+pub const KNOWN_GOOD_VERSION: u32 = 1;
+
+/// 異常時に利用者へ提示する差分の最大件数（情報過多を防ぐ）。
+pub const MAX_DIFF_ISSUES: usize = 2;
+
+/// 1 回分の正常動作スナップショット（フルパス等の機微情報は含まない）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownGoodRecord {
+    pub recorded_at_unix_ms: u64,
+    pub host: String,
+    pub input_id: Option<EndpointId>,
+    pub input_name: Option<String>,
+    pub output_id: Option<EndpointId>,
+    pub output_name: Option<String>,
+    /// ASIO の選択チャンネル対（1 始まり、例: `[7, 8]`）。
+    pub input_pair: Option<[u16; 2]>,
+    pub sample_rate_hz: Option<u32>,
+    pub buffer_size: Option<u32>,
+    pub default_render_id: Option<EndpointId>,
+    pub default_render_name: Option<String>,
+    pub active_app_name: Option<String>,
+    pub active_app_endpoint_id: Option<EndpointId>,
+    pub active_app_endpoint_name: Option<String>,
+}
+
+/// 用途別 `gpui_known_good.json` に保存する 2 層＋複数世代ストア。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownGoodStore {
+    pub version: u32,
+    /// 通過確認テストで耳確認まで完了した最新構成。
+    pub last_verified_good: Option<KnownGoodRecord>,
+    /// 1 つ前の通過確認済み構成（復旧時の予備履歴）。
+    pub previous_verified_good: Option<KnownGoodRecord>,
+    /// 60 秒以上の実信号継続（−40 dBFS 以上）で確認された構成。
+    pub last_flowing_good: Option<KnownGoodRecord>,
+}
+
+impl Default for KnownGoodStore {
+    fn default() -> Self {
+        Self {
+            version: KNOWN_GOOD_VERSION,
+            last_verified_good: None,
+            previous_verified_good: None,
+            last_flowing_good: None,
+        }
+    }
+}
+
+impl KnownGoodStore {
+    /// 通過確認済みの構成を記録する。直前の確認済み構成は `previous_verified_good` へ退避する。
+    pub fn record_verified(&mut self, record: KnownGoodRecord) {
+        self.version = KNOWN_GOOD_VERSION;
+        if let Some(prev) = self.last_verified_good.take() {
+            if prev.host != record.host
+                || prev.input_id != record.input_id
+                || prev.output_id != record.output_id
+                || prev.input_pair != record.input_pair
+            {
+                self.previous_verified_good = Some(prev);
+            }
+        }
+        self.last_verified_good = Some(record);
+    }
+
+    /// 60 秒以上の実信号継続を記録する。`last_verified_good` は絶対に上書き・降格しない。
+    pub fn record_flowing(&mut self, record: KnownGoodRecord) {
+        self.version = KNOWN_GOOD_VERSION;
+        self.last_flowing_good = Some(record);
+    }
+
+    /// 差分診断に使う基準記録を返す（`last_verified_good` を優先し、無ければ `last_flowing_good`）。
+    pub fn preferred(&self) -> Option<&KnownGoodRecord> {
+        self.last_verified_good
+            .as_ref()
+            .or(self.last_flowing_good.as_ref())
+    }
+}
+
+/// 前回正常時と現在環境の構造化差分。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownGoodDiff {
+    pub code: DiagnosticCode,
+    /// 対象の機器名やアプリ名。
+    pub subject: String,
+    pub previous: Option<String>,
+    pub current: Option<String>,
+    pub recommended_action: RecommendedAction,
+}
+
+/// 前回正常時の記録と現在の `EnvironmentSnapshot` を比較し、優先度順で最大 2 件の差分を返す。
+pub fn diff_known_good(
+    record: &KnownGoodRecord,
+    snapshot: &EnvironmentSnapshot,
+    input_silent: bool,
+) -> Vec<KnownGoodDiff> {
+    let mut ranked: Vec<(u8, KnownGoodDiff)> = Vec::new();
+    let is_asio = record.host.eq_ignore_ascii_case("asio");
+
+    if !is_asio {
+        // 1. 出力機器の状態変化（USB 抜去・端子抜け・無効化）
+        if let Some(diff) = check_saved_endpoint_state(
+            snapshot,
+            record.output_id.as_ref(),
+            record.output_name.as_deref(),
+            EndpointDirection::Render,
+        ) {
+            ranked.push(diff);
+        }
+        // 2. 入力機器の状態変化
+        if let Some(diff) = check_saved_endpoint_state(
+            snapshot,
+            record.input_id.as_ref(),
+            record.input_name.as_deref(),
+            EndpointDirection::Capture,
+        ) {
+            ranked.push(diff);
+        }
+        // 3. 入力機器の共有モード周波数不一致
+        if let Some(saved_hz) = record.sample_rate_hz {
+            if let Some(ep) = find_endpoint(
+                snapshot,
+                record.input_id.as_ref(),
+                record.input_name.as_deref(),
+                EndpointDirection::Capture,
+            ) {
+                if let Some(cur_hz) = ep.mix_format_sample_rate_hz {
+                    if cur_hz != saved_hz {
+                        ranked.push((
+                            80,
+                            KnownGoodDiff {
+                                code: DiagnosticCode::SampleRateMismatch,
+                                subject: ep.name.clone(),
+                                previous: Some(saved_hz.to_string()),
+                                current: Some(cur_hz.to_string()),
+                                recommended_action: RecommendedAction::GuideMatchSampleRate {
+                                    device_name: ep.name.clone(),
+                                    device_hz: cur_hz,
+                                    target_hz: saved_hz,
+                                },
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+    } else if !snapshot.voicemeeter.running
+        && record
+            .input_name
+            .as_deref()
+            .is_some_and(|n| n.to_lowercase().contains("voicemeeter"))
+    {
+        ranked.push((
+            92,
+            KnownGoodDiff {
+                code: DiagnosticCode::VoicemeeterNotRunning,
+                subject: record
+                    .input_name
+                    .clone()
+                    .unwrap_or_else(|| "Voicemeeter".to_string()),
+                previous: Some("起動中".to_string()),
+                current: Some("未起動".to_string()),
+                recommended_action: RecommendedAction::GuideStartVoicemeeter,
+            },
+        ));
+    }
+
+    // 4. Windows 既定再生デバイスの変化
+    if let Some(prev_def_id) = &record.default_render_id {
+        if let Some(cur_def) = snapshot.endpoints.iter().find(|ep| {
+            ep.direction == EndpointDirection::Render
+                && ep.state == EndpointState::Active
+                && ep.is_default
+        }) {
+            if cur_def.id != *prev_def_id {
+                ranked.push((
+                    70,
+                    KnownGoodDiff {
+                        code: DiagnosticCode::DefaultOutputChanged,
+                        subject: "Windows Default Output".to_string(),
+                        previous: record.default_render_name.clone(),
+                        current: Some(cur_def.name.clone()),
+                        recommended_action: RecommendedAction::OpenAdvancedConnect,
+                    },
+                ));
+            }
+        }
+    }
+
+    // 5. 再生アプリの出力先変化
+    if let (Some(app_name), Some(prev_ep_id)) =
+        (&record.active_app_name, &record.active_app_endpoint_id)
+    {
+        if let Some(cur_session) = snapshot
+            .sessions
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(app_name))
+        {
+            if cur_session.endpoint_id != *prev_ep_id {
+                let target = record
+                    .active_app_endpoint_name
+                    .clone()
+                    .unwrap_or_else(|| cur_session.endpoint_name.clone());
+                ranked.push((
+                    65,
+                    KnownGoodDiff {
+                        code: DiagnosticCode::AppOutputNeedsRouting,
+                        subject: cur_session.name.clone(),
+                        previous: record.active_app_endpoint_name.clone(),
+                        current: Some(cur_session.endpoint_name.clone()),
+                        recommended_action: RecommendedAction::GuideRouteAppOutput {
+                            target_endpoint: target,
+                        },
+                    },
+                ));
+            }
+        }
+    }
+
+    // 6. 入力無音継続（他の原因が無いとき、または 2 件枠に余裕があるときに提示）
+    if input_silent {
+        ranked.push((
+            50,
+            KnownGoodDiff {
+                code: DiagnosticCode::InputSilent,
+                subject: record
+                    .input_name
+                    .clone()
+                    .unwrap_or_else(|| "Input".to_string()),
+                previous: None,
+                current: None,
+                recommended_action: if is_asio {
+                    RecommendedAction::RunChannelProbe
+                } else {
+                    RecommendedAction::OpenAdvancedConnect
+                },
+            },
+        ));
+    }
+
+    ranked.sort_by_key(|(priority, _)| std::cmp::Reverse(*priority));
+    ranked
+        .into_iter()
+        .map(|(_, diff)| diff)
+        .take(MAX_DIFF_ISSUES)
+        .collect()
+}
+
+fn find_endpoint<'a>(
+    snapshot: &'a EnvironmentSnapshot,
+    id: Option<&EndpointId>,
+    name: Option<&str>,
+    direction: EndpointDirection,
+) -> Option<&'a EnvironmentEndpoint> {
+    if let Some(target_id) = id {
+        if let Some(ep) = snapshot
+            .endpoints
+            .iter()
+            .find(|ep| ep.direction == direction && ep.id == *target_id)
+        {
+            return Some(ep);
+        }
+    }
+    if let Some(target_name) = name {
+        if let Some(ep) = snapshot
+            .endpoints
+            .iter()
+            .find(|ep| ep.direction == direction && ep.name.eq_ignore_ascii_case(target_name))
+        {
+            return Some(ep);
+        }
+    }
+    None
+}
+
+fn check_saved_endpoint_state(
+    snapshot: &EnvironmentSnapshot,
+    id: Option<&EndpointId>,
+    name: Option<&str>,
+    direction: EndpointDirection,
+) -> Option<(u8, KnownGoodDiff)> {
+    if id.is_none() && name.is_none() {
+        return None;
+    }
+    let Some(ep) = find_endpoint(snapshot, id, name, direction) else {
+        // スナップショットから消えている場合は USB 抜去相当として案内する。
+        return Some((
+            100,
+            KnownGoodDiff {
+                code: DiagnosticCode::DeviceNotPresent,
+                subject: name.unwrap_or("Audio Device").to_string(),
+                previous: name.map(str::to_string),
+                current: None,
+                recommended_action: RecommendedAction::RescanDevices,
+            },
+        ));
+    };
+    let (priority, code) = match ep.state {
+        EndpointState::Active => return None,
+        EndpointState::NotPresent | EndpointState::Unknown => {
+            (100, DiagnosticCode::DeviceNotPresent)
+        }
+        EndpointState::Unplugged => (95, DiagnosticCode::DeviceUnplugged),
+        EndpointState::Disabled => (90, DiagnosticCode::DeviceDisabled),
+    };
+    Some((
+        priority,
+        KnownGoodDiff {
+            code,
+            subject: ep.name.clone(),
+            previous: Some(ep.name.clone()),
+            current: None,
+            recommended_action: RecommendedAction::RescanDevices,
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routing::{ActiveAppSession, DeviceKind, PeakReading, VoicemeeterStatus};
+
+    fn sample_record() -> KnownGoodRecord {
+        KnownGoodRecord {
+            recorded_at_unix_ms: 1_000,
+            host: "WASAPI".to_string(),
+            input_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.1}.{cout}")),
+            input_name: Some("CABLE Output (VB-Audio Virtual Cable)".to_string()),
+            output_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.0}.{dac}")),
+            output_name: Some("TOPPING USB Audio Device".to_string()),
+            input_pair: None,
+            sample_rate_hz: Some(48_000),
+            buffer_size: Some(256),
+            default_render_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.0}.{cin}")),
+            default_render_name: Some("CABLE Input (VB-Audio Virtual Cable)".to_string()),
+            active_app_name: Some("Amazon Music.exe".to_string()),
+            active_app_endpoint_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.0}.{cin}")),
+            active_app_endpoint_name: Some("CABLE Input (VB-Audio Virtual Cable)".to_string()),
+        }
+    }
+
+    #[test]
+    fn flowing_record_never_overwrites_or_downgrades_verified_good() {
+        let mut store = KnownGoodStore::default();
+        let verified = sample_record();
+        store.record_verified(verified.clone());
+        assert_eq!(store.preferred(), Some(&verified));
+
+        let mut flowing = sample_record();
+        flowing.recorded_at_unix_ms = 2_000;
+        flowing.output_name = Some("Other Device".to_string());
+        store.record_flowing(flowing.clone());
+
+        // last_verified_good は維持され、preferred() も verified を返す。
+        assert_eq!(store.last_verified_good, Some(verified.clone()));
+        assert_eq!(store.last_flowing_good, Some(flowing));
+        assert_eq!(store.preferred(), Some(&verified));
+
+        // 別の verified を記録すると前世代が previous_verified_good へ退避される。
+        let mut verified2 = sample_record();
+        verified2.recorded_at_unix_ms = 3_000;
+        verified2.output_id = Some(EndpointId::from_raw_mmdevice_id("{0.0.0}.{dac2}"));
+        store.record_verified(verified2.clone());
+        assert_eq!(store.last_verified_good, Some(verified2));
+        assert_eq!(store.previous_verified_good, Some(verified));
+    }
+
+    #[test]
+    fn diff_detects_usb_not_present_default_change_rate_mismatch_and_caps_to_two() {
+        let record = sample_record();
+        let snapshot = EnvironmentSnapshot {
+            collected_at_unix_ms: 5_000,
+            endpoints: vec![
+                EnvironmentEndpoint {
+                    id: EndpointId::from_raw_mmdevice_id("{0.0.0}.{dac}"),
+                    name: "TOPPING USB Audio Device".to_string(),
+                    direction: EndpointDirection::Render,
+                    state: EndpointState::NotPresent,
+                    kind: DeviceKind::Physical,
+                    mix_format_sample_rate_hz: None,
+                    is_default: false,
+                    is_default_communications: false,
+                    endpoint_muted: None,
+                    peak: PeakReading::Unverified,
+                },
+                EnvironmentEndpoint {
+                    id: EndpointId::from_raw_mmdevice_id("{0.0.1}.{cout}"),
+                    name: "CABLE Output (VB-Audio Virtual Cable)".to_string(),
+                    direction: EndpointDirection::Capture,
+                    state: EndpointState::Active,
+                    kind: DeviceKind::VirtualCable,
+                    mix_format_sample_rate_hz: Some(44_100),
+                    is_default: false,
+                    is_default_communications: false,
+                    endpoint_muted: Some(false),
+                    peak: PeakReading::Unverified,
+                },
+                EnvironmentEndpoint {
+                    id: EndpointId::from_raw_mmdevice_id("{0.0.0}.{spk}"),
+                    name: "Realtek Speakers".to_string(),
+                    direction: EndpointDirection::Render,
+                    state: EndpointState::Active,
+                    kind: DeviceKind::Physical,
+                    mix_format_sample_rate_hz: Some(48_000),
+                    is_default: true,
+                    is_default_communications: false,
+                    endpoint_muted: Some(false),
+                    peak: PeakReading::Unverified,
+                },
+            ],
+            sessions: vec![ActiveAppSession {
+                app_key: "amz".to_string(),
+                name: "Amazon Music.exe".to_string(),
+                endpoint_id: EndpointId::from_raw_mmdevice_id("{0.0.0}.{spk}"),
+                endpoint_name: "Realtek Speakers".to_string(),
+                endpoint_muted: Some(false),
+                session_muted: Some(false),
+                peak: PeakReading::Measured { peak: 0.3 },
+            }],
+            asio_drivers: Vec::new(),
+            voicemeeter: VoicemeeterStatus::default(),
+            warnings: Vec::new(),
+        };
+
+        let diffs = diff_known_good(&record, &snapshot, true);
+        // 最大 2 件へ絞られ、最優先の USB 抜去 + 周波数不一致が上位に来る。
+        assert_eq!(diffs.len(), 2);
+        assert_eq!(diffs[0].code, DiagnosticCode::DeviceNotPresent);
+        assert_eq!(diffs[1].code, DiagnosticCode::SampleRateMismatch);
+    }
+
+    #[test]
+    fn diff_detects_app_output_change_and_input_silent_when_devices_are_active() {
+        let record = sample_record();
+        let snapshot = EnvironmentSnapshot {
+            collected_at_unix_ms: 6_000,
+            endpoints: vec![
+                EnvironmentEndpoint {
+                    id: EndpointId::from_raw_mmdevice_id("{0.0.0}.{dac}"),
+                    name: "TOPPING USB Audio Device".to_string(),
+                    direction: EndpointDirection::Render,
+                    state: EndpointState::Active,
+                    kind: DeviceKind::Physical,
+                    mix_format_sample_rate_hz: Some(48_000),
+                    is_default: false,
+                    is_default_communications: false,
+                    endpoint_muted: Some(false),
+                    peak: PeakReading::Unverified,
+                },
+                EnvironmentEndpoint {
+                    id: EndpointId::from_raw_mmdevice_id("{0.0.1}.{cout}"),
+                    name: "CABLE Output (VB-Audio Virtual Cable)".to_string(),
+                    direction: EndpointDirection::Capture,
+                    state: EndpointState::Active,
+                    kind: DeviceKind::VirtualCable,
+                    mix_format_sample_rate_hz: Some(48_000),
+                    is_default: false,
+                    is_default_communications: false,
+                    endpoint_muted: Some(false),
+                    peak: PeakReading::Unverified,
+                },
+                EnvironmentEndpoint {
+                    id: EndpointId::from_raw_mmdevice_id("{0.0.0}.{cin}"),
+                    name: "CABLE Input (VB-Audio Virtual Cable)".to_string(),
+                    direction: EndpointDirection::Render,
+                    state: EndpointState::Active,
+                    kind: DeviceKind::VirtualCable,
+                    mix_format_sample_rate_hz: Some(48_000),
+                    is_default: true,
+                    is_default_communications: false,
+                    endpoint_muted: Some(false),
+                    peak: PeakReading::Unverified,
+                },
+            ],
+            sessions: vec![ActiveAppSession {
+                app_key: "amz".to_string(),
+                name: "Amazon Music.exe".to_string(),
+                endpoint_id: EndpointId::from_raw_mmdevice_id("{0.0.0}.{dac}"),
+                endpoint_name: "TOPPING USB Audio Device".to_string(),
+                endpoint_muted: Some(false),
+                session_muted: Some(false),
+                peak: PeakReading::Measured { peak: 0.35 },
+            }],
+            asio_drivers: Vec::new(),
+            voicemeeter: VoicemeeterStatus::default(),
+            warnings: Vec::new(),
+        };
+
+        let diffs = diff_known_good(&record, &snapshot, true);
+        assert_eq!(diffs.len(), 2);
+        assert_eq!(diffs[0].code, DiagnosticCode::AppOutputNeedsRouting);
+        assert_eq!(diffs[1].code, DiagnosticCode::InputSilent);
+    }
+}

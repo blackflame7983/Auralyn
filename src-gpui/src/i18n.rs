@@ -861,8 +861,66 @@ pub mod keys {
     pub const AUTOSTART_TITLE: &str = "gpuiShell.autostartTitle";
     pub const AUTOSTART_NOTE: &str = "gpuiShell.autostartNote";
     pub const AUTOSTART_SAVE_FAILED: &str = "gpuiShell.autostartSaveFailed";
+    pub const MUSIC_ASSIST_TITLE: &str = "music.assistTitle";
+    pub const MUSIC_ASSIST_REFRESH: &str = "music.assistRefresh";
+    pub const MUSIC_ASSIST_STEP1: &str = "music.assistStep1";
+    pub const MUSIC_ASSIST_STEP2: &str = "music.assistStep2";
+    pub const MUSIC_ASSIST_STEP3: &str = "music.assistStep3";
+    pub const MUSIC_ASSIST_SYSTEM_BUS: &str = "music.assistSystemBus";
+    pub const MUSIC_ASSIST_PLAYING_TAG: &str = "music.assistPlayingTag";
+    pub const MUSIC_ASSIST_CURRENT_OUTPUT: &str = "music.assistCurrentOutput";
+    pub const MUSIC_ASSIST_START_RECOMMENDED: &str = "music.assistStartRecommended";
+    pub const MUSIC_ASSIST_BUS_WIDE: &str = "music.assistBusWide";
+    pub const MUSIC_ASSIST_CHECK_PATCH_INSERT: &str = "music.assistCheckPatchInsert";
+    pub const MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR: &str = "music.assistCheckPatchInsertPair";
+    pub const MUSIC_ASSIST_CHECK_A1: &str = "music.assistCheckA1";
+    pub const MUSIC_ASSIST_ROUTE_APP: &str = "music.assistRouteApp";
+    pub const MUSIC_ASSIST_RATE_MISMATCH: &str = "music.assistRateMismatch";
+    pub const MUSIC_ASSIST_VM_NOT_RUNNING: &str = "music.assistVmNotRunning";
+    pub const MUSIC_ASSIST_NO_VIRTUAL: &str = "music.assistNoVirtual";
+    pub const MUSIC_PASS_TITLE: &str = "music.passTitle";
+    pub const MUSIC_PASS_START: &str = "music.passStart";
+    pub const MUSIC_PASS_NOTE: &str = "music.passNote";
+    pub const MUSIC_PASS_ATTENUATING: &str = "music.passAttenuating";
+    pub const MUSIC_PASS_RESTORE_NOW: &str = "music.passRestoreNow";
+    pub const MUSIC_PASS_ASK: &str = "music.passAsk";
+    pub const MUSIC_PASS_CLEAR: &str = "music.passClear";
+    pub const MUSIC_PASS_SLIGHT: &str = "music.passSlight";
+    pub const MUSIC_PASS_NONE: &str = "music.passNone";
+    pub const MUSIC_PASS_UNSURE: &str = "music.passUnsure";
+    pub const MUSIC_PASS_RESULT_OK: &str = "music.passResultOk";
+    pub const MUSIC_PASS_RESULT_DOUBLE: &str = "music.passResultDouble";
+    pub const MUSIC_PASS_RESULT_NONE: &str = "music.passResultNone";
+    pub const MUSIC_PASS_RESULT_UNSURE: &str = "music.passResultUnsure";
+    pub const MUSIC_PROBE_TITLE: &str = "music.probeTitle";
+    pub const MUSIC_PROBE_START: &str = "music.probeStart";
+    pub const MUSIC_PROBE_PLAYING: &str = "music.probePlaying";
+    pub const MUSIC_PROBE_SINGLE_FOUND: &str = "music.probeSingleFound";
+    pub const MUSIC_PROBE_USE_PAIR: &str = "music.probeUsePair";
+    pub const MUSIC_PROBE_VERIFY_PAUSE: &str = "music.probeVerifyPause";
+    pub const MUSIC_PROBE_PAUSE_PROMPT: &str = "music.probePausePrompt";
+    pub const MUSIC_PROBE_MARKED_PAUSED: &str = "music.probeMarkedPaused";
+    pub const MUSIC_PROBE_MEASURING_PAUSE: &str = "music.probeMeasuringPause";
+    pub const MUSIC_PROBE_RESUME_PROMPT: &str = "music.probeResumePrompt";
+    pub const MUSIC_PROBE_MARKED_RESUMED: &str = "music.probeMarkedResumed";
+    pub const MUSIC_PROBE_MEASURING_RESUME: &str = "music.probeMeasuringResume";
+    pub const MUSIC_PROBE_CONFIRMED: &str = "music.probeConfirmed";
+    pub const MUSIC_PROBE_MULTIPLE: &str = "music.probeMultiple";
+    pub const MUSIC_PROBE_NO_SIGNAL: &str = "music.probeNoSignal";
+    pub const MUSIC_PROBE_NO_TELEMETRY: &str = "music.probeNoTelemetry";
+    pub const MUSIC_PROBE_NO_MATCH: &str = "music.probeNoMatch";
+    pub const MUSIC_PROBE_TIMEOUT: &str = "music.probeTimeout";
+    pub const MUSIC_PROBE_CANCEL: &str = "music.probeCancel";
+    pub const MUSIC_LKG_TITLE: &str = "music.lkgTitle";
+    pub const MUSIC_LKG_NOT_PRESENT: &str = "music.lkgNotPresent";
+    pub const MUSIC_LKG_UNPLUGGED: &str = "music.lkgUnplugged";
+    pub const MUSIC_LKG_DISABLED: &str = "music.lkgDisabled";
+    pub const MUSIC_LKG_DEFAULT_CHANGED: &str = "music.lkgDefaultChanged";
+    pub const MUSIC_LKG_APP_CHANGED: &str = "music.lkgAppChanged";
+    pub const MUSIC_LKG_SILENT: &str = "music.lkgSilent";
+    pub const MUSIC_LKG_QUARANTINED: &str = "music.lkgQuarantined";
     #[cfg(test)]
-    pub const ALL: [&str; 849] = [
+    pub const ALL: [&str; 907] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1712,6 +1770,64 @@ pub mod keys {
         AUTOSTART_TITLE,
         AUTOSTART_NOTE,
         AUTOSTART_SAVE_FAILED,
+        MUSIC_ASSIST_TITLE,
+        MUSIC_ASSIST_REFRESH,
+        MUSIC_ASSIST_STEP1,
+        MUSIC_ASSIST_STEP2,
+        MUSIC_ASSIST_STEP3,
+        MUSIC_ASSIST_SYSTEM_BUS,
+        MUSIC_ASSIST_PLAYING_TAG,
+        MUSIC_ASSIST_CURRENT_OUTPUT,
+        MUSIC_ASSIST_START_RECOMMENDED,
+        MUSIC_ASSIST_BUS_WIDE,
+        MUSIC_ASSIST_CHECK_PATCH_INSERT,
+        MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR,
+        MUSIC_ASSIST_CHECK_A1,
+        MUSIC_ASSIST_ROUTE_APP,
+        MUSIC_ASSIST_RATE_MISMATCH,
+        MUSIC_ASSIST_VM_NOT_RUNNING,
+        MUSIC_ASSIST_NO_VIRTUAL,
+        MUSIC_PASS_TITLE,
+        MUSIC_PASS_START,
+        MUSIC_PASS_NOTE,
+        MUSIC_PASS_ATTENUATING,
+        MUSIC_PASS_RESTORE_NOW,
+        MUSIC_PASS_ASK,
+        MUSIC_PASS_CLEAR,
+        MUSIC_PASS_SLIGHT,
+        MUSIC_PASS_NONE,
+        MUSIC_PASS_UNSURE,
+        MUSIC_PASS_RESULT_OK,
+        MUSIC_PASS_RESULT_DOUBLE,
+        MUSIC_PASS_RESULT_NONE,
+        MUSIC_PASS_RESULT_UNSURE,
+        MUSIC_PROBE_TITLE,
+        MUSIC_PROBE_START,
+        MUSIC_PROBE_PLAYING,
+        MUSIC_PROBE_SINGLE_FOUND,
+        MUSIC_PROBE_USE_PAIR,
+        MUSIC_PROBE_VERIFY_PAUSE,
+        MUSIC_PROBE_PAUSE_PROMPT,
+        MUSIC_PROBE_MARKED_PAUSED,
+        MUSIC_PROBE_MEASURING_PAUSE,
+        MUSIC_PROBE_RESUME_PROMPT,
+        MUSIC_PROBE_MARKED_RESUMED,
+        MUSIC_PROBE_MEASURING_RESUME,
+        MUSIC_PROBE_CONFIRMED,
+        MUSIC_PROBE_MULTIPLE,
+        MUSIC_PROBE_NO_SIGNAL,
+        MUSIC_PROBE_NO_TELEMETRY,
+        MUSIC_PROBE_NO_MATCH,
+        MUSIC_PROBE_TIMEOUT,
+        MUSIC_PROBE_CANCEL,
+        MUSIC_LKG_TITLE,
+        MUSIC_LKG_NOT_PRESENT,
+        MUSIC_LKG_UNPLUGGED,
+        MUSIC_LKG_DISABLED,
+        MUSIC_LKG_DEFAULT_CHANGED,
+        MUSIC_LKG_APP_CHANGED,
+        MUSIC_LKG_SILENT,
+        MUSIC_LKG_QUARANTINED,
     ];
 }
 
