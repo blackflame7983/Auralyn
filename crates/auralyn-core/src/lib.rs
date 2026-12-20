@@ -8,3 +8,4 @@ pub mod i18n;
 pub mod known_good;
 pub mod route_eval;
 pub mod routing;
+pub mod stability;

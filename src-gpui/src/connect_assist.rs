@@ -53,6 +53,18 @@ impl RouteKey {
     }
 }
 
+/// `ConnectAssist::tick` へ渡す現在フレームの状態。
+#[derive(Clone, Copy, Debug)]
+pub struct AssistTick {
+    pub now: Instant,
+    pub running: bool,
+    pub muted: bool,
+    pub output_gain_positive: bool,
+    pub fresh_peaks: Option<(f32, f32)>,
+    pub window_hidden: bool,
+    pub external_freeze: bool,
+}
+
 /// 通過確認テスト・チャンネル探索の実行前提。
 #[derive(Clone, Copy, Debug)]
 pub struct VerifyContext {
@@ -61,6 +73,7 @@ pub struct VerifyContext {
     pub output_gain_positive: bool,
     pub input_silent: bool,
     pub can_probe_asio: bool,
+    pub trial_active: bool,
 }
 
 impl VerifyContext {
@@ -70,10 +83,11 @@ impl VerifyContext {
             && self.output_gain_positive
             && !self.input_silent
             && !probe_active
+            && !self.trial_active
     }
 
     pub fn can_start_probe(&self, pass_through_busy: bool) -> bool {
-        self.running && self.can_probe_asio && !pass_through_busy
+        self.running && self.can_probe_asio && !pass_through_busy && !self.trial_active
     }
 }
 
@@ -320,36 +334,29 @@ impl ConnectAssist {
 
     /// 毎フレームの状態進行。`fresh_peaks` は新着メーター通知が届いたフレームだけ `Some((in, out))` を渡す。
     /// 非表示中や通知途絶時は `None` とし、古いピーク値での 60 秒積算を防ぐ。
-    pub fn tick(
-        &mut self,
-        now: Instant,
-        running: bool,
-        muted: bool,
-        output_gain_positive: bool,
-        fresh_peaks: Option<(f32, f32)>,
-        window_hidden: bool,
-    ) -> bool {
-        self.pass_through.tick(now);
+    /// `external_freeze` が真（バッファ段階試行中など）の間も LKG 自動更新を凍結する。
+    pub fn tick(&mut self, input: AssistTick) -> bool {
+        self.pass_through.tick(input.now);
         if let Some(probe) = &mut self.probe {
-            probe.tick(now);
+            probe.tick(input.now);
         }
-        if window_hidden || !running {
+        if input.window_hidden || !input.running {
             self.flowing_tracker.reset();
             return false;
         }
-        let Some((input_peak, output_peak)) = fresh_peaks else {
+        let Some((input_peak, output_peak)) = input.fresh_peaks else {
             return false;
         };
         self.flowing_tracker.update(
             FlowingGoodInput {
-                running,
-                muted,
-                output_gain_positive,
-                frozen: self.is_freezing_lkg(),
+                running: input.running,
+                muted: input.muted,
+                output_gain_positive: input.output_gain_positive,
+                frozen: self.is_freezing_lkg() || input.external_freeze,
                 input_peak,
                 output_peak,
             },
-            now,
+            input.now,
         )
     }
 
@@ -362,7 +369,12 @@ impl ConnectAssist {
         config_dir: &Path,
         saved: Option<&Saved>,
         asio_pair: Option<[usize; 2]>,
+        external_freeze: bool,
     ) {
+        if external_freeze || self.is_freezing_lkg() {
+            log::info!("試行・検証中のため last_verified_good の更新を凍結しました");
+            return;
+        }
         if !self.known_good_writable {
             log::warn!("gpui_known_good.json が読取不能状態のため保存を見送りました");
             return;
@@ -1572,17 +1584,56 @@ mod tests {
             output_gain_positive: true,
             input_silent: false,
             can_probe_asio: true,
+            trial_active: false,
         };
         assert!(ok.can_start_pass_through(false));
         assert!(!ok.can_start_pass_through(true));
         assert!(ok.can_start_probe(false));
         assert!(!ok.can_start_probe(true));
 
+        let in_trial = VerifyContext {
+            trial_active: true,
+            ..ok
+        };
+        assert!(!in_trial.can_start_pass_through(false));
+        assert!(!in_trial.can_start_probe(false));
+
         let silent = VerifyContext {
             input_silent: true,
             ..ok
         };
         assert!(!silent.can_start_pass_through(false));
+    }
+
+    #[test]
+    fn record_verified_respects_external_freeze_during_buffer_trial() {
+        let dir =
+            std::env::temp_dir().join(format!("auralyn-assist-freeze-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut assist = ConnectAssist::new(&dir, true);
+        let saved = auralyn_ui_model::connect::Saved {
+            host: "WASAPI".into(),
+            input: Some("CABLE Output".into()),
+            input_id: Some("wasapi:{in}".into()),
+            output: Some("DAC".into()),
+            output_id: Some("wasapi:{out}".into()),
+            sample_rate: Some(48_000),
+            buffer_size: Some(256),
+            routing: None,
+            purpose: auralyn_ui_model::connect::Purpose::Music,
+            app: None,
+        };
+        // バッファ試行中（external_freeze = true）はファイルを一切書かない。
+        assist.record_verified(&dir, Some(&saved), None, true);
+        assert!(
+            !dir.join("workspaces")
+                .join("music")
+                .join("gpui_known_good.json")
+                .exists(),
+            "バッファ試行中の通過確認で gpui_known_good.json を書き換えてはならない"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

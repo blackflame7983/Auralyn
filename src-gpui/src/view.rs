@@ -22,10 +22,11 @@ use gpui_kit::*;
 use auralyn_core::design::Theme;
 use auralyn_core::route_eval::{evaluate_active_route, ActiveRouteInput, DiagnosticCode};
 use auralyn_core::routing::{EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot};
+use auralyn_core::stability::{diagnose_stability, StabilityReport, StabilitySnapshot};
 
 use crate::color;
 use crate::connect::ConnectPage;
-use crate::connect_assist::{AssistAction, ConnectAssist, RouteKey, VerifyContext};
+use crate::connect_assist::{AssistAction, AssistTick, ConnectAssist, RouteKey, VerifyContext};
 use crate::connect_map;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
@@ -54,6 +55,7 @@ use crate::sound::{EffectPart, Part, SoundPage};
 use crate::theme_file;
 use crate::voice::VoicePanel;
 use crate::vst::VstPage;
+use auralyn_ui_model::buffer_trial::{BufferTrialSession, TrialPhase, TrialTickInput};
 use auralyn_ui_model::chain::{self, Reductions};
 use auralyn_ui_model::channel_signal::Signal;
 use auralyn_ui_model::connect::{
@@ -87,6 +89,10 @@ const LIVE_POLL: Duration = Duration::from_secs(1);
 const MOTION_POLL: Duration = Duration::from_secs(1);
 /// 音楽鑑賞の「設定 ＞ 接続」を開いている間、接続マップの環境スナップショットを更新する間隔。
 const ENV_DIAG_POLL: Duration = Duration::from_secs(3);
+/// バッファ段階試行の計測中に稼働統計を読み直す間隔。
+const TRIAL_STATS_POLL: Duration = Duration::from_secs(2);
+/// 音楽鑑賞の通常稼働中に音切れ警告を監視する間隔（M5）。
+const STABILITY_WATCH_POLL: Duration = Duration::from_secs(30);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
 pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
@@ -108,6 +114,8 @@ enum Recovery {
     Editor(Option<String>),
     /// 音声が途切れた。止まっている間は、同じ設定で再開する操作を添える。
     Resume,
+    /// 直近の遅着・音切れ警告が出た。システム診断の「改善案を見る」へ移る。
+    Stability,
 }
 
 pub struct MainView {
@@ -177,6 +185,14 @@ pub struct MainView {
     channel_heard: Vec<usize>,
     /// 動いている接続が ASIO の機器なら、その入力のペア（開始の知らせで受ける）。
     asio_pair: Option<[usize; 2]>,
+    /// 実際に開始されたバッファサイズ・サンプルレート（ASIO 固定バッファ照合・段階試行に使う）。
+    actual_buffer_size: Option<u32>,
+    actual_sample_rate: Option<u32>,
+    /// 音楽鑑賞の非永続バッファ段階試行セッション。
+    buffer_trial: BufferTrialSession,
+    trial_stats_polled: Instant,
+    stability_watch_polled: Instant,
+    stability_warned: bool,
     /// 入力のペアを替えて始め直している。途中の止まった知らせでは止まった表示にしない。
     restarting: bool,
     /// 音声が始まった時刻（帯の経過時間）。入力のペアを替えて始め直しても続ける。
@@ -614,6 +630,12 @@ impl MainView {
             channel_signal: Signal::default(),
             channel_heard: Vec::new(),
             asio_pair: None,
+            actual_buffer_size: None,
+            actual_sample_rate: None,
+            buffer_trial: BufferTrialSession::default(),
+            trial_stats_polled: now,
+            stability_watch_polled: now,
+            stability_warned: false,
             restarting: false,
             running_since: None,
             elapsed_shown: None,
@@ -830,14 +852,15 @@ impl MainView {
             changed |= self.reductions.tick(now);
             if self.music {
                 changed |= self.tick_aurora(now, cx.reduce_motion());
-                let should_save_flowing = self.connect_assist.tick(
+                let should_save_flowing = self.connect_assist.tick(AssistTick {
                     now,
-                    self.phase == Phase::Running,
-                    self.muted,
-                    self.output_gain.value(cx) > 0.0,
+                    running: self.phase == Phase::Running,
+                    muted: self.muted,
+                    output_gain_positive: self.output_gain.value(cx) > 0.0,
                     fresh_peaks,
-                    false,
-                );
+                    window_hidden: false,
+                    external_freeze: self.buffer_trial.is_freezing_lkg(),
+                });
                 if should_save_flowing {
                     self.connect_assist.record_flowing(
                         &self.config_dir,
@@ -848,16 +871,52 @@ impl MainView {
                 if self.connect_assist.is_freezing_lkg() {
                     changed = true;
                 }
+                if self.buffer_trial.needs_stats_poll() {
+                    let completed = self.buffer_trial.tick(
+                        TrialTickInput {
+                            running: self.phase == Phase::Running,
+                            muted: self.muted,
+                            output_gain_positive: self.output_gain.value(cx) > 0.0,
+                            window_hidden: false,
+                            fresh_peaks,
+                        },
+                        now,
+                    );
+                    if completed || self.trial_stats_polled.elapsed() >= TRIAL_STATS_POLL {
+                        self.trial_stats_polled = now;
+                        self.engine.send(Command::ReadStats);
+                    }
+                    changed = true;
+                } else if self.phase == Phase::Running
+                    && self.stability_watch_polled.elapsed() >= STABILITY_WATCH_POLL
+                {
+                    // 通常稼働中の音切れ警告監視（30 秒間隔で軽量な統計読み取り）。
+                    self.stability_watch_polled = now;
+                    self.engine.send(Command::ReadStats);
+                }
             }
         } else if self.music {
-            self.connect_assist.tick(
-                Instant::now(),
-                self.phase == Phase::Running,
-                self.muted,
-                self.output_gain.value(cx) > 0.0,
-                None,
-                true,
-            );
+            self.connect_assist.tick(AssistTick {
+                now: Instant::now(),
+                running: self.phase == Phase::Running,
+                muted: self.muted,
+                output_gain_positive: self.output_gain.value(cx) > 0.0,
+                fresh_peaks: None,
+                window_hidden: true,
+                external_freeze: self.buffer_trial.is_freezing_lkg(),
+            });
+            if self.buffer_trial.needs_stats_poll() {
+                self.buffer_trial.tick(
+                    TrialTickInput {
+                        running: self.phase == Phase::Running,
+                        muted: self.muted,
+                        output_gain_positive: self.output_gain.value(cx) > 0.0,
+                        window_hidden: true,
+                        fresh_peaks: None,
+                    },
+                    Instant::now(),
+                );
+            }
         }
         let quiet = self.source_hint.update(
             self.phase.running(),
@@ -1027,6 +1086,8 @@ impl MainView {
                 input,
                 output,
                 asio_pair,
+                buffer_size,
+                sample_rate,
             } => {
                 self.next_draft = None;
                 self.missing_start = None;
@@ -1034,6 +1095,8 @@ impl MainView {
                     self.message = None;
                 }
                 self.asio_pair = asio_pair;
+                self.actual_buffer_size = buffer_size;
+                self.actual_sample_rate = sample_rate;
                 self.restarting = false;
                 self.input_name = input;
                 self.output_name = output;
@@ -1049,6 +1112,12 @@ impl MainView {
                 }
                 self.advance(SessionEvent::Started);
                 self.connect_assist.on_route_changed();
+                if !matches!(
+                    self.buffer_trial.phase(),
+                    TrialPhase::StartingTrial { .. } | TrialPhase::RollingBack { .. }
+                ) {
+                    self.buffer_trial.reset();
+                }
                 if self.music {
                     self.refresh_environment(false);
                 }
@@ -1056,6 +1125,24 @@ impl MainView {
                 self.send(Command::ListDevices);
                 self.reread_peak();
                 self.reread_mix();
+            }
+            Notice::BufferTrialStarted { trial_id, result } => {
+                self.restarting = false;
+                self.buffer_trial
+                    .on_trial_started(trial_id, result, Instant::now());
+                if self.buffer_trial.needs_stats_poll() {
+                    self.trial_stats_polled = Instant::now();
+                    self.engine.send(Command::ReadStats);
+                }
+            }
+            Notice::BufferTrialCommitted { trial_id, result } => {
+                self.buffer_trial.on_committed(trial_id, result);
+                self.engine.send(Command::ReadStats);
+            }
+            Notice::BufferTrialRolledBack { trial_id, result } => {
+                self.restarting = false;
+                self.buffer_trial.on_rolled_back(trial_id, result);
+                self.engine.send(Command::ReadStats);
             }
             Notice::Stopped if self.restarting => {}
             Notice::Stopped => {
@@ -1102,6 +1189,7 @@ impl MainView {
             }
             // 開始・停止に失敗したときも、ホストがミックス後の VST を止めて捨てていることがあるので読み直す。
             Notice::NotStarted(message) => {
+                self.restarting = false;
                 self.fail(SessionEvent::StartFailed, keys::START_FAILED, message);
                 self.reread_mix();
                 if self.music {
@@ -1132,7 +1220,12 @@ impl MainView {
                     self.connect_assist.interrupt_pass_through();
                 }
             }
-            Notice::Bypassed(bypassed) => self.bypassed = bypassed,
+            Notice::Bypassed(bypassed) => {
+                if self.music && self.bypassed != bypassed {
+                    self.buffer_trial.on_conditions_changed();
+                }
+                self.bypassed = bypassed;
+            }
             Notice::Rack(rack) => {
                 self.vst.set_rack(rack, window, cx, Self::send);
                 // 切った・消えた VST には、切る操作を出し続けない。
@@ -1214,6 +1307,31 @@ impl MainView {
             }
             Notice::RecordingSaved => self.voice.saved(),
             Notice::Stats { stats, mix } => {
+                if self.music {
+                    self.buffer_trial.ingest_stats(stats.as_ref());
+                    let warns = stats
+                        .as_ref()
+                        .and_then(|s| s.health)
+                        .is_some_and(|h| h.warns());
+                    let prev_warned = std::mem::replace(&mut self.stability_warned, warns);
+                    let on_system =
+                        self.page == Page::Settings && self.settings_section == Section::System;
+                    if warns
+                        && !prev_warned
+                        && !on_system
+                        && self.phase == Phase::Running
+                        && !self.buffer_trial.is_freezing_lkg()
+                        && self.message.is_none()
+                    {
+                        self.message = Some(Message {
+                            text: core(self.lang, keys::MUSIC_TRIAL_WARNING_BANNER).to_owned(),
+                            detail: None,
+                            connect: false,
+                            allow_missing: false,
+                            recovery: Some(Recovery::Stability),
+                        });
+                    }
+                }
                 self.stats = stats;
                 self.mix_stats = mix;
             }
@@ -1428,6 +1546,12 @@ impl MainView {
     fn audio_stopped(&mut self) {
         self.restarting = false;
         self.asio_pair = None;
+        self.actual_buffer_size = None;
+        self.actual_sample_rate = None;
+        self.stability_warned = false;
+        if !matches!(self.buffer_trial.phase(), TrialPhase::RollbackFailed { .. }) {
+            self.buffer_trial.reset();
+        }
         self.connect_assist.on_audio_stopped();
         if self.music {
             // 再生中の USB 抜去や StreamError 後もすぐ最新の機器状態を反映する。
@@ -2233,10 +2357,32 @@ impl MainView {
             }
             Section::System => {
                 let desktop = settings::desktop(lang, self.desktop.borrow().tray_error.as_deref());
+                let stability = self.music.then(|| self.stability_report());
+                let trial_ui = self.music.then(|| {
+                    let entity = entity.clone();
+                    let on_trial: settings::OnTrialAction = Rc::new(move |action, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.handle_trial_action(action);
+                            cx.notify();
+                        });
+                    });
+                    (
+                        settings::BufferTrialPanel {
+                            report: stability.as_ref(),
+                            phase: self.buffer_trial.phase(),
+                            can_isolate_vst: self.phase == Phase::Running
+                                && !self.bypassed
+                                && self.vst.counts().0 > 0,
+                            locked: self.modes.armed(),
+                        },
+                        on_trial,
+                    )
+                });
                 let diagnostics = settings::diagnostics(
                     lang,
                     self.stats.as_ref(),
                     self.music.then_some(&self.diag_fold),
+                    trial_ui,
                     send.clone(),
                 );
                 let mix_diagnostics =
@@ -2401,6 +2547,7 @@ impl MainView {
             output_gain_positive: self.output_gain.value(cx) > 0.0,
             input_silent: self.show_source_hint,
             can_probe_asio: self.phase == Phase::Running && self.asio_pair.is_some(),
+            trial_active: self.buffer_trial.is_freezing_lkg(),
         }
     }
 
@@ -2423,12 +2570,16 @@ impl MainView {
                 self.connect_assist.set_output(output);
             }
             AssistAction::StartCandidate(candidate) => {
+                if self.buffer_trial.is_freezing_lkg() {
+                    return;
+                }
                 if let Some(start) =
                     ConnectAssist::candidate_to_start_with(&candidate, self.connect.devices_slice())
                 {
                     self.connect_assist.on_route_changed();
                     if self.phase == Phase::Running {
                         self.restarting = true;
+                        self.advance(SessionEvent::RestartRequested);
                         self.send(Command::Restart(start));
                     } else if self.phase.can_start() {
                         self.advance(SessionEvent::StartRequested);
@@ -2438,6 +2589,9 @@ impl MainView {
                 }
             }
             AssistAction::StartPassThrough => {
+                if self.buffer_trial.is_freezing_lkg() {
+                    return;
+                }
                 let vctx = self.verify_context(cx);
                 if vctx.can_start_pass_through(
                     self.connect_assist.probe_active() || self.connect_assist.pass_through_active(),
@@ -2469,11 +2623,15 @@ impl MainView {
                             &self.config_dir,
                             self.connect.running.as_ref(),
                             self.asio_pair,
+                            self.buffer_trial.is_freezing_lkg(),
                         );
                     }
                 }
             }
             AssistAction::StartProbe => {
+                if self.buffer_trial.is_freezing_lkg() {
+                    return;
+                }
                 let vctx = self.verify_context(cx);
                 if vctx.can_start_probe(
                     self.connect_assist.pass_through_active() || self.connect_assist.probe_active(),
@@ -2496,9 +2654,13 @@ impl MainView {
                 self.connect_assist.cancel_probe();
             }
             AssistAction::UseProbePair(pair) => {
+                if self.buffer_trial.is_freezing_lkg() {
+                    return;
+                }
                 self.connect_assist.on_route_changed();
                 if self.phase == Phase::Running {
                     self.restarting = true;
+                    self.advance(SessionEvent::RestartRequested);
                     self.send(Command::UseInputPair(pair));
                 }
             }
@@ -2509,6 +2671,114 @@ impl MainView {
             }
         }
         cx.notify();
+    }
+
+    fn stability_report(&self) -> StabilityReport {
+        let running = self.phase == Phase::Running;
+        let saved = self.connect.running.as_ref();
+        let host = saved.map(|s| s.host.clone()).unwrap_or_default();
+        let current_buffer_size = self
+            .actual_buffer_size
+            .or_else(|| saved.and_then(|s| s.buffer_size));
+        let sample_rate_hz = self
+            .actual_sample_rate
+            .or_else(|| saved.and_then(|s| s.sample_rate));
+        let buffer_size_range = saved.and_then(|s| {
+            let out_name = s.output.as_deref()?;
+            self.connect
+                .devices_slice()
+                .iter()
+                .find(|d| {
+                    !d.is_input
+                        && d.host.eq_ignore_ascii_case(&s.host)
+                        && (s
+                            .output_id
+                            .as_deref()
+                            .is_some_and(|id| d.id.as_deref() == Some(id))
+                            || d.name.eq_ignore_ascii_case(out_name))
+                })
+                .and_then(|d| d.buffers)
+        });
+        let stats = self.stats.unwrap_or_default();
+        let health = stats.health;
+        diagnose_stability(&StabilitySnapshot {
+            running,
+            host,
+            sample_rate_hz,
+            current_buffer_size,
+            buffer_size_range,
+            active_vst_count: self.vst.counts().0,
+            compare_bypassed: self.bypassed && running,
+            max_jitter_us: stats.max_jitter_us,
+            total_glitches: stats.glitches,
+            recent_late: health.map(|h| h.recent_late),
+            recent_underflow: health.map(|h| h.recent_underflow),
+            window_secs: health.map(|h| h.window_secs),
+        })
+    }
+
+    fn handle_trial_action(&mut self, action: settings::TrialAction) {
+        match action {
+            settings::TrialAction::Start(next_buffer) => {
+                if self.phase != Phase::Running
+                    || self.modes.armed()
+                    || self.buffer_trial.is_freezing_lkg()
+                    || self.connect_assist.pass_through_active()
+                    || self.connect_assist.probe_active()
+                {
+                    return;
+                }
+                let original_saved = self.connect.running.as_ref().and_then(|s| s.buffer_size);
+                let original_actual = self.actual_buffer_size.or(original_saved).unwrap_or(128);
+                let stats = self.stats.unwrap_or_default();
+                let trial_id = self
+                    .buffer_trial
+                    .begin(original_actual, next_buffer, &stats);
+                self.restarting = true;
+                self.advance(SessionEvent::RestartRequested);
+                self.interrupt_pass_through_now();
+                self.engine.send(Command::StartBufferTrial {
+                    trial_id,
+                    buffer_size: next_buffer,
+                });
+            }
+            settings::TrialAction::Keep => {
+                if let Some(trial_id) = self.buffer_trial.begin_commit() {
+                    self.engine.send(Command::CommitBufferTrial { trial_id });
+                }
+            }
+            settings::TrialAction::Rollback => {
+                if let Some(trial_id) = self.buffer_trial.begin_rollback() {
+                    self.restarting = true;
+                    if self.phase == Phase::Running {
+                        self.advance(SessionEvent::RestartRequested);
+                    } else if self.phase.can_start() {
+                        self.advance(SessionEvent::StartRequested);
+                    }
+                    self.interrupt_pass_through_now();
+                    self.engine.send(Command::RollbackBufferTrial { trial_id });
+                }
+            }
+            settings::TrialAction::RetryStats => {
+                if self.buffer_trial.retry_final_stats() {
+                    self.engine.send(Command::ReadStats);
+                }
+            }
+            settings::TrialAction::Remeasure => {
+                if self.buffer_trial.restart_measuring(Instant::now()) {
+                    self.trial_stats_polled = Instant::now();
+                    self.engine.send(Command::ReadStats);
+                }
+            }
+            settings::TrialAction::IsolateVst => {
+                if self.phase == Phase::Running && !self.bypassed && !self.modes.armed() {
+                    self.send(Command::SetBypass(true));
+                }
+            }
+            settings::TrialAction::Dismiss => {
+                self.buffer_trial.reset();
+            }
+        }
     }
 
     fn render_connect_assist(&self, lang: Lang, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2587,6 +2857,7 @@ impl MainView {
             EndpointDirection::Render,
         );
         let vctx = self.verify_context(cx);
+        let trial_busy = self.buffer_trial.is_freezing_lkg();
         let pass_through_busy = self.connect_assist.pass_through_active();
         let probe_busy = self.connect_assist.probe_active();
         let map_ctx = MapContext {
@@ -2603,8 +2874,9 @@ impl MainView {
             output_gain_zero,
             compare_bypassed,
             active_vst_count,
-            can_probe_asio: vctx.can_probe_asio,
-            can_start_pass_through: vctx.can_start_pass_through(probe_busy || pass_through_busy),
+            can_probe_asio: vctx.can_probe_asio && !trial_busy,
+            can_start_pass_through: vctx
+                .can_start_pass_through(probe_busy || pass_through_busy || trial_busy),
             pass_through_busy,
             probe_busy,
             pass_through_answer,
@@ -2729,6 +3001,21 @@ impl MainView {
         if matches!(command, Command::ApplyProfile { .. }) {
             self.applying_preset = true;
         }
+        // バッファ試行計測中に VST 構成やバイパス・プリセットが変わったら比較を無効化する（M3）。
+        if self.music
+            && matches!(
+                command,
+                Command::AddPlugin(_)
+                    | Command::RemovePlugin(_)
+                    | Command::MovePlugin { .. }
+                    | Command::SetPluginEnabled { .. }
+                    | Command::SetPluginMuted { .. }
+                    | Command::SetBypass(_)
+                    | Command::ApplyProfile { .. }
+            )
+        {
+            self.buffer_trial.on_conditions_changed();
+        }
         // 足した結果は待たずに覚える（読み込めなかった VST も、もう一度足そうとする候補として先頭に出す）。
         if let Command::AddPlugin(candidate) | Command::PostMix(PostAction::Add(candidate), _) =
             &command
@@ -2804,7 +3091,10 @@ impl MainView {
 
     /// 動いている接続を、接続の画面で選び直した機器で始め直す。押せるのは動いているときだけ。
     fn restart_chosen(&mut self, cx: &App) {
-        if self.phase != Phase::Running || self.refuse_locked() {
+        if self.phase != Phase::Running
+            || self.refuse_locked()
+            || self.buffer_trial.is_freezing_lkg()
+        {
             return;
         }
         let Some(start) = self.connect.start_with(cx) else {
@@ -2822,7 +3112,10 @@ impl MainView {
 
     /// 動いている ASIO の入力のペアを替えて始め直す。押せるのは動いているときだけ。
     fn use_input_pair(&mut self, pair: [usize; 2]) {
-        if self.phase != Phase::Running || self.refuse_locked() {
+        if self.phase != Phase::Running
+            || self.refuse_locked()
+            || self.buffer_trial.is_freezing_lkg()
+        {
             return;
         }
         self.message = None;
@@ -2932,8 +3225,12 @@ impl MainView {
         self.muted = true;
     }
 
-    /// 緊急ミュートのボタン。使い道の切り替えの画面では入れる操作を急ぎで送り、切り替え中は解除しない。
+    /// 緊急ミュートのボタン。使い道の切り替えやバッファ試行の再起動中では入れる操作を急ぎで送る（H6）。
     fn press_emergency(&mut self) {
+        if !self.muted && self.buffer_trial.is_transitioning() {
+            self.urgent_mute();
+            return;
+        }
         match (self.muted, &self.change) {
             (false, Switch::Confirm(_) | Switch::Waiting(_)) => self.urgent_mute(),
             (true, Switch::Waiting(_)) => {}
@@ -3736,6 +4033,21 @@ fn message_banner(
                                                 })
                                             }),
                                     )
+                                }),
+                                Recovery::Stability => this.child({
+                                    let entity = entity.clone();
+                                    Button::new("message-open-stability")
+                                        .label(core(lang, keys::MUSIC_TRIAL_OPEN_SUGGESTIONS))
+                                        .icon(IconName::ChevronRight)
+                                        .outline()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                this.message = None;
+                                                this.open_settings(Section::System);
+                                                cx.notify();
+                                            })
+                                        })
                                 }),
                             }
                         })

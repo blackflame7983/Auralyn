@@ -969,8 +969,39 @@ pub mod keys {
     pub const MUSIC_MAP_ACTION_PASS: &str = "music.mapActionPass";
     pub const MUSIC_MAP_ACTION_CANCEL_PASS: &str = "music.mapActionCancelPass";
     pub const MUSIC_MAP_COMPACT_SUMMARY: &str = "music.mapCompactSummary";
+    pub const MUSIC_TRIAL_TITLE: &str = "music.trialTitle";
+    pub const MUSIC_TRIAL_PROPOSE: &str = "music.trialPropose";
+    pub const MUSIC_TRIAL_START: &str = "music.trialStart";
+    pub const MUSIC_TRIAL_STARTING: &str = "music.trialStarting";
+    pub const MUSIC_TRIAL_FIXED_DRIVER: &str = "music.trialFixedDriver";
+    pub const MUSIC_TRIAL_FIXED_FALLBACK: &str = "music.trialFixedFallback";
+    pub const MUSIC_TRIAL_DRIVER_PANEL_HINT: &str = "music.trialDriverPanelHint";
+    pub const MUSIC_TRIAL_MEASURING: &str = "music.trialMeasuring";
+    pub const MUSIC_TRIAL_MEASURING_LIVE: &str = "music.trialMeasuringLive";
+    pub const MUSIC_TRIAL_AWAITING_FINAL: &str = "music.trialAwaitingFinal";
+    pub const MUSIC_TRIAL_STATS_UNAVAILABLE: &str = "music.trialStatsUnavailable";
+    pub const MUSIC_TRIAL_RETRY_STATS: &str = "music.trialRetryStats";
+    pub const MUSIC_TRIAL_INVALIDATED: &str = "music.trialInvalidated";
+    pub const MUSIC_TRIAL_REMEASURE: &str = "music.trialRemeasure";
+    pub const MUSIC_TRIAL_VERDICT_IMPROVED: &str = "music.trialVerdictImproved";
+    pub const MUSIC_TRIAL_VERDICT_NO_CHANGE: &str = "music.trialVerdictNoChange";
+    pub const MUSIC_TRIAL_VERDICT_WORSE: &str = "music.trialVerdictWorse";
+    pub const MUSIC_TRIAL_BEFORE_ROW: &str = "music.trialBeforeRow";
+    pub const MUSIC_TRIAL_AFTER_ROW: &str = "music.trialAfterRow";
+    pub const MUSIC_TRIAL_KEEP: &str = "music.trialKeep";
+    pub const MUSIC_TRIAL_COMMITTING: &str = "music.trialCommitting";
+    pub const MUSIC_TRIAL_COMMIT_FAILED: &str = "music.trialCommitFailed";
+    pub const MUSIC_TRIAL_ROLLBACK: &str = "music.trialRollback";
+    pub const MUSIC_TRIAL_ROLLING_BACK: &str = "music.trialRollingBack";
+    pub const MUSIC_TRIAL_ROLLBACK_FAILED: &str = "music.trialRollbackFailed";
+    pub const MUSIC_TRIAL_ISOLATE_VST: &str = "music.trialIsolateVst";
+    pub const MUSIC_TRIAL_ISOLATE_HINT: &str = "music.trialIsolateHint";
+    pub const MUSIC_TRIAL_DISMISS: &str = "music.trialDismiss";
+    pub const MUSIC_TRIAL_FAILED: &str = "music.trialFailed";
+    pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
+    pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 957] = [
+    pub const ALL: [&str; 988] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1928,6 +1959,37 @@ pub mod keys {
         MUSIC_MAP_ACTION_PASS,
         MUSIC_MAP_ACTION_CANCEL_PASS,
         MUSIC_MAP_COMPACT_SUMMARY,
+        MUSIC_TRIAL_TITLE,
+        MUSIC_TRIAL_PROPOSE,
+        MUSIC_TRIAL_START,
+        MUSIC_TRIAL_STARTING,
+        MUSIC_TRIAL_FIXED_DRIVER,
+        MUSIC_TRIAL_FIXED_FALLBACK,
+        MUSIC_TRIAL_DRIVER_PANEL_HINT,
+        MUSIC_TRIAL_MEASURING,
+        MUSIC_TRIAL_MEASURING_LIVE,
+        MUSIC_TRIAL_AWAITING_FINAL,
+        MUSIC_TRIAL_STATS_UNAVAILABLE,
+        MUSIC_TRIAL_RETRY_STATS,
+        MUSIC_TRIAL_INVALIDATED,
+        MUSIC_TRIAL_REMEASURE,
+        MUSIC_TRIAL_VERDICT_IMPROVED,
+        MUSIC_TRIAL_VERDICT_NO_CHANGE,
+        MUSIC_TRIAL_VERDICT_WORSE,
+        MUSIC_TRIAL_BEFORE_ROW,
+        MUSIC_TRIAL_AFTER_ROW,
+        MUSIC_TRIAL_KEEP,
+        MUSIC_TRIAL_COMMITTING,
+        MUSIC_TRIAL_COMMIT_FAILED,
+        MUSIC_TRIAL_ROLLBACK,
+        MUSIC_TRIAL_ROLLING_BACK,
+        MUSIC_TRIAL_ROLLBACK_FAILED,
+        MUSIC_TRIAL_ISOLATE_VST,
+        MUSIC_TRIAL_ISOLATE_HINT,
+        MUSIC_TRIAL_DISMISS,
+        MUSIC_TRIAL_FAILED,
+        MUSIC_TRIAL_WARNING_BANNER,
+        MUSIC_TRIAL_OPEN_SUGGESTIONS,
     ];
 }
 

@@ -1,0 +1,848 @@
+//! 非永続バッファ段階試行の状態機械（GPUI 非依存）。
+//!
+//! 仕様 4.6 の安全ルールと公平比較条件を純粋モデルとして保証する：
+//! - 試行中は `last_audio_config.json`・履歴・LKG を書き換えない（`is_freezing_lkg()` で凍結）。
+//! - 要求バッファと実バッファの不一致は、エンジン側が元構成を復元した上で `DriverFixed` を返す。
+//! - 無音区間（出力ピーク −40 dBFS 未満・ミュート・音量 0%・停止・窓非表示）およびスリープ復帰ジャンプを除外し、
+//!   連続した 60 秒実再生窓（5 秒超の中断で窓をリセット）を計測してエンジンの 60 秒統計窓と一致させる。
+//! - 60 秒到達後は `AwaitingFinalStats` で最新の最終統計応答を待ってから判定し、欠測を改善と誤認しない。
+//! - 計測中に VST・バイパス・プリセットが変更された場合は `Invalidated` とし、誤帰属を防ぐ。
+//! - 確定保存・ロールバック失敗時は試行 ID と復旧操作を保持したまま再試行・復元できる。
+
+use crate::diagnostics::Stats;
+use crate::known_good::FLOWING_PEAK_THRESHOLD;
+use auralyn_core::stability::{evaluate_trial_verdict, TrialVerdict, TrialWindowMetrics};
+use std::time::Instant;
+
+/// 比較計測の対象とする実再生時間（秒・無音区間は除外）。
+pub const TRIAL_MEASURE_SECS: f32 = 60.0;
+
+/// メーター通知間隔の上限（これを超えるジャンプはスリープ復帰や停止とみなし加算しない）。
+const MAX_METER_GAP_SECS: f32 = 2.0;
+
+/// 連続した無音・中断がこの秒数を超えたら 60 秒窓をやり直し、エンジンの直近 60 秒統計窓とずれないようにする。
+const CONTIGUOUS_GAP_RESET_SECS: f32 = 5.0;
+
+/// エンジンからの非永続試行開始結果。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrialStartOutcome {
+    /// 要求どおりのバッファサイズで試行を開始した。
+    Started { actual_buffer: u32 },
+    /// 要求バッファが反映されなかったため、エンジン側で元構成へ復元済み。
+    DriverFixed {
+        requested: u32,
+        actual: u32,
+        is_asio: bool,
+    },
+}
+
+/// バッファ試行の状態。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum TrialPhase {
+    #[default]
+    Idle,
+    /// 非永続の試行開始を要求し、実際の `Started.buffer_size` 応答を待っている。
+    StartingTrial {
+        trial_id: u64,
+        requested_buffer: u32,
+        before: TrialWindowMetrics,
+    },
+    /// 要求バッファが反映されず、元構成へ復元済み（ASIO 固定バッファまたは WASAPI 代替適用）。
+    DriverFixed {
+        requested_buffer: u32,
+        actual_buffer: u32,
+        is_asio: bool,
+    },
+    /// 変更後バッファで連続 60 秒の実再生窓を計測中（無音・ミュート・音量 0%・窓非表示を除外）。
+    Measuring {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+        active_secs: f32,
+        target_secs: f32,
+        gap_secs: f32,
+        latest_late: u64,
+        latest_underflow: u64,
+        latest_max_jitter_us: u64,
+        last_meter_at: Option<Instant>,
+        last_tick_at: Option<Instant>,
+    },
+    /// 60 秒到達後、最終の `ReadStats` 応答を待ってから判定する。
+    AwaitingFinalStats {
+        trial_id: u64,
+        actual_buffer: u32,
+        active_secs: f32,
+        before: TrialWindowMetrics,
+        latest_max_jitter_us: u64,
+    },
+    /// 最終統計を取得できなかった（0 扱いで改善と誤認せず再取得または復元を案内する）。
+    StatsUnavailable {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+    },
+    /// 計測中に VST やプリセットなど比較条件が変化したため計測を無効化した。
+    Invalidated {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+    },
+    /// 前後の同一実再生時間比較が完了し、利用者の判断を待つ。
+    Comparing {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+        after: TrialWindowMetrics,
+        verdict: TrialVerdict,
+    },
+    /// 確定保存を実行中（二重操作を防ぐ）。
+    Committing {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+        after: TrialWindowMetrics,
+        verdict: TrialVerdict,
+    },
+    /// 確定保存に失敗（元構成へのロールバックと再保存を保持）。
+    CommitFailed {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+        after: TrialWindowMetrics,
+        verdict: TrialVerdict,
+        message: String,
+    },
+    /// 元の構成へ復元中。
+    RollingBack {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+    },
+    /// 復元に失敗（再ロールバック操作を保持）。
+    RollbackFailed {
+        trial_id: u64,
+        actual_buffer: u32,
+        before: TrialWindowMetrics,
+        message: String,
+    },
+    /// 試行開始に失敗した（エンジン側で元構成を維持または安全停止済み）。
+    StartFailed { message: String },
+}
+
+/// 毎フレーム計測へ渡す入力。
+#[derive(Clone, Copy, Debug)]
+pub struct TrialTickInput {
+    pub running: bool,
+    pub muted: bool,
+    pub output_gain_positive: bool,
+    pub window_hidden: bool,
+    /// 新着メーター通知があるフレームだけ `Some((input_peak, output_peak))`。
+    pub fresh_peaks: Option<(f32, f32)>,
+}
+
+/// バッファ段階試行のセッション管理。
+#[derive(Clone, Debug, Default)]
+pub struct BufferTrialSession {
+    phase: TrialPhase,
+    next_id: u64,
+}
+
+impl BufferTrialSession {
+    pub fn phase(&self) -> &TrialPhase {
+        &self.phase
+    }
+
+    /// エンジン側で未確定の試行が有効な状態の ID を返す。
+    pub fn active_trial_id(&self) -> Option<u64> {
+        match &self.phase {
+            TrialPhase::StartingTrial { trial_id, .. }
+            | TrialPhase::Measuring { trial_id, .. }
+            | TrialPhase::AwaitingFinalStats { trial_id, .. }
+            | TrialPhase::StatsUnavailable { trial_id, .. }
+            | TrialPhase::Invalidated { trial_id, .. }
+            | TrialPhase::Comparing { trial_id, .. }
+            | TrialPhase::Committing { trial_id, .. }
+            | TrialPhase::CommitFailed { trial_id, .. }
+            | TrialPhase::RollingBack { trial_id, .. }
+            | TrialPhase::RollbackFailed { trial_id, .. } => Some(*trial_id),
+            TrialPhase::Idle | TrialPhase::DriverFixed { .. } | TrialPhase::StartFailed { .. } => {
+                None
+            }
+        }
+    }
+
+    /// 試行中（LKG 自動・明示更新、通過確認・探索・手動接続変更を凍結すべき状態）か。
+    pub fn is_freezing_lkg(&self) -> bool {
+        self.active_trial_id().is_some()
+    }
+
+    /// 開始・復元・保存などエンジン応答を待っている過渡状態か。
+    pub fn is_transitioning(&self) -> bool {
+        matches!(
+            self.phase,
+            TrialPhase::StartingTrial { .. }
+                | TrialPhase::RollingBack { .. }
+                | TrialPhase::Committing { .. }
+        )
+    }
+
+    /// 計測中で定期的な統計ポーリングが必要か。
+    pub fn needs_stats_poll(&self) -> bool {
+        matches!(self.phase, TrialPhase::Measuring { .. })
+    }
+
+    /// 新しい非永続バッファ試行を開始要求する。払い出した `trial_id` を返す。
+    pub fn begin(
+        &mut self,
+        original_actual_buffer: u32,
+        requested_buffer: u32,
+        before_stats: &Stats,
+    ) -> u64 {
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let trial_id = self.next_id;
+        let health = before_stats.health.unwrap_or_default();
+        let before = TrialWindowMetrics {
+            buffer_size: original_actual_buffer,
+            active_playback_secs: health.window_secs.max(1) as f32,
+            late_count: health.recent_late,
+            underflow_count: health.recent_underflow,
+            // 累計グリッチは窓比較と尺度が違うため比較対象から外す。
+            glitch_delta: 0,
+            max_jitter_us: before_stats.max_jitter_us,
+        };
+        self.phase = TrialPhase::StartingTrial {
+            trial_id,
+            requested_buffer,
+            before,
+        };
+        trial_id
+    }
+
+    /// エンジンからの試行開始応答を反映する。
+    pub fn on_trial_started(
+        &mut self,
+        trial_id: u64,
+        result: Result<TrialStartOutcome, String>,
+        now: Instant,
+    ) {
+        let TrialPhase::StartingTrial {
+            trial_id: expected,
+            before,
+            ..
+        } = self.phase.clone()
+        else {
+            return;
+        };
+        if trial_id != expected {
+            return;
+        }
+        match result {
+            Ok(TrialStartOutcome::DriverFixed {
+                requested,
+                actual,
+                is_asio,
+            }) => {
+                self.phase = TrialPhase::DriverFixed {
+                    requested_buffer: requested,
+                    actual_buffer: actual,
+                    is_asio,
+                };
+            }
+            Ok(TrialStartOutcome::Started { actual_buffer }) => {
+                self.phase = TrialPhase::Measuring {
+                    trial_id,
+                    actual_buffer,
+                    before,
+                    active_secs: 0.0,
+                    target_secs: TRIAL_MEASURE_SECS,
+                    gap_secs: 0.0,
+                    latest_late: 0,
+                    latest_underflow: 0,
+                    latest_max_jitter_us: 0,
+                    last_meter_at: None,
+                    last_tick_at: Some(now),
+                };
+            }
+            Err(message) => {
+                self.phase = TrialPhase::StartFailed { message };
+            }
+        }
+    }
+
+    /// 計測中に VST 並び・バイパス・プリセットなど比較条件が変わったら計測を無効化する。
+    pub fn on_conditions_changed(&mut self) {
+        match self.phase.clone() {
+            TrialPhase::Measuring {
+                trial_id,
+                actual_buffer,
+                before,
+                ..
+            }
+            | TrialPhase::AwaitingFinalStats {
+                trial_id,
+                actual_buffer,
+                before,
+                ..
+            } => {
+                self.phase = TrialPhase::Invalidated {
+                    trial_id,
+                    actual_buffer,
+                    before,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    /// 無効化後・統計欠測後に同じ試行バッファのまま 60 秒計測をやり直す。
+    pub fn restart_measuring(&mut self, now: Instant) -> bool {
+        match self.phase.clone() {
+            TrialPhase::Invalidated {
+                trial_id,
+                actual_buffer,
+                before,
+            }
+            | TrialPhase::StatsUnavailable {
+                trial_id,
+                actual_buffer,
+                before,
+            } => {
+                self.phase = TrialPhase::Measuring {
+                    trial_id,
+                    actual_buffer,
+                    before,
+                    active_secs: 0.0,
+                    target_secs: TRIAL_MEASURE_SECS,
+                    gap_secs: 0.0,
+                    latest_late: 0,
+                    latest_underflow: 0,
+                    latest_max_jitter_us: 0,
+                    last_meter_at: None,
+                    last_tick_at: Some(now),
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 最終統計欠測から最終統計の再取得を要求する。
+    pub fn retry_final_stats(&mut self) -> bool {
+        let TrialPhase::StatsUnavailable {
+            trial_id,
+            actual_buffer,
+            before,
+        } = self.phase.clone()
+        else {
+            return false;
+        };
+        self.phase = TrialPhase::AwaitingFinalStats {
+            trial_id,
+            actual_buffer,
+            active_secs: TRIAL_MEASURE_SECS,
+            before,
+            latest_max_jitter_us: 0,
+        };
+        true
+    }
+
+    /// 稼働統計の応答を反映する。`AwaitingFinalStats` 中は最終応答で初めて `Comparing` へ遷移する。
+    pub fn ingest_stats(&mut self, stats: Option<&Stats>) {
+        match &mut self.phase {
+            TrialPhase::Measuring {
+                latest_late,
+                latest_underflow,
+                latest_max_jitter_us,
+                ..
+            } => {
+                if let Some(s) = stats {
+                    *latest_max_jitter_us = (*latest_max_jitter_us).max(s.max_jitter_us);
+                    if let Some(health) = s.health {
+                        *latest_late = health.recent_late;
+                        *latest_underflow = health.recent_underflow;
+                    }
+                }
+            }
+            TrialPhase::AwaitingFinalStats {
+                trial_id,
+                actual_buffer,
+                active_secs,
+                before,
+                latest_max_jitter_us,
+            } => {
+                let Some(s) = stats else {
+                    self.phase = TrialPhase::StatsUnavailable {
+                        trial_id: *trial_id,
+                        actual_buffer: *actual_buffer,
+                        before: before.clone(),
+                    };
+                    return;
+                };
+                let Some(health) = s.health else {
+                    self.phase = TrialPhase::StatsUnavailable {
+                        trial_id: *trial_id,
+                        actual_buffer: *actual_buffer,
+                        before: before.clone(),
+                    };
+                    return;
+                };
+                let max_jitter_us = (*latest_max_jitter_us).max(s.max_jitter_us);
+                let after = TrialWindowMetrics {
+                    buffer_size: *actual_buffer,
+                    active_playback_secs: (*active_secs).max(health.window_secs.max(1) as f32),
+                    late_count: health.recent_late,
+                    underflow_count: health.recent_underflow,
+                    glitch_delta: 0,
+                    max_jitter_us,
+                };
+                let verdict = evaluate_trial_verdict(before, &after);
+                self.phase = TrialPhase::Comparing {
+                    trial_id: *trial_id,
+                    actual_buffer: *actual_buffer,
+                    before: before.clone(),
+                    after,
+                    verdict,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    /// 毎フレームの実再生時間を進める。60 秒到達で `AwaitingFinalStats` へ移った瞬間だけ `true` を返す。
+    pub fn tick(&mut self, input: TrialTickInput, now: Instant) -> bool {
+        let TrialPhase::Measuring {
+            trial_id,
+            actual_buffer,
+            before,
+            active_secs,
+            target_secs,
+            gap_secs,
+            latest_max_jitter_us,
+            last_meter_at,
+            last_tick_at,
+            ..
+        } = &mut self.phase
+        else {
+            return false;
+        };
+
+        let tick_dt = last_tick_at
+            .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
+            .unwrap_or(0.0);
+        *last_tick_at = Some(now);
+
+        let playing_conditions =
+            input.running && !input.muted && input.output_gain_positive && !input.window_hidden;
+
+        if !playing_conditions {
+            *last_meter_at = None;
+            *gap_secs += tick_dt;
+            if *gap_secs >= CONTIGUOUS_GAP_RESET_SECS {
+                *active_secs = 0.0;
+                *gap_secs = 0.0;
+            }
+            return false;
+        }
+
+        // 新着メーター通知が来たフレームだけ実再生時間・無音判定を更新する。
+        if let Some((_in_peak, out_peak)) = input.fresh_peaks {
+            let audible = out_peak.is_finite() && out_peak >= FLOWING_PEAK_THRESHOLD;
+            let meter_dt = last_meter_at
+                .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
+                .unwrap_or(0.0);
+            *last_meter_at = Some(now);
+
+            // スリープ復帰や長時間の通知途絶（> 2 秒）は加算せず中断扱いとする。
+            if meter_dt > MAX_METER_GAP_SECS {
+                *gap_secs += meter_dt;
+                if *gap_secs >= CONTIGUOUS_GAP_RESET_SECS {
+                    *active_secs = 0.0;
+                    *gap_secs = 0.0;
+                }
+                return false;
+            }
+
+            if audible {
+                *active_secs += meter_dt;
+                *gap_secs = 0.0;
+            } else {
+                *gap_secs += meter_dt;
+                if *gap_secs >= CONTIGUOUS_GAP_RESET_SECS {
+                    *active_secs = 0.0;
+                    *gap_secs = 0.0;
+                }
+            }
+        } else if tick_dt > MAX_METER_GAP_SECS {
+            *last_meter_at = None;
+            *gap_secs += tick_dt;
+            if *gap_secs >= CONTIGUOUS_GAP_RESET_SECS {
+                *active_secs = 0.0;
+                *gap_secs = 0.0;
+            }
+        }
+
+        if *active_secs >= *target_secs {
+            self.phase = TrialPhase::AwaitingFinalStats {
+                trial_id: *trial_id,
+                actual_buffer: *actual_buffer,
+                active_secs: *active_secs,
+                before: before.clone(),
+                latest_max_jitter_us: *latest_max_jitter_us,
+            };
+            return true;
+        }
+        false
+    }
+
+    /// 確定保存を開始し、対象 `trial_id` を返す（二重操作を防止）。
+    pub fn begin_commit(&mut self) -> Option<u64> {
+        match self.phase.clone() {
+            TrialPhase::Comparing {
+                trial_id,
+                actual_buffer,
+                before,
+                after,
+                verdict,
+            }
+            | TrialPhase::CommitFailed {
+                trial_id,
+                actual_buffer,
+                before,
+                after,
+                verdict,
+                ..
+            } => {
+                self.phase = TrialPhase::Committing {
+                    trial_id,
+                    actual_buffer,
+                    before,
+                    after,
+                    verdict,
+                };
+                Some(trial_id)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn on_committed(&mut self, trial_id: u64, result: Result<(), String>) {
+        let TrialPhase::Committing {
+            trial_id: expected,
+            actual_buffer,
+            before,
+            after,
+            verdict,
+        } = self.phase.clone()
+        else {
+            return;
+        };
+        if trial_id != expected {
+            return;
+        }
+        self.phase = match result {
+            Ok(()) => TrialPhase::Idle,
+            Err(message) => TrialPhase::CommitFailed {
+                trial_id,
+                actual_buffer,
+                before,
+                after,
+                verdict,
+                message,
+            },
+        };
+    }
+
+    /// ロールバック開始時に `trial_id` を返して `RollingBack` へ移る。
+    pub fn begin_rollback(&mut self) -> Option<u64> {
+        let (trial_id, actual_buffer, before) = match self.phase.clone() {
+            TrialPhase::Measuring {
+                trial_id,
+                actual_buffer,
+                before,
+                ..
+            }
+            | TrialPhase::AwaitingFinalStats {
+                trial_id,
+                actual_buffer,
+                before,
+                ..
+            }
+            | TrialPhase::StatsUnavailable {
+                trial_id,
+                actual_buffer,
+                before,
+            }
+            | TrialPhase::Invalidated {
+                trial_id,
+                actual_buffer,
+                before,
+            }
+            | TrialPhase::Comparing {
+                trial_id,
+                actual_buffer,
+                before,
+                ..
+            }
+            | TrialPhase::CommitFailed {
+                trial_id,
+                actual_buffer,
+                before,
+                ..
+            }
+            | TrialPhase::RollbackFailed {
+                trial_id,
+                actual_buffer,
+                before,
+                ..
+            } => (trial_id, actual_buffer, before),
+            _ => return None,
+        };
+        self.phase = TrialPhase::RollingBack {
+            trial_id,
+            actual_buffer,
+            before,
+        };
+        Some(trial_id)
+    }
+
+    pub fn on_rolled_back(&mut self, trial_id: u64, result: Result<(), String>) {
+        let TrialPhase::RollingBack {
+            trial_id: expected,
+            actual_buffer,
+            before,
+        } = self.phase.clone()
+        else {
+            return;
+        };
+        if trial_id != expected {
+            return;
+        }
+        self.phase = match result {
+            Ok(()) => TrialPhase::Idle,
+            Err(message) => TrialPhase::RollbackFailed {
+                trial_id,
+                actual_buffer,
+                before,
+                message,
+            },
+        };
+    }
+
+    /// 案内・失敗表示を閉じる、または音声停止時に初期化する。
+    pub fn reset(&mut self) {
+        self.phase = TrialPhase::Idle;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagnostics::Health;
+    use std::time::Duration;
+
+    fn sample_stats(late: u64, underflow: u64, glitches: u64) -> Stats {
+        Stats {
+            loaded: 2,
+            enabled: 2,
+            pending_unload: 0,
+            burned: 0,
+            max_jitter_us: 2_000,
+            glitches,
+            health: Some(Health {
+                recent_late: late,
+                recent_underflow: underflow,
+                window_secs: 60,
+            }),
+        }
+    }
+
+    #[test]
+    fn driver_fixed_distinguishes_asio_and_wasapi_and_unfreezes_lkg() {
+        let mut session = BufferTrialSession::default();
+        let t0 = Instant::now();
+        let id = session.begin(64, 128, &sample_stats(12, 4, 10));
+        assert!(session.is_freezing_lkg());
+
+        session.on_trial_started(
+            id,
+            Ok(TrialStartOutcome::DriverFixed {
+                requested: 128,
+                actual: 64,
+                is_asio: true,
+            }),
+            t0,
+        );
+        assert_eq!(
+            session.phase(),
+            &TrialPhase::DriverFixed {
+                requested_buffer: 128,
+                actual_buffer: 64,
+                is_asio: true,
+            }
+        );
+        // エンジン側が元構成を復元済みなので凍結は解除されている。
+        assert!(!session.is_freezing_lkg());
+    }
+
+    #[test]
+    fn awaits_final_stats_after_contiguous_60s_and_rejects_missing_stats() {
+        let mut session = BufferTrialSession::default();
+        let t0 = Instant::now();
+        let id = session.begin(128, 256, &sample_stats(15, 4, 200));
+        session.on_trial_started(
+            id,
+            Ok(TrialStartOutcome::Started { actual_buffer: 256 }),
+            t0,
+        );
+
+        // 出力音量 0% では入力が鳴っていても積算されない。
+        for sec in 1..=10 {
+            assert!(!session.tick(
+                TrialTickInput {
+                    running: true,
+                    muted: false,
+                    output_gain_positive: false,
+                    window_hidden: false,
+                    fresh_peaks: Some((0.5, 0.0)),
+                },
+                t0 + Duration::from_secs(sec),
+            ));
+        }
+        // 60 秒連続の有効出力（1 秒刻みで新着メーター到着）。
+        let mut reached = false;
+        for sec in 11..=75 {
+            if session.tick(
+                TrialTickInput {
+                    running: true,
+                    muted: false,
+                    output_gain_positive: true,
+                    window_hidden: false,
+                    fresh_peaks: Some((0.2, 0.2)),
+                },
+                t0 + Duration::from_secs(sec),
+            ) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached);
+        assert!(matches!(
+            session.phase(),
+            TrialPhase::AwaitingFinalStats { .. }
+        ));
+
+        // 統計欠測なら改善と誤認せず StatsUnavailable になる。
+        session.ingest_stats(None);
+        assert!(matches!(
+            session.phase(),
+            TrialPhase::StatsUnavailable { .. }
+        ));
+
+        // 再取得で有効な最終統計が届けば Comparing へ遷移。
+        assert!(session.retry_final_stats());
+        session.ingest_stats(Some(&sample_stats(1, 0, 205)));
+        let TrialPhase::Comparing {
+            verdict,
+            before,
+            after,
+            ..
+        } = session.phase()
+        else {
+            panic!("expected Comparing");
+        };
+        assert_eq!(*verdict, TrialVerdict::Improved);
+        assert_eq!(before.glitch_delta, 0);
+        assert_eq!(after.glitch_delta, 0);
+    }
+
+    #[test]
+    fn long_pause_resets_contiguous_window_and_sleep_jump_is_not_counted() {
+        let mut session = BufferTrialSession::default();
+        let t0 = Instant::now();
+        let id = session.begin(128, 256, &sample_stats(12, 3, 5));
+        session.on_trial_started(
+            id,
+            Ok(TrialStartOutcome::Started { actual_buffer: 256 }),
+            t0,
+        );
+
+        // 20 秒再生
+        for sec in 0..=20 {
+            session.tick(
+                TrialTickInput {
+                    running: true,
+                    muted: false,
+                    output_gain_positive: true,
+                    window_hidden: false,
+                    fresh_peaks: Some((0.2, 0.2)),
+                },
+                t0 + Duration::from_secs(sec),
+            );
+        }
+        // スリープ復帰（10 秒ジャンプ）→ 加算されず、5 秒超の中断により窓リセット。
+        session.tick(
+            TrialTickInput {
+                running: true,
+                muted: false,
+                output_gain_positive: true,
+                window_hidden: false,
+                fresh_peaks: Some((0.2, 0.2)),
+            },
+            t0 + Duration::from_secs(30),
+        );
+        let TrialPhase::Measuring { active_secs, .. } = session.phase() else {
+            panic!("expected Measuring");
+        };
+        assert_eq!(*active_secs, 0.0);
+    }
+
+    #[test]
+    fn condition_change_invalidates_and_commit_or_rollback_failure_keeps_recovery() {
+        let mut session = BufferTrialSession::default();
+        let t0 = Instant::now();
+        let id = session.begin(128, 256, &sample_stats(12, 3, 5));
+        session.on_trial_started(
+            id,
+            Ok(TrialStartOutcome::Started { actual_buffer: 256 }),
+            t0,
+        );
+
+        // VST 変更で無効化
+        session.on_conditions_changed();
+        assert!(matches!(session.phase(), TrialPhase::Invalidated { .. }));
+        assert!(session.restart_measuring(t0));
+
+        // 60 秒経過 + 最終統計 -> Comparing
+        for sec in 0..=62 {
+            if session.tick(
+                TrialTickInput {
+                    running: true,
+                    muted: false,
+                    output_gain_positive: true,
+                    window_hidden: false,
+                    fresh_peaks: Some((0.2, 0.2)),
+                },
+                t0 + Duration::from_secs(sec),
+            ) {
+                break;
+            }
+        }
+        session.ingest_stats(Some(&sample_stats(0, 0, 5)));
+
+        // 保存開始 -> 二重保存拒否 -> 保存失敗しても CommitFailed でロールバック可能
+        assert_eq!(session.begin_commit(), Some(id));
+        assert_eq!(session.begin_commit(), None);
+        session.on_committed(id, Err("disk full".into()));
+        assert!(matches!(session.phase(), TrialPhase::CommitFailed { .. }));
+        assert!(session.is_freezing_lkg());
+
+        // ロールバック失敗しても RollbackFailed で再ロールバック可能
+        assert_eq!(session.begin_rollback(), Some(id));
+        session.on_rolled_back(id, Err("busy".into()));
+        assert!(matches!(session.phase(), TrialPhase::RollbackFailed { .. }));
+        assert_eq!(session.begin_rollback(), Some(id));
+        session.on_rolled_back(id, Ok(()));
+        assert_eq!(session.phase(), &TrialPhase::Idle);
+        assert!(!session.is_freezing_lkg());
+    }
+}

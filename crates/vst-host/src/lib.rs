@@ -47,7 +47,7 @@ pub mod input {
         host: &mut crate::audio::AudioHost,
         config: crate::audio::ActiveAudioConfig,
         candidate_id: Option<String>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<crate::audio::AudioConfig> {
         let source = config.input_source.unwrap_or(Config::Device {
             purpose: Purpose::Voice,
         });
@@ -65,8 +65,28 @@ pub mod input {
             config.output_id,
             config.routing,
             source,
-        )?;
-        Ok(())
+        )
+    }
+
+    /// 非永続の試行開始（`last_audio_config.json` を書き換えない）。実際の `AudioConfig` を返す。
+    pub fn start_trial(
+        host: &mut crate::audio::AudioHost,
+        config: crate::audio::ActiveAudioConfig,
+        candidate_id: Option<String>,
+    ) -> anyhow::Result<crate::audio::AudioConfig> {
+        let source = config.input_source.clone().unwrap_or(Config::Device {
+            purpose: Purpose::Voice,
+        });
+        let resolved = host.resolve_input_source(Some(Request {
+            source,
+            candidate_id,
+        }))?;
+        host.start_trial_with_config(config, resolved)
+    }
+
+    /// 非永続試行中の現在構成を `last_audio_config.json` へ確定保存する。
+    pub fn commit_active_config(host: &crate::audio::AudioHost) -> anyhow::Result<()> {
+        host.commit_active_audio_config()
     }
 }
 /// GPUI 版から OBS の同期調整の対象を読む口（音声の条件 `audio::conditions` 自体は crate 内に閉じる）。

@@ -4,14 +4,17 @@
 //! Windows の起動時にアプリを開く設定・更新・音声処理の調整・再起動は、まだこの画面に無い。数え方の規則は `auralyn-ui-model` の `diagnostics`。
 
 use auralyn_core::design::Theme;
+use auralyn_core::stability::{StabilityRecommendation, StabilityReport, TrialVerdict};
+use auralyn_ui_model::buffer_trial::TrialPhase;
 use auralyn_ui_model::diagnostics::{self, Stats};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -260,18 +263,46 @@ pub fn app_keys(lang: Lang, music: bool) -> impl IntoElement {
     .icon(IconName::Keyboard)
 }
 
+/// 音切れ改善・バッファ段階試行の操作（音楽鑑賞の設定＞システム＞診断情報）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrialAction {
+    Start(u32),
+    Keep,
+    Rollback,
+    RetryStats,
+    Remeasure,
+    IsolateVst,
+    Dismiss,
+}
+
+/// バッファ段階試行の描画入力。
+pub struct BufferTrialPanel<'a> {
+    pub report: Option<&'a StabilityReport>,
+    pub phase: &'a TrialPhase,
+    pub can_isolate_vst: bool,
+    pub locked: bool,
+}
+
+pub type OnTrialAction = Rc<dyn Fn(TrialAction, &mut Window, &mut App)>;
+
 /// 診断：稼働統計。`stats` が `None` なら読めなかった（音声が止まっているときは、すべて 0 として読める）。
-/// `fold` が `Some`（音楽鑑賞）のときは普段畳んでおき、直近の音切れ警告があるときだけ開く。
+/// `fold` が `Some`（音楽鑑賞）のときは普段畳んでおき、直近の音切れ警告または試行中だけ開く。
 pub fn diagnostics(
     lang: Lang,
     stats: Option<&Stats>,
     fold: Option<&Fold>,
+    trial: Option<(BufferTrialPanel<'_>, OnTrialAction)>,
     send: OnCommand,
 ) -> impl IntoElement {
     let value = |read: fn(&Stats) -> String| stats.map_or_else(|| "-".to_owned(), read);
     let health = stats.and_then(|s| s.health);
     let warns = health.is_some_and(|h| h.warns());
+    let trial_active = trial
+        .as_ref()
+        .is_some_and(|(panel, _)| !matches!(panel.phase, TrialPhase::Idle));
     let summary = stats.map(|s| format!("{}: {}", core(lang, keys::DIAG_GLITCHES), s.glitches));
+    let trial_section =
+        trial.and_then(|(panel, on_trial)| render_trial_section(lang, panel, on_trial));
     card(
         core(lang, keys::DIAG_TITLE),
         Button::new("diag-refresh")
@@ -334,14 +365,392 @@ pub fn diagnostics(
                         .text_color(color::warning())
                         .child(core(lang, keys::DIAG_RECENT_HIGH)),
                 )
-            }),
+            })
+            .children(trial_section),
     )
     .icon(IconName::Stethoscope)
     .hint(lang, core(lang, keys::DIAG_RECENT_NOTE))
     .when_some(fold, |card, fold| {
-        card.fold(fold, warns)
+        card.fold(fold, warns || trial_active)
             .when_some(summary, |card, text| card.summary(text))
     })
+}
+
+fn render_trial_section(
+    lang: Lang,
+    panel: BufferTrialPanel<'_>,
+    on_trial: OnTrialAction,
+) -> Option<AnyElement> {
+    let mut box_el = div()
+        .mt_2()
+        .pt_2()
+        .border_t_1()
+        .border_color(color::border())
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(core(lang, keys::MUSIC_TRIAL_TITLE)),
+        );
+
+    match panel.phase {
+        TrialPhase::Idle => {
+            let rec = panel.report.and_then(|r| r.recommendation.as_ref())?;
+            match rec {
+                StabilityRecommendation::TryBufferStep(step) => {
+                    let ms = format!("{:.1}", step.added_latency_ms);
+                    let next = step.proposed_buffer_size;
+                    box_el = box_el
+                        .child(note(core_with(
+                            lang,
+                            keys::MUSIC_TRIAL_PROPOSE,
+                            &[
+                                ("current", &step.current_buffer_size),
+                                ("next", &next),
+                                ("ms", &ms),
+                            ],
+                        )))
+                        .child(
+                            div().flex().flex_wrap().gap_1p5().child(
+                                Button::new("music-trial-start")
+                                    .label(core(lang, keys::MUSIC_TRIAL_START))
+                                    .icon(IconName::Play)
+                                    .primary()
+                                    .small()
+                                    .disabled(panel.locked)
+                                    .on_click(move |_, window, cx| {
+                                        on_trial(TrialAction::Start(next), window, cx)
+                                    }),
+                            ),
+                        );
+                }
+                StabilityRecommendation::AdjustDriverPanel {
+                    current_buffer_size,
+                } => {
+                    box_el = box_el.child(note(core_with(
+                        lang,
+                        keys::MUSIC_TRIAL_DRIVER_PANEL_HINT,
+                        &[("current", current_buffer_size)],
+                    )));
+                }
+                StabilityRecommendation::IsolateVstLoad => {
+                    box_el = box_el
+                        .child(note(core(lang, keys::MUSIC_TRIAL_ISOLATE_HINT)))
+                        .child(
+                            div().flex().flex_wrap().gap_1p5().child(
+                                Button::new("music-trial-isolate-idle")
+                                    .label(core(lang, keys::MUSIC_TRIAL_ISOLATE_VST))
+                                    .outline()
+                                    .small()
+                                    .disabled(!panel.can_isolate_vst || panel.locked)
+                                    .on_click(move |_, window, cx| {
+                                        on_trial(TrialAction::IsolateVst, window, cx)
+                                    }),
+                            ),
+                        );
+                }
+            }
+        }
+        TrialPhase::StartingTrial { .. } => {
+            box_el = box_el.child(note(core(lang, keys::MUSIC_TRIAL_STARTING)));
+        }
+        TrialPhase::DriverFixed {
+            requested_buffer,
+            actual_buffer,
+            is_asio,
+        } => {
+            let key = if *is_asio {
+                keys::MUSIC_TRIAL_FIXED_DRIVER
+            } else {
+                keys::MUSIC_TRIAL_FIXED_FALLBACK
+            };
+            box_el = box_el
+                .child(note(core_with(
+                    lang,
+                    key,
+                    &[("requested", requested_buffer), ("actual", actual_buffer)],
+                )))
+                .child(
+                    div().flex().flex_wrap().gap_1p5().child(
+                        Button::new("music-trial-fixed-dismiss")
+                            .label(core(lang, keys::MUSIC_TRIAL_DISMISS))
+                            .outline()
+                            .small()
+                            .on_click(move |_, window, cx| {
+                                on_trial(TrialAction::Dismiss, window, cx)
+                            }),
+                    ),
+                );
+        }
+        TrialPhase::Measuring {
+            actual_buffer,
+            active_secs,
+            target_secs,
+            latest_late,
+            latest_underflow,
+            ..
+        } => {
+            let done = active_secs.floor().max(0.0) as u32;
+            let target = target_secs.round().max(1.0) as u32;
+            box_el = box_el
+                .child(div().text_sm().child(core_with(
+                    lang,
+                    keys::MUSIC_TRIAL_MEASURING,
+                    &[
+                        ("done", &done),
+                        ("target", &target),
+                        ("buffer", actual_buffer),
+                    ],
+                )))
+                .child(note(core_with(
+                    lang,
+                    keys::MUSIC_TRIAL_MEASURING_LIVE,
+                    &[("late", latest_late), ("underflow", latest_underflow)],
+                )))
+                .child(
+                    div().flex().flex_wrap().gap_1p5().child(
+                        Button::new("music-trial-cancel-rollback")
+                            .label(core(lang, keys::MUSIC_TRIAL_ROLLBACK))
+                            .outline()
+                            .small()
+                            .on_click(move |_, window, cx| {
+                                on_trial(TrialAction::Rollback, window, cx)
+                            }),
+                    ),
+                );
+        }
+        TrialPhase::AwaitingFinalStats { .. } => {
+            box_el = box_el
+                .child(note(core(lang, keys::MUSIC_TRIAL_AWAITING_FINAL)))
+                .child(
+                    div().flex().flex_wrap().gap_1p5().child(
+                        Button::new("music-trial-await-rollback")
+                            .label(core(lang, keys::MUSIC_TRIAL_ROLLBACK))
+                            .outline()
+                            .small()
+                            .on_click(move |_, window, cx| {
+                                on_trial(TrialAction::Rollback, window, cx)
+                            }),
+                    ),
+                );
+        }
+        TrialPhase::StatsUnavailable { .. } => {
+            box_el = box_el
+                .child(note(core(lang, keys::MUSIC_TRIAL_STATS_UNAVAILABLE)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .child(
+                            Button::new("music-trial-retry-stats")
+                                .label(core(lang, keys::MUSIC_TRIAL_RETRY_STATS))
+                                .primary()
+                                .small()
+                                .on_click({
+                                    let on_trial = on_trial.clone();
+                                    move |_, window, cx| {
+                                        on_trial(TrialAction::RetryStats, window, cx)
+                                    }
+                                }),
+                        )
+                        .child(
+                            Button::new("music-trial-unavail-rollback")
+                                .label(core(lang, keys::MUSIC_TRIAL_ROLLBACK))
+                                .outline()
+                                .small()
+                                .on_click(move |_, window, cx| {
+                                    on_trial(TrialAction::Rollback, window, cx)
+                                }),
+                        ),
+                );
+        }
+        TrialPhase::Invalidated { .. } => {
+            box_el = box_el
+                .child(note(core(lang, keys::MUSIC_TRIAL_INVALIDATED)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .child(
+                            Button::new("music-trial-remeasure")
+                                .label(core(lang, keys::MUSIC_TRIAL_REMEASURE))
+                                .primary()
+                                .small()
+                                .on_click({
+                                    let on_trial = on_trial.clone();
+                                    move |_, window, cx| {
+                                        on_trial(TrialAction::Remeasure, window, cx)
+                                    }
+                                }),
+                        )
+                        .child(
+                            Button::new("music-trial-invalid-rollback")
+                                .label(core(lang, keys::MUSIC_TRIAL_ROLLBACK))
+                                .outline()
+                                .small()
+                                .on_click(move |_, window, cx| {
+                                    on_trial(TrialAction::Rollback, window, cx)
+                                }),
+                        ),
+                );
+        }
+        TrialPhase::Comparing {
+            before,
+            after,
+            verdict,
+            ..
+        }
+        | TrialPhase::CommitFailed {
+            before,
+            after,
+            verdict,
+            ..
+        } => {
+            if let TrialPhase::CommitFailed { message, .. } = panel.phase {
+                box_el = box_el.child(note(core_with(
+                    lang,
+                    keys::MUSIC_TRIAL_COMMIT_FAILED,
+                    &[("reason", message)],
+                )));
+            }
+            let verdict_key = match verdict {
+                TrialVerdict::Improved => keys::MUSIC_TRIAL_VERDICT_IMPROVED,
+                TrialVerdict::NoChange => keys::MUSIC_TRIAL_VERDICT_NO_CHANGE,
+                TrialVerdict::Worse => keys::MUSIC_TRIAL_VERDICT_WORSE,
+            };
+            let fmt_rate = |v: f32| format!("{v:.1}");
+            let fmt_jitter = |us: u64| format!("{:.2} ms", us as f64 / 1000.0);
+            let before_late = fmt_rate(before.late_per_min());
+            let before_under = fmt_rate(before.underflow_per_min());
+            let before_jitter = fmt_jitter(before.max_jitter_us);
+            let after_late = fmt_rate(after.late_per_min());
+            let after_under = fmt_rate(after.underflow_per_min());
+            let after_jitter = fmt_jitter(after.max_jitter_us);
+
+            let keep_btn = Button::new("music-trial-keep")
+                .label(core(lang, keys::MUSIC_TRIAL_KEEP))
+                .icon(IconName::Check)
+                .small();
+            let keep_btn = if *verdict == TrialVerdict::Improved {
+                keep_btn.primary()
+            } else {
+                keep_btn.outline()
+            };
+            let rollback_btn = Button::new("music-trial-rollback")
+                .label(core(lang, keys::MUSIC_TRIAL_ROLLBACK))
+                .small();
+            let rollback_btn = if *verdict == TrialVerdict::Worse {
+                rollback_btn.primary()
+            } else {
+                rollback_btn.outline()
+            };
+
+            let mut actions = div()
+                .flex()
+                .flex_wrap()
+                .gap_1p5()
+                .child(keep_btn.on_click({
+                    let on_trial = on_trial.clone();
+                    move |_, window, cx| on_trial(TrialAction::Keep, window, cx)
+                }))
+                .child(rollback_btn.on_click({
+                    let on_trial = on_trial.clone();
+                    move |_, window, cx| on_trial(TrialAction::Rollback, window, cx)
+                }));
+            if *verdict != TrialVerdict::Improved && panel.can_isolate_vst {
+                actions = actions.child(
+                    Button::new("music-trial-isolate-after")
+                        .label(core(lang, keys::MUSIC_TRIAL_ISOLATE_VST))
+                        .outline()
+                        .small()
+                        .disabled(panel.locked)
+                        .on_click(move |_, window, cx| {
+                            on_trial(TrialAction::IsolateVst, window, cx)
+                        }),
+                );
+            }
+
+            box_el = box_el
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(core(lang, verdict_key)),
+                )
+                .child(note(core_with(
+                    lang,
+                    keys::MUSIC_TRIAL_BEFORE_ROW,
+                    &[
+                        ("buffer", &before.buffer_size),
+                        ("late", &before_late),
+                        ("underflow", &before_under),
+                        ("jitter", &before_jitter),
+                    ],
+                )))
+                .child(note(core_with(
+                    lang,
+                    keys::MUSIC_TRIAL_AFTER_ROW,
+                    &[
+                        ("buffer", &after.buffer_size),
+                        ("late", &after_late),
+                        ("underflow", &after_under),
+                        ("jitter", &after_jitter),
+                    ],
+                )))
+                .child(actions);
+        }
+        TrialPhase::Committing { .. } => {
+            box_el = box_el.child(note(core(lang, keys::MUSIC_TRIAL_COMMITTING)));
+        }
+        TrialPhase::RollingBack { .. } => {
+            box_el = box_el.child(note(core(lang, keys::MUSIC_TRIAL_ROLLING_BACK)));
+        }
+        TrialPhase::RollbackFailed { message, .. } => {
+            box_el = box_el
+                .child(note(core_with(
+                    lang,
+                    keys::MUSIC_TRIAL_ROLLBACK_FAILED,
+                    &[("reason", message)],
+                )))
+                .child(
+                    div().flex().flex_wrap().gap_1p5().child(
+                        Button::new("music-trial-retry-rollback")
+                            .label(core(lang, keys::MUSIC_TRIAL_ROLLBACK))
+                            .primary()
+                            .small()
+                            .on_click(move |_, window, cx| {
+                                on_trial(TrialAction::Rollback, window, cx)
+                            }),
+                    ),
+                );
+        }
+        TrialPhase::StartFailed { message } => {
+            box_el = box_el
+                .child(note(core_with(
+                    lang,
+                    keys::MUSIC_TRIAL_FAILED,
+                    &[("reason", message)],
+                )))
+                .child(
+                    div().flex().flex_wrap().gap_1p5().child(
+                        Button::new("music-trial-failed-dismiss")
+                            .label(core(lang, keys::MUSIC_TRIAL_DISMISS))
+                            .outline()
+                            .small()
+                            .on_click(move |_, window, cx| {
+                                on_trial(TrialAction::Dismiss, window, cx)
+                            }),
+                    ),
+                );
+        }
+    }
+
+    Some(box_el.into_any_element())
 }
 
 /// 配信ミックスの診断。診断と一緒に読む（「読み直す」で両方）。読めない項目は「-」。
