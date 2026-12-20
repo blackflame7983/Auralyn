@@ -271,11 +271,13 @@ impl MainView {
             .child(
                 Button::new("compare")
                     .label(core(lang, keys::COMPARE))
+                    .icon(IconName::Headphones)
                     .outline()
                     .selected(bypassed)
                     .toggled(bypassed)
                     .disabled(blocker.is_some())
                     .w_full()
+                    .when(bypassed, |this| this.border_color(color::warning()))
                     .on_click(cx.listener(move |this, _, _, _| {
                         this.engine.send(Command::SetBypass(!bypassed));
                     })),
@@ -313,15 +315,18 @@ impl MainView {
             .child(self.render_input(cx))
             .child(self.render_output(cx))
             .child(self.render_compare(cx))
-            .children(self.modes.render_lock(lang, {
-                let entity = cx.entity();
-                Rc::new(move |command, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.send(command);
-                        cx.notify();
+            // 「操作をロック」（本番保護）は配信・通話向けのため、音楽鑑賞ではロック中でない限り出さない。
+            .when(!self.music || self.modes.armed(), |this| {
+                this.children(self.modes.render_lock(lang, {
+                    let entity = cx.entity();
+                    Rc::new(move |command, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.send(command);
+                            cx.notify();
+                        })
                     })
-                })
-            }));
+                }))
+            });
         crate::part::scroll_y(
             &self.safety_scroll,
             div()

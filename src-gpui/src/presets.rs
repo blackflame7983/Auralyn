@@ -10,6 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -405,6 +406,9 @@ impl PresetsPanel {
             (false, Some(ask)) => self
                 .render_ask(&name, ask, index, lang, send)
                 .into_any_element(),
+            (false, None) if self.music => self
+                .render_actions_menu(entry, index, last, lang, send)
+                .into_any_element(),
             (false, None) => self
                 .render_actions(entry, index, last, lang, send)
                 .into_any_element(),
@@ -457,11 +461,136 @@ impl PresetsPanel {
             .child(
                 div()
                     .flex_none()
-                    .w(px(ACTIONS_WIDTH))
+                    .when(!self.music || renaming || asking.is_some(), |this| {
+                        this.w(px(ACTIONS_WIDTH))
+                    })
                     .flex()
                     .justify_end()
                     .child(actions),
             )
+    }
+
+    /// 音楽鑑賞のプリセット行の操作：7つのアイコンを行に並べず、`⋯` メニューへ集約する。
+    fn render_actions_menu(
+        &self,
+        entry: &Entry,
+        index: usize,
+        last: usize,
+        lang: Lang,
+        send: OnCommand,
+    ) -> impl IntoElement {
+        let name = entry.name.clone();
+        let full = profile::choices(&self.entries).len() >= profile::MAX_PRESETS;
+        let named =
+            |key: &'static str| SharedString::from(core_with(lang, key, &[("name", &name)]));
+        let rows = self.rows.clone();
+        let rename_input = self.rename.clone();
+        let menu_label = SharedString::from(core(lang, keys::MUSIC_PRESET_MANAGE));
+        let overwrite_label = named(keys::PRESET_OVERWRITE_NAMED);
+        let rename_label = named(keys::PRESET_RENAME_NAMED);
+        let duplicate_label = named(keys::PRESET_DUPLICATE_NAMED);
+        let up_label = named(keys::PRESET_UP_NAMED);
+        let down_label = named(keys::PRESET_DOWN_NAMED);
+        let export_label = named(keys::PRESET_EXPORT_NAMED);
+        let delete_label = named(keys::PRESET_DELETE_NAMED);
+        Button::new(SharedString::from(format!("preset-menu-{index}")))
+            .icon(IconName::Ellipsis)
+            .ghost()
+            .small()
+            .tooltip(menu_label.clone())
+            .accessibility_label(menu_label)
+            .dropdown_menu(move |popup, _, _| {
+                let ask = |kind: Ask| {
+                    let rows = rows.clone();
+                    let name = name.clone();
+                    move |_: &ClickEvent, window: &mut Window, _: &mut App| {
+                        rows.borrow_mut().asking = Some((name.clone(), kind));
+                        window.refresh();
+                    }
+                };
+                let shift = |up: bool| {
+                    let send = send.clone();
+                    let name = name.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        send(
+                            Command::MoveProfile {
+                                name: name.clone(),
+                                up,
+                            },
+                            cx,
+                        )
+                    }
+                };
+                popup
+                    .item(
+                        PopupMenuItem::new(overwrite_label.clone())
+                            .icon(IconName::Save)
+                            .on_click(ask(Ask::Overwrite)),
+                    )
+                    .item(
+                        PopupMenuItem::new(rename_label.clone())
+                            .icon(IconName::Pencil)
+                            .on_click({
+                                let rows = rows.clone();
+                                let input = rename_input.clone();
+                                let name = name.clone();
+                                move |_, window, cx| {
+                                    rows.borrow_mut().renaming = Some(name.clone());
+                                    rows.borrow_mut().asking = None;
+                                    input.update(cx, |state, cx| {
+                                        state.set_value(name.clone(), window, cx)
+                                    });
+                                    let focus = input.read(cx).focus_handle(cx);
+                                    window.focus(&focus, cx);
+                                }
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(duplicate_label.clone())
+                            .icon(IconName::Copy)
+                            .disabled(full)
+                            .on_click({
+                                let send = send.clone();
+                                let name = name.clone();
+                                move |_, _, cx| send(Command::DuplicateProfile(name.clone()), cx)
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(up_label.clone())
+                            .icon(IconName::ArrowUp)
+                            .disabled(index == 0)
+                            .on_click(shift(true)),
+                    )
+                    .item(
+                        PopupMenuItem::new(down_label.clone())
+                            .icon(IconName::ArrowDown)
+                            .disabled(index == last)
+                            .on_click(shift(false)),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(export_label.clone())
+                            .icon(IconName::Download)
+                            .on_click({
+                                let send = send.clone();
+                                let name = name.clone();
+                                move |_, _, cx| {
+                                    let name = name.clone();
+                                    let send = send.clone();
+                                    let file = format!("{name}.auralyn-preset.json");
+                                    save_as(file, cx, move |path, cx| {
+                                        send(Command::ExportProfile { name, path }, cx)
+                                    });
+                                }
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(delete_label.clone())
+                            .icon(IconName::Trash)
+                            .on_click(ask(Ask::Delete)),
+                    )
+            })
     }
 
     fn render_actions(

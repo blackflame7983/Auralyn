@@ -111,9 +111,9 @@ Home for listening to music does not show “Check the connection”. Check the 
 
 ### Controls on the right of the screen (stop or compare the sound) {#music-output}
 
-From the top, the column on the right of the screen shows “Emergency mute”, “Playback source” with “Source volume” (folded while at 100%; press to open), “Output” with “Output volume”, “Bypass VST” and “Lock controls”.
+From the top, the column on the right of the screen shows “Emergency mute”, “Playback source” with “Source volume” (folded while at 100%; press to open), “Output” with “Output volume”, and “Bypass VST”. “Lock controls” for streaming and calls is not shown for listening to music.
 
-You can turn bypass off at any time, but you cannot turn it on while audio is stopped or controls are locked.
+You can turn bypass off at any time, but you cannot turn it on while audio is stopped.
 
 “Bypass VST” bypasses only VSTs. While comparing, the note reads “VST bypassed (peak protection unchanged)”.
 

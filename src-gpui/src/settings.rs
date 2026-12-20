@@ -132,15 +132,25 @@ const THEMES: [(Theme, &str, &str); 3] = [
 ];
 
 /// 外観：テーマを選ぶ（3つ）。この版は色だけを替える。
+/// 音楽鑑賞ではテーマの説明文を `ⓘ` に収め、画面は選択とヘルプリンクだけに絞る。
 pub fn appearance(
     lang: Lang,
     theme: Theme,
+    music: bool,
     on_theme: impl Fn(Theme, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let body = THEMES
         .iter()
         .find(|(value, _, _)| *value == theme)
         .map(|(_, _, body)| core(lang, body));
+    let hint = if music {
+        match body {
+            Some(body) => format!("{}\n\n{body}", core(lang, keys::THEME_NOTE)),
+            None => core(lang, keys::THEME_NOTE).to_owned(),
+        }
+    } else {
+        core(lang, keys::THEME_NOTE).to_owned()
+    };
     card(
         core(lang, keys::APPEARANCE),
         div(),
@@ -161,7 +171,7 @@ pub fn appearance(
                 Some(theme),
                 on_theme,
             ))
-            .children(body.map(note))
+            .when(!music, |this| this.children(body.map(note)))
             .child(div().child(doc_link(
                 "help-appearance".into(),
                 core(lang, keys::HELP_MORE),
@@ -170,10 +180,10 @@ pub fn appearance(
             ))),
     )
     .icon(IconName::Palette)
-    .hint(lang, core(lang, keys::THEME_NOTE))
+    .hint(lang, hint)
 }
 
-/// オーロラと波形を出すか。OFF にしても操作は変わらない。
+/// オーロラと波形を出すか。OFF にしても操作は変わらない。補記は `ⓘ` に収めてカードを1行に保つ。
 pub fn visuals(
     lang: Lang,
     enabled: bool,
@@ -185,12 +195,13 @@ pub fn visuals(
             .checked(enabled)
             .accessibility_label(core(lang, keys::VISUALS_TITLE))
             .on_click(move |on, window, cx| on_toggle(*on, window, cx)),
-        note(core(lang, keys::VISUALS_NOTE)),
+        div(),
     )
     .icon(IconName::Sparkles)
+    .hint(lang, core(lang, keys::VISUALS_NOTE))
 }
 
-/// 音楽鑑賞で起動したときに、音声を自動で始めるか（はじめは OFF）。
+/// 音楽鑑賞で起動したときに、音声を自動で始めるか（はじめは OFF）。条件の補記は `ⓘ` に収める。
 pub fn startup_music(
     lang: Lang,
     enabled: bool,
@@ -202,9 +213,10 @@ pub fn startup_music(
             .checked(enabled)
             .accessibility_label(core(lang, keys::AUTOSTART_TITLE))
             .on_click(move |on, window, cx| on_toggle(*on, window, cx)),
-        note(core(lang, keys::AUTOSTART_NOTE)),
+        div(),
     )
     .icon(IconName::Play)
+    .hint(lang, core(lang, keys::AUTOSTART_NOTE))
 }
 
 /// 1行：名前と、使えるか（使えないなら理由）。
@@ -249,9 +261,17 @@ pub fn app_keys(lang: Lang, music: bool) -> impl IntoElement {
 }
 
 /// 診断：稼働統計。`stats` が `None` なら読めなかった（音声が止まっているときは、すべて 0 として読める）。
-pub fn diagnostics(lang: Lang, stats: Option<&Stats>, send: OnCommand) -> impl IntoElement {
+/// `fold` が `Some`（音楽鑑賞）のときは普段畳んでおき、直近の音切れ警告があるときだけ開く。
+pub fn diagnostics(
+    lang: Lang,
+    stats: Option<&Stats>,
+    fold: Option<&Fold>,
+    send: OnCommand,
+) -> impl IntoElement {
     let value = |read: fn(&Stats) -> String| stats.map_or_else(|| "-".to_owned(), read);
     let health = stats.and_then(|s| s.health);
+    let warns = health.is_some_and(|h| h.warns());
+    let summary = stats.map(|s| format!("{}: {}", core(lang, keys::DIAG_GLITCHES), s.glitches));
     card(
         core(lang, keys::DIAG_TITLE),
         Button::new("diag-refresh")
@@ -307,7 +327,7 @@ pub fn diagnostics(lang: Lang, stats: Option<&Stats>, send: OnCommand) -> impl I
                     },
                 ),
             ))
-            .when(health.is_some_and(|h| h.warns()), |this| {
+            .when(warns, |this| {
                 this.child(
                     div()
                         .text_sm()
@@ -318,6 +338,10 @@ pub fn diagnostics(lang: Lang, stats: Option<&Stats>, send: OnCommand) -> impl I
     )
     .icon(IconName::Stethoscope)
     .hint(lang, core(lang, keys::DIAG_RECENT_NOTE))
+    .when_some(fold, |card, fold| {
+        card.fold(fold, warns)
+            .when_some(summary, |card, text| card.summary(text))
+    })
 }
 
 /// 配信ミックスの診断。診断と一緒に読む（「読み直す」で両方）。読めない項目は「-」。

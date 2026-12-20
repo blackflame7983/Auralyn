@@ -214,6 +214,8 @@ pub struct MainView {
     /// 設定の画面の稼働統計。`None` は読めていない・読めなかった。
     stats: Option<Stats>,
     mix_stats: diagnostics::Mix,
+    /// 音楽鑑賞の稼働統計の開閉（普段は畳む）。
+    diag_fold: crate::part::Fold,
     /// 配信ミックスの診断の開閉（普段は畳む）。
     mix_diag_fold: crate::part::Fold,
     /// 読み込みを止めた VST のリセットの直前の結果（失敗なら理由。スキャン中は断られる）。
@@ -626,6 +628,7 @@ impl MainView {
             recovery: None,
             stats: None,
             mix_stats: diagnostics::Mix::default(),
+            diag_fold: Default::default(),
             mix_diag_fold: Default::default(),
             cleared: None,
             sound,
@@ -2001,11 +2004,7 @@ impl MainView {
         match self.settings_section {
             Section::Connect => crate::part::stack()
                 .child(self.render_change_purpose(lang, cx))
-                // 欄の幅は声の接続の画面と同じにする。配信用の出力は声だけなので、右の列は空ける。
-                .child(crate::part::columns(
-                    self.render_connect_form(lang, cx),
-                    div(),
-                ))
+                .child(crate::part::across(self.render_connect_form(lang, cx)))
                 .into_any_element(),
             // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
             Section::Plugins => crate::part::columns(
@@ -2030,7 +2029,7 @@ impl MainView {
                         })
                     }
                 });
-                let appearance = settings::appearance(lang, color::theme(), {
+                let appearance = settings::appearance(lang, color::theme(), self.music, {
                     let entity = entity.clone();
                     move |theme, window, cx| {
                         entity.update(cx, |this, cx| {
@@ -2107,7 +2106,12 @@ impl MainView {
             }
             Section::System => {
                 let desktop = settings::desktop(lang, self.desktop.borrow().tray_error.as_deref());
-                let diagnostics = settings::diagnostics(lang, self.stats.as_ref(), send.clone());
+                let diagnostics = settings::diagnostics(
+                    lang,
+                    self.stats.as_ref(),
+                    self.music.then_some(&self.diag_fold),
+                    send.clone(),
+                );
                 let mix_diagnostics =
                     || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
                 if self.music {
