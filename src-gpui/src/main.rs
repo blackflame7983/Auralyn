@@ -10,6 +10,7 @@ mod autostart_file;
 mod color;
 mod connect;
 mod connect_assist;
+mod connect_map;
 mod desktop;
 mod engine;
 mod favorite_file;

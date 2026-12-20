@@ -20,10 +20,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use auralyn_core::design::Theme;
+use auralyn_core::route_eval::{evaluate_active_route, ActiveRouteInput, DiagnosticCode};
+use auralyn_core::routing::{EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot};
 
 use crate::color;
 use crate::connect::ConnectPage;
 use crate::connect_assist::{AssistAction, ConnectAssist, RouteKey, VerifyContext};
+use crate::connect_map;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, ProfileFile, StartWith,
@@ -56,6 +59,9 @@ use auralyn_ui_model::channel_signal::Signal;
 use auralyn_ui_model::connect::{
     band_action, switch_allows, BandAction, Input, Purpose, Switch, SYSTEM_ROUTING,
 };
+use auralyn_ui_model::connect_map::{
+    build_connection_map, ConnectionMapModel, HomeMapMode, MapContext, MapNodeAction,
+};
 use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
 use auralyn_ui_model::measurement;
@@ -79,6 +85,8 @@ const PEAK_POLL: Duration = Duration::from_millis(500);
 const LIVE_POLL: Duration = Duration::from_secs(1);
 /// Windows の「アニメーション効果」を読み直す間隔。gpui-base は Windows では変更を知らせない。
 const MOTION_POLL: Duration = Duration::from_secs(1);
+/// 音楽鑑賞の「設定 ＞ 接続」を開いている間、接続マップの環境スナップショットを更新する間隔。
+const ENV_DIAG_POLL: Duration = Duration::from_secs(3);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
 pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
@@ -186,6 +194,7 @@ pub struct MainView {
     /// 音楽鑑賞の非同期環境観測ワーカー（UI スレッドをブロックしない）。
     env_diag: vst_host_lib::environment_diag::EnvironmentDiagWorker,
     env_diag_pending: bool,
+    env_diag_polled: Instant,
     /// 音楽鑑賞の 3 ステップ接続案内・通過確認・チャンネル探索・LKG 差分復旧。
     connect_assist: ConnectAssist,
     /// スキャンで見つかった VST（届いた順）。追加の候補は、最近足したものを先頭にして入れる。
@@ -562,7 +571,7 @@ impl MainView {
                 cx.notify();
             }
         });
-        Self {
+        let mut view = Self {
             engine,
             desktop: shared,
             change: Switch::Idle,
@@ -619,6 +628,7 @@ impl MainView {
             connect_assist: ConnectAssist::new(&config_dir, music),
             env_diag: vst_host_lib::environment_diag::EnvironmentDiagWorker::new(),
             env_diag_pending: false,
+            env_diag_polled: now,
             config_dir,
             connect,
             vst,
@@ -651,7 +661,11 @@ impl MainView {
             _notice_esc: notice_esc,
             _ticker: ticker,
             frame_stats: FrameStats::from_env(now),
+        };
+        if music {
+            view.refresh_environment(false);
         }
+        view
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -699,6 +713,13 @@ impl MainView {
                 self.connect_assist.set_snapshot(snapshot);
                 changed = true;
             }
+        } else if self.music
+            && !self.hidden.get()
+            && self.showing_connect()
+            && self.env_diag_polled.elapsed() >= ENV_DIAG_POLL
+        {
+            // 設定＞接続の接続マップ表示中だけ数秒おきに最新化する（TTL 2 秒・非同期）。
+            self.refresh_environment(false);
         }
         // 保持の時間が切れて「来ていない」に変わったときも描き直す。
         let heard = self.channel_signal.heard(Instant::now());
@@ -1028,6 +1049,9 @@ impl MainView {
                 }
                 self.advance(SessionEvent::Started);
                 self.connect_assist.on_route_changed();
+                if self.music {
+                    self.refresh_environment(false);
+                }
                 // 始めた接続を保存したので読み直す（接続の画面の切り替え先と、音楽を聴くかで変わるホーム・音づくり）。
                 self.send(Command::ListDevices);
                 self.reread_peak();
@@ -1405,6 +1429,10 @@ impl MainView {
         self.restarting = false;
         self.asio_pair = None;
         self.connect_assist.on_audio_stopped();
+        if self.music {
+            // 再生中の USB 抜去や StreamError 後もすぐ最新の機器状態を反映する。
+            self.refresh_environment(true);
+        }
         self.prep.audio_changed();
         self.advance(SessionEvent::Stopped);
         self.voice.audio_stopped();
@@ -1531,6 +1559,9 @@ impl MainView {
             self.engine.send(Command::PostMix(PostAction::Read, None));
             self.engine.send(Command::ReadSound);
             self.engine.send(Command::ReadPeak(Limit::Sample));
+            if self.music {
+                self.refresh_environment(false);
+            }
         }
         if page == Page::Sound {
             self.engine.send(Command::ReadSound);
@@ -2094,7 +2125,12 @@ impl MainView {
         match self.settings_section {
             Section::Connect => crate::part::stack()
                 .child(self.render_change_purpose(lang, cx))
-                .child(crate::part::across(self.render_connect_assist(lang, cx)))
+                .when(self.music, |this| {
+                    this.child(crate::part::across(
+                        self.render_connection_map_full(lang, false, cx),
+                    ))
+                    .child(crate::part::across(self.render_connect_assist(lang, cx)))
+                })
                 .child(crate::part::across(self.render_connect_form(lang, cx)))
                 .into_any_element(),
             // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
@@ -2337,6 +2373,7 @@ impl MainView {
     }
 
     fn refresh_environment(&mut self, force: bool) {
+        self.env_diag_polled = Instant::now();
         match self.env_diag.begin(force) {
             vst_host_lib::environment_diag::DiagPoll::Ready(snapshot) => {
                 self.env_diag_pending = false;
@@ -2402,7 +2439,9 @@ impl MainView {
             }
             AssistAction::StartPassThrough => {
                 let vctx = self.verify_context(cx);
-                if vctx.can_start_pass_through(self.connect_assist.probe_active()) {
+                if vctx.can_start_pass_through(
+                    self.connect_assist.probe_active() || self.connect_assist.pass_through_active(),
+                ) {
                     let route_key =
                         RouteKey::from_saved(self.connect.running.as_ref(), self.asio_pair);
                     let (test_id, duration_secs) =
@@ -2436,7 +2475,9 @@ impl MainView {
             }
             AssistAction::StartProbe => {
                 let vctx = self.verify_context(cx);
-                if vctx.can_start_probe(self.connect_assist.is_freezing_lkg()) {
+                if vctx.can_start_probe(
+                    self.connect_assist.pass_through_active() || self.connect_assist.probe_active(),
+                ) {
                     self.connect_assist.start_probe(now);
                     self.channel_scan = true;
                     self.engine.send(Command::ChannelScan(true));
@@ -2483,6 +2524,189 @@ impl MainView {
                 });
             },
         )
+    }
+
+    fn connection_map_model(&self, cx: &App) -> ConnectionMapModel {
+        let running = self.phase == Phase::Running;
+        let saved = self.connect.running.as_ref();
+        let host = saved.map(|s| s.host.clone()).unwrap_or_default();
+        let input_name = if running {
+            self.input_name.clone().or_else(|| {
+                saved.and_then(|s| auralyn_ui_model::music::saved_input_name(s).map(str::to_string))
+            })
+        } else {
+            saved.and_then(|s| auralyn_ui_model::music::saved_input_name(s).map(str::to_string))
+        };
+        let output_name = if running {
+            self.output_name
+                .clone()
+                .or_else(|| saved.and_then(|s| s.output.clone()))
+        } else {
+            saved.and_then(|s| s.output.clone())
+        };
+        let input_id = saved
+            .and_then(|s| s.input_id.as_deref())
+            .map(|id| EndpointId::from_device_id(id, Some(&host)));
+        let output_id = saved
+            .and_then(|s| s.output_id.as_deref())
+            .map(|id| EndpointId::from_device_id(id, Some(&host)));
+        let output_gain_zero = self.output_gain.value(cx) <= 0.0;
+        let compare_bypassed = self.bypassed && running;
+        let (active_vst_count, _) = self.vst.counts();
+        let pass_through_answer = self.connect_assist.pass_through_answer();
+
+        let active_input = ActiveRouteInput {
+            host,
+            input_id: input_id.clone(),
+            input_name: input_name.clone(),
+            output_id: output_id.clone(),
+            output_name: output_name.clone(),
+            running,
+            muted: self.muted,
+            output_gain_zero,
+            compare_bypassed,
+            active_vst_count,
+            // 5 秒以上の無音継続（SOURCE_HINT_AFTER）成立前は無音異常にしない。
+            input_signal_present: running && !self.show_source_hint,
+            sample_rate_hz: saved.and_then(|s| s.sample_rate),
+            pass_through_answer,
+        };
+        let empty_snap = EnvironmentSnapshot::default();
+        let snap = self.connect_assist.snapshot().unwrap_or(&empty_snap);
+        let eval = evaluate_active_route(snap, &active_input);
+        let input_device_issue = endpoint_issue_code(
+            snap,
+            input_id.as_ref(),
+            input_name.as_deref(),
+            EndpointDirection::Capture,
+        );
+        let output_device_issue = endpoint_issue_code(
+            snap,
+            output_id.as_ref(),
+            output_name.as_deref(),
+            EndpointDirection::Render,
+        );
+        let vctx = self.verify_context(cx);
+        let pass_through_busy = self.connect_assist.pass_through_active();
+        let probe_busy = self.connect_assist.probe_active();
+        let map_ctx = MapContext {
+            running,
+            has_snapshot: self.connect_assist.snapshot().is_some(),
+            devices_state: self.connect.devices_state(),
+            input_selected: input_name.is_some(),
+            output_selected: output_name.is_some(),
+            input_device_issue,
+            output_device_issue,
+            live_input_meter: self.input.state() == MeterState::Live,
+            live_output_meter: self.processed.state() == MeterState::Live,
+            muted: self.muted,
+            output_gain_zero,
+            compare_bypassed,
+            active_vst_count,
+            can_probe_asio: vctx.can_probe_asio,
+            can_start_pass_through: vctx.can_start_pass_through(probe_busy || pass_through_busy),
+            pass_through_busy,
+            probe_busy,
+            pass_through_answer,
+        };
+        build_connection_map(&eval, &map_ctx)
+    }
+
+    fn handle_map_action(
+        &mut self,
+        action: MapNodeAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            MapNodeAction::RefreshEnvironment => {
+                self.handle_assist_action(AssistAction::RefreshEnvironment, window, cx);
+            }
+            MapNodeAction::OpenConnect => {
+                self.open(Page::Connect);
+                cx.notify();
+            }
+            MapNodeAction::RunChannelProbe => {
+                if !self.showing_connect() {
+                    self.open(Page::Connect);
+                }
+                self.handle_assist_action(AssistAction::StartProbe, window, cx);
+            }
+            MapNodeAction::CancelProbe => {
+                self.handle_assist_action(AssistAction::CancelProbe, window, cx);
+            }
+            MapNodeAction::RescanDevices => {
+                self.handle_assist_action(AssistAction::RescanDevices, window, cx);
+            }
+            MapNodeAction::DisableCompareBypass => {
+                // 比較モード解除（加工音へ戻す向き）は操作ロック中でも許可される（DESIGN 121）。
+                if self.phase == Phase::Running && self.bypassed {
+                    self.send(Command::SetBypass(false));
+                    cx.notify();
+                }
+            }
+            MapNodeAction::OpenEffects => {
+                self.open_effect_part(EffectPart::Vst);
+                cx.notify();
+            }
+            MapNodeAction::RunPassThroughTest => {
+                // 通過確認テストの告知・即時解除・4 択がすぐ見えるよう接続画面を開いてから開始する。
+                if !self.showing_connect() {
+                    self.open(Page::Connect);
+                }
+                self.handle_assist_action(AssistAction::StartPassThrough, window, cx);
+            }
+            MapNodeAction::CancelPassThrough => {
+                self.handle_assist_action(AssistAction::CancelPassThrough, window, cx);
+            }
+        }
+    }
+
+    fn render_connection_map_full(
+        &self,
+        lang: Lang,
+        show_open_connect: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let model = self.connection_map_model(cx);
+        let entity = cx.entity();
+        connect_map::render_full(
+            &model,
+            lang,
+            show_open_connect,
+            move |action, window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.handle_map_action(action, window, cx);
+                });
+            },
+        )
+    }
+
+    fn render_home_connection_map(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.connection_map_model(cx);
+        let entity = cx.entity();
+        match model.summary.home_mode {
+            HomeMapMode::Expanded => crate::part::across(connect_map::render_full(
+                &model,
+                lang,
+                true,
+                move |action, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.handle_map_action(action, window, cx);
+                    });
+                },
+            ))
+            .into_any_element(),
+            HomeMapMode::Compact => {
+                crate::part::across(connect_map::render_compact(&model, lang, move |_, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.open(Page::Connect);
+                        cx.notify();
+                    });
+                }))
+                .into_any_element()
+            }
+        }
     }
 
     /// 画面からの命令。候補を探し始めたら、終わるまで探し直しのボタンを止める。
@@ -3185,12 +3409,14 @@ impl Render for MainView {
                                         ))
                                     })
                                     // 音楽鑑賞は、経路・状態とオーロラの舞台を2列の上に全幅で置く。
+                                    // 接続マップは通常時は 1 行の簡潔なバッジに留め、異常検出時のみ全体を展開する。
                                     .when(!self.first_run && self.music, |this| {
                                         this.child(crate::part::across(self.render_music_stage(
                                             lang,
                                             entity.clone(),
                                             cx,
                                         )))
+                                        .child(self.render_home_connection_map(lang, cx))
                                     })
                                     .when(!self.first_run, |this| this.child(crate::part::columns(
                                         crate::part::stack()
@@ -3576,4 +3802,37 @@ fn goto(entity: &Entity<MainView>) -> crate::prep::OnGoto {
             cx.notify();
         })
     })
+}
+
+/// 入口・出口それぞれ個別の OS 端点状態から機器異常コードを特定する（片側の異常をもう片側へ流用しない）。
+fn endpoint_issue_code(
+    snap: &EnvironmentSnapshot,
+    id: Option<&EndpointId>,
+    name: Option<&str>,
+    direction: EndpointDirection,
+) -> Option<DiagnosticCode> {
+    let ep = id
+        .and_then(|target_id| {
+            snap.endpoints
+                .iter()
+                .find(|ep| ep.direction == direction && ep.id == *target_id)
+        })
+        .or_else(|| {
+            name.and_then(|target_name| {
+                let plain = auralyn_core::routing::without_rate(target_name);
+                snap.endpoints.iter().find(|ep| {
+                    ep.direction == direction
+                        && (ep.name.eq_ignore_ascii_case(target_name)
+                            || ep.name.eq_ignore_ascii_case(plain))
+                })
+            })
+        })?;
+    match ep.state {
+        EndpointState::Active => None,
+        EndpointState::NotPresent | EndpointState::Unknown => {
+            Some(DiagnosticCode::DeviceNotPresent)
+        }
+        EndpointState::Unplugged => Some(DiagnosticCode::DeviceUnplugged),
+        EndpointState::Disabled => Some(DiagnosticCode::DeviceDisabled),
+    }
 }

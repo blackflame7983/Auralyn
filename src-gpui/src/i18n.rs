@@ -919,8 +919,58 @@ pub mod keys {
     pub const MUSIC_LKG_APP_CHANGED: &str = "music.lkgAppChanged";
     pub const MUSIC_LKG_SILENT: &str = "music.lkgSilent";
     pub const MUSIC_LKG_QUARANTINED: &str = "music.lkgQuarantined";
+    pub const MUSIC_MAP_TITLE: &str = "music.mapTitle";
+    pub const MUSIC_MAP_OPEN: &str = "music.mapOpen";
+    pub const MUSIC_MAP_STOPPED_HERE: &str = "music.mapStoppedHere";
+    pub const MUSIC_MAP_HEALTH_OK: &str = "music.mapHealthOk";
+    pub const MUSIC_MAP_HEALTH_CHECK: &str = "music.mapHealthCheck";
+    pub const MUSIC_MAP_HEALTH_PROBLEM: &str = "music.mapHealthProblem";
+    pub const MUSIC_MAP_CONF_VERIFIED: &str = "music.mapConfVerified";
+    pub const MUSIC_MAP_CONF_INFERRED: &str = "music.mapConfInferred";
+    pub const MUSIC_MAP_CONF_UNVERIFIED: &str = "music.mapConfUnverified";
+    pub const MUSIC_MAP_NODE_SOURCE: &str = "music.mapNodeSource";
+    pub const MUSIC_MAP_NODE_BUS: &str = "music.mapNodeBus";
+    pub const MUSIC_MAP_NODE_INPUT: &str = "music.mapNodeInput";
+    pub const MUSIC_MAP_NODE_ENGINE: &str = "music.mapNodeEngine";
+    pub const MUSIC_MAP_NODE_OUTPUT: &str = "music.mapNodeOutput";
+    pub const MUSIC_MAP_DEFAULT_SOURCE: &str = "music.mapDefaultSource";
+    pub const MUSIC_MAP_LOADING: &str = "music.mapLoading";
+    pub const MUSIC_MAP_LOAD_FAILED: &str = "music.mapLoadFailed";
+    pub const MUSIC_MAP_UNSELECTED: &str = "music.mapUnselected";
+    pub const MUSIC_MAP_DETAIL_CHECKING: &str = "music.mapDetailChecking";
+    pub const MUSIC_MAP_DETAIL_ELSEWHERE: &str = "music.mapDetailElsewhere";
+    pub const MUSIC_MAP_DETAIL_NO_PLAYBACK: &str = "music.mapDetailNoPlayback";
+    pub const MUSIC_MAP_DETAIL_STOPPED: &str = "music.mapDetailStopped";
+    pub const MUSIC_MAP_DETAIL_SIGNAL: &str = "music.mapDetailSignal";
+    pub const MUSIC_MAP_DETAIL_SILENT: &str = "music.mapDetailSilent";
+    pub const MUSIC_MAP_DETAIL_PROBING: &str = "music.mapDetailProbing";
+    pub const MUSIC_MAP_DETAIL_LOOP: &str = "music.mapDetailLoop";
+    pub const MUSIC_MAP_DETAIL_RATE: &str = "music.mapDetailRate";
+    pub const MUSIC_MAP_DETAIL_NOT_PRESENT: &str = "music.mapDetailNotPresent";
+    pub const MUSIC_MAP_DETAIL_UNPLUGGED: &str = "music.mapDetailUnplugged";
+    pub const MUSIC_MAP_DETAIL_DISABLED: &str = "music.mapDetailDisabled";
+    pub const MUSIC_MAP_DETAIL_MUTED: &str = "music.mapDetailMuted";
+    pub const MUSIC_MAP_DETAIL_GAIN_ZERO: &str = "music.mapDetailGainZero";
+    pub const MUSIC_MAP_DETAIL_BYPASSED: &str = "music.mapDetailBypassed";
+    pub const MUSIC_MAP_DETAIL_VST_COUNT: &str = "music.mapDetailVstCount";
+    pub const MUSIC_MAP_DETAIL_PASS_TESTING: &str = "music.mapDetailPassTesting";
+    pub const MUSIC_MAP_DETAIL_PASS_OK: &str = "music.mapDetailPassOk";
+    pub const MUSIC_MAP_DETAIL_PASS_DOUBLE: &str = "music.mapDetailPassDouble";
+    pub const MUSIC_MAP_DETAIL_PASS_NONE: &str = "music.mapDetailPassNone";
+    pub const MUSIC_MAP_DETAIL_PASS_READY: &str = "music.mapDetailPassReady";
+    pub const MUSIC_MAP_DETAIL_PASS_UNVERIFIED: &str = "music.mapDetailPassUnverified";
+    pub const MUSIC_MAP_ACTION_REFRESH: &str = "music.mapActionRefresh";
+    pub const MUSIC_MAP_ACTION_CONNECT: &str = "music.mapActionConnect";
+    pub const MUSIC_MAP_ACTION_PROBE: &str = "music.mapActionProbe";
+    pub const MUSIC_MAP_ACTION_CANCEL_PROBE: &str = "music.mapActionCancelProbe";
+    pub const MUSIC_MAP_ACTION_RESCAN: &str = "music.mapActionRescan";
+    pub const MUSIC_MAP_ACTION_UNBYPASS: &str = "music.mapActionUnbypass";
+    pub const MUSIC_MAP_ACTION_EFFECTS: &str = "music.mapActionEffects";
+    pub const MUSIC_MAP_ACTION_PASS: &str = "music.mapActionPass";
+    pub const MUSIC_MAP_ACTION_CANCEL_PASS: &str = "music.mapActionCancelPass";
+    pub const MUSIC_MAP_COMPACT_SUMMARY: &str = "music.mapCompactSummary";
     #[cfg(test)]
-    pub const ALL: [&str; 907] = [
+    pub const ALL: [&str; 957] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1828,6 +1878,56 @@ pub mod keys {
         MUSIC_LKG_APP_CHANGED,
         MUSIC_LKG_SILENT,
         MUSIC_LKG_QUARANTINED,
+        MUSIC_MAP_TITLE,
+        MUSIC_MAP_OPEN,
+        MUSIC_MAP_STOPPED_HERE,
+        MUSIC_MAP_HEALTH_OK,
+        MUSIC_MAP_HEALTH_CHECK,
+        MUSIC_MAP_HEALTH_PROBLEM,
+        MUSIC_MAP_CONF_VERIFIED,
+        MUSIC_MAP_CONF_INFERRED,
+        MUSIC_MAP_CONF_UNVERIFIED,
+        MUSIC_MAP_NODE_SOURCE,
+        MUSIC_MAP_NODE_BUS,
+        MUSIC_MAP_NODE_INPUT,
+        MUSIC_MAP_NODE_ENGINE,
+        MUSIC_MAP_NODE_OUTPUT,
+        MUSIC_MAP_DEFAULT_SOURCE,
+        MUSIC_MAP_LOADING,
+        MUSIC_MAP_LOAD_FAILED,
+        MUSIC_MAP_UNSELECTED,
+        MUSIC_MAP_DETAIL_CHECKING,
+        MUSIC_MAP_DETAIL_ELSEWHERE,
+        MUSIC_MAP_DETAIL_NO_PLAYBACK,
+        MUSIC_MAP_DETAIL_STOPPED,
+        MUSIC_MAP_DETAIL_SIGNAL,
+        MUSIC_MAP_DETAIL_SILENT,
+        MUSIC_MAP_DETAIL_PROBING,
+        MUSIC_MAP_DETAIL_LOOP,
+        MUSIC_MAP_DETAIL_RATE,
+        MUSIC_MAP_DETAIL_NOT_PRESENT,
+        MUSIC_MAP_DETAIL_UNPLUGGED,
+        MUSIC_MAP_DETAIL_DISABLED,
+        MUSIC_MAP_DETAIL_MUTED,
+        MUSIC_MAP_DETAIL_GAIN_ZERO,
+        MUSIC_MAP_DETAIL_BYPASSED,
+        MUSIC_MAP_DETAIL_VST_COUNT,
+        MUSIC_MAP_DETAIL_PASS_TESTING,
+        MUSIC_MAP_DETAIL_PASS_OK,
+        MUSIC_MAP_DETAIL_PASS_DOUBLE,
+        MUSIC_MAP_DETAIL_PASS_NONE,
+        MUSIC_MAP_DETAIL_PASS_READY,
+        MUSIC_MAP_DETAIL_PASS_UNVERIFIED,
+        MUSIC_MAP_ACTION_REFRESH,
+        MUSIC_MAP_ACTION_CONNECT,
+        MUSIC_MAP_ACTION_PROBE,
+        MUSIC_MAP_ACTION_CANCEL_PROBE,
+        MUSIC_MAP_ACTION_RESCAN,
+        MUSIC_MAP_ACTION_UNBYPASS,
+        MUSIC_MAP_ACTION_EFFECTS,
+        MUSIC_MAP_ACTION_PASS,
+        MUSIC_MAP_ACTION_CANCEL_PASS,
+        MUSIC_MAP_COMPACT_SUMMARY,
     ];
 }
 

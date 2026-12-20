@@ -152,6 +152,18 @@ impl ConnectAssist {
         self.snapshot = Some(snapshot);
     }
 
+    pub fn snapshot(&self) -> Option<&EnvironmentSnapshot> {
+        self.snapshot.as_ref()
+    }
+
+    /// 現在のセッションで確定した通過確認テストの回答（未回答・実行中・失敗時は `None`）。
+    pub fn pass_through_answer(&self) -> Option<PassThroughAnswer> {
+        match self.pass_through {
+            PassThroughUi::Answered(ans) => Some(ans),
+            _ => None,
+        }
+    }
+
     pub fn set_source(&mut self, source: SourceGoal) {
         self.source = source;
     }
@@ -232,10 +244,10 @@ impl ConnectAssist {
         self.pass_through.reset();
     }
 
-    /// 再接続・入力ペア変更・開始完了時にテスト・探索・60 秒積算をすべて初期化する。
+    /// 再接続・入力ペア変更・開始完了・停止時にテスト回答・探索・60 秒積算をすべて初期化する。
     pub fn on_route_changed(&mut self) {
         self.pass_through_route = None;
-        self.pass_through.interrupt();
+        self.pass_through.reset();
         self.probe = None;
         self.probe_awaiting_generation_gt = None;
         self.flowing_tracker.reset();
@@ -513,7 +525,16 @@ impl ConnectAssist {
             root = root.child(note(core(lang, keys::MUSIC_LKG_QUARANTINED)));
         }
 
-        // 1. LKG 差分復旧カード（停止中または無音時に、前回正常時との違いを最大 2 件表示）
+        // 1. 通過確認・チャンネル探索が進行中または動作中の検証カードを最上部（接続マップ直下）へ置く。
+        // 900×600 でも告知・即時解除・4 択が画面外へ押し出されないようにする。
+        let verify_active = self.pass_through_active() || self.probe_active();
+        let show_verify =
+            ctx.running || self.pass_through != PassThroughUi::Idle || self.probe.is_some();
+        if verify_active {
+            root = root.child(self.render_verify_card(lang, ctx, on_action.clone()));
+        }
+
+        // 2. LKG 差分復旧カード（停止中または無音時に、前回正常時との違いを最大 2 件表示）
         if (!ctx.running || ctx.input_silent) && self.known_good.preferred().is_some() {
             if let (Some(record), Some(snapshot)) =
                 (self.known_good.preferred(), self.snapshot.as_ref())
@@ -523,20 +544,20 @@ impl ConnectAssist {
                     root = root.child(render_lkg_card(
                         lang,
                         &diffs,
-                        ctx.can_start_probe(self.pass_through.is_busy()),
+                        ctx.can_start_probe(self.pass_through_active() || self.probe_active()),
                         on_action.clone(),
                     ));
                 }
             }
         }
 
-        // 2. 目的からつなぐ 3 ステップ案内カード
-        root = root.child(self.render_guided_card(lang, available_devices, on_action.clone()));
-
-        // 3. 通過確認テスト＆チャンネル探索カード（動作中または進行中）
-        if ctx.running || self.pass_through != PassThroughUi::Idle || self.probe.is_some() {
-            root = root.child(self.render_verify_card(lang, ctx, on_action));
+        // 3. 待機中・回答後の通過確認＆チャンネル探索カード（進行中でない場合も 3 ステップ案内より前に配置）
+        if show_verify && !verify_active {
+            root = root.child(self.render_verify_card(lang, ctx, on_action.clone()));
         }
+
+        // 4. 目的からつなぐ 3 ステップ案内カード
+        root = root.child(self.render_guided_card(lang, available_devices, on_action));
 
         root
     }
@@ -770,8 +791,10 @@ impl ConnectAssist {
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
         let mut body = div().flex().flex_col().gap_3();
-        let can_start_pass = ctx.can_start_pass_through(self.probe_active());
-        let can_start_probe = ctx.can_start_probe(self.pass_through.is_busy());
+        let can_start_pass =
+            ctx.can_start_pass_through(self.probe_active() || self.pass_through_active());
+        let can_start_probe =
+            ctx.can_start_probe(self.pass_through_active() || self.probe_active());
 
         // 通過確認テスト
         let mut pass_box = div()
@@ -1560,5 +1583,31 @@ mod tests {
             ..ok
         };
         assert!(!silent.can_start_pass_through(false));
+    }
+
+    #[test]
+    fn route_change_clears_previous_pass_through_answer() {
+        let dir = std::env::temp_dir().join(format!("auralyn-assist-clear-{}", std::process::id()));
+        let mut assist = ConnectAssist::new(&dir, true);
+        let t0 = Instant::now();
+        let route_a = RouteKey {
+            host: Some("WASAPI".into()),
+            input_id: Some("wasapi:{a}".into()),
+            input_name: Some("CABLE Output".into()),
+            output_id: Some("wasapi:{b}".into()),
+            output_name: Some("DAC".into()),
+            asio_pair: None,
+        };
+        let (id, _) = assist.begin_pass_through(route_a.clone());
+        assist.on_pass_through_started(id, Ok(()), t0);
+        let (accepted, _) = assist.answer_pass_through(PassThroughAnswer::ClearlyQuieter, &route_a);
+        assert!(accepted);
+        assert_eq!(
+            assist.pass_through_answer(),
+            Some(PassThroughAnswer::ClearlyQuieter)
+        );
+
+        assist.on_route_changed();
+        assert_eq!(assist.pass_through_answer(), None);
     }
 }

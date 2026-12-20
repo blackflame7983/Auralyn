@@ -5,6 +5,7 @@ pub mod chain;
 pub mod channel_probe;
 pub mod channel_signal;
 pub mod connect;
+pub mod connect_map;
 pub mod diagnostics;
 pub mod docs;
 pub mod flow;
