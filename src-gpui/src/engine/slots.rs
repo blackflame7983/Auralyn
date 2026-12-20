@@ -245,7 +245,7 @@ impl Control {
     }
 
     /// 読めた VST だけ今の設定を取る。「読めていない」枠と一時除外は元の設定を残す。
-    fn capture_states(&mut self, strict: bool) -> anyhow::Result<()> {
+    pub(super) fn capture_states(&mut self, strict: bool) -> anyhow::Result<()> {
         self.capture_states_with(strict, AudioHost::get_plugin_state)
     }
 

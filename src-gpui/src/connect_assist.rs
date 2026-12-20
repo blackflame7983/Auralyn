@@ -27,7 +27,7 @@ use gpui_kit::*;
 
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::known_good_file;
-use crate::part::{card, note};
+use crate::part::{card, note, Fold};
 
 /// 通過確認テスト開始時の接続を識別するための鍵（再接続後に別構成へ誤記録しない）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +126,8 @@ pub struct ConnectAssist {
     known_good_quarantined: bool,
     known_good_writable: bool,
     flowing_tracker: FlowingGoodTracker,
+    /// 目的からつなぐ 3 ステップ案内カードの開閉状態（停止中は既定で開き、動作中は畳む）。
+    guided_fold: Fold,
 }
 
 impl ConnectAssist {
@@ -151,6 +153,7 @@ impl ConnectAssist {
             known_good_quarantined,
             known_good_writable,
             flowing_tracker: FlowingGoodTracker::default(),
+            guided_fold: Fold::default(),
         }
     }
 
@@ -537,11 +540,10 @@ impl ConnectAssist {
             root = root.child(note(core(lang, keys::MUSIC_LKG_QUARANTINED)));
         }
 
-        // 1. 通過確認・チャンネル探索が進行中または動作中の検証カードを最上部（接続マップ直下）へ置く。
-        // 900×600 でも告知・即時解除・4 択が画面外へ押し出されないようにする。
+        // 1. 通過確認・チャンネル探索が進行中、または結果・回答待ちがあるときだけ検証カードを最上部へ出す。
+        // 待機中は上の接続マップの単一アクション（「通過を確認」「チャンネル探索」）から 1 クリックで開始できる。
         let verify_active = self.pass_through_active() || self.probe_active();
-        let show_verify =
-            ctx.running || self.pass_through != PassThroughUi::Idle || self.probe.is_some();
+        let show_verify = self.pass_through != PassThroughUi::Idle || self.probe.is_some();
         if verify_active {
             root = root.child(self.render_verify_card(lang, ctx, on_action.clone()));
         }
@@ -563,13 +565,14 @@ impl ConnectAssist {
             }
         }
 
-        // 3. 待機中・回答後の通過確認＆チャンネル探索カード（進行中でない場合も 3 ステップ案内より前に配置）
+        // 3. 回答後・完了後の検証結果カード
         if show_verify && !verify_active {
             root = root.child(self.render_verify_card(lang, ctx, on_action.clone()));
         }
 
-        // 4. 目的からつなぐ 3 ステップ案内カード
-        root = root.child(self.render_guided_card(lang, available_devices, on_action));
+        // 4. 目的からつなぐ 3 ステップ案内カード（停止中は既定で開き、動作中は畳んで画面をすっきり保つ）
+        root =
+            root.child(self.render_guided_card(lang, !ctx.running, available_devices, on_action));
 
         root
     }
@@ -577,6 +580,7 @@ impl ConnectAssist {
     fn render_guided_card(
         &self,
         lang: Lang,
+        open_by_default: bool,
         available_devices: &[Device],
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
@@ -793,7 +797,10 @@ impl ConnectAssist {
         }
         body = body.child(step3);
 
-        card(core(lang, keys::MUSIC_ASSIST_TITLE), refresh, body).icon(IconName::Sparkles)
+        card(core(lang, keys::MUSIC_ASSIST_TITLE), refresh, body)
+            .icon(IconName::Sparkles)
+            .fold(&self.guided_fold, false)
+            .open_by_default(open_by_default)
     }
 
     fn render_verify_card(

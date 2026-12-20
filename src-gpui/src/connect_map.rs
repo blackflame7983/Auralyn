@@ -1,16 +1,19 @@
-//! 音楽鑑賞の「接続マップ」GPUI 描画（Stage 4）。
+//! 音楽鑑賞の「接続マップ」GPUI 描画。
 //!
 //! - エフェクト画面上部の既存バー「音の通り道」（VST・大きな音を抑える）とは役割も名称も分離する。
-//! - 確度（確認済み / 推定 / 未確認）と状態（正常 / 要確認 / 異常）の 2 軸を、色だけでなくアイコンと文言で示す。
-//! - 通常再生中・停止中・ミュート・一時停止時のホーム画面は `render_compact` で 1 行に留め、
-//!   オーロラ舞台の圧迫やレイアウトの跳ねを防ぐ。
-//! - 実配線・機器異常検出時（`HomeMapMode::Expanded`）および「設定 ＞ 接続」では `render_full` で全体を展開する。
-//! - 独自のアニメーションは使わず、`reduce_motion` や演出 OFF でも同一の情報と操作性を保つ。
+//! - 正常時・停止中・ミュート・一時停止時のホーム画面は何も描画せず（`HomeMapMode::Hidden`）、
+//!   オーロラ舞台のシンプルで洗練された見た目を保つ。
+//! - 実配線・機器異常検出時（`HomeMapMode::Alert`）のみ、ホームに 1 行の最小警告帯を出す。
+//! - 「設定 ＞ 接続」では、入れ子カードや多数のバッジを廃し、
+//!   「1 本のスリムな流れバー」＋「次に手を付ける 1 ステップ案内（最大 1 ボタン）」だけで
+//!   初心者が迷わず 1 手目を踏める構成にする。
+//! - 確度（確認済み / 推定 / 未確認）と状態（正常 / 要確認 / 異常）の 2 軸は、
+//!   見出しの要約・案内文・読み上げ（`aria_label`）で欠かさず伝える。
 
 use auralyn_core::route_eval::{DiagnosticCode, RouteSegmentKind};
 use auralyn_core::routing::{Confidence, HealthStatus};
 use auralyn_ui_model::connect_map::{
-    ConnectionMapModel, MapNode, MapNodeAction, MapNodeDetail, MapNodeLabel,
+    ConnectionMapModel, MapNode, MapNodeAction, MapNodeDetail, MapNodeLabel, NextStepKind,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -20,20 +23,25 @@ use gpui_kit::*;
 
 use crate::color;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::card;
+use crate::part::Card;
 
-/// 狭い窓（900×600）でも 2 列へ自然に折り返し、広い窓では 4 列並ぶノード最小幅。
-const NODE_MIN_WIDTH: f32 = 148.;
+/// 狭い窓（900×600）でも 2 列へ自然に折り返し、広い窓では 1 列 4 段で並ぶステップ最小幅。
+/// 途絶ラベル（最大 120px）＋強調時の左右余白（px_2 * 2 = 16px）が 1 行で収まる値にする。
+const STEP_MIN_WIDTH: f32 = 136.;
 
-/// 接続マップの全体カードを描画する（「設定 ＞ 接続」およびホーム実配線異常時の展開表示）。
-/// `show_open_connect` が真のとき（ホーム異常時）、右上に「接続マップを開く」導線ボタンを出す。
+/// 「設定 ＞ 接続」で接続マップの全体カードを描画する。
+/// 入れ子カードやノードごとのバッジ／ボタンを並べず、1 本の流れバーと「次の 1 ステップ」に絞る。
 pub fn render_full(
     model: &ConnectionMapModel,
     lang: Lang,
-    show_open_connect: bool,
     on_action: impl Fn(MapNodeAction, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
-    let summary_text = core_with(
+    let summary_text = format!(
+        "{} · {}",
+        health_label(lang, model.summary.overall_health),
+        confidence_label(lang, model.summary.overall_confidence),
+    );
+    let aria_summary = core_with(
         lang,
         keys::MUSIC_MAP_COMPACT_SUMMARY,
         &[
@@ -45,11 +53,30 @@ pub fn render_full(
         ],
     );
 
+    let next_action = primary_connect_action(model.summary.next_step.action);
+    let next_kind = model.summary.next_step.kind;
+    let show_header_probe = model.summary.can_probe_asio
+        && !matches!(
+            next_action,
+            Some(MapNodeAction::RunChannelProbe | MapNodeAction::CancelProbe)
+        );
     let trailing = div()
         .flex()
-        .flex_wrap()
         .items_center()
-        .gap_1p5()
+        .gap_1()
+        .when(show_header_probe, |this| {
+            let on_action = on_action.clone();
+            this.child(
+                Button::new("music-map-header-probe")
+                    .label(core(lang, keys::MUSIC_MAP_ACTION_PROBE))
+                    .icon(IconName::AudioLines)
+                    .ghost()
+                    .xsmall()
+                    .on_click(move |_, window, cx| {
+                        on_action(MapNodeAction::RunChannelProbe, window, cx)
+                    }),
+            )
+        })
         .child(
             Button::new("music-map-refresh")
                 .label(core(lang, keys::MUSIC_MAP_ACTION_REFRESH))
@@ -60,128 +87,200 @@ pub fn render_full(
                     let on_action = on_action.clone();
                     move |_, window, cx| on_action(MapNodeAction::RefreshEnvironment, window, cx)
                 }),
-        )
-        .when(show_open_connect, |this| {
-            let on_action = on_action.clone();
-            this.child(
-                Button::new("music-map-open-settings")
-                    .label(core(lang, keys::MUSIC_MAP_OPEN))
-                    .icon(IconName::ChevronRight)
-                    .outline()
-                    .xsmall()
-                    .on_click(move |_, window, cx| {
-                        on_action(MapNodeAction::OpenConnect, window, cx)
-                    }),
-            )
-        });
+        );
 
     let total = model.nodes.len();
-    let mut row = div().flex().flex_wrap().items_stretch().gap_2();
+    let mut flow_row = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_2()
+        .gap_y_2()
+        .px_3()
+        .py_2p5()
+        .rounded(px(color::radius("control")))
+        .bg(color::well());
+
     for (idx, node) in model.nodes.iter().enumerate() {
-        row = row.child(render_node(idx, total, node, lang, on_action.clone()));
+        flow_row = flow_row.child(render_step(idx, node, lang));
+        if idx + 1 < total {
+            flow_row = flow_row.child(
+                Icon::new(IconName::ChevronRight)
+                    .xsmall()
+                    .flex_shrink_0()
+                    .text_color(if node.is_signal_active {
+                        color::aurora_teal()
+                    } else {
+                        color::muted()
+                    }),
+            );
+        }
     }
+
+    let next_text = next_step_text(lang, next_kind);
+    let next_tone = next_step_color(next_kind);
+    let next_icon = next_step_icon(next_kind);
+
+    let next_bar = div()
+        .id("music-map-next-step")
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .pt_1()
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(
+                    Icon::new(next_icon)
+                        .small()
+                        .flex_shrink_0()
+                        .text_color(next_tone),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(color::foreground())
+                        .child(next_text),
+                ),
+        )
+        .when_some(next_action, |this, action| {
+            let btn = Button::new("music-map-next-action")
+                .label(action_label(lang, action))
+                .xsmall();
+            let btn = if matches!(
+                action,
+                MapNodeAction::CancelPassThrough
+                    | MapNodeAction::CancelProbe
+                    | MapNodeAction::RescanDevices
+                    | MapNodeAction::RunChannelProbe
+                    | MapNodeAction::RunPassThroughTest
+                    | MapNodeAction::DisableCompareBypass
+            ) {
+                btn.primary()
+            } else {
+                btn.outline()
+            };
+            this.child(btn.on_click(move |_, window, cx| on_action(action, window, cx)))
+        });
 
     let body = div()
         .id("music-connection-map")
         .role(Role::Region)
-        .aria_label(summary_text)
+        .aria_label(aria_summary)
         .flex()
         .flex_col()
-        .gap_2()
-        .child(row);
+        .gap_2p5()
+        .child(flow_row)
+        .child(next_bar);
 
-    card(core(lang, keys::MUSIC_MAP_TITLE), trailing, body)
+    Card::new(core(lang, keys::MUSIC_MAP_TITLE), body)
         .icon(health_icon(model.summary.overall_health))
+        .summary(summary_text)
+        .trailing(trailing)
 }
 
-/// 通常再生中・停止中のホーム画面に置く 1 行の簡潔な状態バッジと導線（オーロラ舞台を圧迫しない）。
-pub fn render_compact(
+/// 実配線・機器異常検出時（`HomeMapMode::Alert`）だけホーム画面に出す最小限の 1 行警告帯。
+/// 正常時・停止中・ミュート・一時停止時は呼び出されない。
+pub fn render_home_alert(
     model: &ConnectionMapModel,
     lang: Lang,
-    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    on_action: impl Fn(MapNodeAction, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
-    let health = model.summary.overall_health;
-    let conf = model.summary.overall_confidence;
-    let summary = core_with(
-        lang,
-        keys::MUSIC_MAP_COMPACT_SUMMARY,
-        &[
-            ("health", &health_label(lang, health)),
-            ("confidence", &confidence_label(lang, conf)),
-        ],
-    );
-    let accent = health_color(health);
+    let alert_kind = model
+        .summary
+        .structural_issue
+        .unwrap_or(model.summary.next_step.kind);
+    let text = next_step_text(lang, alert_kind);
+    let primary = model
+        .summary
+        .next_step
+        .action
+        .filter(|act| *act != MapNodeAction::OpenConnect);
 
     div()
-        .id("music-map-compact")
+        .id("music-home-route-alert")
         .role(Role::Region)
-        .aria_label(summary.clone())
+        .aria_label(core(lang, keys::MUSIC_MAP_TITLE))
         .flex()
         .flex_wrap()
         .items_center()
         .justify_between()
         .gap_2()
         .px_3()
-        .py_1p5()
+        .py_2()
         .rounded(px(color::radius("control")))
         .border_1()
-        .border_color(if health == HealthStatus::Problem {
-            color::warning()
-        } else {
-            color::border()
-        })
-        .bg(color::card())
+        .border_color(color::warning())
+        .bg(color::notice())
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .small()
+                        .flex_shrink_0()
+                        .text_color(color::warning()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .text_color(color::foreground())
+                        .child(text),
+                ),
+        )
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .min_w_0()
-                .child(Icon::new(health_icon(health)).small().text_color(accent))
+                .when_some(primary, |this, action| {
+                    let on_action = on_action.clone();
+                    this.child(
+                        Button::new("music-home-alert-primary")
+                            .label(action_label(lang, action))
+                            .primary()
+                            .xsmall()
+                            .on_click(move |_, window, cx| on_action(action, window, cx)),
+                    )
+                })
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(color::foreground())
-                        .child(summary),
+                    Button::new("music-home-alert-connect")
+                        .label(core(lang, keys::MUSIC_MAP_ACTION_CONNECT))
+                        .icon(IconName::ChevronRight)
+                        .ghost()
+                        .xsmall()
+                        .on_click(move |_, window, cx| {
+                            on_action(MapNodeAction::OpenConnect, window, cx)
+                        }),
                 ),
-        )
-        .child(
-            Button::new("music-map-compact-open")
-                .label(core(lang, keys::MUSIC_MAP_OPEN))
-                .icon(IconName::ChevronRight)
-                .ghost()
-                .xsmall()
-                .on_click(move |_, window, cx| on_open(window, cx)),
         )
 }
 
-fn render_node(
-    idx: usize,
-    total: usize,
-    node: &MapNode,
-    lang: Lang,
-    on_action: impl Fn(MapNodeAction, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+/// 「設定 ＞ 接続」上で出す主アクション。「接続設定を開く」はすでに同じ画面にいるため省く。
+fn primary_connect_action(action: Option<MapNodeAction>) -> Option<MapNodeAction> {
+    action.filter(|act| *act != MapNodeAction::OpenConnect)
+}
+
+fn render_step(idx: usize, node: &MapNode, lang: Lang) -> impl IntoElement {
     let role_name = segment_role_label(lang, node.kind);
     let display_name = node_label_text(lang, &node.label);
     let detail_text = node_detail_text(lang, &node.detail);
     let health_text = health_label(lang, node.health);
     let conf_text = confidence_label(lang, node.confidence);
-    let health_tint = health_color(node.health);
-
-    let border = if node.is_first_blocker {
-        color::warning()
-    } else if node.is_signal_active {
-        color::aurora_teal()
-    } else {
-        color::border()
-    };
-
-    let bg = if node.is_first_blocker {
-        color::notice()
-    } else {
-        color::well()
-    };
 
     let active_spoken = if node.is_signal_active {
         format!(", {}", core(lang, keys::MUSIC_MAP_DETAIL_SIGNAL))
@@ -199,155 +298,68 @@ fn render_node(
         )
     };
 
-    let mut card_el = div()
+    let icon_color = if node.is_first_blocker {
+        color::warning()
+    } else if node.is_signal_active {
+        color::aurora_teal()
+    } else {
+        color::muted()
+    };
+
+    div()
         .id(ElementId::NamedInteger("music-map-node".into(), idx as u64))
         .role(Role::Group)
         .aria_label(spoken)
         .flex_1()
-        .min_w(px(NODE_MIN_WIDTH))
+        .min_w(px(STEP_MIN_WIDTH))
         .flex()
         .flex_col()
-        .justify_between()
-        .gap_1p5()
-        .p_2p5()
-        .rounded(px(color::radius("control")))
-        .border_1()
-        .border_color(border)
-        .bg(bg)
+        .gap_0p5()
+        .when(node.is_first_blocker, |this| {
+            this.px_2()
+                .py_1()
+                .rounded(px(color::radius("control")))
+                .border_1()
+                .border_color(color::warning())
+                .bg(color::notice())
+        })
         .child(
             div()
                 .flex()
-                .flex_col()
+                .items_center()
                 .gap_1()
-                // 上段：役割アイコン・役割名・活性波形アイコン・次ノードへの流れ印
+                .min_w_0()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .min_w_0()
-                                .child(Icon::new(segment_icon(node.kind)).xsmall().text_color(
-                                    if node.is_signal_active {
-                                        color::aurora_teal()
-                                    } else {
-                                        color::muted()
-                                    },
-                                ))
-                                .child(div().text_xs().text_color(color::muted()).child(role_name))
-                                // 色だけに頼らず波形アイコンでも活性状態を示す。
-                                .when(node.is_signal_active, |this| {
-                                    this.child(
-                                        Icon::new(IconName::AudioWaveform)
-                                            .xsmall()
-                                            .text_color(color::aurora_green()),
-                                    )
-                                }),
-                        )
-                        .when(idx + 1 < total, |this| {
-                            this.child(Icon::new(IconName::ChevronRight).xsmall().text_color(
-                                if node.is_signal_active {
-                                    color::aurora_teal()
-                                } else {
-                                    color::muted()
-                                },
-                            ))
-                        }),
+                    Icon::new(segment_icon(node.kind))
+                        .xsmall()
+                        .text_color(icon_color),
                 )
-                // 主名（機器名・アプリ名）
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color::foreground())
-                        .truncate()
-                        .child(display_name),
-                )
-                // 2 軸バッジ（状態＋確度：色だけに頼らずアイコンと文言を併記）
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_0p5()
-                                .px_1p5()
-                                .rounded_full()
-                                .border_1()
-                                .border_color(health_tint)
-                                .text_xs()
-                                .text_color(color::foreground())
-                                .child(
-                                    Icon::new(health_icon(node.health))
-                                        .xsmall()
-                                        .text_color(health_tint),
-                                )
-                                .child(health_text),
-                        )
-                        .child(
-                            div()
-                                .px_1p5()
-                                .rounded_full()
-                                .border_1()
-                                .border_color(color::border())
-                                .text_xs()
-                                .text_color(color::muted())
-                                .child(conf_text),
-                        ),
-                )
-                // 最初の途絶・異常箇所の明示バッジ
-                .when(node.is_first_blocker, |this| {
+                .child(div().text_xs().text_color(color::muted()).child(role_name))
+                .when(node.is_signal_active && !node.is_first_blocker, |this| {
                     this.child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color::warning())
-                            .child(core(lang, keys::MUSIC_MAP_STOPPED_HERE)),
+                        Icon::new(IconName::AudioWaveform)
+                            .xsmall()
+                            .text_color(color::aurora_green()),
                     )
-                })
-                // 補足説明
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(color::muted())
-                        .child(detail_text),
-                ),
-        );
-
-    if let Some(action) = node.action {
-        let btn = Button::new(ElementId::NamedInteger(
-            "music-map-node-act".into(),
-            idx as u64,
-        ))
-        .label(action_label(lang, action))
-        .xsmall();
-        let emphasize = node.is_first_blocker
-            || matches!(
-                action,
-                MapNodeAction::CancelPassThrough | MapNodeAction::CancelProbe
-            );
-        let btn = if emphasize {
-            btn.primary()
-        } else {
-            btn.outline()
-        };
-        card_el = card_el.child(
+                }),
+        )
+        .child(
             div()
-                .pt_0p5()
-                .child(btn.on_click(move |_, window, cx| on_action(action, window, cx))),
-        );
-    }
-
-    card_el
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color::foreground())
+                .truncate()
+                .child(display_name),
+        )
+        .when(node.is_first_blocker, |this| {
+            this.child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color::warning())
+                    .child(core(lang, keys::MUSIC_MAP_STOPPED_HERE)),
+            )
+        })
 }
 
 fn segment_icon(kind: RouteSegmentKind) -> IconName {
@@ -377,14 +389,6 @@ fn health_icon(health: HealthStatus) -> IconName {
     }
 }
 
-fn health_color(health: HealthStatus) -> Hsla {
-    match health {
-        HealthStatus::Ok => color::success(),
-        HealthStatus::ActionNeeded => color::primary(),
-        HealthStatus::Problem => color::warning(),
-    }
-}
-
 fn health_label(lang: Lang, health: HealthStatus) -> &'static str {
     match health {
         HealthStatus::Ok => core(lang, keys::MUSIC_MAP_HEALTH_OK),
@@ -398,6 +402,83 @@ fn confidence_label(lang: Lang, confidence: Confidence) -> &'static str {
         Confidence::Verified => core(lang, keys::MUSIC_MAP_CONF_VERIFIED),
         Confidence::Inferred => core(lang, keys::MUSIC_MAP_CONF_INFERRED),
         Confidence::Unverified => core(lang, keys::MUSIC_MAP_CONF_UNVERIFIED),
+    }
+}
+
+fn next_step_icon(kind: NextStepKind) -> IconName {
+    match kind {
+        NextStepKind::HealthyVerified => IconName::Check,
+        NextStepKind::DeviceUnavailable(_)
+        | NextStepKind::CableLoop
+        | NextStepKind::SampleRateMismatch
+        | NextStepKind::DoublePlaybackSuspected
+        | NextStepKind::NotPassingThrough
+        | NextStepKind::Muted
+        | NextStepKind::OutputGainZero => IconName::TriangleAlert,
+        NextStepKind::PassThroughTesting
+        | NextStepKind::ChannelProbeRunning
+        | NextStepKind::ChooseRoute
+        | NextStepKind::StartAudio
+        | NextStepKind::CompareBypassed
+        | NextStepKind::InputSilentProbe
+        | NextStepKind::InputSilent
+        | NextStepKind::PassThroughReady
+        | NextStepKind::PassThroughVerifiedSourceUnverified
+        | NextStepKind::HealthyUnverified => IconName::Info,
+    }
+}
+
+fn next_step_color(kind: NextStepKind) -> Hsla {
+    match kind {
+        NextStepKind::HealthyVerified => color::success(),
+        NextStepKind::DeviceUnavailable(_)
+        | NextStepKind::CableLoop
+        | NextStepKind::SampleRateMismatch
+        | NextStepKind::DoublePlaybackSuspected
+        | NextStepKind::NotPassingThrough
+        | NextStepKind::Muted
+        | NextStepKind::OutputGainZero => color::warning(),
+        NextStepKind::PassThroughTesting
+        | NextStepKind::ChannelProbeRunning
+        | NextStepKind::ChooseRoute
+        | NextStepKind::StartAudio
+        | NextStepKind::CompareBypassed
+        | NextStepKind::InputSilentProbe
+        | NextStepKind::InputSilent
+        | NextStepKind::PassThroughReady
+        | NextStepKind::PassThroughVerifiedSourceUnverified
+        | NextStepKind::HealthyUnverified => color::primary(),
+    }
+}
+
+fn next_step_text(lang: Lang, kind: NextStepKind) -> &'static str {
+    match kind {
+        NextStepKind::PassThroughTesting => core(lang, keys::MUSIC_MAP_NEXT_PASS_TESTING),
+        NextStepKind::ChannelProbeRunning => core(lang, keys::MUSIC_MAP_NEXT_PROBING),
+        NextStepKind::DeviceUnavailable(DiagnosticCode::DeviceUnplugged) => {
+            core(lang, keys::MUSIC_MAP_NEXT_UNPLUGGED)
+        }
+        NextStepKind::DeviceUnavailable(DiagnosticCode::DeviceDisabled) => {
+            core(lang, keys::MUSIC_MAP_NEXT_DISABLED)
+        }
+        NextStepKind::DeviceUnavailable(_) => core(lang, keys::MUSIC_MAP_NEXT_NOT_PRESENT),
+        NextStepKind::CableLoop => core(lang, keys::MUSIC_MAP_NEXT_LOOP),
+        NextStepKind::SampleRateMismatch => core(lang, keys::MUSIC_MAP_NEXT_RATE),
+        NextStepKind::DoublePlaybackSuspected => core(lang, keys::MUSIC_MAP_NEXT_DOUBLE),
+        NextStepKind::NotPassingThrough => core(lang, keys::MUSIC_MAP_NEXT_NOT_PASSING),
+        NextStepKind::ChooseRoute => core(lang, keys::MUSIC_MAP_NEXT_CHOOSE_ROUTE),
+        NextStepKind::StartAudio => core(lang, keys::MUSIC_MAP_NEXT_START_AUDIO),
+        NextStepKind::Muted => core(lang, keys::MUSIC_MAP_NEXT_MUTED),
+        NextStepKind::OutputGainZero => core(lang, keys::MUSIC_MAP_NEXT_GAIN_ZERO),
+        NextStepKind::CompareBypassed => core(lang, keys::MUSIC_MAP_NEXT_BYPASSED),
+        NextStepKind::InputSilentProbe => core(lang, keys::MUSIC_MAP_NEXT_SILENT_PROBE),
+        NextStepKind::InputSilent => core(lang, keys::MUSIC_MAP_NEXT_SILENT),
+        NextStepKind::PassThroughReady => core(lang, keys::MUSIC_MAP_NEXT_PASS_READY),
+        NextStepKind::HealthyVerified => core(lang, keys::MUSIC_MAP_NEXT_VERIFIED),
+        NextStepKind::PassThroughVerifiedSourceUnverified => {
+            core(lang, keys::MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED)
+        }
+        NextStepKind::HealthyUnverified => core(lang, keys::MUSIC_MAP_NEXT_UNVERIFIED),
     }
 }
 
@@ -483,61 +564,69 @@ fn action_label(lang: Lang, action: MapNodeAction) -> &'static str {
 #[cfg(test)]
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性を持ち込むため、必要な項目だけ明示輸入する。
-    use super::{action_label, confidence_label, health_label, NODE_MIN_WIDTH};
+    use super::{action_label, next_step_text, primary_connect_action, STEP_MIN_WIDTH};
     use crate::i18n::{core, keys, Lang};
     use crate::{color, part, shell, typeface, view};
-    use auralyn_core::routing::{Confidence, HealthStatus};
-    use auralyn_ui_model::connect_map::MapNodeAction;
+    use auralyn_core::route_eval::DiagnosticCode;
+    use auralyn_ui_model::connect_map::{MapNodeAction, NextStepKind};
     use gpui_kit::{px, FontWeight};
 
-    /// 最小の窓（900×600）の「設定 ＞ 接続」およびホーム領域で 2 列折り返しがはみ出さないことを確認する。
+    /// 最小の窓（900×600）の「設定 ＞ 接続」で 2 列のステップと区切り矢印がはみ出さないことを確認する。
     #[test]
-    fn connection_map_two_columns_fit_connect_and_home_at_min_window() {
-        for width in [
-            crate::MIN_WINDOW_WIDTH
-                - shell::RAIL_WIDTH
-                - view::SAFETY_COLUMN_WIDTH
-                - shell::SUBNAV_WIDTH,
-            crate::MIN_WINDOW_WIDTH - shell::RAIL_WIDTH - view::SAFETY_COLUMN_WIDTH,
-        ] {
-            let page = px(width);
-            let card_inner =
-                (page - part::page_inset(page) * 2. - (color::space("inset") + px(1.)) * 2.)
-                    .as_f32();
-            let two_nodes_with_gap = NODE_MIN_WIDTH * 2. + 8.;
-            assert!(
-                two_nodes_with_gap <= card_inner,
-                "最小窓幅 {card_inner:.1}px に 2 列のノード（{two_nodes_with_gap:.1}px）が収まりません"
-            );
-        }
+    fn connection_map_slim_steps_fit_connect_at_min_window() {
+        let width = crate::MIN_WINDOW_WIDTH
+            - shell::RAIL_WIDTH
+            - view::SAFETY_COLUMN_WIDTH
+            - shell::SUBNAV_WIDTH;
+        let page = px(width);
+        let card_inner =
+            (page - part::page_inset(page) * 2. - (color::space("inset") + px(1.)) * 2.).as_f32();
+        let well_inner = card_inner - 24.; // px_3 * 2
+        let two_steps_with_arrow = STEP_MIN_WIDTH * 2. + 12. + 16.;
+        assert!(
+            two_steps_with_arrow <= well_inner,
+            "最小窓幅 {well_inner:.1}px に 2 列のステップ（{two_steps_with_arrow:.1}px）が収まりません"
+        );
     }
 
-    /// 日英それぞれの 2 軸バッジ・途絶ラベル・操作ボタンがノード最小幅に収まることを確認する。
+    /// 日英それぞれの途絶ラベル・案内文・単一アクションボタンが欠落せず収まることを確認する。
     #[test]
-    fn node_badges_and_actions_fit_inside_node_min_width_in_ja_and_en() {
-        let inner = NODE_MIN_WIDTH - 20.; // 左右 p_2p5 (10px * 2)
+    fn next_step_copy_and_stopped_label_are_present_and_fit_in_ja_and_en() {
+        let all_steps = [
+            NextStepKind::PassThroughTesting,
+            NextStepKind::ChannelProbeRunning,
+            NextStepKind::DeviceUnavailable(DiagnosticCode::DeviceNotPresent),
+            NextStepKind::DeviceUnavailable(DiagnosticCode::DeviceUnplugged),
+            NextStepKind::DeviceUnavailable(DiagnosticCode::DeviceDisabled),
+            NextStepKind::CableLoop,
+            NextStepKind::SampleRateMismatch,
+            NextStepKind::DoublePlaybackSuspected,
+            NextStepKind::NotPassingThrough,
+            NextStepKind::ChooseRoute,
+            NextStepKind::StartAudio,
+            NextStepKind::Muted,
+            NextStepKind::OutputGainZero,
+            NextStepKind::CompareBypassed,
+            NextStepKind::InputSilentProbe,
+            NextStepKind::InputSilent,
+            NextStepKind::PassThroughReady,
+            NextStepKind::HealthyVerified,
+            NextStepKind::PassThroughVerifiedSourceUnverified,
+            NextStepKind::HealthyUnverified,
+        ];
+        let inner = STEP_MIN_WIDTH - 16.; // 途絶強調時の左右 px_2 (8px * 2)
         for lang in [Lang::Ja, Lang::En] {
             let stopped = core(lang, keys::MUSIC_MAP_STOPPED_HERE);
             let stopped_w = typeface::width(stopped, 12., FontWeight::SEMIBOLD);
             assert!(
                 stopped_w <= inner,
-                "{lang:?} の途絶ラベル「{stopped}」({stopped_w:.1}px) がノード内幅 {inner:.1}px を超えます"
+                "{lang:?} の途絶ラベル「{stopped}」({stopped_w:.1}px) がステップ内幅 {inner:.1}px を超えます"
             );
-            for h in [
-                HealthStatus::Ok,
-                HealthStatus::ActionNeeded,
-                HealthStatus::Problem,
-            ] {
-                let w = typeface::width(health_label(lang, h), 12., FontWeight::NORMAL);
-                assert!(w <= inner);
-            }
-            for c in [
-                Confidence::Verified,
-                Confidence::Inferred,
-                Confidence::Unverified,
-            ] {
-                let w = typeface::width(confidence_label(lang, c), 12., FontWeight::NORMAL);
-                assert!(w <= inner);
+            for kind in all_steps {
+                assert!(
+                    !next_step_text(lang, kind).trim().is_empty(),
+                    "{lang:?} の NextStepKind::{kind:?} の文言が空です"
+                );
             }
             for act in [
                 MapNodeAction::RefreshEnvironment,
@@ -550,13 +639,17 @@ mod tests {
                 MapNodeAction::RunPassThroughTest,
                 MapNodeAction::CancelPassThrough,
             ] {
-                let w = typeface::width(action_label(lang, act), 12., FontWeight::NORMAL);
-                assert!(
-                    w <= inner,
-                    "{lang:?} のボタン「{}」({w:.1}px) がノード内幅 {inner:.1}px を超えます",
-                    action_label(lang, act)
-                );
+                assert!(!action_label(lang, act).trim().is_empty());
             }
         }
+        // 「設定 ＞ 接続」上では同じ画面を開く重複ボタンを出さない。
+        assert_eq!(
+            primary_connect_action(Some(MapNodeAction::OpenConnect)),
+            None
+        );
+        assert_eq!(
+            primary_connect_action(Some(MapNodeAction::RunPassThroughTest)),
+            Some(MapNodeAction::RunPassThroughTest)
+        );
     }
 }

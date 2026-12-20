@@ -6,8 +6,10 @@
 //! - 確度（確認済み / 推定 / 未確認）と状態（正常 / 要確認 / 異常）を混同せず保持する。
 //! - 信号が途絶えた・異常が発生した最初の 1 区間だけを `is_first_blocker = true` として強調する。
 //! - 通常再生中・停止中・ユーザー意図のミュート／音量 0%／一時停止時のホーム画面は
-//!   `HomeMapMode::Compact` とし、オーロラ舞台の圧迫やレイアウト跳ねを防ぐ。
-//! - 機器抜去・循環・周波数不一致・通過確認異常など実配線トラブル時は `HomeMapMode::Expanded` へ段階開示する。
+//!   `HomeMapMode::Hidden` とし、ホームを静かでスタイリッシュなオーロラ舞台に保つ。
+//! - 機器抜去・循環・周波数不一致・通過確認異常など実配線トラブル時のみ `HomeMapMode::Alert` で
+//!   最小限の警告帯を表示する。
+//! - 初心者が迷わないよう、全体で「次にやる 1 ステップ（`MapNextStep`）」を最大 1 アクションに絞る。
 //! - 各ノードのクリック操作は閉じた安全な `MapNodeAction` のみとし、自動ミュート解除や自由配線は行わない。
 
 use crate::connect::DevicesState;
@@ -142,13 +144,62 @@ pub struct MapNode {
     pub action: Option<MapNodeAction>,
 }
 
-/// ホーム画面での段階開示モード。
+/// ホーム画面での表示モード。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HomeMapMode {
-    /// 通常再生・停止・ミュート・一時停止時：オーロラ舞台を圧迫せずレイアウトを跳ねさせない 1 行表示。
-    Compact,
-    /// 実配線・機器異常検出時：全体マップをホームへ自動展開して途絶箇所を示す。
-    Expanded,
+    /// 通常再生・停止・ミュート・一時停止時：ホーム画面には何も表示せず、オーロラ舞台をすっきり保つ。
+    Hidden,
+    /// 実配線・機器異常検出時：最小限の 1 行警告帯で異常と 1 手目の対処だけを示す。
+    Alert,
+}
+
+/// 初心者が最初に手を付けるべき「次の 1 ステップ」の種別。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextStepKind {
+    /// 通過確認テスト進行中（一時 −24 dB 減衰中）。
+    PassThroughTesting,
+    /// ASIO チャンネル探索進行中。
+    ChannelProbeRunning,
+    /// 機器が未接続・端子抜け・無効。
+    DeviceUnavailable(DiagnosticCode),
+    /// 同一仮想ケーブル循環。
+    CableLoop,
+    /// 共有モード周波数不一致。
+    SampleRateMismatch,
+    /// 二重再生の疑い。
+    DoublePlaybackSuspected,
+    /// Auralyn 未経由の疑い。
+    NotPassingThrough,
+    /// 停止中で入出力がまだ選ばれていない。
+    ChooseRoute,
+    /// 停止中で開始できる状態。
+    StartAudio,
+    /// 出力ミュート中（自動解除はしない）。
+    Muted,
+    /// 出力音量 0%（自動変更はしない）。
+    OutputGainZero,
+    /// 比較モードで VST 一時オフ中。
+    CompareBypassed,
+    /// 入力無音（ASIO チャンネル探索で探せる）。
+    InputSilentProbe,
+    /// 入力無音（再生アプリや出力先を確認）。
+    InputSilent,
+    /// 音は届いているが通過確認がまだ。
+    PassThroughReady,
+    /// 通過確認済みで正常（再生元も含め全区間確認済み）。
+    HealthyVerified,
+    /// Auralyn の通過は確認済みだが、再生アプリ等が未確認。
+    PassThroughVerifiedSourceUnverified,
+    /// 音は流れているが出口は未確認。
+    HealthyUnverified,
+}
+
+/// 接続マップ全体で 1 つだけ示す「次にやること」案内。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MapNextStep {
+    pub kind: NextStepKind,
+    /// 最初に押すべき 1 つだけの安全なアクション（操作不要・案内のみなら `None`）。
+    pub action: Option<MapNodeAction>,
 }
 
 /// 接続マップ全体の要約。
@@ -159,6 +210,11 @@ pub struct MapSummary {
     pub first_blocker: Option<RouteSegmentKind>,
     pub primary_issue: Option<DiagnosticCode>,
     pub home_mode: HomeMapMode,
+    pub next_step: MapNextStep,
+    /// 実配線・機器の構造的異常がある場合の種別（ホーム警告帯が通過テスト中と重なっても異常文言を保つ）。
+    pub structural_issue: Option<NextStepKind>,
+    /// ASIO の音でチャンネル探索を起動できる状態か（見出し右の補助導線用）。
+    pub can_probe_asio: bool,
 }
 
 /// 画面描画へ渡す接続マップ完成モデル。
@@ -285,23 +341,21 @@ pub fn build_connection_map(eval: &ActiveRouteEvaluation, ctx: &MapContext) -> C
         .or_else(|| eval.issues.first())
         .map(|i| i.code);
 
-    // 緊急ミュート・音量 0%・一時停止（無音）だけでホーム画面を跳ねさせず、
-    // 機器抜去・循環・周波数不一致・通過確認異常などの実配線トラブル時だけ自動展開する。
-    let has_structural_problem = nodes.iter().any(|n| {
-        matches!(
-            n.detail,
-            MapNodeDetail::DeviceUnavailable(_)
-                | MapNodeDetail::CableLoop
-                | MapNodeDetail::SampleRateMismatch
-                | MapNodeDetail::DoublePlaybackSuspected
-                | MapNodeDetail::NotPassingThrough
-        )
-    });
-    let home_mode = if has_structural_problem {
-        HomeMapMode::Expanded
+    // 正常時・停止中・緊急ミュート・音量 0%・一時停止時はホームに何も出さず、
+    // 機器抜去・循環・周波数不一致・通過確認異常などの実配線トラブル時だけ最小限の警告帯を出す。
+    let structural_issue = detect_structural_issue(&nodes);
+    let home_mode = if structural_issue.is_some() {
+        HomeMapMode::Alert
     } else {
-        HomeMapMode::Compact
+        HomeMapMode::Hidden
     };
+    let next_step = choose_next_step(
+        &nodes,
+        ctx,
+        has_input_silent,
+        overall_health,
+        overall_confidence,
+    );
 
     ConnectionMapModel {
         nodes,
@@ -311,7 +365,147 @@ pub fn build_connection_map(eval: &ActiveRouteEvaluation, ctx: &MapContext) -> C
             first_blocker,
             primary_issue,
             home_mode,
+            next_step,
+            structural_issue,
+            can_probe_asio: ctx.running && ctx.can_probe_asio && !ctx.pass_through_busy,
         },
+    }
+}
+
+/// 実配線・機器の構造的異常だけを抽出する（ホーム警告帯が進行中テスト文言に上書きされないようにする）。
+fn detect_structural_issue(nodes: &[MapNode]) -> Option<NextStepKind> {
+    if let Some(code) = nodes.iter().find_map(|n| match n.detail {
+        MapNodeDetail::DeviceUnavailable(code) => Some(code),
+        _ => None,
+    }) {
+        return Some(NextStepKind::DeviceUnavailable(code));
+    }
+    if nodes
+        .iter()
+        .any(|n| matches!(n.detail, MapNodeDetail::CableLoop))
+    {
+        return Some(NextStepKind::CableLoop);
+    }
+    if nodes
+        .iter()
+        .any(|n| matches!(n.detail, MapNodeDetail::SampleRateMismatch))
+    {
+        return Some(NextStepKind::SampleRateMismatch);
+    }
+    if nodes
+        .iter()
+        .any(|n| matches!(n.detail, MapNodeDetail::DoublePlaybackSuspected))
+    {
+        return Some(NextStepKind::DoublePlaybackSuspected);
+    }
+    if nodes
+        .iter()
+        .any(|n| matches!(n.detail, MapNodeDetail::NotPassingThrough))
+    {
+        return Some(NextStepKind::NotPassingThrough);
+    }
+    None
+}
+
+/// 接続マップ全体から、初心者が最初に手を付けるべき 1 ステップだけを選ぶ。
+fn choose_next_step(
+    nodes: &[MapNode],
+    ctx: &MapContext,
+    has_input_silent: bool,
+    overall_health: HealthStatus,
+    overall_confidence: Confidence,
+) -> MapNextStep {
+    if ctx.pass_through_busy {
+        return MapNextStep {
+            kind: NextStepKind::PassThroughTesting,
+            action: Some(MapNodeAction::CancelPassThrough),
+        };
+    }
+    if ctx.probe_busy {
+        return MapNextStep {
+            kind: NextStepKind::ChannelProbeRunning,
+            action: Some(MapNodeAction::CancelProbe),
+        };
+    }
+    if let Some(structural) = detect_structural_issue(nodes) {
+        let action = match structural {
+            NextStepKind::DeviceUnavailable(_) => Some(MapNodeAction::RescanDevices),
+            NextStepKind::SampleRateMismatch => Some(MapNodeAction::RefreshEnvironment),
+            _ => Some(MapNodeAction::OpenConnect),
+        };
+        return MapNextStep {
+            kind: structural,
+            action,
+        };
+    }
+    if !ctx.running {
+        return if !ctx.input_selected || !ctx.output_selected {
+            MapNextStep {
+                kind: NextStepKind::ChooseRoute,
+                action: None,
+            }
+        } else {
+            MapNextStep {
+                kind: NextStepKind::StartAudio,
+                action: None,
+            }
+        };
+    }
+    // 緊急ミュートや音量 0% はボタン操作で自動解除させない（安全原則 4）。
+    if ctx.muted {
+        return MapNextStep {
+            kind: NextStepKind::Muted,
+            action: None,
+        };
+    }
+    if ctx.output_gain_zero {
+        return MapNextStep {
+            kind: NextStepKind::OutputGainZero,
+            action: None,
+        };
+    }
+    if ctx.compare_bypassed {
+        return MapNextStep {
+            kind: NextStepKind::CompareBypassed,
+            action: Some(MapNodeAction::DisableCompareBypass),
+        };
+    }
+    // 曲間の一瞬の無音でボタンが入れ替わらないよう、5 秒継続の無音評価（`has_input_silent`）に揃える。
+    if has_input_silent {
+        return if ctx.can_probe_asio {
+            MapNextStep {
+                kind: NextStepKind::InputSilentProbe,
+                action: Some(MapNodeAction::RunChannelProbe),
+            }
+        } else {
+            MapNextStep {
+                kind: NextStepKind::InputSilent,
+                action: Some(MapNodeAction::RefreshEnvironment),
+            }
+        };
+    }
+    if ctx.pass_through_answer == Some(PassThroughAnswer::ClearlyQuieter) {
+        return if overall_health == HealthStatus::Ok && overall_confidence == Confidence::Verified {
+            MapNextStep {
+                kind: NextStepKind::HealthyVerified,
+                action: None,
+            }
+        } else {
+            MapNextStep {
+                kind: NextStepKind::PassThroughVerifiedSourceUnverified,
+                action: None,
+            }
+        };
+    }
+    if ctx.can_start_pass_through {
+        return MapNextStep {
+            kind: NextStepKind::PassThroughReady,
+            action: Some(MapNodeAction::RunPassThroughTest),
+        };
+    }
+    MapNextStep {
+        kind: NextStepKind::HealthyUnverified,
+        action: None,
     }
 }
 
@@ -664,14 +858,21 @@ mod tests {
     }
 
     #[test]
-    fn normal_playback_before_pass_through_stays_compact_and_keeps_output_unverified() {
+    fn normal_playback_before_pass_through_stays_hidden_on_home_and_keeps_output_unverified() {
         let snap = sample_snapshot();
         let eval = evaluate_active_route(&snap, &base_active_input());
         let map = build_connection_map(&eval, &base_ctx());
 
         assert_eq!(map.nodes.len(), 4);
-        assert_eq!(map.summary.home_mode, HomeMapMode::Compact);
+        assert_eq!(map.summary.home_mode, HomeMapMode::Hidden);
         assert_eq!(map.summary.overall_health, HealthStatus::ActionNeeded);
+        assert_eq!(
+            map.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::PassThroughReady,
+                action: Some(MapNodeAction::RunPassThroughTest),
+            }
+        );
         assert_eq!(
             map.summary.overall_confidence,
             Confidence::Unverified,
@@ -692,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn verified_pass_through_marks_all_nodes_ok_verified_and_compact_on_home() {
+    fn verified_pass_through_marks_all_nodes_ok_verified_and_hidden_on_home() {
         let snap = sample_snapshot();
         let mut active = base_active_input();
         active.pass_through_answer = Some(PassThroughAnswer::ClearlyQuieter);
@@ -704,12 +905,19 @@ mod tests {
 
         assert_eq!(map.summary.overall_health, HealthStatus::Ok);
         assert_eq!(map.summary.overall_confidence, Confidence::Verified);
-        assert_eq!(map.summary.home_mode, HomeMapMode::Compact);
+        assert_eq!(map.summary.home_mode, HomeMapMode::Hidden);
+        assert_eq!(
+            map.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::HealthyVerified,
+                action: None,
+            }
+        );
         assert!(map.nodes.iter().all(|n| n.is_signal_active));
     }
 
     #[test]
-    fn mute_and_silent_pause_stay_compact_on_home_while_marking_first_blocker() {
+    fn mute_and_silent_pause_stay_hidden_on_home_while_marking_first_blocker() {
         let snap = sample_snapshot();
         let mut active = base_active_input();
         active.input_signal_present = false;
@@ -726,8 +934,15 @@ mod tests {
         assert_eq!(map.summary.overall_health, HealthStatus::Problem);
         assert_eq!(
             map.summary.home_mode,
-            HomeMapMode::Compact,
-            "ミュートや一時停止でホームを跳ねさせない"
+            HomeMapMode::Hidden,
+            "ミュートや一時停止でホームに警告帯を出さない"
+        );
+        assert_eq!(
+            map.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::Muted,
+                action: None,
+            }
         );
         assert_eq!(
             map.summary.first_blocker,
@@ -765,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn pass_through_no_change_and_double_playback_expand_and_guide_to_connect() {
+    fn pass_through_no_change_and_double_playback_alert_on_home_and_guide_to_connect() {
         let snap = sample_snapshot();
         for (ans, expected_detail) in [
             (
@@ -785,7 +1000,7 @@ mod tests {
             let eval = evaluate_active_route(&snap, &active);
             let map = build_connection_map(&eval, &ctx);
 
-            assert_eq!(map.summary.home_mode, HomeMapMode::Expanded);
+            assert_eq!(map.summary.home_mode, HomeMapMode::Alert);
             assert_eq!(
                 map.summary.first_blocker,
                 Some(RouteSegmentKind::OutputTarget)
@@ -877,7 +1092,14 @@ mod tests {
         let eval = evaluate_active_route(&snap, &active);
         let map = build_connection_map(&eval, &ctx);
 
-        assert_eq!(map.summary.home_mode, HomeMapMode::Expanded);
+        assert_eq!(map.summary.home_mode, HomeMapMode::Alert);
+        assert_eq!(
+            map.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::DeviceUnavailable(DiagnosticCode::DeviceDisabled),
+                action: Some(MapNodeAction::RescanDevices),
+            }
+        );
         assert_eq!(
             map.nodes[1].detail,
             MapNodeDetail::DeviceUnavailable(DiagnosticCode::DeviceDisabled)
@@ -900,12 +1122,13 @@ mod tests {
         loop_active.output_name = Some("CABLE Input (VB-Audio Virtual Cable)".into());
         let eval = evaluate_active_route(&snap, &loop_active);
         let map = build_connection_map(&eval, &base_ctx());
-        assert_eq!(map.summary.home_mode, HomeMapMode::Expanded);
+        assert_eq!(map.summary.home_mode, HomeMapMode::Alert);
+        assert_eq!(map.summary.next_step.kind, NextStepKind::CableLoop);
         assert_eq!(map.nodes[1].detail, MapNodeDetail::CableLoop);
         assert_eq!(map.nodes[3].detail, MapNodeDetail::CableLoop);
         assert!(map.nodes[1].is_first_blocker);
 
-        // ミュート + バイパス（ミュートが優先され、操作なし・Compact 維持）
+        // ミュート + バイパス（ミュートが優先され、操作なし・ホーム非表示を維持）
         let mut mute_active = base_active_input();
         mute_active.muted = true;
         mute_active.compare_bypassed = true;
@@ -914,19 +1137,132 @@ mod tests {
         mute_ctx.compare_bypassed = true;
         let eval2 = evaluate_active_route(&sample_snapshot(), &mute_active);
         let map2 = build_connection_map(&eval2, &mute_ctx);
-        assert_eq!(map2.summary.home_mode, HomeMapMode::Compact);
+        assert_eq!(map2.summary.home_mode, HomeMapMode::Hidden);
+        assert_eq!(map2.summary.next_step.kind, NextStepKind::Muted);
+        assert_eq!(map2.summary.next_step.action, None);
         assert_eq!(map2.nodes[2].detail, MapNodeDetail::EngineMuted);
         assert_eq!(map2.nodes[2].action, None);
 
-        // 出力音量 0%（操作なし・Compact 維持）
+        // 出力音量 0%（操作なし・ホーム非表示を維持）
         let mut zero_active = base_active_input();
         zero_active.output_gain_zero = true;
         let mut zero_ctx = base_ctx();
         zero_ctx.output_gain_zero = true;
         let eval3 = evaluate_active_route(&sample_snapshot(), &zero_active);
         let map3 = build_connection_map(&eval3, &zero_ctx);
-        assert_eq!(map3.summary.home_mode, HomeMapMode::Compact);
+        assert_eq!(map3.summary.home_mode, HomeMapMode::Hidden);
+        assert_eq!(map3.summary.next_step.kind, NextStepKind::OutputGainZero);
+        assert_eq!(map3.summary.next_step.action, None);
         assert_eq!(map3.nodes[2].detail, MapNodeDetail::EngineGainZero);
         assert_eq!(map3.nodes[2].action, None);
+    }
+
+    #[test]
+    fn stopped_and_silent_states_give_one_beginner_next_step_and_hide_home_banner() {
+        let snap = sample_snapshot();
+
+        // 停止中（未選択）→ まず目的からつなぐ案内、ホームは非表示
+        let mut stopped = base_active_input();
+        stopped.running = false;
+        stopped.input_signal_present = false;
+        let mut unselected_ctx = base_ctx();
+        unselected_ctx.running = false;
+        unselected_ctx.input_selected = false;
+        unselected_ctx.live_input_meter = false;
+        unselected_ctx.live_output_meter = false;
+        let map_unselected =
+            build_connection_map(&evaluate_active_route(&snap, &stopped), &unselected_ctx);
+        assert_eq!(map_unselected.summary.home_mode, HomeMapMode::Hidden);
+        assert_eq!(
+            map_unselected.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::ChooseRoute,
+                action: None,
+            }
+        );
+
+        // 停止中（選択済み）→ 音声を開始する案内、ホームは非表示
+        let mut ready_ctx = unselected_ctx;
+        ready_ctx.input_selected = true;
+        let map_ready = build_connection_map(&evaluate_active_route(&snap, &stopped), &ready_ctx);
+        assert_eq!(map_ready.summary.home_mode, HomeMapMode::Hidden);
+        assert_eq!(
+            map_ready.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::StartAudio,
+                action: None,
+            }
+        );
+
+        // 動作中・ASIO 入力無音 → チャンネル探索を 1 手目として提案、ホームは非表示
+        let mut silent_active = base_active_input();
+        silent_active.input_signal_present = false;
+        let mut silent_ctx = base_ctx();
+        silent_ctx.live_input_meter = false;
+        silent_ctx.can_probe_asio = true;
+        let map_silent =
+            build_connection_map(&evaluate_active_route(&snap, &silent_active), &silent_ctx);
+        assert_eq!(map_silent.summary.home_mode, HomeMapMode::Hidden);
+        assert_eq!(
+            map_silent.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::InputSilentProbe,
+                action: Some(MapNodeAction::RunChannelProbe),
+            }
+        );
+
+        // M3: 曲間の一瞬の無音（live_input_meter=false だが 5 秒継続の InputSilent は未発火）では
+        // 通過確認ボタンが消えて入れ替わらない。
+        let active_brief_gap = base_active_input(); // input_signal_present = true (5秒無音ではない)
+        let mut gap_ctx = base_ctx();
+        gap_ctx.live_input_meter = false;
+        gap_ctx.can_probe_asio = true;
+        let map_gap =
+            build_connection_map(&evaluate_active_route(&snap, &active_brief_gap), &gap_ctx);
+        assert_eq!(
+            map_gap.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::PassThroughReady,
+                action: Some(MapNodeAction::RunPassThroughTest),
+            }
+        );
+        assert!(map_gap.summary.can_probe_asio);
+
+        // M5: 通過確認済みでも再生アプリが未確認なら「正常」と言い切らず要約と揃える。
+        let mut no_session_snap = sample_snapshot();
+        no_session_snap.sessions.clear();
+        let mut verified_active = base_active_input();
+        verified_active.pass_through_answer = Some(PassThroughAnswer::ClearlyQuieter);
+        let mut verified_ctx = base_ctx();
+        verified_ctx.pass_through_answer = Some(PassThroughAnswer::ClearlyQuieter);
+        let map_partial = build_connection_map(
+            &evaluate_active_route(&no_session_snap, &verified_active),
+            &verified_ctx,
+        );
+        assert_eq!(
+            map_partial.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::PassThroughVerifiedSourceUnverified,
+                action: None,
+            }
+        );
+
+        // L2: 構造的異常と通過テスト進行中が重なっても structural_issue が失われない。
+        let mut overlap_snap = sample_snapshot();
+        overlap_snap.endpoints[0].state = EndpointState::Unplugged;
+        let mut overlap_ctx = base_ctx();
+        overlap_ctx.input_device_issue = Some(DiagnosticCode::DeviceUnplugged);
+        overlap_ctx.pass_through_busy = true;
+        let map_overlap = build_connection_map(
+            &evaluate_active_route(&overlap_snap, &base_active_input()),
+            &overlap_ctx,
+        );
+        assert_eq!(map_overlap.summary.home_mode, HomeMapMode::Alert);
+        assert_eq!(
+            map_overlap.summary.structural_issue,
+            Some(NextStepKind::DeviceUnavailable(
+                DiagnosticCode::DeviceUnplugged
+            ))
+        );
     }
 }

@@ -2251,7 +2251,7 @@ impl MainView {
                 .child(self.render_change_purpose(lang, cx))
                 .when(self.music, |this| {
                     this.child(crate::part::across(
-                        self.render_connection_map_full(lang, false, cx),
+                        self.render_connection_map_full(lang, cx),
                     ))
                     .child(crate::part::across(self.render_connect_assist(lang, cx)))
                 })
@@ -2561,7 +2561,7 @@ impl MainView {
         match action {
             AssistAction::RefreshEnvironment => {
                 self.refresh_environment(true);
-                self.engine.send(Command::ListDevices);
+                self.engine.send(Command::RefreshDevices);
             }
             AssistAction::SelectSource(source) => {
                 self.connect_assist.set_source(source);
@@ -2667,7 +2667,7 @@ impl MainView {
             AssistAction::RescanDevices => {
                 self.connect_assist.reload_known_good(&self.config_dir);
                 self.refresh_environment(true);
-                self.engine.send(Command::ListDevices);
+                self.engine.send(Command::RefreshDevices);
             }
         }
         cx.notify();
@@ -2934,50 +2934,35 @@ impl MainView {
         }
     }
 
-    fn render_connection_map_full(
-        &self,
-        lang: Lang,
-        show_open_connect: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_connection_map_full(&self, lang: Lang, cx: &mut Context<Self>) -> impl IntoElement {
         let model = self.connection_map_model(cx);
         let entity = cx.entity();
-        connect_map::render_full(
-            &model,
-            lang,
-            show_open_connect,
-            move |action, window, cx| {
-                entity.update(cx, |this, cx| {
-                    this.handle_map_action(action, window, cx);
-                });
-            },
-        )
+        connect_map::render_full(&model, lang, move |action, window, cx| {
+            entity.update(cx, |this, cx| {
+                this.handle_map_action(action, window, cx);
+            });
+        })
     }
 
-    fn render_home_connection_map(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+    /// ホーム画面の接続マップ。正常時・停止中・ミュート・一時停止時は何も描画せず、
+    /// 実配線・機器異常検出時（`HomeMapMode::Alert`）だけ最小限の 1 行警告帯を出す。
+    fn render_home_connection_map(&self, lang: Lang, cx: &mut Context<Self>) -> Option<AnyElement> {
         let model = self.connection_map_model(cx);
         let entity = cx.entity();
         match model.summary.home_mode {
-            HomeMapMode::Expanded => crate::part::across(connect_map::render_full(
-                &model,
-                lang,
-                true,
-                move |action, window, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.handle_map_action(action, window, cx);
-                    });
-                },
-            ))
-            .into_any_element(),
-            HomeMapMode::Compact => {
-                crate::part::across(connect_map::render_compact(&model, lang, move |_, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.open(Page::Connect);
-                        cx.notify();
-                    });
-                }))
-                .into_any_element()
-            }
+            HomeMapMode::Hidden => None,
+            HomeMapMode::Alert => Some(
+                crate::part::across(connect_map::render_home_alert(
+                    &model,
+                    lang,
+                    move |action, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.handle_map_action(action, window, cx);
+                        });
+                    },
+                ))
+                .into_any_element(),
+            ),
         }
     }
 
@@ -3705,15 +3690,15 @@ impl Render for MainView {
                                             self.render_voice_path(lang, entity.clone()),
                                         ))
                                     })
-                                    // 音楽鑑賞は、経路・状態とオーロラの舞台を2列の上に全幅で置く。
-                                    // 接続マップは通常時は 1 行の簡潔なバッジに留め、異常検出時のみ全体を展開する。
+                                    // 音楽鑑賞は、オーロラの舞台を2列の上に全幅で置く。
+                                    // 正常時・停止中はホームに接続マップを出さず、実配線異常時だけ最小限の警告帯を出す。
                                     .when(!self.first_run && self.music, |this| {
                                         this.child(crate::part::across(self.render_music_stage(
                                             lang,
                                             entity.clone(),
                                             cx,
                                         )))
-                                        .child(self.render_home_connection_map(lang, cx))
+                                        .children(self.render_home_connection_map(lang, cx))
                                     })
                                     .when(!self.first_run, |this| this.child(crate::part::columns(
                                         crate::part::stack()

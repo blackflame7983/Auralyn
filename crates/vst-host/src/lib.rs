@@ -121,7 +121,16 @@ pub mod devices {
     }
 
     pub fn begin(host: &mut AudioHost) -> anyhow::Result<Start> {
-        Ok(match host.begin_device_scan(false)? {
+        begin_with(host, false)
+    }
+
+    /// キャッシュを使わず子プロセスへ機器一覧の再走査を要求する（ASIO バッファ変更後や明示的な再検出用）。
+    pub fn begin_refresh(host: &mut AudioHost) -> anyhow::Result<Start> {
+        begin_with(host, true)
+    }
+
+    fn begin_with(host: &mut AudioHost, force_refresh: bool) -> anyhow::Result<Start> {
+        Ok(match host.begin_device_scan(force_refresh)? {
             DeviceScanStart::Cached(list) => Start::Ready(list),
             DeviceScanStart::Pending(ticket) => Start::Pending(Scan(ticket)),
         })

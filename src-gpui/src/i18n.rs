@@ -920,7 +920,6 @@ pub mod keys {
     pub const MUSIC_LKG_SILENT: &str = "music.lkgSilent";
     pub const MUSIC_LKG_QUARANTINED: &str = "music.lkgQuarantined";
     pub const MUSIC_MAP_TITLE: &str = "music.mapTitle";
-    pub const MUSIC_MAP_OPEN: &str = "music.mapOpen";
     pub const MUSIC_MAP_STOPPED_HERE: &str = "music.mapStoppedHere";
     pub const MUSIC_MAP_HEALTH_OK: &str = "music.mapHealthOk";
     pub const MUSIC_MAP_HEALTH_CHECK: &str = "music.mapHealthCheck";
@@ -969,6 +968,27 @@ pub mod keys {
     pub const MUSIC_MAP_ACTION_PASS: &str = "music.mapActionPass";
     pub const MUSIC_MAP_ACTION_CANCEL_PASS: &str = "music.mapActionCancelPass";
     pub const MUSIC_MAP_COMPACT_SUMMARY: &str = "music.mapCompactSummary";
+    pub const MUSIC_MAP_NEXT_PASS_TESTING: &str = "music.mapNextPassTesting";
+    pub const MUSIC_MAP_NEXT_PROBING: &str = "music.mapNextProbing";
+    pub const MUSIC_MAP_NEXT_NOT_PRESENT: &str = "music.mapNextNotPresent";
+    pub const MUSIC_MAP_NEXT_UNPLUGGED: &str = "music.mapNextUnplugged";
+    pub const MUSIC_MAP_NEXT_DISABLED: &str = "music.mapNextDisabled";
+    pub const MUSIC_MAP_NEXT_LOOP: &str = "music.mapNextLoop";
+    pub const MUSIC_MAP_NEXT_RATE: &str = "music.mapNextRate";
+    pub const MUSIC_MAP_NEXT_DOUBLE: &str = "music.mapNextDouble";
+    pub const MUSIC_MAP_NEXT_NOT_PASSING: &str = "music.mapNextNotPassing";
+    pub const MUSIC_MAP_NEXT_CHOOSE_ROUTE: &str = "music.mapNextChooseRoute";
+    pub const MUSIC_MAP_NEXT_START_AUDIO: &str = "music.mapNextStartAudio";
+    pub const MUSIC_MAP_NEXT_MUTED: &str = "music.mapNextMuted";
+    pub const MUSIC_MAP_NEXT_GAIN_ZERO: &str = "music.mapNextGainZero";
+    pub const MUSIC_MAP_NEXT_BYPASSED: &str = "music.mapNextBypassed";
+    pub const MUSIC_MAP_NEXT_SILENT_PROBE: &str = "music.mapNextSilentProbe";
+    pub const MUSIC_MAP_NEXT_SILENT: &str = "music.mapNextSilent";
+    pub const MUSIC_MAP_NEXT_PASS_READY: &str = "music.mapNextPassReady";
+    pub const MUSIC_MAP_NEXT_VERIFIED: &str = "music.mapNextVerified";
+    pub const MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED: &str =
+        "music.mapNextVerifiedSourceUnverified";
+    pub const MUSIC_MAP_NEXT_UNVERIFIED: &str = "music.mapNextUnverified";
     pub const MUSIC_TRIAL_TITLE: &str = "music.trialTitle";
     pub const MUSIC_TRIAL_PROPOSE: &str = "music.trialPropose";
     pub const MUSIC_TRIAL_START: &str = "music.trialStart";
@@ -1001,7 +1021,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 988] = [
+    pub const ALL: [&str; 1007] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1910,7 +1930,6 @@ pub mod keys {
         MUSIC_LKG_SILENT,
         MUSIC_LKG_QUARANTINED,
         MUSIC_MAP_TITLE,
-        MUSIC_MAP_OPEN,
         MUSIC_MAP_STOPPED_HERE,
         MUSIC_MAP_HEALTH_OK,
         MUSIC_MAP_HEALTH_CHECK,
@@ -1959,6 +1978,26 @@ pub mod keys {
         MUSIC_MAP_ACTION_PASS,
         MUSIC_MAP_ACTION_CANCEL_PASS,
         MUSIC_MAP_COMPACT_SUMMARY,
+        MUSIC_MAP_NEXT_PASS_TESTING,
+        MUSIC_MAP_NEXT_PROBING,
+        MUSIC_MAP_NEXT_NOT_PRESENT,
+        MUSIC_MAP_NEXT_UNPLUGGED,
+        MUSIC_MAP_NEXT_DISABLED,
+        MUSIC_MAP_NEXT_LOOP,
+        MUSIC_MAP_NEXT_RATE,
+        MUSIC_MAP_NEXT_DOUBLE,
+        MUSIC_MAP_NEXT_NOT_PASSING,
+        MUSIC_MAP_NEXT_CHOOSE_ROUTE,
+        MUSIC_MAP_NEXT_START_AUDIO,
+        MUSIC_MAP_NEXT_MUTED,
+        MUSIC_MAP_NEXT_GAIN_ZERO,
+        MUSIC_MAP_NEXT_BYPASSED,
+        MUSIC_MAP_NEXT_SILENT_PROBE,
+        MUSIC_MAP_NEXT_SILENT,
+        MUSIC_MAP_NEXT_PASS_READY,
+        MUSIC_MAP_NEXT_VERIFIED,
+        MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED,
+        MUSIC_MAP_NEXT_UNVERIFIED,
         MUSIC_TRIAL_TITLE,
         MUSIC_TRIAL_PROPOSE,
         MUSIC_TRIAL_START,

@@ -70,8 +70,10 @@ pub enum Command {
     StartAllowMissing(Option<StartWith>),
     /// 音声エンジンが落ちたあと、保存した入出力で始め直す。`Some` の VST は読まずに並びへ残す。
     Recover(Option<Hold>),
-    /// 機器の一覧と保存した設定を読む。
+    /// 機器の一覧と保存した設定を読む（キャッシュがあれば再利用）。
     ListDevices,
+    /// キャッシュを破棄して機器の一覧を再走査する（「機器を再検出」など）。
+    RefreshDevices,
     /// ASIO の入力チャンネルごとの信号を送らせるか。届いたピークは `Notice::ChannelLevels`。
     ChannelScan(bool),
     /// 通過確認テスト（エンジン側独立 −24 dB 一時減衰）を開始する。
@@ -901,6 +903,8 @@ struct Control {
     root: PathBuf,
     purpose: Purpose,
     levels: Levels,
+    /// 現在の全体バイパス（比較モード）状態。ASIO 子プロセス再生成時に復元する。
+    bypassed: bool,
     protected: bool,
     levels_dirty: bool,
     /// 画面がチャンネルの信号を見ている。開始のたびに送り直す。
@@ -925,6 +929,10 @@ struct Control {
     scan: Option<Scan>,
     /// 画面が一覧を待っている。子が替わって走査が途切れたら、次に始まったときに頼み直す。
     devices_wanted: bool,
+    /// 次の機器一覧取得でキャッシュを使わず再走査する（ASIO 再生成後・明示再検出用）。
+    devices_force_refresh: bool,
+    /// 現在の `audio_engine` 子プロセスで ASIO 開始を一度でも行ったか（初回起動の未接続機器等で不要な再生成をしないため）。
+    asio_used_in_child: bool,
     /// まだ効かせていない緊急ミュート（`Engine` と共有する）。
     urgent_mute: Arc<AtomicBool>,
     /// 非永続のバッファ試行セッション。確定保存または元構成への復元成功まで保持し、
@@ -998,6 +1006,8 @@ impl Control {
             trail: Default::default(),
             scan: None,
             devices_wanted: false,
+            devices_force_refresh: false,
+            asio_used_in_child: false,
             sound: None,
             read_only: false,
             exited,
@@ -1006,6 +1016,7 @@ impl Control {
             root,
             purpose: workspace.purpose,
             levels: workspace.levels,
+            bypassed: false,
             protected: false,
             levels_dirty: false,
             channel_scan: false,
@@ -1146,6 +1157,94 @@ impl Control {
         Ok(next)
     }
 
+    /// ASIO の開始失敗時、音楽鑑賞モードかつ既存子プロセスで ASIO を使用済みで、
+    /// 操作ロック・プリセット切替・子クラッシュのいずれにも該当しないエンジン側開始失敗のときだけ
+    /// 1 回だけ子プロセスを作り直して再試行する。
+    fn start_with_asio_recycle(
+        &mut self,
+        config: ActiveAudioConfig,
+        candidate_id: Option<String>,
+        persist: bool,
+        allow_recycle: bool,
+    ) -> (anyhow::Result<vst_host_lib::audio::AudioConfig>, bool) {
+        let had_existing_engine =
+            self.host.get_state().is_running && !self.exited.load(Ordering::SeqCst);
+        let armed = self
+            .host
+            .live_modes(vst_host_lib::audio_engine::live_modes::Request::Snapshot)
+            .is_ok_and(|s| s.armed);
+        let pre_eligible = allow_recycle
+            && should_recycle_asio_engine(AsioRecycleContext {
+                purpose: self.purpose,
+                host: &config.host,
+                had_existing_engine,
+                asio_used_in_child: self.asio_used_in_child,
+                armed,
+                mode_vst_pending: self.host.mode_vst_pending(),
+                child_exited: false,
+            });
+        let mut recycled = false;
+        let outcome = run_with_single_asio_recycle(
+            self,
+            |control, first_err| {
+                // 1 回目の開始中に子がクラッシュした場合は既存のクラッシュ復旧導線へ譲る。
+                let child_exited = control.exited.load(Ordering::SeqCst);
+                pre_eligible && !child_exited && is_asio_driver_start_error(first_err)
+            },
+            |control| {
+                if persist {
+                    input::start(&mut control.host, config.clone(), candidate_id.clone())
+                } else {
+                    input::start_trial(&mut control.host, config.clone(), candidate_id.clone())
+                }
+            },
+            |control, first_err| {
+                log::warn!(
+                    "ASIO の開始に失敗したため音声エンジンを再生成して 1 回再試行します: {first_err}"
+                );
+                // 旧子プロセスが生存している間に、読み済み VST の最新状態を可能な範囲で退避する。
+                let _ = control.capture_states(false);
+                // ホスト側の安全ミュートや直前の緊急ミュートは必ず引き継ぐ（解除方向には変えない）。
+                control.adopt_host_mute();
+                control.apply_urgent_mute();
+                // 意図的な再生成として終了するため、クラッシュ通知は出ない。
+                control.host.kill_engine();
+                control.asio_used_in_child = false;
+                control.exited.store(true, Ordering::SeqCst);
+                control.protected = false;
+                // 音声開始前に新しい子プロセスへ音量・ミュート・ピーク保護・VST・音づくりを復元する。
+                control.protect()?;
+                if control.bypassed {
+                    if let Err(e) = control.host.set_global_bypass(true) {
+                        log::warn!(
+                            "再生成後のバイパス復元に失敗したため比較モードを解除します: {e}"
+                        );
+                        control.bypassed = false;
+                        let _ = control.notices.send(Notice::Bypassed(false));
+                    }
+                }
+                control.recover();
+                if control.exited.load(Ordering::SeqCst) {
+                    anyhow::bail!(
+                        "Failed to restore VST plugins after engine recycle (original: {first_err})"
+                    );
+                }
+                control.apply_urgent_mute();
+                recycled = true;
+                Ok(())
+            },
+        );
+        if outcome.is_ok() && config.host.eq_ignore_ascii_case("asio") {
+            self.asio_used_in_child = true;
+        }
+        if recycled && outcome.is_ok() {
+            // ドライバー側の新しいバッファ範囲をキャッシュ抜きで再取得して画面の選択肢へ反映する。
+            self.devices_wanted = true;
+            self.devices_force_refresh = true;
+        }
+        (outcome, recycled)
+    }
+
     fn start_saved(&mut self) {
         let config = match self.host.read_saved_audio_config() {
             Ok(Some(config)) => config,
@@ -1171,7 +1270,8 @@ impl Control {
         }
         let app = app_name(&config);
         let (input, output) = names(&config);
-        let result = input::start(&mut self.host, config, None).map(|_| ());
+        let (result, _) = self.start_with_asio_recycle(config, None, true, true);
+        let result = result.map(|_| ());
         // アプリの音声は、この起動の中で選んだアプリならホストが覚えている同じアプリで再開する。
         // 起動し直したあとは候補が無いので、選び直してもらう（既定のマイクにも替えない）。
         if let (Some(name), Err(e)) = (app, &result) {
@@ -1193,7 +1293,8 @@ impl Control {
             let _ = self.notices.send(Notice::CableLoop);
             return;
         }
-        let result = input::start(&mut self.host, config, candidate_id).map(|_| ());
+        let (result, _) = self.start_with_asio_recycle(config, candidate_id, true, true);
+        let result = result.map(|_| ());
         if result.is_ok() {
             self.active_trial = None;
         }
@@ -1260,11 +1361,16 @@ impl Control {
             return self.started(Ok(()), input, output);
         }
         let _ = self.notices.send(Notice::Stopped);
-        let (result, (input, output)) = match input::start(&mut self.host, config, candidate_id) {
+        let (new_res, recycled_once) =
+            self.start_with_asio_recycle(config, candidate_id, true, true);
+        let (result, (input, output)) = match new_res {
             Ok(_) => (Ok(()), names),
             Err(e) => {
                 let names = self::names(&original);
-                match input::start(&mut self.host, original, None) {
+                // 同じ命令内で既に再生成済みなら、元設定への復帰では再生成を重ねない。
+                let (back_res, _) =
+                    self.start_with_asio_recycle(original, None, true, !recycled_once);
+                match back_res {
                     Ok(_) => {
                         self.fail(command, e);
                         (Ok(()), names)
@@ -1322,7 +1428,8 @@ impl Control {
         trial_cfg.buffer_size = Some(requested_buffer);
         let (input, output) = self::names(&trial_cfg);
 
-        match input::start_trial(&mut self.host, trial_cfg, None) {
+        let (trial_res, recycled_once) = self.start_with_asio_recycle(trial_cfg, None, false, true);
+        match trial_res {
             Ok(started) if started.buffer_size != requested_buffer => {
                 // 要求値が反映されなかった（ASIO 固定バッファ / WASAPI 代替設定）。
                 // 直ちに元構成を非永続で復元し、UI とエンジンの試行状態を一致させる（H3）。
@@ -1339,7 +1446,9 @@ impl Control {
                 }
                 let _ = self.notices.send(Notice::Stopped);
                 self.apply_urgent_mute();
-                match input::start_trial(&mut self.host, original.clone(), None) {
+                let (back_res, _) =
+                    self.start_with_asio_recycle(original.clone(), None, false, !recycled_once);
+                match back_res {
                     Ok(_) => {
                         self.active_trial = None;
                         self.started_with_persistence(Ok(()), orig_in, orig_out, false);
@@ -1379,7 +1488,9 @@ impl Control {
                 let (orig_in, orig_out) = self::names(&original);
                 self.apply_urgent_mute();
                 // 失敗時は元の完全構成へ非永続で戻し、保存設定を汚さない。
-                match input::start_trial(&mut self.host, original.clone(), None) {
+                let (back_res, _) =
+                    self.start_with_asio_recycle(original.clone(), None, false, !recycled_once);
+                match back_res {
                     Ok(_) => {
                         self.active_trial = None;
                         self.started_with_persistence(Ok(()), orig_in, orig_out, false);
@@ -1485,7 +1596,8 @@ impl Control {
         // ロールバック再開直前にも緊急ミュートを必ず反映する（H6）。
         self.apply_urgent_mute();
         let (input, output) = self::names(&original);
-        match input::start_trial(&mut self.host, original, None) {
+        let (rollback_res, _) = self.start_with_asio_recycle(original, None, false, true);
+        match rollback_res {
             Ok(_) => {
                 self.active_trial = None;
                 self.started_with_persistence(Ok(()), input, output, false);
@@ -1654,6 +1766,10 @@ impl Control {
                 return;
             }
             Command::ListDevices => return self.list_devices(),
+            Command::RefreshDevices => {
+                self.devices_force_refresh = true;
+                return self.list_devices();
+            }
             Command::ChannelScan(active) => {
                 // 表示の手がかりなので、断られても帯の警告にしない（止まっている間は開始のときに頼み直す）。
                 // 子がいない・落ちたあとは送らない（送ると子を起こしてしまう。新しい子は監視なしで始まる）。
@@ -1707,7 +1823,11 @@ impl Control {
             }
             Command::SetMute(active) => ("set_global_mute", self.change_mute(active)),
             Command::SetBypass(active) => {
-                ("set_global_bypass", self.host.set_global_bypass(active))
+                let result = self.host.set_global_bypass(active);
+                if result.is_ok() {
+                    self.bypassed = active;
+                }
+                ("set_global_bypass", result)
             }
             Command::SetInputGain(value) => ("set_input_gain", self.change_input(value)),
             Command::SetOutputGain(value) => ("set_output_gain", self.change_output(value)),
@@ -1857,12 +1977,19 @@ impl Control {
     }
 
     /// 一覧が手元に無ければ子に走査を頼み、結果は `poll_scan` で受け取る（走査中に重ねて頼まない）。
+    /// `devices_force_refresh` が立っているときはキャッシュを破棄して強制再走査する。
     fn list_devices(&mut self) {
         self.devices_wanted = true;
         if self.scan.is_some() {
             return;
         }
-        match devices::begin(&mut self.host) {
+        let force = std::mem::take(&mut self.devices_force_refresh);
+        let started = if force {
+            devices::begin_refresh(&mut self.host)
+        } else {
+            devices::begin(&mut self.host)
+        };
+        match started {
             Ok(devices::Start::Ready(list)) => self.send_devices(list),
             Ok(devices::Start::Pending(ticket)) => {
                 let now = Instant::now();
@@ -1974,6 +2101,84 @@ impl Control {
             command,
             message: error.to_string(),
         });
+    }
+}
+
+/// ASIO 再生成の可否判定に必要な状態。
+#[derive(Clone, Copy, Debug)]
+struct AsioRecycleContext<'a> {
+    purpose: Purpose,
+    host: &'a str,
+    had_existing_engine: bool,
+    asio_used_in_child: bool,
+    armed: bool,
+    mode_vst_pending: bool,
+    child_exited: bool,
+}
+
+/// ASIO の開始が既存の子プロセスで失敗したときに、子プロセスを作り直して 1 回だけ再試行してよいか判定する。
+/// 操作ロック中（`armed`）・配信通話モード・初回子プロセス（ASIO 未使用）・切替中・子クラッシュ時は対象外。
+fn should_recycle_asio_engine(ctx: AsioRecycleContext<'_>) -> bool {
+    ctx.purpose == Purpose::Music
+        && ctx.host.eq_ignore_ascii_case("asio")
+        && ctx.had_existing_engine
+        && ctx.asio_used_in_child
+        && !ctx.armed
+        && !ctx.mode_vst_pending
+        && !ctx.child_exited
+}
+
+/// エンジン側の ASIO ドライバー／ストリーム構築・開始エラーかどうかを判別する。
+/// ホスト側の操作ロック・機器 ID 照合・アプリ入力・循環拒否などの意図的な拒否では再生成しない。
+fn is_asio_driver_start_error(err: &anyhow::Error) -> bool {
+    let text = format!("{err:#}");
+    let host_rejection_markers = [
+        "操作ロック",
+        "本番保護",
+        "IDを確認できません",
+        "識別情報が不正",
+        "接続設定の確認に対応していません",
+        "アプリ入力",
+        "原音用と本人用の出力先を分けてください",
+        "別の切替または試行が進行中",
+        "音声が動いていません",
+    ];
+    if host_rejection_markers.iter().any(|m| text.contains(m)) {
+        return false;
+    }
+    let engine_start_markers = [
+        "Stream Build Failed",
+        "Input Stream Build Failed",
+        "play() failed",
+        "ASIO",
+        "DeviceNotAvailable",
+        "StreamConfigNotSupported",
+        "InvalidArgument",
+        "BackendSpecific",
+        "デバイスが見つかりません",
+        "指定された設定",
+        "バックエンドエラー",
+        "Input device not found",
+        "Output device not found",
+        "Failed to init host",
+    ];
+    engine_start_markers.iter().any(|m| text.contains(m))
+}
+
+/// 開始を試し、失敗時に `can_recycle` が真のときだけ 1 回再生成してから再試行する。
+fn run_with_single_asio_recycle<S, T>(
+    state: &mut S,
+    can_recycle: impl FnOnce(&S, &anyhow::Error) -> bool,
+    mut attempt: impl FnMut(&mut S) -> anyhow::Result<T>,
+    recycle: impl FnOnce(&mut S, &anyhow::Error) -> anyhow::Result<()>,
+) -> anyhow::Result<T> {
+    match attempt(state) {
+        Ok(value) => Ok(value),
+        Err(first_err) if can_recycle(state, &first_err) => {
+            recycle(state, &first_err)?;
+            attempt(state)
+        }
+        Err(first_err) => Err(first_err),
     }
 }
 
@@ -2719,5 +2924,123 @@ mod tests {
             root.text("gpui_usage_devices.json").as_deref(),
             Some(saved_usage)
         );
+    }
+
+    #[test]
+    fn asio_recycle_triggers_once_only_for_existing_asio_engine_and_recovers_on_retry() {
+        let base = AsioRecycleContext {
+            purpose: Purpose::Music,
+            host: "ASIO",
+            had_existing_engine: true,
+            asio_used_in_child: true,
+            armed: false,
+            mode_vst_pending: false,
+            child_exited: false,
+        };
+        assert!(should_recycle_asio_engine(base));
+        assert!(should_recycle_asio_engine(AsioRecycleContext {
+            host: "asio",
+            ..base
+        }));
+        // 配信・通話モード、WASAPI、初回子プロセス、ASIO 未使用、操作ロック中、VST 切替中、クラッシュ時は対象外。
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            purpose: Purpose::Voice,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            host: "WASAPI",
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            had_existing_engine: false,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            asio_used_in_child: false,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            armed: true,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            mode_vst_pending: true,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            child_exited: true,
+            ..base
+        }));
+
+        // エラー判別：ホスト側拒否（操作ロック・機器 ID 照合など）では再生成せず、ASIO 開始失敗のみ対象。
+        assert!(!is_asio_driver_start_error(&anyhow::anyhow!(
+            "操作ロック中のため接続を変更できません"
+        )));
+        assert!(!is_asio_driver_start_error(&anyhow::anyhow!(
+            "開始した機器のIDを確認できません。機器を選び直してください"
+        )));
+        assert!(is_asio_driver_start_error(&anyhow::anyhow!(
+            "Stream Build Failed (Fallback exhausted): 指定された設定（サンプルレート/バッファ）はこのデバイスでサポートされていません。"
+        )));
+        assert!(is_asio_driver_start_error(&anyhow::anyhow!(
+            "Input Stream Build Failed: DeviceNotAvailable"
+        )));
+
+        // 初回失敗 → 1 回だけ再生成 → 2 回目で成功（ドライバー側バッファ変更後の復帰経路）
+        let mut state = (0usize, 0usize);
+        let ok = run_with_single_asio_recycle(
+            &mut state,
+            |_, err| is_asio_driver_start_error(err),
+            |(attempts, recycled)| {
+                *attempts += 1;
+                if *recycled == 0 {
+                    anyhow::bail!("Stream Build Failed: StreamConfigNotSupported")
+                }
+                Ok(256u32)
+            },
+            |(_, recycled), _| {
+                *recycled += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(ok, 256);
+        assert_eq!(state, (2, 1));
+
+        // ホスト側の操作ロック拒否では再生成せず 1 回で戻る（armed が壊れない）
+        let mut locked = (0usize, 0usize);
+        let err = run_with_single_asio_recycle::<_, ()>(
+            &mut locked,
+            |_, err| is_asio_driver_start_error(err),
+            |(attempts, _)| {
+                *attempts += 1;
+                anyhow::bail!("操作ロック中のため変更できません")
+            },
+            |(_, recycled), _| {
+                *recycled += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(locked, (1, 0));
+        assert!(err.to_string().contains("操作ロック"));
+
+        // 再試行も失敗した場合は 1 回で打ち切り、無限ループしない
+        let mut fail_state = (0usize, 0usize);
+        let err = run_with_single_asio_recycle::<_, ()>(
+            &mut fail_state,
+            |_, err| is_asio_driver_start_error(err),
+            |(attempts, _)| {
+                *attempts += 1;
+                anyhow::bail!("Stream Build Failed attempt {}", *attempts)
+            },
+            |(_, recycled), _| {
+                *recycled += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fail_state, (2, 1));
+        assert!(err.to_string().contains("attempt 2"));
     }
 }
