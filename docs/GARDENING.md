@@ -21,7 +21,7 @@ npm run verify -- --changed
 | `npm run verify -- --static --rust` | staticと、容量・他ビルド確認、直下の Rust fmt、Clippy全target（ワークスペース全体、`-D warnings`）、auralyn-core・auralyn-ui-model の試験、`vst-host` の試験（lib・bins・tests。理由つき ignore を除く）、`auralyn-gpui` の試験（Windows） |
 
 RT の禁止API・型の検査（`clippy.toml`）は `crates/vst-host` にだけ置く。直下に置くと `src-gpui` にも効いてしまう。
-Tauri 版の TS/E2E の検査（ESLint・Vitest・Playwright・型検査）は 2026-11-28 に画面と一緒に取り除いた（利用者の承認）。CI は Windows で `verify --full`、`auralyn-gpui`（画面）の試験、`vst-host`（音声の中核）の試験、`vst-host` と `auralyn-gpui` の Clippy（全target、`-D warnings`）、Linux で直下の `cargo fmt` と `auralyn-core`・`auralyn-ui-model` の Clippy と試験を見る。RustSec の監査は直下の `Cargo.lock` を見る。
+Tauri 版の TS/E2E の検査（ESLint・Vitest・Playwright・型検査）は 2026-11-28 に画面と一緒に取り除いた（利用者の承認）。CI は Windows で `verify --full`、`auralyn-gpui`（画面）の試験、`vst-host`（音声の中核）の試験、`vst-host` と `auralyn-gpui` の Clippy（全target、`-D warnings`）、Linux で直下の `cargo fmt` と `auralyn-core`・`auralyn-ui-model` の Clippy と試験を見る。RustSec の監査は直下の `Cargo.lock` を見る。`required-features` 付きの example（`process_loopback_probe`・`dsp_abort_verification`・`post_mix_verification`）は feature を指定しないと作られないので、CI と `verify` の Clippy・試験の対象に入らない。
 
 成功時は検査名と所要時間、失敗時は末尾の診断・再実行コマンド・詳細ログを表示する。
 実行ごとに`test-results/gardening/<時刻>/summary.json`と各ログを残す。ignore済みの検証証跡であり、コミットしない。
