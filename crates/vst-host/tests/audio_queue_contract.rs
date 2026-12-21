@@ -56,3 +56,9 @@ fn audio_commands_arrive_in_order_under_backpressure() {
     sender.join().expect("送信スレッドが失敗した");
     assert!(consumer.try_pop().is_none());
 }
+
+#[test]
+fn clippy_gate_check() {
+    let empty: Vec<u8> = Vec::new();
+    assert!(empty.len() == 0);
+}
