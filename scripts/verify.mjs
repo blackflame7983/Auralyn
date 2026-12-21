@@ -59,7 +59,7 @@ try {
         run('rust-fmt', 'cargo', ['fmt', '--all', '--', '--check']);
         run('rust-clippy', 'cargo', ['clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings']);
         run('rust-core', 'cargo', ['test', '--locked', '-p', 'auralyn-core', '-p', 'auralyn-ui-model']);
-        for (const filter of ['gain_ramp::', 'comparison::', 'native_stream::']) run(`rust-${filter.replaceAll(':', '')}`, 'cargo', ['test', '--locked', '-p', 'vst-host', '--lib', filter]);
+        run('vst-host-test', 'cargo', ['test', '--locked', '-p', 'vst-host', '--lib', '--bins', '--tests']);
         run('gpui-test', 'cargo', ['test', '--locked', '-p', 'auralyn-gpui']);
     }
 } catch (error) {

@@ -21,11 +21,21 @@
 `checks`（Windows）は Node.js 24・Python 3.12 で `npm run verify -- --full`（設定指紋・Ruff・Rust 例外台帳・検査器の試験・UI用語・制御文字・スクリプト試験）を実行する。
 `rust`（Linux）は直下の `cargo fmt --all -- --check` と、`auralyn-core`・`auralyn-ui-model` の Clippy と試験を実行する。
 `gpui`（Windows）は `config/asio-sdk.json` で固定した ASIO SDK を `scripts/prepare-asio-sdk.cjs` で用意し（zip はキャッシュし、SHA-256 は毎回照合する）、`cargo test --locked -p auralyn-gpui` を実行する。
-最後の `frontend` は `checks`・`rust`・`gpui` のすべての成功を要求し、失敗・取消・skipを成功扱いにしない。
+`vst-host`（Windows）は同じ ASIO SDK を用意し、`cargo test --locked -p vst-host --lib --bins --tests --no-fail-fast` と、`cargo clippy --locked -p vst-host -p auralyn-gpui --all-targets -- -D warnings` を実行する。
+最後の `frontend` は `checks`・`rust`・`gpui`・`vst-host` のすべての成功を要求し、失敗・取消・skipを成功扱いにしない。
 CIで失敗した検証CLIの詳細は`test-results/gardening`から7日間のartifactへ保存する。
 既存証拠を含む `test-results` の初期化を避け、公開・デバイス開始・通常設定の変更は行わない。
 
-これらのjobは `auralyn-core`・`auralyn-ui-model` 以外のRustビルド（vst-host、GPUI 版）、GPUI 版の実機、ASIO/WASAPI、聴感、長時間運転の合格を表さない。
+これらのjobは、配布用（release）のビルド、GPUI 版の実機、ASIO/WASAPI の実際の入出力、聴感、長時間運転の合格を表さない。
+`vst-host` の試験は音声の機器を開かない。機器・VST・手動の計測が要る次の10件は、理由つきの `#[ignore]` で CI と `verify` の対象から外れている（2026-12-21 時点。CI のために足したものはない）。必要なときだけ `--ignored` で名前を指定して流す。
+
+| 理由 | 試験 | 件数 |
+| --- | --- | --- |
+| 実機の音声入出力・ASIO が要る | `audio_engine_hardware_recording_lifecycle`（`tests/integration_test.rs`）、ASIO の能力の観測（`audio_engine/core/capabilities.rs`） | 2 |
+| OTT のインストールが要る | `tests/repro_ott.rs`、`tests/ott_module_lifetime.rs` | 2 |
+| 手動の時間・CPU の計測 | `audio_analysis.rs`、`audio_engine/core/user_event_tests.rs`、`audio_engine/deesser.rs`、`audio_engine/frame_timing/periods.rs`、`audio_engine/true_peak_limiter.rs` | 5 |
+| 指定した素材の評価専用 | `audio_engine/core/noise_evaluation.rs` | 1 |
+
 workflowの追加とGitHub上での実行成功は別に記録する。branch protectionへの必須チェック登録はリポジトリ管理者が設定する。
 Actionsは公式リポジトリのcommitへ固定し、更新時は [checkout](https://github.com/actions/checkout)、[setup-node](https://github.com/actions/setup-node)、[upload-artifact](https://github.com/actions/upload-artifact) の対応runner・Node要件を確認する。
 

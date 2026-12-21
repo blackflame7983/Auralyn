@@ -42,7 +42,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Windows 専用でない Rust のクレート（auralyn-core・auralyn-ui-model）は Linux で検査する。vst-host と src-gpui は書式だけを見る。
+  # Windows 専用でない Rust のクレート（auralyn-core・auralyn-ui-model）は Linux で検査する。vst-host と src-gpui はここでは書式だけを見る（Clippy と試験は下の Windows の job）。
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -83,10 +83,41 @@ jobs:
       - name: Tests (auralyn-gpui)
         run: cargo test --locked -p auralyn-gpui
 
+  # 音声の中核（vst-host）の試験と、vst-host・画面の Clippy。どちらも Windows と ASIO SDK が要る。
+  # 機器・VST・手動の計測が要る試験は、理由つきの ignore で外れている（docs/TESTING.md）。
+  vst-host:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      # 取得元（Steinberg）の不調や差し替えで毎回の取得が落ちないよう、固定した zip を保持する。SHA-256 の照合は毎回行う。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: release_artifacts/.source-cache/ASIOSDK-2.3.4.zip
+          key: asio-sdk-${{ hashFiles('config/asio-sdk.json') }}
+      - name: ASIO SDK
+        run: |
+          node scripts/prepare-asio-sdk.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CPAL_ASIO_DIR=$((Resolve-Path 'release_artifacts/.source-cache/ASIOSDK-2.3.4/ASIOSDK').Path)" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Tests (vst-host)
+        run: cargo test --locked -p vst-host --lib --bins --tests --no-fail-fast
+      # 試験が落ちても、Clippy の結果を同じ回で見られるようにする。job の失敗は変わらない。
+      - name: Clippy (vst-host, auralyn-gpui)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p vst-host -p auralyn-gpui --all-targets -- -D warnings
+
   # 既存の必須チェック名を保ち、どれかの失敗・取消・skipを成功扱いにしない。
   frontend:
     if: always()
-    needs: [checks, rust, gpui]
+    needs: [checks, rust, gpui, vst-host]
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
@@ -95,8 +126,9 @@ jobs:
           CHECKS_RESULT: ${{ needs.checks.result }}
           RUST_RESULT: ${{ needs.rust.result }}
           GPUI_RESULT: ${{ needs.gpui.result }}
+          VST_HOST_RESULT: ${{ needs.vst-host.result }}
         run: |
-          if ($env:CHECKS_RESULT -ne 'success' -or $env:RUST_RESULT -ne 'success' -or $env:GPUI_RESULT -ne 'success') {
-            Write-Error "Frontend quality did not pass: checks=$env:CHECKS_RESULT, rust=$env:RUST_RESULT, gpui=$env:GPUI_RESULT"
+          if ($env:CHECKS_RESULT -ne 'success' -or $env:RUST_RESULT -ne 'success' -or $env:GPUI_RESULT -ne 'success' -or $env:VST_HOST_RESULT -ne 'success') {
+            Write-Error "Frontend quality did not pass: checks=$env:CHECKS_RESULT, rust=$env:RUST_RESULT, gpui=$env:GPUI_RESULT, vst-host=$env:VST_HOST_RESULT"
             exit 1
           }
