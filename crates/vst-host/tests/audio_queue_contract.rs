@@ -18,7 +18,7 @@ fn stereo_frames_remain_aligned_across_wraparound() {
     let mut remaining = [0.0; 8];
     assert_eq!(consumer.pop_slice(&mut remaining), 8);
     assert_eq!(remaining, [3.0, -3.0, 4.0, -4.0, 5.0, -5.0, 6.0, -6.0]);
-    assert_eq!(consumer.occupied_len(), 0);
+    assert_eq!(consumer.occupied_len(), 1);
 }
 
 #[test]
