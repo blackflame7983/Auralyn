@@ -96,6 +96,8 @@ pub enum VerifyBlocker {
     Muted,
     OutputZero,
     Silent,
+    /// 音がまだ届いていないか、測れていない。
+    Unmeasured,
 }
 
 impl VerifyContext {
@@ -116,10 +118,12 @@ impl VerifyContext {
             Some(VerifyBlocker::Muted)
         } else if !self.output_gain_positive {
             Some(VerifyBlocker::OutputZero)
-        } else if self.input != InputSignalState::Present {
-            Some(VerifyBlocker::Silent)
         } else {
-            None
+            match self.input {
+                InputSignalState::Present => None,
+                InputSignalState::Silent => Some(VerifyBlocker::Silent),
+                InputSignalState::Unmeasured => Some(VerifyBlocker::Unmeasured),
+            }
         }
     }
 
@@ -1174,6 +1178,7 @@ fn blocked_text(lang: Lang, blocker: VerifyBlocker) -> String {
         VerifyBlocker::Muted => keys::MUSIC_MAP_NEXT_MUTED,
         VerifyBlocker::OutputZero => keys::MUSIC_MAP_NEXT_GAIN_ZERO,
         VerifyBlocker::Silent => keys::MUSIC_LKG_SILENT,
+        VerifyBlocker::Unmeasured => keys::MUSIC_MAP_NEXT_AWAITING,
     };
     core(lang, key).to_owned()
 }

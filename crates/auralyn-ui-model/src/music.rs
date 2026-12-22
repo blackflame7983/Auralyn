@@ -34,7 +34,14 @@ impl SourceHint {
             State::Stopped | State::Live => InputSignalState::Present,
         };
         if !running || unheard == InputSignalState::Present {
-            *self = Self::default();
+            *self = Self {
+                unheard_since: None,
+                signal: if running && input == State::Live {
+                    InputSignalState::Present
+                } else {
+                    InputSignalState::default()
+                },
+            };
             return false;
         }
         let since = *self.unheard_since.get_or_insert(now);
@@ -44,7 +51,7 @@ impl SourceHint {
         self.silent() && !from_app
     }
 
-    /// 入力の信号の様子。届かない状態が続くまでは、届いているものとして扱う。
+    /// 入力の信号の様子。一度届いたあとは、届かない状態が続くまで、届いているものとして扱う。
     pub fn signal(&self) -> InputSignalState {
         self.signal
     }
@@ -628,6 +635,27 @@ mod tests {
             hint.update(true, true, unmeasured, at(20));
             assert!(!hint.silent(), "{unmeasured:?}");
             // 届いているとも言わない。
+            assert_eq!(hint.signal(), InputSignalState::Unmeasured);
+        }
+    }
+
+    #[test]
+    fn signal_is_not_claimed_before_the_first_sound() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        for from_app in [false, true] {
+            let mut hint = SourceHint::default();
+            for quiet in [State::Waiting, State::Silent] {
+                hint.update(true, from_app, quiet, at(0));
+                assert_eq!(hint.signal(), InputSignalState::Unmeasured, "{quiet:?}");
+            }
+            // 一度届けば、曲間では替えない。
+            hint.update(true, from_app, State::Live, at(1));
+            hint.update(true, from_app, State::Silent, at(2));
+            assert_eq!(hint.signal(), InputSignalState::Present);
+            // 始め直したら、届くまでまた言わない。
+            hint.update(false, from_app, State::Stopped, at(3));
+            hint.update(true, from_app, State::Silent, at(4));
             assert_eq!(hint.signal(), InputSignalState::Unmeasured);
         }
     }

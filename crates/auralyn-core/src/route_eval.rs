@@ -229,12 +229,12 @@ pub enum PassThroughAnswer {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InputSignalState {
-    /// 届いている（途切れても 5 秒たっていない）。
-    #[default]
+    /// 届いている（一度届いてから、途切れても 5 秒たっていない）。
     Present,
     /// 無音が続いている。
     Silent,
-    /// 値が届かず、鳴っているかも無音かも分からない。
+    /// 始めてからまだ一度も届いていないか、値が届かず、鳴っているかも無音かも分からない。
+    #[default]
     Unmeasured,
 }
 
