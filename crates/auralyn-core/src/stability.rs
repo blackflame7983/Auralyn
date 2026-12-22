@@ -208,42 +208,71 @@ pub fn diagnose_stability(input: &StabilitySnapshot) -> StabilityReport {
     }
 }
 
-fn build_recommendation(input: &StabilitySnapshot) -> Option<StabilityRecommendation> {
-    let current = input.current_buffer_size;
-    let is_asio = input.host.eq_ignore_ascii_case("asio");
+/// 今のバッファから1段大きくできるか。音切れの警告の有無では変わらない。
+#[derive(Debug, Clone, PartialEq)]
+pub enum BufferStep {
+    Try(BufferStepProposal),
+    /// ASIO のドライバーがバッファを固定している。
+    DriverFixed {
+        current_buffer_size: u32,
+    },
+    /// 試せる段がもう無い（または今の大きさが分からない）。
+    NoLarger,
+}
 
-    if let Some(cur) = current {
-        // ASIO ドライバーが固定範囲（min == max）を報告している場合はドライバー設定画面を案内する。
-        if is_asio
-            && input
-                .buffer_size_range
-                .is_some_and(|(min_b, max_b)| min_b == max_b)
-        {
-            return Some(StabilityRecommendation::AdjustDriverPanel {
-                current_buffer_size: cur,
-            });
-        }
-
-        if let Some(proposed) = next_stable_buffer(cur, input.buffer_size_range) {
-            let rate = input.sample_rate_hz.filter(|&r| r > 0).unwrap_or(48_000);
-            let current_ms = buffer_latency_ms(cur, rate);
-            let proposed_ms = buffer_latency_ms(proposed, rate);
-            return Some(StabilityRecommendation::TryBufferStep(BufferStepProposal {
-                current_buffer_size: cur,
-                proposed_buffer_size: proposed,
-                sample_rate_hz: rate,
-                current_latency_ms: current_ms,
-                proposed_latency_ms: proposed_ms,
-                added_latency_ms: (proposed_ms - current_ms).max(0.0),
-            }));
-        }
+/// 今の接続で試せる、1段大きいバッファ（副作用ゼロ）。
+pub fn next_buffer_step(input: &StabilitySnapshot) -> BufferStep {
+    let Some(current) = input.current_buffer_size else {
+        return BufferStep::NoLarger;
+    };
+    // 固定範囲（min == max）を報告する ASIO は、ドライバーの設定画面でしか変えられない。
+    if is_asio(input)
+        && input
+            .buffer_size_range
+            .is_some_and(|(min_b, max_b)| min_b == max_b)
+    {
+        return BufferStep::DriverFixed {
+            current_buffer_size: current,
+        };
     }
+    let Some(proposed) = next_stable_buffer(current, input.buffer_size_range) else {
+        return BufferStep::NoLarger;
+    };
+    let rate = input.sample_rate_hz.filter(|&r| r > 0).unwrap_or(48_000);
+    let current_ms = buffer_latency_ms(current, rate);
+    let proposed_ms = buffer_latency_ms(proposed, rate);
+    BufferStep::Try(BufferStepProposal {
+        current_buffer_size: current,
+        proposed_buffer_size: proposed,
+        sample_rate_hz: rate,
+        current_latency_ms: current_ms,
+        proposed_latency_ms: proposed_ms,
+        added_latency_ms: (proposed_ms - current_ms).max(0.0),
+    })
+}
 
+fn is_asio(input: &StabilitySnapshot) -> bool {
+    input.host.eq_ignore_ascii_case("asio")
+}
+
+fn build_recommendation(input: &StabilitySnapshot) -> Option<StabilityRecommendation> {
+    match next_buffer_step(input) {
+        BufferStep::Try(step) => return Some(StabilityRecommendation::TryBufferStep(step)),
+        BufferStep::DriverFixed {
+            current_buffer_size,
+        } => {
+            return Some(StabilityRecommendation::AdjustDriverPanel {
+                current_buffer_size,
+            })
+        }
+        BufferStep::NoLarger => {}
+    }
     if input.active_vst_count > 0 && !input.compare_bypassed {
         Some(StabilityRecommendation::IsolateVstLoad)
     } else {
-        current
-            .filter(|_| is_asio)
+        input
+            .current_buffer_size
+            .filter(|_| is_asio(input))
             .map(|cur| StabilityRecommendation::AdjustDriverPanel {
                 current_buffer_size: cur,
             })
@@ -331,6 +360,37 @@ mod tests {
         assert_eq!(rep.status, StabilityStatus::Stopped);
         assert_eq!(rep.confidence, Confidence::Unverified);
         assert!(rep.recommendation.is_none());
+    }
+
+    #[test]
+    fn a_larger_buffer_can_be_tried_without_a_warning() {
+        let mut healthy = warning_snapshot();
+        healthy.recent_late = Some(0);
+        healthy.recent_underflow = Some(0);
+        assert!(diagnose_stability(&healthy).recommendation.is_none());
+        let BufferStep::Try(step) = next_buffer_step(&healthy) else {
+            panic!("警告が無くても1段大きくできる");
+        };
+        // 警告が出たときの提案と同じ段。
+        assert_eq!(
+            diagnose_stability(&warning_snapshot()).recommendation,
+            Some(StabilityRecommendation::TryBufferStep(step))
+        );
+
+        healthy.current_buffer_size = Some(512);
+        assert_eq!(next_buffer_step(&healthy), BufferStep::NoLarger);
+        healthy.current_buffer_size = None;
+        assert_eq!(next_buffer_step(&healthy), BufferStep::NoLarger);
+
+        healthy.host = "ASIO".into();
+        healthy.current_buffer_size = Some(64);
+        healthy.buffer_size_range = Some((64, 64));
+        assert_eq!(
+            next_buffer_step(&healthy),
+            BufferStep::DriverFixed {
+                current_buffer_size: 64
+            }
+        );
     }
 
     #[test]

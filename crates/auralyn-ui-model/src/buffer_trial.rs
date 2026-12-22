@@ -11,7 +11,10 @@
 
 use crate::diagnostics::Stats;
 use crate::known_good::FLOWING_PEAK_THRESHOLD;
-use auralyn_core::stability::{evaluate_trial_verdict, TrialVerdict, TrialWindowMetrics};
+use crate::session::Phase;
+use auralyn_core::stability::{
+    evaluate_trial_verdict, BufferStep, TrialVerdict, TrialWindowMetrics,
+};
 use std::time::Instant;
 
 /// 比較計測の対象とする実再生時間（秒・無音区間は除外）。
@@ -22,6 +25,50 @@ const MAX_METER_GAP_SECS: f32 = 2.0;
 
 /// 連続した無音・中断がこの秒数を超えたら 60 秒窓をやり直し、エンジンの直近 60 秒統計窓とずれないようにする。
 const CONTIGUOUS_GAP_RESET_SECS: f32 = 5.0;
+
+/// 1段大きいバッファを試せない理由。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrialBlocker {
+    /// ASIO のドライバーがバッファを固定している。
+    DriverFixed { current: u32 },
+    /// 試せる段がもう無い。
+    NoLarger,
+    /// 開始・停止の結果を待っている。
+    Busy,
+    /// 操作ロック中。
+    Locked,
+    /// 通過確認かチャンネルの探索の途中。
+    Verifying,
+}
+
+/// 試すバッファ、または試せない理由。待っても変わらない理由を先に伝える。
+pub fn trial_start(
+    step: &BufferStep,
+    phase: Phase,
+    locked: bool,
+    verifying: bool,
+) -> Result<u32, TrialBlocker> {
+    let next = match step {
+        BufferStep::Try(step) => step.proposed_buffer_size,
+        BufferStep::DriverFixed {
+            current_buffer_size,
+        } => {
+            return Err(TrialBlocker::DriverFixed {
+                current: *current_buffer_size,
+            })
+        }
+        BufferStep::NoLarger => return Err(TrialBlocker::NoLarger),
+    };
+    if phase != Phase::Running {
+        Err(TrialBlocker::Busy)
+    } else if locked {
+        Err(TrialBlocker::Locked)
+    } else if verifying {
+        Err(TrialBlocker::Verifying)
+    } else {
+        Ok(next)
+    }
+}
 
 /// エンジンからの非永続試行開始結果。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -654,6 +701,38 @@ mod tests {
                 window_secs: 60,
             }),
         }
+    }
+
+    #[test]
+    fn a_trial_that_cannot_start_says_why() {
+        let step = BufferStep::Try(auralyn_core::stability::BufferStepProposal {
+            current_buffer_size: 128,
+            proposed_buffer_size: 256,
+            sample_rate_hz: 48_000,
+            current_latency_ms: 2.7,
+            proposed_latency_ms: 5.3,
+            added_latency_ms: 2.6,
+        });
+        for (phase, locked, verifying, expected) in [
+            (Phase::Running, false, false, Ok(256)),
+            (Phase::Running, true, true, Err(TrialBlocker::Locked)),
+            (Phase::Running, false, true, Err(TrialBlocker::Verifying)),
+            (Phase::Starting, true, true, Err(TrialBlocker::Busy)),
+        ] {
+            assert_eq!(trial_start(&step, phase, locked, verifying), expected);
+        }
+        // 待っても変わらない理由は、ロックや確認中より先に伝える。
+        let fixed = BufferStep::DriverFixed {
+            current_buffer_size: 64,
+        };
+        assert_eq!(
+            trial_start(&fixed, Phase::Running, true, true),
+            Err(TrialBlocker::DriverFixed { current: 64 })
+        );
+        assert_eq!(
+            trial_start(&BufferStep::NoLarger, Phase::Running, true, true),
+            Err(TrialBlocker::NoLarger)
+        );
     }
 
     #[test]
