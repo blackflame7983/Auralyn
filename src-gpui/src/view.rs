@@ -3796,11 +3796,13 @@ impl Render for MainView {
                 })
             })
         };
+        let music_settings = self.music && self.page == Page::Settings;
         let banner = {
             let message = self.message.clone();
             let entity = entity.clone();
             let can_start = self.phase.can_start();
             let vst_open = self.vst_open_label();
+            let below_tabs = music_settings && self.settings_section.is_music_tab();
             move |inset| {
                 Banner {
                     message,
@@ -3809,12 +3811,20 @@ impl Render for MainView {
                     can_start,
                     entity,
                     inset,
+                    top: notice_top(inset, below_tabs),
                 }
                 .into_any_element()
             }
         };
-        let music_settings = self.music && self.page == Page::Settings;
-        // タブは中身と一緒に出し直さない（`fade` の中に置くと、選ぶたびに Tab のフォーカスが消える）。
+        // 中身を選ぶ列（設定のタブ、エフェクトの音の通り道）は、中身と一緒に出し直さない
+        // （`fade` の中に置くと、選ぶたびに Tab のフォーカスが消える）。
+        let path = (self.music && self.page == Page::Sound).then(|| {
+            crate::part::stack()
+                .child(crate::part::page_title(self.page.name(lang, self.music)))
+                .child(crate::part::across(
+                    self.render_music_path(lang, entity.clone()),
+                ))
+        });
         let tabs = (music_settings && self.settings_section.is_music_tab()).then(|| {
             let entity = entity.clone();
             settings::tabs(lang, self.settings_section, move |section, _, cx| {
@@ -3830,7 +3840,7 @@ impl Render for MainView {
         } else {
             (
                 self.page.label(lang, self.music),
-                (self.page != Page::Home && tabs.is_none())
+                (self.page != Page::Home && tabs.is_none() && path.is_none())
                     .then(|| self.page.name(lang, self.music)),
             )
         };
@@ -3850,7 +3860,7 @@ impl Render for MainView {
                     .child(band)
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::page(&self.page_scroll, page_label, crate::part::stack().children(tabs).child(crate::part::fade(
+                            crate::part::page(&self.page_scroll, page_label, crate::part::stack().children(tabs).children(path).child(crate::part::fade(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
                                     crate::part::stack().children(page_title.map(crate::part::page_title)).map(|this| {
                                         match self.page {
@@ -4070,11 +4080,8 @@ impl Render for MainView {
                                     .child(self.render_section(lang, send, on_order, cx))
                                     .when(!self.music, |this| this.child(settings::version(lang))),
                                 Page::Vst => this.child(self.render_rack(lang, true, send, cx)),
-                                // 音楽鑑賞のエフェクト：音の通り道の下に、選んだ子を1つ出す。
+                                // 音楽鑑賞のエフェクト：音の通り道（`path`）の下に、選んだ子を1つ出す。
                                 Page::Sound if self.music => this
-                                    .child(crate::part::across(
-                                        self.render_music_path(lang, entity.clone()),
-                                    ))
                                     .child(match self.shown_part() {
                                         Some(part) => self.render_sound_part(part, lang, send, cx),
                                         None => self.render_rack(lang, false, send, cx),
@@ -4120,6 +4127,17 @@ struct Banner {
     can_start: bool,
     entity: Entity<MainView>,
     inset: Pixels,
+    top: Pixels,
+}
+
+/// お知らせの上端。設定のタブがある画面ではタブの下に出す（重ねると、閉じるまでタブを押せない）。
+pub(crate) fn notice_top(inset: Pixels, below_tabs: bool) -> Pixels {
+    let gap = color::space("item");
+    if below_tabs {
+        inset + px(crate::part::SEGMENT_HEIGHT) + gap
+    } else {
+        gap
+    }
 }
 
 impl RenderOnce for Banner {
@@ -4158,6 +4176,7 @@ fn message_banner(
         can_start,
         ref entity,
         inset,
+        top,
         message: _,
     } = *banner;
     let close = entity.clone();
@@ -4165,7 +4184,7 @@ fn message_banner(
         .absolute()
         .left(inset)
         .right(inset)
-        .map(|this| crate::part::arrive(this, color::space("item"), progress))
+        .map(|this| crate::part::arrive(this, top, progress))
         .child(
             div()
                 .id("message")

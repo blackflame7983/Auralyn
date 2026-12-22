@@ -851,6 +851,7 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
             Button::new(index)
                 .label(label)
                 .outline()
+                .h(px(SEGMENT_HEIGHT))
                 .selected(chosen)
                 .toggled(chosen)
                 .disabled(!enabled)
@@ -863,6 +864,9 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
         selected,
     }
 }
+
+/// つながった切り替えの高さ（部品の Medium のボタンと同じ）。お知らせを設定のタブの下に出す位置にも使う。
+pub const SEGMENT_HEIGHT: f32 = 32.;
 
 /// 選んだ印の下端の線の太さと、下の縁からの間（px）。
 const SEGMENT_BAR: f32 = 2.;

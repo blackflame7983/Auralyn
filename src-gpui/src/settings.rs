@@ -1046,6 +1046,17 @@ mod tests {
     const TAB_TEXT: f32 = 14.;
     const TAB_EDGES: f32 = 2. * (10. + 1.);
 
+    /// お知らせは面の下をマウスで押させないので、タブに重なると閉じるまで切り替えられない。
+    #[test]
+    fn the_notice_leaves_the_listening_settings_tabs_clickable() {
+        for page in [600., 1200.].map(px) {
+            let inset = part::page_inset(page);
+            let tabs_bottom = inset + px(part::SEGMENT_HEIGHT);
+            assert!(view::notice_top(inset, true) > tabs_bottom);
+            assert!(view::notice_top(inset, false) < inset);
+        }
+    }
+
     /// タブは折り返さないので、最小の窓のページの幅に1行で収まらないと切れる。
     #[test]
     fn listening_settings_tabs_fit_one_row_at_the_min_window() {
