@@ -658,6 +658,16 @@ impl BufferTrialSession {
         }
     }
 
+    /// 開始の操作に使う状態。応答を待つ間はエンジンがまだ止めて始め直している途中なので、途切れて止まっていても
+    /// 結果を待っているものとして扱う（ここで始めると、古い試行の応答が新しい開始の結果に見える）。
+    pub fn start_phase(&self, phase: Phase) -> Phase {
+        if phase.can_start() && self.is_transitioning() {
+            Phase::Starting
+        } else {
+            phase
+        }
+    }
+
     /// 音声が止まった。応答を待っている試行と戻せる試行は、エンジンが元の構成を持っているので ID を残す。
     pub fn on_audio_stopped(&mut self) {
         if !matches!(
@@ -769,6 +779,23 @@ mod tests {
         session.on_trial_started(id, Ok(started), Instant::now());
         session.on_audio_stopped();
         assert_eq!(session.phase(), &TrialPhase::Idle);
+    }
+
+    #[test]
+    fn a_new_start_waits_for_the_answer_to_the_trial() {
+        let mut session = BufferTrialSession::default();
+        assert_eq!(session.start_phase(Phase::Stopped), Phase::Stopped);
+        let id = session.begin(128, 256, &sample_stats(12, 3, 5));
+        session.on_audio_stopped();
+        assert!(!session.start_phase(Phase::Stopped).can_start());
+        assert_eq!(session.start_phase(Phase::Running), Phase::Running);
+        // 応答が届けば、戻せなかった試行が残っていても始められる。
+        session.on_trial_started(id, Err(failed("unplugged", false, true)), Instant::now());
+        assert!(session.start_phase(Phase::Stopped).can_start());
+        assert_eq!(session.begin_rollback(), Some(id));
+        assert!(!session.start_phase(Phase::Stopped).can_start());
+        session.on_rolled_back(id, Ok(()));
+        assert!(session.start_phase(Phase::Stopped).can_start());
     }
 
     #[test]

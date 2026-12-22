@@ -778,7 +778,7 @@ fn lowest_confidence(a: Confidence, b: Confidence) -> Confidence {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use auralyn_core::route_eval::{evaluate_active_route, ActiveRouteInput};
+    use auralyn_core::route_eval::{evaluate_active_route, ActiveRouteInput, InputSignalState};
     use auralyn_core::routing::{
         ActiveAppSession, DeviceKind, EndpointDirection, EndpointId, EndpointState,
         EnvironmentEndpoint, EnvironmentSnapshot, PeakReading, VoicemeeterStatus,
@@ -834,6 +834,7 @@ mod tests {
             input_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.1}.{in}")),
             input_name: Some("CABLE Output (VB-Audio Virtual Cable) [48kHz]".into()),
             app_input_name: None,
+            app_input_key: None,
             output_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.0}.{out}")),
             output_name: Some("TOPPING USB Audio Device [48kHz]".into()),
             running: true,
@@ -841,7 +842,7 @@ mod tests {
             output_gain_zero: false,
             compare_bypassed: false,
             active_vst_count: 1,
-            input_signal_present: true,
+            input_signal: InputSignalState::Present,
             sample_rate_hz: Some(48_000),
             pass_through_answer: None,
         }
@@ -933,7 +934,7 @@ mod tests {
     fn mute_and_silent_pause_stay_hidden_on_home_while_marking_first_blocker() {
         let snap = sample_snapshot();
         let mut active = base_active_input();
-        active.input_signal_present = false;
+        active.input_signal = InputSignalState::Silent;
         active.muted = true;
         let mut ctx = base_ctx();
         ctx.live_input_meter = false;
@@ -1063,6 +1064,7 @@ mod tests {
             input_id: None,
             input_name: None,
             app_input_name: None,
+            app_input_key: None,
             output_id: None,
             output_name: None,
             running: false,
@@ -1070,7 +1072,7 @@ mod tests {
             output_gain_zero: false,
             compare_bypassed: false,
             active_vst_count: 0,
-            input_signal_present: false,
+            input_signal: InputSignalState::Silent,
             sample_rate_hz: None,
             pass_through_answer: None,
         };
@@ -1146,7 +1148,7 @@ mod tests {
         snap.sessions[0].endpoint_id = snap.endpoints[1].id.clone();
         snap.sessions[0].endpoint_name = snap.endpoints[1].name.clone();
         let mut active = base_active_input();
-        active.input_signal_present = false;
+        active.input_signal = InputSignalState::Silent;
         let detail = |snap: &EnvironmentSnapshot, active: &ActiveRouteInput| {
             let ctx = MapContext {
                 running: active.running,
@@ -1169,7 +1171,7 @@ mod tests {
         let mut snap = sample_snapshot();
         snap.sessions[0].peak = PeakReading::Measured { peak: 0.0 };
         let mut active = base_active_input();
-        active.input_signal_present = false;
+        active.input_signal = InputSignalState::Silent;
         let ctx = MapContext {
             live_input_meter: false,
             can_probe_asio: true,
@@ -1201,10 +1203,11 @@ mod tests {
         active.input_id = None;
         active.input_name = Some("Spotify".into());
         active.app_input_name = Some("Spotify".into());
-        active.input_signal_present = false;
+        active.input_signal = InputSignalState::Silent;
         // 同じアプリが別の端点で鳴っていても、出力先の変更は勧めない。
         let mut snap = sample_snapshot();
         snap.sessions[0].name = "Spotify.exe".into();
+        active.app_input_key = Some(snap.sessions[0].app_key.clone());
         snap.sessions[0].endpoint_id = snap.endpoints[1].id.clone();
         snap.sessions[0].endpoint_name = snap.endpoints[1].name.clone();
         let ctx = MapContext {
@@ -1221,6 +1224,13 @@ mod tests {
             }
         );
         assert_eq!(map.summary.home_mode, HomeMapMode::Hidden);
+
+        // メーターの値が届かない間は、「信号あり」とも「音は届いています」とも言わない。
+        active.input_signal = InputSignalState::Unmeasured;
+        let map = build_connection_map(&evaluate_active_route(&snap, &active), &ctx);
+        assert_eq!(map.nodes[0].detail, MapNodeDetail::NoPlaybackObserved);
+        assert_eq!(map.summary.next_step.kind, NextStepKind::AwaitingPlayback);
+        assert_eq!(map.summary.first_blocker, None);
     }
 
     #[test]
@@ -1308,7 +1318,7 @@ mod tests {
         // 停止中（未選択）→ まず聴きたい音と出力先を選ぶ案内、ホームは非表示
         let mut stopped = base_active_input();
         stopped.running = false;
-        stopped.input_signal_present = false;
+        stopped.input_signal = InputSignalState::Silent;
         let mut unselected_ctx = base_ctx();
         unselected_ctx.running = false;
         unselected_ctx.input_selected = false;
@@ -1340,7 +1350,7 @@ mod tests {
 
         // 動作中・ASIO 入力無音 → チャンネル探索を 1 手目として提案、ホームは非表示
         let mut silent_active = base_active_input();
-        silent_active.input_signal_present = false;
+        silent_active.input_signal = InputSignalState::Silent;
         let mut silent_ctx = base_ctx();
         silent_ctx.live_input_meter = false;
         silent_ctx.can_probe_asio = true;
@@ -1357,7 +1367,7 @@ mod tests {
 
         // M3: 曲間の一瞬の無音（live_input_meter=false だが 5 秒継続の InputSilent は未発火）では
         // 通過確認ボタンが消えて入れ替わらない。
-        let active_brief_gap = base_active_input(); // input_signal_present = true (5秒無音ではない)
+        let active_brief_gap = base_active_input(); // input_signal = Present (5秒無音ではない)
         let mut gap_ctx = base_ctx();
         gap_ctx.live_input_meter = false;
         gap_ctx.can_probe_asio = true;

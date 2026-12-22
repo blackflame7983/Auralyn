@@ -11,8 +11,8 @@ use auralyn_core::known_good::{
     app_to_record, diff_known_good, KnownGoodDiff, KnownGoodRecord, KnownGoodStore,
 };
 use auralyn_core::route_eval::{
-    evaluate_listening_routes, DiagnosticCode, OutputGoal, PassThroughAnswer, RecommendedAction,
-    RouteGoal, RoutePlan, SourceGoal,
+    evaluate_listening_routes, DiagnosticCode, InputSignalState, OutputGoal, PassThroughAnswer,
+    RecommendedAction, RouteGoal, RoutePlan, SourceGoal,
 };
 use auralyn_core::routing::{
     DeviceKind, EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot,
@@ -80,7 +80,7 @@ pub struct VerifyContext {
     pub running: bool,
     pub muted: bool,
     pub output_gain_positive: bool,
-    pub input_silent: bool,
+    pub input: InputSignalState,
     pub can_probe_asio: bool,
     pub trial_active: bool,
 }
@@ -116,7 +116,7 @@ impl VerifyContext {
             Some(VerifyBlocker::Muted)
         } else if !self.output_gain_positive {
             Some(VerifyBlocker::OutputZero)
-        } else if self.input_silent {
+        } else if self.input != InputSignalState::Present {
             Some(VerifyBlocker::Silent)
         } else {
             None
@@ -569,11 +569,13 @@ impl ConnectAssist {
 
     /// 確認中・確認の結果・前回正常時との違い。出すものが無ければ `None`。
     /// 確認の入口と「再確認」は上の接続マップにあるので、ここには置かない。
+    /// `app_key` は、アプリの音声を取り込む接続のそのアプリ。
     /// `map_offers_pass` は、接続マップの次の1手が「通過を確認」か。そのときは結果のカードに同じボタンを重ねない。
     pub fn render_status(
         &self,
         lang: Lang,
         ctx: VerifyContext,
+        app_key: Option<&str>,
         map_offers_pass: bool,
         restart: RestartNote,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
@@ -586,12 +588,14 @@ impl ConnectAssist {
             self.render_probe_card(lang, probe, ctx, restart, on_action)
                 .into_any_element()
         });
-        let changes = (!ctx.running || ctx.input_silent)
+        let input_silent = ctx.input == InputSignalState::Silent;
+        let changes = (!ctx.running || input_silent)
             .then(|| {
                 let diffs = diff_known_good(
                     self.known_good.preferred()?,
                     self.snapshot.as_ref()?,
-                    ctx.running && ctx.input_silent,
+                    ctx.running && input_silent,
+                    app_key,
                 );
                 (!diffs.is_empty()).then(|| render_changes(lang, &diffs).into_any_element())
             })
@@ -1425,7 +1429,9 @@ mod tests {
         VerifyContext,
     };
     use crate::i18n::Lang;
-    use auralyn_core::route_eval::{DiagnosticCode, OutputGoal, PassThroughAnswer, SourceGoal};
+    use auralyn_core::route_eval::{
+        DiagnosticCode, InputSignalState, OutputGoal, PassThroughAnswer, SourceGoal,
+    };
     use auralyn_core::routing::{ActiveAppSession, EndpointId, EnvironmentSnapshot, PeakReading};
     use auralyn_ui_model::connect::{Device, Input, Purpose, Routing, Saved, StartWith};
     use auralyn_ui_model::guided_connect::{BlockedStart, CandidateStart, ManualStart};
@@ -1537,7 +1543,7 @@ mod tests {
             running: true,
             muted: false,
             output_gain_positive: true,
-            input_silent: false,
+            input: InputSignalState::Present,
             can_probe_asio: true,
             trial_active: false,
         };
@@ -1553,11 +1559,11 @@ mod tests {
         assert!(!in_trial.can_start_pass_through(false));
         assert!(!in_trial.can_start_probe(false));
 
-        let silent = VerifyContext {
-            input_silent: true,
-            ..ok
-        };
-        assert!(!silent.can_start_pass_through(false));
+        // 測れていないときも、耳で比べる音があるとは言えない。
+        for input in [InputSignalState::Silent, InputSignalState::Unmeasured] {
+            let unheard = VerifyContext { input, ..ok };
+            assert!(!unheard.can_start_pass_through(false));
+        }
     }
 
     #[test]
@@ -1566,7 +1572,7 @@ mod tests {
             running: true,
             muted: false,
             output_gain_positive: true,
-            input_silent: false,
+            input: InputSignalState::Present,
             can_probe_asio: true,
             trial_active: false,
         };

@@ -225,6 +225,19 @@ pub enum PassThroughAnswer {
     Unsure,
 }
 
+/// 入力の信号の様子。曲間で替わらないよう、呼び出し側が 5 秒以上（`SOURCE_HINT_AFTER`）の継続を確かめて渡す。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InputSignalState {
+    /// 届いている（途切れても 5 秒たっていない）。
+    #[default]
+    Present,
+    /// 無音が続いている。
+    Silent,
+    /// 値が届かず、鳴っているかも無音かも分からない。
+    Unmeasured,
+}
+
 /// 動作中（または保存済み）接続の 2 軸評価に渡す現在状態。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -234,6 +247,8 @@ pub struct ActiveRouteInput {
     pub input_name: Option<String>,
     /// アプリの音声を取り込む接続のときの、そのアプリの名前。
     pub app_input_name: Option<String>,
+    /// そのアプリのキー（`ActiveAppSession::app_key`）。同じ名前の別のアプリと取り違えないために使う。
+    pub app_input_key: Option<String>,
     pub output_id: Option<EndpointId>,
     pub output_name: Option<String>,
     pub running: bool,
@@ -241,8 +256,7 @@ pub struct ActiveRouteInput {
     pub output_gain_zero: bool,
     pub compare_bypassed: bool,
     pub active_vst_count: usize,
-    /// 入力信号が届いているか。`false`（無音）は 5 秒以上の無音継続（`SOURCE_HINT_AFTER`）確認後に呼び出し側が渡すこと。
-    pub input_signal_present: bool,
+    pub input_signal: InputSignalState,
     pub sample_rate_hz: Option<u32>,
     pub pass_through_answer: Option<PassThroughAnswer>,
 }
@@ -285,7 +299,7 @@ pub struct ActiveRouteEvaluation {
     pub source: ActiveSource,
     /// 動作中に入力が無音で、別の出力先で鳴っているアプリがある。
     pub playing_elsewhere: bool,
-    /// 動作中に入力が無音で、鳴っているアプリも見えない（曲を止めているだけ）。
+    /// 動作中に入力が無音で、鳴っているアプリも見えない（曲を止めているだけ）。入力を測れていないときも含む。
     pub awaiting_playback: bool,
     pub segments: Vec<RouteSegment>,
     pub issues: Vec<DiagnosticIssue>,
@@ -423,13 +437,16 @@ pub fn evaluate_active_route(
 
     // 3. 再生元ノード
     let source = ActiveSource::of(active);
-    let silent = active.running && !active.input_signal_present;
+    let present = active.input_signal == InputSignalState::Present;
+    let silent = active.running && active.input_signal == InputSignalState::Silent;
+    let unmeasured = active.running && active.input_signal == InputSignalState::Unmeasured;
     let playing_elsewhere = silent
         && !matches!(source, ActiveSource::App { .. })
         && is_playing_elsewhere(snapshot, active.input_name.as_deref());
     // 曲を止めているだけの無音は異常にしない。音が出ているのに届かないときだけ、入口で止まっているとみなす。
+    // 測れていないときは、届いているとも止まっているとも言わない。
     let awaiting_playback =
-        silent && !source_is_sounding(snapshot, active.app_input_name.as_deref());
+        unmeasured || (silent && !source_is_sounding(snapshot, active.app_input_key.as_deref()));
     segments.push(RouteSegment {
         kind: RouteSegmentKind::SourceApp,
         label: match &source {
@@ -438,10 +455,10 @@ pub fn evaluate_active_route(
         },
         confidence: match source {
             ActiveSource::Unknown => Confidence::Unverified,
-            _ if active.running && active.input_signal_present => Confidence::Verified,
+            _ if active.running && present => Confidence::Verified,
             _ => Confidence::Inferred,
         },
-        health: if silent {
+        health: if silent || unmeasured {
             HealthStatus::ActionNeeded
         } else {
             HealthStatus::Ok
@@ -481,7 +498,7 @@ pub fn evaluate_active_route(
             Confidence::Inferred
         },
         health: input_health,
-        detail: if active.input_signal_present {
+        detail: if present {
             "入力信号あり".to_string()
         } else {
             "入力信号なし".to_string()
@@ -579,7 +596,7 @@ pub fn evaluate_active_route(
                     )
                 }
                 Some(PassThroughAnswer::Unsure) | None => {
-                    if active.running && active.input_signal_present && !active.muted {
+                    if active.running && present && !active.muted {
                         issues.push(DiagnosticIssue {
                             code: DiagnosticCode::PassThroughNotConfirmed,
                             confidence: Confidence::Unverified,
@@ -653,15 +670,13 @@ fn session_on_voicemeeter(snapshot: &EnvironmentSnapshot, session: &ActiveAppSes
         || session.endpoint_name.to_lowercase().contains("voicemeeter")
 }
 
-/// 入力へ届くはずの音が、Windows から見える範囲で鳴っているか。`app` はアプリの音声を取り込むときの名前で、そのアプリだけを見る。
+/// 入力へ届くはずの音が、Windows から見える範囲で鳴っているか。`app_key` はアプリの音声を取り込むときのキーで、そのアプリだけを見る。
+/// アプリの取り込みでは、原音をミュートした出力先へ出してもらうので、ミュートは問わない。
 /// ASIO や排他モードの再生は見えないので、`false` でも鳴っていることがある。
-pub fn source_is_sounding(snapshot: &EnvironmentSnapshot, app: Option<&str>) -> bool {
-    snapshot.sessions.iter().any(|session| {
-        is_sounding(session)
-            && match app {
-                Some(app) => app_label(&session.name).eq_ignore_ascii_case(app_label(app)),
-                None => !is_ambient_app(&session.name),
-            }
+pub fn source_is_sounding(snapshot: &EnvironmentSnapshot, app_key: Option<&str>) -> bool {
+    snapshot.sessions.iter().any(|session| match app_key {
+        Some(key) => session.app_key == key && session.peak.is_above(ACTIVE_PEAK_THRESHOLD),
+        None => is_sounding(session) && !is_ambient_app(&session.name),
     })
 }
 
@@ -1534,6 +1549,7 @@ mod tests {
                 input_id: None,
                 input_name: Some("CABLE Output (VB-Audio Virtual Cable)".to_string()),
                 app_input_name: None,
+                app_input_key: None,
                 output_id: Some(removed_dac.id.clone()),
                 output_name: Some(removed_dac.name.clone()),
                 running: true,
@@ -1541,7 +1557,7 @@ mod tests {
                 output_gain_zero: false,
                 compare_bypassed: false,
                 active_vst_count: 0,
-                input_signal_present: true,
+                input_signal: InputSignalState::Present,
                 sample_rate_hz: Some(48_000),
                 pass_through_answer: Some(PassThroughAnswer::ClearlyQuieter),
             },
@@ -1592,6 +1608,7 @@ mod tests {
             input_id: None,
             input_name: Some(input.to_string()),
             app_input_name: None,
+            app_input_key: None,
             output_id: None,
             output_name: Some("TOPPING USB Audio Device".to_string()),
             running: true,
@@ -1599,7 +1616,7 @@ mod tests {
             output_gain_zero: false,
             compare_bypassed: false,
             active_vst_count: 1,
-            input_signal_present: true,
+            input_signal: InputSignalState::Present,
             sample_rate_hz: Some(48_000),
             pass_through_answer: None,
         }
@@ -1679,7 +1696,7 @@ mod tests {
         };
         assert_eq!(confidence(&running), Confidence::Verified);
         let silent = ActiveRouteInput {
-            input_signal_present: false,
+            input_signal: InputSignalState::Silent,
             ..running.clone()
         };
         assert_eq!(confidence(&silent), Confidence::Inferred);
@@ -1694,7 +1711,7 @@ mod tests {
     fn playing_elsewhere_is_a_note_for_a_silent_running_input_only() {
         let (cable, dac) = cable_and_dac();
         let silent = ActiveRouteInput {
-            input_signal_present: false,
+            input_signal: InputSignalState::Silent,
             ..running_on("CABLE Output (VB-Audio Virtual Cable)")
         };
         let elsewhere = |active: &ActiveRouteInput, sessions: Vec<ActiveAppSession>| {
@@ -1741,7 +1758,7 @@ mod tests {
     fn silence_is_a_problem_only_while_something_is_sounding() {
         let (cable, dac) = cable_and_dac();
         let silent = ActiveRouteInput {
-            input_signal_present: false,
+            input_signal: InputSignalState::Silent,
             ..running_on("CABLE Output (VB-Audio Virtual Cable)")
         };
         // 待っているだけか、入口の異常か。どちらか一方だけになる。
@@ -1758,7 +1775,9 @@ mod tests {
                 .any(|issue| issue.code == DiagnosticCode::InputSilent);
             assert_eq!(
                 problem,
-                active.running && !active.input_signal_present && !eval.awaiting_playback
+                active.running
+                    && active.input_signal == InputSignalState::Silent
+                    && !eval.awaiting_playback
             );
             eval.awaiting_playback
         };
@@ -1777,14 +1796,31 @@ mod tests {
         // アプリの音声を取り込むときは、そのアプリだけを見る。
         let app = ActiveRouteInput {
             app_input_name: Some("Amazon Music.exe".to_string()),
+            app_input_key: Some("amazon music.exe".to_string()),
             ..silent.clone()
         };
         let other = session("chrome.exe", &dac, 0.3);
         assert!(awaiting(&app, vec![paused, other]));
-        assert!(!awaiting(
-            &app,
-            vec![session("Amazon Music.exe", &dac, 0.3)]
-        ));
+        let playing = session("Amazon Music.exe", &dac, 0.3);
+        assert!(!awaiting(&app, vec![playing.clone()]));
+        // 案内どおり原音の出力先をミュートしていても、取り込みの故障を隠さない。
+        let mut muted_sink = playing.clone();
+        muted_sink.endpoint_muted = Some(true);
+        assert!(!awaiting(&app, vec![muted_sink]));
+        // 同じ名前の別のアプリは、選んだアプリではない。
+        let mut namesake = playing.clone();
+        namesake.app_key = "other".to_string();
+        assert!(awaiting(&app, vec![namesake]));
+
+        // 測れていないときは、届いているとも、入口の異常とも言わない。
+        let unmeasured = ActiveRouteInput {
+            input_signal: InputSignalState::Unmeasured,
+            ..app
+        };
+        assert!(awaiting(&unmeasured, vec![playing]));
+        let eval = evaluate_active_route(&EnvironmentSnapshot::default(), &unmeasured);
+        assert_eq!(eval.segments[0].confidence, Confidence::Inferred);
+        assert!(eval.issues.is_empty(), "{:?}", eval.issues);
 
         // 信号があるとき、停止中は待っていない。
         for active in [

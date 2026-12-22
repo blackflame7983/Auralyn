@@ -109,6 +109,7 @@ pub struct KnownGoodDiff {
 /// 正常時の記録に残すアプリ。選んだアプリを優先し、無ければ今の入力へ流しているものが1つのときだけ選ぶ。
 /// `input_name` は音の集まる機器。アプリから直接取り込むときは `None` で、選んだアプリをそのまま使う。
 /// 機器から取り込むときは、選んだアプリでも、今の入力へ流していなければ使わない。
+/// 選んだアプリが止まっていて、ほかのアプリが今の入力へ流しているときも、聴いているのは選んだアプリではないので使わない。
 pub fn app_to_record<'a>(
     snapshot: &'a EnvironmentSnapshot,
     input_name: Option<&str>,
@@ -117,19 +118,27 @@ pub fn app_to_record<'a>(
     let feeds = |session: &ActiveAppSession| {
         input_name.is_some_and(|input| session_feeds_input(snapshot, input, session))
     };
+    let is_selected = |session: &&ActiveAppSession| Some(session.app_key.as_str()) == selected_key;
+    let mut candidates = snapshot
+        .sessions
+        .iter()
+        .filter(|session| is_sounding(session) && !is_ambient_app(&session.name) && feeds(session))
+        .peekable();
+    let selected_plays = snapshot
+        .sessions
+        .iter()
+        .filter(is_selected)
+        .any(is_sounding);
     if let Some(selected) = snapshot
         .sessions
         .iter()
-        .filter(|session| Some(session.app_key.as_str()) == selected_key)
+        .filter(is_selected)
         .filter(|session| input_name.is_none() || feeds(session))
+        .filter(|_| selected_plays || candidates.peek().is_none())
         .max_by_key(|session| is_sounding(session))
     {
         return Some(selected);
     }
-    let mut candidates = snapshot
-        .sessions
-        .iter()
-        .filter(|session| is_sounding(session) && !is_ambient_app(&session.name) && feeds(session));
     let first = candidates.next()?;
     candidates
         .all(|session| session.app_key == first.app_key)
@@ -137,10 +146,12 @@ pub fn app_to_record<'a>(
 }
 
 /// 前回正常時の記録と現在の `EnvironmentSnapshot` を比較し、優先度順で最大 2 件の差分を返す。
+/// `app_key` は、アプリの音声を取り込んでいるときのそのアプリ。無音の原因を、接続マップと同じ相手で判断する。
 pub fn diff_known_good(
     record: &KnownGoodRecord,
     snapshot: &EnvironmentSnapshot,
     input_silent: bool,
+    app_key: Option<&str>,
 ) -> Vec<KnownGoodDiff> {
     let mut ranked: Vec<(u8, KnownGoodDiff)> = Vec::new();
     let is_asio = record.host.eq_ignore_ascii_case("asio");
@@ -271,7 +282,7 @@ pub fn diff_known_good(
     }
 
     // 6. 入力無音継続（他の原因が無いとき、または 2 件枠に余裕があるときに提示）。曲を止めているだけなら出さない
-    if input_silent && source_is_sounding(snapshot, None) {
+    if input_silent && source_is_sounding(snapshot, app_key) {
         ranked.push((
             50,
             KnownGoodDiff {
@@ -475,7 +486,7 @@ mod tests {
             warnings: Vec::new(),
         };
 
-        let diffs = diff_known_good(&record, &snapshot, true);
+        let diffs = diff_known_good(&record, &snapshot, true, None);
         // 最大 2 件へ絞られ、最優先の USB 抜去 + 周波数不一致が上位に来る。
         assert_eq!(diffs.len(), 2);
         assert_eq!(diffs[0].code, DiagnosticCode::DeviceNotPresent);
@@ -539,7 +550,7 @@ mod tests {
             warnings: Vec::new(),
         };
 
-        let diffs = diff_known_good(&record, &snapshot, true);
+        let diffs = diff_known_good(&record, &snapshot, true, None);
         assert_eq!(diffs.len(), 2);
         assert_eq!(diffs[0].code, DiagnosticCode::AppOutputNeedsRouting);
         assert_eq!(diffs[1].code, DiagnosticCode::InputSilent);
@@ -608,6 +619,43 @@ mod tests {
         let direct = with_sessions(away);
         let selected = app_to_record(&direct, None, Some("chrome.exe")).unwrap();
         assert_eq!(selected.endpoint_name, "Speakers");
+        // 選んだアプリを止めて別のアプリを聴いているときは、流しているほうを記録する。
+        let paused = || session("Amazon Music.exe", "CABLE Input", 0.0);
+        let selected = Some("amazon music.exe");
+        assert_eq!(
+            recorded(vec![paused(), chrome()], selected).as_deref(),
+            Some("chrome.exe")
+        );
+        for quiet in [vec![paused()], vec![paused(), wallpaper()]] {
+            assert_eq!(
+                recorded(quiet, selected).as_deref(),
+                Some("Amazon Music.exe")
+            );
+        }
+    }
+
+    #[test]
+    fn input_silence_is_reported_only_when_the_captured_app_is_sounding() {
+        let silent = |sessions: Vec<ActiveAppSession>, app_key: Option<&str>| {
+            // 機器の差分が 2 件の枠を埋めると、無音の差分が隠れる。
+            let record = KnownGoodRecord {
+                input_id: None,
+                input_name: None,
+                output_id: None,
+                output_name: None,
+                active_app_name: None,
+                ..sample_record()
+            };
+            diff_known_good(&record, &with_sessions(sessions), true, app_key)
+                .iter()
+                .any(|diff| diff.code == DiagnosticCode::InputSilent)
+        };
+        let paused = session("Amazon Music.exe", "Speakers", 0.0);
+        let chrome = session("chrome.exe", "Speakers", 0.3);
+        let sessions = vec![paused, chrome];
+        assert!(!silent(sessions.clone(), Some("amazon music.exe")));
+        assert!(silent(sessions.clone(), Some("chrome.exe")));
+        assert!(silent(sessions, None));
     }
 
     #[test]
@@ -622,7 +670,7 @@ mod tests {
                 output_name: None,
                 ..sample_record()
             };
-            diff_known_good(&record, &with_sessions(sessions), false)
+            diff_known_good(&record, &with_sessions(sessions), false, None)
                 .into_iter()
                 .filter(|diff| diff.code == DiagnosticCode::AppOutputNeedsRouting)
                 .map(|diff| diff.subject)

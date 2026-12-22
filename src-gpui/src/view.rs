@@ -20,7 +20,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use auralyn_core::design::Theme;
-use auralyn_core::route_eval::{evaluate_active_route, ActiveRouteInput, DiagnosticCode};
+use auralyn_core::route_eval::{
+    evaluate_active_route, ActiveRouteInput, DiagnosticCode, InputSignalState,
+};
 use auralyn_core::routing::{EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot};
 use auralyn_core::stability::{diagnose_stability, next_buffer_step, StabilitySnapshot};
 
@@ -948,7 +950,7 @@ impl MainView {
                 );
             }
         }
-        let was_silent = self.input_silent();
+        let was = self.input_signal();
         let quiet = self.source_hint.update(
             self.phase.running(),
             self.from_app,
@@ -956,12 +958,12 @@ impl MainView {
             Instant::now(),
         );
         self.show_source_hint = self.music && quiet;
-        let silent = self.input_silent();
-        if silent && !was_silent {
+        let signal = self.input_signal();
+        if signal == InputSignalState::Silent && signal != was {
             // 5 秒無音が成立したタイミングで環境スナップショットを更新し、LKG 差分を最新化する。
             self.refresh_environment(true);
         }
-        changed |= was_silent != silent;
+        changed |= was != signal;
         if changed {
             // 音の流れの帯は声だけ。音楽鑑賞はオーロラ（`tick_aurora`）が受け持つ。
             if !self.music {
@@ -1628,7 +1630,7 @@ impl MainView {
     fn recover(&mut self, choice: Choice) {
         match choice.restart() {
             Some(hold) => {
-                if !self.phase.can_start() {
+                if !self.start_phase().can_start() {
                     return;
                 }
                 self.advance(SessionEvent::StartRequested);
@@ -2218,9 +2220,9 @@ impl MainView {
                         },
                     ))
                     .outline()
-                    .disabled(self.phase.busy() || self.modes.armed())
+                    .disabled(self.start_phase().busy() || self.modes.armed())
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if !this.phase.busy() && !this.refuse_locked() {
+                        if !this.start_phase().busy() && !this.refuse_locked() {
                             this.change.ask(None);
                         }
                         cx.notify();
@@ -2238,7 +2240,7 @@ impl MainView {
         self.connect
             .render(
                 crate::connect::Screen {
-                    phase: self.phase,
+                    phase: self.start_phase(),
                     locked: self.modes.armed(),
                     lang,
                     music: self.music,
@@ -2317,8 +2319,13 @@ impl MainView {
         let status = self.connect_assist.render_status(
             lang,
             self.verify_context(cx),
+            self.connect
+                .running
+                .as_ref()
+                .and_then(|saved| saved.app.as_ref())
+                .map(|app| app.key.as_str()),
             map.summary.next_step.action == Some(MapNodeAction::RunPassThroughTest),
-            RestartNote::new(lang, self.phase, locked, trial_active),
+            RestartNote::new(lang, self.start_phase(), locked, trial_active),
             on_assist.clone(),
         );
         let form = match side {
@@ -2327,11 +2334,12 @@ impl MainView {
                 .render_guided(
                     lang,
                     StartContext {
-                        phase: self.phase,
+                        phase: self.start_phase(),
                         locked,
                         trial_active,
                         saved: self.connect.running.as_ref(),
-                        primary: self.connect.primary_start(self.phase) == Some(PrimaryStart::Page),
+                        primary: self.connect.primary_start(self.start_phase())
+                            == Some(PrimaryStart::Page),
                         devices: self.connect.devices_slice(),
                         devices_state: self.connect.devices_state(),
                     },
@@ -2759,9 +2767,18 @@ impl MainView {
         }
     }
 
-    /// 音楽の再生元から音が届かない状態が続いているか（アプリの音声でも測る）。
-    fn input_silent(&self) -> bool {
-        self.music && self.source_hint.silent()
+    /// 音楽の再生元からの信号の様子（アプリの音声でも測る）。
+    fn input_signal(&self) -> InputSignalState {
+        if self.music {
+            self.source_hint.signal()
+        } else {
+            InputSignalState::Present
+        }
+    }
+
+    /// 開始の操作に使う状態（[`BufferTrialSession::start_phase`]）。
+    fn start_phase(&self) -> Phase {
+        self.buffer_trial.start_phase(self.phase)
     }
 
     fn verify_context(&self, cx: &App) -> VerifyContext {
@@ -2769,7 +2786,7 @@ impl MainView {
             running: self.phase == Phase::Running,
             muted: self.muted,
             output_gain_positive: self.output_gain.value(cx) > 0.0,
-            input_silent: self.input_silent(),
+            input: self.input_signal(),
             can_probe_asio: self.phase == Phase::Running && self.asio_pair.is_some(),
             trial_active: self.buffer_trial.is_freezing_lkg(),
         }
@@ -3053,6 +3070,9 @@ impl MainView {
             app_input_name: saved
                 .and_then(|s| s.app.as_ref())
                 .map(|app| app.name.clone()),
+            app_input_key: saved
+                .and_then(|s| s.app.as_ref())
+                .map(|app| app.key.clone()),
             output_id: output_id.clone(),
             output_name: output_name.clone(),
             running,
@@ -3061,7 +3081,11 @@ impl MainView {
             compare_bypassed,
             active_vst_count,
             // 5 秒以上の無音継続（SOURCE_HINT_AFTER）成立前は無音異常にしない。
-            input_signal_present: running && !self.input_silent(),
+            input_signal: if running {
+                self.input_signal()
+            } else {
+                InputSignalState::Silent
+            },
             sample_rate_hz: saved.and_then(|s| s.sample_rate),
             pass_through_answer,
         };
@@ -3298,7 +3322,7 @@ impl MainView {
     fn start_chosen(&mut self, cx: &App) {
         if let Some(start) = self.connect.start_with(cx) {
             self.show_manual_side();
-            if self.phase.can_start() {
+            if self.start_phase().can_start() {
                 self.connect.handoff = Default::default();
             }
             self.start_with(start);
@@ -3369,7 +3393,7 @@ impl MainView {
     }
 
     fn start_with(&mut self, start: StartWith) {
-        if !self.phase.can_start() {
+        if !self.start_phase().can_start() {
             return;
         }
         if self.request_change(&start) {
@@ -3383,7 +3407,7 @@ impl MainView {
     /// 帯のボタン。押せるのは結果を待っていないときだけ（`Phase::busy`）。
     fn press_band(&mut self) {
         let action = band_action(
-            self.phase,
+            self.start_phase(),
             self.connect.devices_state(),
             self.connect.can_resume(),
             self.next_draft.is_some(),
@@ -3418,7 +3442,7 @@ impl MainView {
 
     /// 読めていない VST を除いて、断られた開始を送り直す。
     fn start_without_missing(&mut self) {
-        if !self.phase.can_start() {
+        if !self.start_phase().can_start() {
             return;
         }
         let Some(start) = self.missing_start.take() else {
@@ -3751,9 +3775,9 @@ impl Render for MainView {
         });
         let band = shell::band(
             shell::Band {
-                phase: self.phase,
+                phase: self.start_phase(),
                 primary: if self.music {
-                    self.connect.primary_start(self.phase) == Some(PrimaryStart::Band)
+                    self.connect.primary_start(self.start_phase()) == Some(PrimaryStart::Band)
                 } else {
                     self.phase == Phase::Stopped
                 },
@@ -3800,7 +3824,7 @@ impl Render for MainView {
         let banner = {
             let message = self.message.clone();
             let entity = entity.clone();
-            let can_start = self.phase.can_start();
+            let can_start = self.start_phase().can_start();
             let vst_open = self.vst_open_label();
             let below_tabs = music_settings && self.settings_section.is_music_tab();
             move |inset| {
@@ -3870,7 +3894,7 @@ impl Render for MainView {
                                             exit,
                                             lang,
                                             self.music,
-                                            self.phase.can_start(),
+                                            self.start_phase().can_start(),
                                             {
                                                 let entity = entity.clone();
                                                 move |choice, _, cx| {
@@ -3885,7 +3909,7 @@ impl Render for MainView {
                                     .when(self.first_run, |this| {
                                         this.child(div().max_w(color::width("content")).child(self.setup.render(
                                             lang,
-                                            self.phase.can_start(),
+                                            self.start_phase().can_start(),
                                             cx,
                                             {
                                                 let entity = entity.clone();
@@ -3895,7 +3919,7 @@ impl Render for MainView {
                                                             this.first_run,
                                                             this.engine.workspace.purpose,
                                                             goal,
-                                                            this.phase.can_start(),
+                                                            this.start_phase().can_start(),
                                                             matches!(this.change, Switch::Idle),
                                                         ) {
                                                             if this.change.start_immediately() {
@@ -3927,7 +3951,7 @@ impl Render for MainView {
                                                             {
                                                                 this.engine.send(command);
                                                             }
-                                                            if this.phase.can_start() {
+                                                            if this.start_phase().can_start() {
                                                                 this.connect.handoff.start_from_setup();
                                                             }
                                                             this.start_with(StartWith {
@@ -4067,7 +4091,7 @@ impl Render for MainView {
                                                     self.post.render(
                                                         lang,
                                                         self.mix.active(),
-                                                        !self.phase.can_start(),
+                                                        !self.start_phase().can_start(),
                                                         self.vst.scanning(),
                                                         cx,
                                                         send,

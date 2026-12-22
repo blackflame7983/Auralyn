@@ -4,6 +4,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use auralyn_core::route_eval::InputSignalState;
+
 use crate::connect::{DevicesState, Saved};
 use crate::flow::Mode;
 use crate::meter::State;
@@ -17,8 +19,8 @@ pub use auralyn_core::routing::{cable_loops, cable_playback_name, without_rate};
 /// 再生元から届かない状態がどれだけ続いたか。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SourceHint {
-    quiet_since: Option<Instant>,
-    silent: bool,
+    unheard_since: Option<Instant>,
+    signal: InputSignalState,
 }
 
 impl SourceHint {
@@ -27,23 +29,29 @@ impl SourceHint {
     /// アプリの音を測れていないだけなので、無音とは数えない。
     pub fn update(&mut self, running: bool, from_app: bool, input: State, now: Instant) -> bool {
         let unheard = match input {
-            State::Silent => true,
-            State::Waiting | State::Stale => !from_app,
-            State::Stopped | State::Live => false,
+            State::Waiting | State::Stale if from_app => InputSignalState::Unmeasured,
+            State::Silent | State::Waiting | State::Stale => InputSignalState::Silent,
+            State::Stopped | State::Live => InputSignalState::Present,
         };
-        let quiet = running && unheard;
-        if !quiet {
+        if !running || unheard == InputSignalState::Present {
             *self = Self::default();
             return false;
         }
-        let since = *self.quiet_since.get_or_insert(now);
-        self.silent = now.duration_since(since) >= SOURCE_HINT_AFTER;
-        self.silent && !from_app
+        let since = *self.unheard_since.get_or_insert(now);
+        if now.duration_since(since) >= SOURCE_HINT_AFTER {
+            self.signal = unheard;
+        }
+        self.silent() && !from_app
+    }
+
+    /// 入力の信号の様子。届かない状態が続くまでは、届いているものとして扱う。
+    pub fn signal(&self) -> InputSignalState {
+        self.signal
     }
 
     /// 届かない状態が続いているか（曲の合間は含まない）。ホームの案内と違い、アプリの音声でも測る。
     pub fn silent(&self) -> bool {
-        self.silent
+        self.signal == InputSignalState::Silent
     }
 }
 
@@ -619,6 +627,8 @@ mod tests {
             hint.update(true, true, unmeasured, at(10));
             hint.update(true, true, unmeasured, at(20));
             assert!(!hint.silent(), "{unmeasured:?}");
+            // 届いているとも言わない。
+            assert_eq!(hint.signal(), InputSignalState::Unmeasured);
         }
     }
 
