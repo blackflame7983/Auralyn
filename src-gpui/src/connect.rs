@@ -8,6 +8,7 @@ use auralyn_ui_model::connect::{
     self, AppSource, Arrival, Device, DevicesState, Handoff, Input, Output, Picks, Purpose,
     RestartBlocker, Routing, Saved,
 };
+use auralyn_ui_model::guided_connect::{ManualStart, PendingApp};
 use auralyn_ui_model::mix;
 use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
@@ -71,6 +72,8 @@ pub struct ConnectPage {
     /// 最後に読んだ起動中のアプリ（配信ミックスのオケと同じ一覧）。
     apps: Vec<mix::App>,
     apps_failed: Option<String>,
+    /// おすすめのつなぎ方から引き継ぎ、一覧を待っているアプリ。
+    pending_app: PendingApp,
     /// 使い道ごとに、最後に始めた接続。
     pub remembered: Vec<Saved>,
     /// 周波数・バッファの欄を開いているか。
@@ -119,6 +122,7 @@ impl ConnectPage {
             route: choices(cx),
             apps: Vec::new(),
             apps_failed: None,
+            pending_app: PendingApp::default(),
             remembered: Vec::new(),
             advanced: Fold::default(),
             running: None,
@@ -135,6 +139,55 @@ impl ConnectPage {
             &self.output_pair,
             &self.route,
         ]
+    }
+
+    /// 使い道のほかの欄を手で変えた。
+    pub fn edited(&mut self) {
+        self.handoff.edited();
+        self.pending_app.forget();
+    }
+
+    /// 引き継いだ下書きを捨てる。次に届く一覧で、始めた接続を欄に入れ直す。
+    pub fn discard_draft(&mut self) {
+        self.handoff = Handoff::default();
+        self.pending_app.forget();
+    }
+
+    /// おすすめのつなぎ方を引き継ぐ。決まっている項目だけを入れ、決まらない項目は選ばずに残して最初の1つへ移る。
+    pub fn continue_manually(&mut self, start: &ManualStart, window: &mut Window, cx: &mut App) {
+        let (device, is_input) = match start {
+            ManualStart::App { output, .. } => (output, false),
+            ManualStart::Insert { driver } => (driver, true),
+        };
+        self.handoff.drafted();
+        // 候補の id は一覧を読み直すまでしか使えないので、前の一覧からは選ばない。
+        self.apps.clear();
+        match start {
+            ManualStart::App { key, .. } => self.pending_app.wait(key.clone()),
+            ManualStart::Insert { .. } => self.pending_app.forget(),
+        }
+        let hosts = connect::hosts(&self.devices);
+        let host = hosts.iter().position(|host| *host == device.host);
+        let row = connect::of_host(&self.devices, &device.host, is_input)
+            .iter()
+            .position(|listed| *listed == device);
+        select(&self.host, host, window, cx);
+        self.refill(self.chosen_purpose(cx), false, window, cx);
+        select(&self.source, Some(usize::from(!is_input)), window, cx);
+        let devices = if is_input { &self.input } else { &self.output };
+        select(devices, row, window, cx);
+        self.devices_changed(window, cx);
+        let undecided = if is_input {
+            let routing = Routing {
+                input: None,
+                output: Output::Insert,
+            };
+            self.fill_routing(Some(routing), window, cx);
+            &self.input_pair
+        } else {
+            &self.app
+        };
+        window.focus(&undecided.focus_handle(cx), cx);
     }
 
     pub fn devices_state(&self) -> DevicesState {
@@ -394,12 +447,18 @@ impl ConnectPage {
         window: &mut Window,
         cx: &mut App,
     ) {
+        // 引き継いだアプリが見つからなくても、保存したアプリで埋めない。
+        let handed = self.pending_app.resolve(&self.apps);
         let saved = self.saved.as_ref().and_then(|s| s.app.clone());
         let keep = current
             .as_ref()
             .map(|(id, s)| (Some(id.as_str()), s))
-            .or(saved.as_ref().map(|s| (None, s)));
-        let row = keep.and_then(|(id, s)| mix::find_app(&self.apps, id, &s.key, Some(&s.route)));
+            .or(saved.as_ref().map(|s| (None, s)))
+            .filter(|_| handed.is_none());
+        let row = match handed {
+            Some((app, _)) => app,
+            None => keep.and_then(|(id, s)| mix::find_app(&self.apps, id, &s.key, Some(&s.route))),
+        };
         let lang = self.lang;
         let names = self
             .apps
@@ -421,6 +480,9 @@ impl ConnectPage {
         set(&self.app, names, row, window, cx);
         let route = keep.map(|(_, s)| s.route.clone());
         self.fill_route(route, window, cx);
+        if let Some((_, route)) = handed {
+            select(&self.route, route, window, cx);
+        }
     }
 
     /// 選んだアプリの原音の出力先を入れる。`keep` があれば選び、無ければ先頭。
@@ -680,8 +742,18 @@ impl ConnectPage {
         self.draft(cx).filter(|start| !start.cable_loop())
     }
 
+    /// 入力のペアを選ぶまで始められないか。
+    fn needs_input_pair(&self, cx: &App) -> bool {
+        self.chosen(cx).is_some_and(|(input, _)| {
+            connect::needs_input_pair(self.chosen_purpose(cx), &input, self.routing(cx))
+        })
+    }
+
     /// 画面で開始できない理由を示すため、選択内容は検査前にまとめて読む。
     fn draft(&self, cx: &App) -> Option<StartWith> {
+        if self.needs_input_pair(cx) {
+            return None;
+        }
         let (input, purpose, output) = self.start_choice(cx)?;
         let (sample_rate, buffer_size) = self.values(cx);
         Some(StartWith {
@@ -731,8 +803,22 @@ impl ConnectPage {
             connect::restart_blocker(unchanged, locked)
         });
         let empty = crate::setup::device_placeholder(lang, &self.devices);
-        // 見出しはページの題名（接続）なので、区画はカードの面だけにする。
+        let undecided = if self.pending_app.waiting() {
+            Some(app_hint(lang))
+        } else {
+            self.needs_input_pair(cx).then(|| channel_hint(lang))
+        };
+        // 声では見出しがページの題名（接続）なので、区画はカードの面だけにする。
         crate::part::panel()
+            .when(hide_purpose, |this| {
+                this.child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(core(lang, keys::MUSIC_CONNECT_MANUAL)),
+                )
+            })
+            .children(undecided.map(note))
             .when(!hide_purpose, |this| {
                 this.child(field(core(lang, keys::PURPOSE), Select::new(&self.purpose)))
             })
@@ -872,6 +958,8 @@ impl ConnectPage {
                     .map(|this| {
                         if looped {
                             this.child(note(core(lang, keys::REASON_CABLE_LOOP)))
+                        } else if unchosen && (hide_purpose || !running) {
+                            this.child(note(core(lang, keys::FIRST_START_HINT)))
                         } else if running {
                             this.child(note(core(
                                 lang,
@@ -881,8 +969,6 @@ impl ConnectPage {
                                     None => keys::RESTART_NOTE,
                                 },
                             )))
-                        } else if unchosen {
-                            this.child(note(core(lang, keys::FIRST_START_HINT)))
                         } else {
                             this
                         }
@@ -1055,6 +1141,28 @@ impl ConnectPage {
     }
 }
 
+/// アプリの音声を引き継いだときに選ぶもの。
+pub fn app_hint(lang: Lang) -> String {
+    core_with(
+        lang,
+        keys::MUSIC_ASSIST_MANUAL_APP,
+        &[
+            ("app", &core(lang, keys::APP)),
+            ("raw", &core(lang, keys::APP_RAW)),
+            ("refresh", &core(lang, keys::APP_REFRESH)),
+        ],
+    )
+}
+
+/// 入力のチャンネルが決まらない Voicemeeter を引き継いだときに選ぶもの。
+pub fn channel_hint(lang: Lang) -> String {
+    core_with(
+        lang,
+        keys::MUSIC_ASSIST_MANUAL_CHANNELS,
+        &[("channel", &core(lang, keys::CHANNEL_TITLE))],
+    )
+}
+
 /// 接続の欄を出す場面。
 pub struct Screen {
     pub phase: Phase,
@@ -1167,6 +1275,17 @@ fn set<D: SelectDelegate + From<Vec<SharedString>> + 'static>(
     state.update(cx, |state, cx| {
         state.set_items(names.into(), window, cx);
         state.set_selected_index(selected.map(IndexPath::new), window, cx);
+    });
+}
+
+fn select<D: SelectDelegate + 'static>(
+    state: &Entity<SelectState<D>>,
+    row: Option<usize>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    state.update(cx, |state, cx| {
+        state.set_selected_index(row.map(IndexPath::new), window, cx);
     });
 }
 

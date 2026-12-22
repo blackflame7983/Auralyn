@@ -872,8 +872,8 @@ fn row(lang: Lang, name: &'static str, value: String) -> impl IntoElement {
 }
 
 /// 困ったとき：症状ごとに次の1手と、ドキュメントの該当箇所へのリンク。
-/// `tray` は通知領域のアイコンがあるか。無ければ × で終わるので「閉じても音が続く」は出さない。
-pub fn trouble(lang: Lang, tray: bool) -> impl IntoElement {
+/// `tray` は通知領域のアイコンがあるか。
+pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
     let english = lang == Lang::En;
     card(
         core(lang, keys::HELP_TROUBLE),
@@ -884,9 +884,9 @@ pub fn trouble(lang: Lang, tray: bool) -> impl IntoElement {
         div().flex().flex_col().gap_3().children(
             Trouble::ALL
                 .into_iter()
-                .filter(move |&t| tray || t != Trouble::KeepsRunning)
+                .filter(move |t| t.applies(music, tray))
                 .map(|trouble| {
-                    let (title, body) = trouble_text(lang, trouble);
+                    let (title, body) = trouble_text(lang, trouble, music);
                     let target = trouble.target();
                     div()
                         .flex()
@@ -937,7 +937,7 @@ fn guide_label(guide: Guide) -> &'static str {
     }
 }
 
-fn trouble_text(lang: Lang, trouble: Trouble) -> (&'static str, String) {
+fn trouble_text(lang: Lang, trouble: Trouble, music: bool) -> (&'static str, String) {
     match trouble {
         Trouble::Silent => (
             core(lang, keys::HELP_SILENT),
@@ -958,8 +958,15 @@ fn trouble_text(lang: Lang, trouble: Trouble) -> (&'static str, String) {
             core(lang, keys::HELP_DROPOUTS),
             core_with(
                 lang,
-                keys::HELP_DROPOUTS_BODY,
-                &[("diagnostics", &core(lang, keys::DIAG_TITLE))],
+                if music {
+                    keys::MUSIC_HELP_DROPOUTS_BODY
+                } else {
+                    keys::HELP_DROPOUTS_BODY
+                },
+                &[
+                    ("diagnostics", &core(lang, keys::DIAG_TITLE)),
+                    ("quality", &core(lang, keys::CONNECT_ADVANCED)),
+                ],
             ),
         ),
         Trouble::KeepsRunning => (

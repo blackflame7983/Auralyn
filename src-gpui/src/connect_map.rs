@@ -485,6 +485,7 @@ fn next_step_text(lang: Lang, kind: NextStepKind) -> &'static str {
 fn node_label_text(lang: Lang, label: &MapNodeLabel) -> String {
     match label {
         MapNodeLabel::Named(name) => name.clone(),
+        MapNodeLabel::SystemAudio => core(lang, keys::MUSIC_MAP_SYSTEM_AUDIO).to_string(),
         MapNodeLabel::DefaultSourceApp => core(lang, keys::MUSIC_MAP_DEFAULT_SOURCE).to_string(),
         MapNodeLabel::Loading => core(lang, keys::MUSIC_MAP_LOADING).to_string(),
         MapNodeLabel::LoadFailed => core(lang, keys::MUSIC_MAP_LOAD_FAILED).to_string(),
@@ -498,7 +499,6 @@ fn node_detail_text(lang: Lang, detail: &MapNodeDetail) -> String {
         MapNodeDetail::CheckingEnvironment => {
             core(lang, keys::MUSIC_MAP_DETAIL_CHECKING).to_string()
         }
-        MapNodeDetail::ActiveSource { endpoint } => endpoint.clone(),
         MapNodeDetail::PlayingElsewhere => core(lang, keys::MUSIC_MAP_DETAIL_ELSEWHERE).to_string(),
         MapNodeDetail::NoPlaybackObserved => {
             core(lang, keys::MUSIC_MAP_DETAIL_NO_PLAYBACK).to_string()

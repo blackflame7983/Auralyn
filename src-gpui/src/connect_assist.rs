@@ -7,24 +7,32 @@
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use auralyn_core::known_good::{diff_known_good, KnownGoodDiff, KnownGoodRecord, KnownGoodStore};
+use auralyn_core::known_good::{
+    app_to_record, diff_known_good, KnownGoodDiff, KnownGoodRecord, KnownGoodStore,
+};
 use auralyn_core::route_eval::{
     evaluate_listening_routes, DiagnosticCode, OutputGoal, PassThroughAnswer, RecommendedAction,
-    RouteCandidate, RouteGoal, RouteKind, SourceGoal, ACTIVE_PEAK_THRESHOLD,
+    RouteGoal, SourceGoal,
 };
 use auralyn_core::routing::{
     DeviceKind, EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot,
 };
 use auralyn_ui_model::channel_probe::{ChannelProbeSession, ProbeOutcome, ProbePhase, ProbeSample};
-use auralyn_ui_model::connect::{Device, Input, Output, Purpose, Routing, Saved, StartWith};
+use auralyn_ui_model::connect::{Device, DevicesState, Purpose, Saved, StartWith};
+use auralyn_ui_model::guided_connect::{
+    candidate_start, BlockedStart, CandidateStart, ManualStart, SourceChoices,
+};
 use auralyn_ui_model::known_good::{
     FlowingGoodInput, FlowingGoodTracker, PassThroughUi, PASS_THROUGH_DURATION_SECS,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::color;
+use crate::connect::{app_hint, channel_hint};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::known_good_file;
 use crate::part::{card, note, Fold};
@@ -97,7 +105,10 @@ pub enum AssistAction {
     RefreshEnvironment,
     SelectSource(SourceGoal),
     SelectOutput(OutputGoal),
-    StartCandidate(RouteCandidate),
+    /// おすすめのつなぎ方で開始する。
+    Start(StartWith),
+    /// おすすめのつなぎ方で決まらない項目を、詳細設定で選んでもらう。
+    ContinueManually(ManualStart),
     StartPassThrough,
     CancelPassThrough,
     AnswerPassThrough(PassThroughAnswer),
@@ -114,6 +125,8 @@ pub enum AssistAction {
 pub struct ConnectAssist {
     snapshot: Option<EnvironmentSnapshot>,
     source: SourceGoal,
+    /// 「何を聴きたいですか？」の候補。
+    sources: SourceChoices,
     output: OutputGoal,
     pass_through: PassThroughUi,
     pass_through_route: Option<RouteKey>,
@@ -142,6 +155,7 @@ impl ConnectAssist {
         Self {
             snapshot: None,
             source: SourceGoal::SystemBus,
+            sources: SourceChoices::default(),
             output: OutputGoal::CurrentActiveOutput,
             pass_through: PassThroughUi::Idle,
             pass_through_route: None,
@@ -166,7 +180,14 @@ impl ConnectAssist {
     }
 
     pub fn set_snapshot(&mut self, snapshot: EnvironmentSnapshot) {
+        self.sources
+            .observe(&snapshot.sessions, selected_app(&self.source));
         self.snapshot = Some(snapshot);
+    }
+
+    /// 接続を開いた・「再確認」を押した。次の観測で、聴きたいアプリの候補を並べ直す。
+    pub fn rearrange_sources(&mut self) {
+        self.sources.rearrange();
     }
 
     pub fn snapshot(&self) -> Option<&EnvironmentSnapshot> {
@@ -426,17 +447,16 @@ impl ConnectAssist {
                     && ep.is_default
             })
         });
-        // 選択中のアプリがあればそのセッションを優先して記録し、無ければ鳴動中のセッションを選ぶ。
-        let chosen_session = self.snapshot.as_ref().and_then(|snap| {
-            if let SourceGoal::App { app_key, .. } = &self.source {
-                if let Some(matched) = snap.sessions.iter().find(|s| s.app_key == *app_key) {
-                    return Some(matched);
-                }
-            }
-            snap.sessions
-                .iter()
-                .find(|s| s.peak.is_above(ACTIVE_PEAK_THRESHOLD))
-        });
+        // 動いている接続のアプリを、案内で選んだだけのアプリより優先する。
+        let selected = saved
+            .app
+            .as_ref()
+            .map(|app| app.key.as_str())
+            .or(selected_app(&self.source));
+        let chosen_session = self
+            .snapshot
+            .as_ref()
+            .and_then(|snap| app_to_record(snap, saved.input.as_deref(), selected));
         let host = saved.host.clone();
         Some(KnownGoodRecord {
             recorded_at_unix_ms: now_ms,
@@ -462,76 +482,12 @@ impl ConnectAssist {
         })
     }
 
-    /// `RouteCandidate` を GPUI エンジンが開始できる `StartWith` へ変換する。
-    /// - Voicemeeter のチャンネル対が不明（Potato / エディション不明）なら決め打ちせず `None` を返す。
-    /// - VB-CABLE で ID 指定があるときは ID 厳密一致とし、別機器への同名フォールバックを行わない。
-    pub fn candidate_to_start_with(
-        candidate: &RouteCandidate,
-        devices: &[Device],
-    ) -> Option<StartWith> {
-        match candidate.kind {
-            RouteKind::VoicemeeterInsertAsio => {
-                let name = candidate.input_name.as_deref()?;
-                let [l, r] = candidate.suggested_channels?;
-                let dev = devices
-                    .iter()
-                    .find(|d| {
-                        d.host.eq_ignore_ascii_case("ASIO") && d.name.eq_ignore_ascii_case(name)
-                    })?
-                    .clone();
-                let pair = [
-                    usize::from(l.saturating_sub(1)),
-                    usize::from(r.saturating_sub(1)),
-                ];
-                Some(StartWith {
-                    input: Input::Device(dev.clone()),
-                    purpose: Purpose::Music,
-                    output: dev,
-                    sample_rate: None,
-                    buffer_size: None,
-                    routing: Routing {
-                        input: Some(pair),
-                        output: Output::Insert,
-                    },
-                })
-            }
-            RouteKind::VbCableWasapi => {
-                let in_name = candidate.input_name.as_deref()?;
-                let out_name = candidate.output_name.as_deref()?;
-                let in_dev = find_device_strict(
-                    devices,
-                    "WASAPI",
-                    candidate.input_id.as_ref(),
-                    in_name,
-                    true,
-                )?;
-                let out_dev = find_device_strict(
-                    devices,
-                    "WASAPI",
-                    candidate.output_id.as_ref(),
-                    out_name,
-                    false,
-                )?;
-                let start = StartWith {
-                    input: Input::Device(in_dev),
-                    purpose: Purpose::Music,
-                    output: out_dev,
-                    sample_rate: None,
-                    buffer_size: None,
-                    routing: Routing::default(),
-                };
-                (!start.cable_loop()).then_some(start)
-            }
-            RouteKind::ProcessLoopbackWasapi => None,
-        }
-    }
-
     /// 音楽鑑賞の「設定 ＞ 接続」上部に表示する支援カード群を描く。
     pub fn render(
         &self,
         lang: Lang,
         ctx: VerifyContext,
-        available_devices: &[Device],
+        devices: (&[Device], DevicesState),
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
         let mut root = div().flex().flex_col().gap_3();
@@ -571,17 +527,14 @@ impl ConnectAssist {
         }
 
         // 4. 目的からつなぐ 3 ステップ案内カード（停止中は既定で開き、動作中は畳んで画面をすっきり保つ）
-        root =
-            root.child(self.render_guided_card(lang, !ctx.running, available_devices, on_action));
-
-        root
+        root.child(self.render_guided_card(lang, ctx, devices, on_action))
     }
 
     fn render_guided_card(
         &self,
         lang: Lang,
-        open_by_default: bool,
-        available_devices: &[Device],
+        ctx: VerifyContext,
+        (devices, devices_state): (&[Device], DevicesState),
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
         let refresh = Button::new("music-assist-refresh")
@@ -614,44 +567,30 @@ impl ConnectAssist {
                 }
             },
         ));
-        if let Some(snap) = &self.snapshot {
-            let mut sessions = snap.sessions.clone();
-            sessions.sort_by(|a, b| {
-                b.peak
-                    .is_above(ACTIVE_PEAK_THRESHOLD)
-                    .cmp(&a.peak.is_above(ACTIVE_PEAK_THRESHOLD))
-                    .then_with(|| a.name.cmp(&b.name))
-            });
-            for (idx, session) in sessions.into_iter().take(6).enumerate() {
-                let selected = matches!(
-                    &self.source,
-                    SourceGoal::App { app_key, .. } if *app_key == session.app_key
-                );
-                let label = if session.peak.is_above(ACTIVE_PEAK_THRESHOLD) {
-                    format!(
-                        "{} ({})",
-                        session.name,
-                        core(lang, keys::MUSIC_ASSIST_PLAYING_TAG)
-                    )
-                } else {
-                    session.name.clone()
-                };
-                let goal = SourceGoal::App {
-                    app_key: session.app_key,
-                    app_name: session.name,
-                };
-                step1_row = step1_row.child(choice_button(
-                    ElementId::NamedInteger("music-step1-app".into(), idx as u64),
-                    label,
-                    selected,
-                    {
-                        let on_action = on_action.clone();
-                        move |window, cx| {
-                            on_action(AssistAction::SelectSource(goal.clone()), window, cx)
-                        }
+        let selected = selected_app(&self.source);
+        for choice in self.sources.shown(selected) {
+            let goal = SourceGoal::App {
+                app_key: choice.key.clone(),
+                app_name: choice.name.clone(),
+            };
+            // 鳴り始め・曲間で札の幅が変わらないよう、印の場所はいつも取る。
+            let mark =
+                Icon::new(IconName::AudioLines).when(!choice.sounding, |mark| mark.invisible());
+            let on_action = on_action.clone();
+            step1_row = step1_row.child(
+                choice_button(
+                    SharedString::from(format!("music-step1-app-{}", choice.key)),
+                    choice.name.clone(),
+                    selected == Some(choice.key.as_str()),
+                    move |window, cx| {
+                        on_action(AssistAction::SelectSource(goal.clone()), window, cx)
                     },
-                ));
-            }
+                )
+                .icon(mark)
+                .when(choice.sounding, |button| {
+                    button.tooltip(core(lang, keys::MUSIC_ASSIST_PLAYING_TAG))
+                }),
+            );
         }
         body = body.child(
             div()
@@ -764,31 +703,13 @@ impl ConnectAssist {
                         step3 = step3.child(note(text));
                     }
                 }
-                let startable = Self::candidate_to_start_with(&rec, available_devices).is_some()
-                    && rec
-                        .actions
-                        .contains(&RecommendedAction::StartRecommendedRoute);
-                let candidate_for_click = rec.clone();
-                step3 = step3.child(
-                    div().flex().flex_wrap().gap_2().child(
-                        Button::new("music-assist-start")
-                            .label(core(lang, keys::MUSIC_ASSIST_START_RECOMMENDED))
-                            .icon(IconName::Play)
-                            .primary()
-                            .small()
-                            .disabled(!startable)
-                            .on_click({
-                                let on_action = on_action.clone();
-                                move |_, window, cx| {
-                                    on_action(
-                                        AssistAction::StartCandidate(candidate_for_click.clone()),
-                                        window,
-                                        cx,
-                                    )
-                                }
-                            }),
-                    ),
-                );
+                let start = match candidate_start(&rec, &self.source, devices, devices_state) {
+                    CandidateStart::Ready(_) if ctx.trial_active => {
+                        CandidateStart::Blocked(BlockedStart::BufferTrial)
+                    }
+                    start => start,
+                };
+                step3 = step3.child(render_start(lang, start, on_action));
             } else if plan.fallback.is_some() {
                 step3 = step3.child(note(core(lang, keys::MUSIC_ASSIST_NO_VIRTUAL)));
             }
@@ -800,7 +721,7 @@ impl ConnectAssist {
         card(core(lang, keys::MUSIC_ASSIST_TITLE), refresh, body)
             .icon(IconName::Sparkles)
             .fold(&self.guided_fold, false)
-            .open_by_default(open_by_default)
+            .open_by_default(!ctx.running)
     }
 
     fn render_verify_card(
@@ -1242,6 +1163,86 @@ fn probe_retry_row(
         .child(cancel_btn)
 }
 
+/// おすすめのつなぎ方のボタンと、押せない理由か続きで選ぶもの。
+fn render_start(
+    lang: Lang,
+    start: CandidateStart,
+    on_action: impl Fn(AssistAction, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let reason = start_note(lang, &start);
+    let (label, icon, action) = match start {
+        CandidateStart::Ready(start) => (
+            keys::MUSIC_ASSIST_START_RECOMMENDED,
+            IconName::Play,
+            Some(AssistAction::Start(start)),
+        ),
+        CandidateStart::Manual(start) => (
+            keys::MUSIC_ASSIST_CONTINUE_MANUALLY,
+            IconName::ChevronRight,
+            Some(AssistAction::ContinueManually(start)),
+        ),
+        CandidateStart::Blocked(_) => (keys::MUSIC_ASSIST_START_RECOMMENDED, IconName::Play, None),
+    };
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(
+            Button::new("music-assist-start")
+                .label(core(lang, label))
+                .icon(icon)
+                .primary()
+                .small()
+                .disabled(action.is_none())
+                .on_click(move |_, window, cx| {
+                    if let Some(action) = action.clone() {
+                        on_action(action, window, cx);
+                    }
+                }),
+        )
+        .children(reason.map(|reason| {
+            div()
+                .flex_1()
+                .min_w(color::width("flex-min"))
+                .child(note(reason))
+        }))
+}
+
+/// そのまま始められないときに、ボタンの横に出す1行。
+fn start_note(lang: Lang, start: &CandidateStart) -> Option<String> {
+    let blocked = match start {
+        CandidateStart::Ready(_) => return None,
+        CandidateStart::Manual(ManualStart::App { .. }) => return Some(app_hint(lang)),
+        CandidateStart::Manual(ManualStart::Insert { .. }) => return Some(channel_hint(lang)),
+        CandidateStart::Blocked(blocked) => blocked,
+    };
+    Some(match blocked {
+        BlockedStart::DevicesLoading => core(lang, keys::MUSIC_ASSIST_DEVICES_LOADING).to_string(),
+        BlockedStart::DeviceNotListed { name } => core_with(
+            lang,
+            keys::MUSIC_ASSIST_DEVICE_MISSING,
+            &[
+                ("name", name),
+                ("refresh", &core(lang, keys::MUSIC_ASSIST_REFRESH)),
+            ],
+        ),
+        BlockedStart::VoicemeeterNotRunning => {
+            core(lang, keys::MUSIC_ASSIST_VM_NOT_RUNNING).to_string()
+        }
+        BlockedStart::CableLoop => core(lang, keys::REASON_CABLE_LOOP).to_string(),
+        BlockedStart::BufferTrial => core(lang, keys::MUSIC_ASSIST_TRIAL_ACTIVE).to_string(),
+    })
+}
+
+/// 案内で選んでいるアプリのキー。
+fn selected_app(source: &SourceGoal) -> Option<&str> {
+    match source {
+        SourceGoal::App { app_key, .. } => Some(app_key),
+        SourceGoal::SystemBus => None,
+    }
+}
+
 fn choice_button(
     id: impl Into<ElementId>,
     label: String,
@@ -1410,9 +1411,7 @@ fn format_checklist_issue(
                 ("target", target_hz),
             ],
         )),
-        (DiagnosticCode::VoicemeeterNotRunning, _) => {
-            Some(core(lang, keys::MUSIC_ASSIST_VM_NOT_RUNNING).to_string())
-        }
+        // Voicemeeter の未起動は、始められない理由としてボタンの横に出す。
         (DiagnosticCode::DeviceNotPresent, _) => Some(core_with(
             lang,
             keys::MUSIC_LKG_NOT_PRESENT,
@@ -1422,44 +1421,13 @@ fn format_checklist_issue(
     }
 }
 
-/// 指定 ID があるときは ID で厳密に照合し、同名別機器への暗黙フォールバックを行わない。
-fn find_device_strict(
-    devices: &[Device],
-    host: &str,
-    id: Option<&EndpointId>,
-    name: &str,
-    is_input: bool,
-) -> Option<Device> {
-    if let Some(target_id) = id {
-        return devices
-            .iter()
-            .find(|d| {
-                d.is_input == is_input
-                    && d.host.eq_ignore_ascii_case(host)
-                    && d.id.as_deref().is_some_and(|raw| {
-                        EndpointId::from_device_id(raw, Some(&d.host)) == *target_id
-                    })
-            })
-            .cloned();
-    }
-    devices
-        .iter()
-        .find(|d| {
-            d.is_input == is_input
-                && d.host.eq_ignore_ascii_case(host)
-                && d.name.eq_ignore_ascii_case(name)
-        })
-        .cloned()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{ConnectAssist, RouteKey, VerifyContext};
-    use auralyn_core::route_eval::{
-        PassThroughAnswer, RecommendedAction, RouteCandidate, RouteKind,
-    };
-    use auralyn_core::routing::{Confidence, EndpointId, HealthStatus};
+    use super::{start_note, ConnectAssist, RouteKey, VerifyContext};
+    use crate::i18n::Lang;
+    use auralyn_core::route_eval::PassThroughAnswer;
     use auralyn_ui_model::connect::Device;
+    use auralyn_ui_model::guided_connect::{BlockedStart, CandidateStart, ManualStart};
     use std::time::Instant;
 
     #[test]
@@ -1507,80 +1475,41 @@ mod tests {
     }
 
     #[test]
-    fn candidate_conversion_refuses_unknown_voicemeeter_channels_and_mismatched_vb_cable_id() {
-        let vm_dev = Device {
-            host: "ASIO".into(),
-            id: Some("asio:Voicemeeter Insert Virtual ASIO".into()),
-            name: "Voicemeeter Insert Virtual ASIO".into(),
-            label: None,
-            is_input: true,
-            is_default: false,
-            channels: 34,
-            rates: None,
-            buffers: None,
-        };
-        let unknown_channels_candidate = RouteCandidate {
-            kind: RouteKind::VoicemeeterInsertAsio,
-            host: "ASIO".into(),
-            input_id: Some(EndpointId::Asio("Voicemeeter Insert Virtual ASIO".into())),
-            input_name: Some("Voicemeeter Insert Virtual ASIO".into()),
-            output_id: Some(EndpointId::Asio("Voicemeeter Insert Virtual ASIO".into())),
-            output_name: Some("Voicemeeter Insert Virtual ASIO".into()),
-            suggested_channels: None,
-            affects_all_bus_apps: true,
-            confidence: Confidence::Inferred,
-            health: HealthStatus::ActionNeeded,
-            segments: Vec::new(),
-            checklist: Vec::new(),
-            actions: vec![RecommendedAction::StartRecommendedRoute],
-        };
-        assert!(
-            ConnectAssist::candidate_to_start_with(&unknown_channels_candidate, &[vm_dev])
-                .is_none()
-        );
-
-        let cable_in = Device {
+    fn a_recommendation_that_cannot_start_always_says_why() {
+        let device = Device {
             host: "WASAPI".into(),
-            id: Some("wasapi:{0.0.1}.{actual}".into()),
-            name: "CABLE Output (VB-Audio Virtual Cable)".into(),
-            label: None,
-            is_input: true,
-            is_default: false,
-            channels: 2,
-            rates: None,
-            buffers: None,
-        };
-        let dac_out = Device {
-            host: "WASAPI".into(),
-            id: Some("wasapi:{0.0.0}.{dac}".into()),
-            name: "TOPPING USB Audio Device".into(),
+            id: None,
+            name: "DAC".into(),
             label: None,
             is_input: false,
-            is_default: true,
+            is_default: false,
             channels: 2,
             rates: None,
             buffers: None,
         };
-        let mismatched_id_candidate = RouteCandidate {
-            kind: RouteKind::VbCableWasapi,
-            host: "WASAPI".into(),
-            input_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.1}.{different}")),
-            input_name: Some("CABLE Output (VB-Audio Virtual Cable)".into()),
-            output_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.0}.{dac}")),
-            output_name: Some("TOPPING USB Audio Device".into()),
-            suggested_channels: None,
-            affects_all_bus_apps: true,
-            confidence: Confidence::Verified,
-            health: HealthStatus::Ok,
-            segments: Vec::new(),
-            checklist: Vec::new(),
-            actions: vec![RecommendedAction::StartRecommendedRoute],
-        };
-        assert!(ConnectAssist::candidate_to_start_with(
-            &mismatched_id_candidate,
-            &[cable_in, dac_out]
-        )
-        .is_none());
+        let blocked = [
+            BlockedStart::DevicesLoading,
+            BlockedStart::DeviceNotListed { name: "DAC".into() },
+            BlockedStart::VoicemeeterNotRunning,
+            BlockedStart::CableLoop,
+            BlockedStart::BufferTrial,
+        ]
+        .map(CandidateStart::Blocked);
+        let manual = [
+            ManualStart::App {
+                key: "key".into(),
+                output: device.clone(),
+            },
+            ManualStart::Insert { driver: device },
+        ]
+        .map(CandidateStart::Manual);
+        for lang in [Lang::Ja, Lang::En] {
+            for start in blocked.iter().chain(&manual) {
+                let text = start_note(lang, start).unwrap_or_default();
+                assert!(!text.is_empty(), "{start:?}");
+                assert!(!text.contains('{'), "{text}");
+            }
+        }
     }
 
     #[test]

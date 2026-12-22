@@ -18,6 +18,16 @@ impl Trouble {
         Trouble::KeepsRunning,
     ];
 
+    /// この場面で出すか。音楽鑑賞には音を送る相手がいない。
+    /// `tray` は通知領域のアイコンがあるか。無ければ × で終わるので「閉じても音が続く」は起きない。
+    pub fn applies(self, music: bool, tray: bool) -> bool {
+        match self {
+            Trouble::NotReceived => !music,
+            Trouble::KeepsRunning => tray,
+            Trouble::Silent | Trouble::Dropouts => true,
+        }
+    }
+
     /// 行き先（ページ名#印）。`links.json` の troubleshooting.* と同じ。
     pub fn target(self) -> &'static str {
         match self {
@@ -129,6 +139,22 @@ mod tests {
             url(INDEX, true),
             "https://www.kuro7983.com/en/apps/auralyn/docs"
         );
+    }
+
+    #[test]
+    fn listening_help_leaves_out_sending_to_others() {
+        let shown = |music, tray| {
+            Trouble::ALL
+                .into_iter()
+                .filter(|trouble| trouble.applies(music, tray))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(false, true), Trouble::ALL);
+        assert_eq!(
+            shown(true, true),
+            [Trouble::Silent, Trouble::Dropouts, Trouble::KeepsRunning]
+        );
+        assert_eq!(shown(true, false), [Trouble::Silent, Trouble::Dropouts]);
     }
 
     #[test]

@@ -8,6 +8,7 @@
 | ホーム・開始停止・メーター・音の流れ | ホーム | `home.rs`、`view.rs`、`view/safety.rs`、`visuals_file.rs`、`autostart_file.rs` | `meter.rs`、`flow.rs`、`session.rs`、`chain.rs`、`music.rs` | `audio.rs`、`audio/` |
 | 接続の確認（経路・送り先・履歴） | ホーム | `prep.rs`、`prep_file.rs` | `preparation.rs`、`diagnostics.rs` | `routing_diag.rs` |
 | 接続・ASIO・周波数とバッファ・入力のペア | 声は接続。音楽鑑賞は設定の接続 | `connect.rs`、`setup.rs`、`usage_file.rs` | `connect.rs`、`setup.rs`、`channel_signal.rs` | `audio_engine/devices.rs`、`audio_engine/channel_scan.rs` |
+| 接続マップ・おすすめのつなぎ方・前回正常時との違い | 音楽鑑賞の設定の接続。ホームには問題があるときだけ | `connect_map.rs`、`connect_assist.rs`、`known_good_file.rs` | `connect_map.rs`、`guided_connect.rs`、`known_good.rs` | `crates/auralyn-core` の `route_eval.rs`、`known_good.rs` |
 | 音づくり・ノイズ低減・ピーク保護・プリセット（歌／雑談を含む） | 声は音づくり。音楽鑑賞はエフェクト | `sound.rs`、`limiter.rs`、`measure.rs`、`presets.rs`、`preset_file.rs`、`modes.rs` | `sound.rs`、`peak.rs`、`chain.rs`、`measurement.rs`、`profile.rs`、`live_modes.rs` | `audio_engine/`、`profile/` |
 | VSTの追加・並び・音量 | 声は VST。音楽鑑賞はエフェクト | `vst.rs`、`vst_folders.rs`、`scan_file.rs`、`recent_file.rs`、`favorite_file.rs`、`store.rs`、`recovery.rs` | `rack.rs`、`scan_folders.rs`、`recovery.rs` | `vst_host/`、`bundle/` |
 | 配信ミックス・ミックス後の VST | ホーム | `mix.rs`、`post_mix.rs` | `mix.rs`、`post_mix.rs`、`music.rs`、`live_output.rs` | `audio_engine/mixing/`、`audio/post_mix.rs` |

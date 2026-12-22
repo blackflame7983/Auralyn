@@ -10,6 +10,7 @@ pub mod connect_map;
 pub mod diagnostics;
 pub mod docs;
 pub mod flow;
+pub mod guided_connect;
 pub mod known_good;
 pub mod live_modes;
 pub mod live_output;

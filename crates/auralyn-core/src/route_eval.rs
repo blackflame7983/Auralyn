@@ -9,14 +9,21 @@
 //!   前回正常時差分（USB 挿し直し・既定出力変化）は Stage 3 の LKG 差分、音切れ・遅着は Stage 5 の統計診断で補完する。
 
 use crate::routing::{
-    cable_loops, cable_playback_name, is_asio_driver_voicemeeter, ActiveAppSession, Confidence,
-    DeviceKind, EndpointDirection, EndpointId, EndpointState, EnvironmentEndpoint,
-    EnvironmentSnapshot, HealthStatus, PeakReading,
+    app_label, cable_loops, cable_playback_name, classify_device_kind, is_ambient_app,
+    is_asio_driver_voicemeeter, ActiveAppSession, Confidence, DeviceKind, EndpointDirection,
+    EndpointId, EndpointState, EnvironmentEndpoint, EnvironmentSnapshot, HealthStatus, PeakReading,
 };
 use serde::{Deserialize, Serialize};
 
 /// 再生中とみなす実測ピーク閾値（約 −46 dBFS）。
 pub const ACTIVE_PEAK_THRESHOLD: f32 = 0.005;
+
+/// アプリが鳴っているか。ミュートと確かめられたものを除く（ミュートを読めないものは残す）。
+pub fn is_sounding(session: &ActiveAppSession) -> bool {
+    session.peak.is_above(ACTIVE_PEAK_THRESHOLD)
+        && session.session_muted != Some(true)
+        && session.endpoint_muted != Some(true)
+}
 
 /// Step 1「何を聴きたいか」の利用者選択。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +226,8 @@ pub struct ActiveRouteInput {
     pub host: String,
     pub input_id: Option<EndpointId>,
     pub input_name: Option<String>,
+    /// アプリの音声を取り込む接続のときの、そのアプリの名前。
+    pub app_input_name: Option<String>,
     pub output_id: Option<EndpointId>,
     pub output_name: Option<String>,
     pub running: bool,
@@ -232,10 +241,44 @@ pub struct ActiveRouteInput {
     pub pass_through_answer: Option<PassThroughAnswer>,
 }
 
+/// 入力の種類から分かる再生元。セッションの一覧からは推測しない（曲間や常駐アプリで替わるため）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ActiveSource {
+    /// 選んだアプリの音声。
+    App {
+        name: String,
+    },
+    /// 仮想ケーブルや Voicemeeter に集まる PC の再生音。
+    SystemAudio,
+    Unknown,
+}
+
+impl ActiveSource {
+    fn of(active: &ActiveRouteInput) -> Self {
+        if let Some(name) = &active.app_input_name {
+            return Self::App {
+                name: app_label(name).to_string(),
+            };
+        }
+        match active
+            .input_name
+            .as_deref()
+            .map(|name| classify_device_kind(name, None))
+        {
+            Some(DeviceKind::VirtualCable | DeviceKind::Voicemeeter) => Self::SystemAudio,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// 動作中経路の接続マップ評価と診断結果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveRouteEvaluation {
+    pub source: ActiveSource,
+    /// 動作中に入力が無音で、別の出力先で鳴っているアプリがある。
+    pub playing_elsewhere: bool,
     pub segments: Vec<RouteSegment>,
     pub issues: Vec<DiagnosticIssue>,
 }
@@ -370,60 +413,40 @@ pub fn evaluate_active_route(
         }
     }
 
-    // 3. 再生元ノード（入力と対になる Render 端点上の再生中セッションだけを Verified とする）
-    let playing_sessions: Vec<&ActiveAppSession> = snapshot
-        .sessions
-        .iter()
-        .filter(|s| s.peak.is_above(ACTIVE_PEAK_THRESHOLD))
-        .collect();
-    let paired_session = playing_sessions
-        .iter()
-        .copied()
-        .find(|s| session_feeds_active_input(snapshot, active, is_voicemeeter_insert, s));
-
-    let source_segment = if let Some(paired) = paired_session {
-        RouteSegment {
-            kind: RouteSegmentKind::SourceApp,
-            label: paired.name.clone(),
-            confidence: Confidence::Verified,
-            health: HealthStatus::Ok,
-            detail: paired.endpoint_name.clone(),
-        }
-    } else if let Some(other) = playing_sessions.first() {
-        RouteSegment {
-            kind: RouteSegmentKind::SourceApp,
-            label: other.name.clone(),
-            confidence: Confidence::Inferred,
-            health: if active.running && !active.input_signal_present {
-                HealthStatus::ActionNeeded
-            } else {
-                HealthStatus::Ok
-            },
-            detail: format!("別端点（{}）で再生中", other.endpoint_name),
-        }
-    } else {
-        RouteSegment {
-            kind: RouteSegmentKind::SourceApp,
-            label: "再生アプリ".to_string(),
-            confidence: Confidence::Unverified,
-            health: if active.running && !active.input_signal_present {
-                HealthStatus::ActionNeeded
-            } else {
-                HealthStatus::Ok
-            },
-            detail: "再生中ピーク未観測".to_string(),
-        }
-    };
-    segments.push(source_segment);
+    // 3. 再生元ノード
+    let source = ActiveSource::of(active);
+    let silent = active.running && !active.input_signal_present;
+    let playing_elsewhere = silent
+        && !matches!(source, ActiveSource::App { .. })
+        && is_playing_elsewhere(snapshot, active.input_name.as_deref());
+    segments.push(RouteSegment {
+        kind: RouteSegmentKind::SourceApp,
+        label: match &source {
+            ActiveSource::App { name } => name.clone(),
+            ActiveSource::SystemAudio | ActiveSource::Unknown => String::new(),
+        },
+        confidence: match source {
+            ActiveSource::Unknown => Confidence::Unverified,
+            _ if active.running && active.input_signal_present => Confidence::Verified,
+            _ => Confidence::Inferred,
+        },
+        health: if silent {
+            HealthStatus::ActionNeeded
+        } else {
+            HealthStatus::Ok
+        },
+        detail: String::new(),
+    });
 
     // 4. 入口ノード
-    let input_label = active
-        .input_name
-        .clone()
-        .unwrap_or_else(|| "未選択".to_string());
+    let input_label = match (&source, &active.input_name) {
+        (ActiveSource::App { name }, _) => name.clone(),
+        (_, Some(name)) => name.clone(),
+        (_, None) => "未選択".to_string(),
+    };
     let input_health = if input_ep.is_some_and(|e| e.state != EndpointState::Active) {
         HealthStatus::Problem
-    } else if active.running && !active.input_signal_present {
+    } else if silent {
         issues.push(DiagnosticIssue {
             code: DiagnosticCode::InputSilent,
             confidence: Confidence::Verified,
@@ -576,7 +599,12 @@ pub fn evaluate_active_route(
         detail: out_detail,
     });
 
-    ActiveRouteEvaluation { segments, issues }
+    ActiveRouteEvaluation {
+        source,
+        playing_elsewhere,
+        segments,
+        issues,
+    }
 }
 
 fn is_voicemeeter_insert_driver(name: &str) -> bool {
@@ -592,25 +620,37 @@ fn voicemeeter_suggested_pair(edition_hint: Option<&str>) -> Option<[u16; 2]> {
     }
 }
 
-fn session_feeds_active_input(
+/// アプリの音が、今の入力（仮想ケーブル・Voicemeeter）へ流れる出力先に出ているか。
+pub fn session_feeds_input(
     snapshot: &EnvironmentSnapshot,
-    active: &ActiveRouteInput,
-    is_voicemeeter_insert: bool,
+    input_name: &str,
     session: &ActiveAppSession,
 ) -> bool {
-    if is_voicemeeter_insert {
-        return snapshot
-            .endpoints
-            .iter()
-            .any(|ep| ep.id == session.endpoint_id && ep.kind == DeviceKind::Voicemeeter)
-            || session.endpoint_name.to_lowercase().contains("voicemeeter");
+    if classify_device_kind(input_name, None) == DeviceKind::Voicemeeter {
+        session_on_voicemeeter(snapshot, session)
+    } else {
+        cable_loops(input_name, &session.endpoint_name)
     }
-    if let Some(in_name) = active.input_name.as_deref() {
-        if cable_loops(in_name, &session.endpoint_name) {
-            return true;
-        }
-    }
-    false
+}
+
+fn session_on_voicemeeter(snapshot: &EnvironmentSnapshot, session: &ActiveAppSession) -> bool {
+    snapshot
+        .endpoints
+        .iter()
+        .any(|ep| ep.id == session.endpoint_id && ep.kind == DeviceKind::Voicemeeter)
+        || session.endpoint_name.to_lowercase().contains("voicemeeter")
+}
+
+fn is_playing_elsewhere(snapshot: &EnvironmentSnapshot, input_name: Option<&str>) -> bool {
+    let mut playing = snapshot
+        .sessions
+        .iter()
+        .filter(|session| is_sounding(session) && !is_ambient_app(&session.name))
+        .peekable();
+    playing.peek().is_some()
+        && !playing.any(|session| {
+            input_name.is_some_and(|input| session_feeds_input(snapshot, input, session))
+        })
 }
 
 fn peak_score(peak: PeakReading) -> f32 {
@@ -720,13 +760,7 @@ fn build_voicemeeter_candidate(
     let vm_running = snapshot.voicemeeter.running;
     let suggested_channels =
         voicemeeter_suggested_pair(snapshot.voicemeeter.edition_hint.as_deref());
-    let app_already_on_vm = selected_session.is_some_and(|s| {
-        snapshot
-            .endpoints
-            .iter()
-            .any(|ep| ep.id == s.endpoint_id && ep.kind == DeviceKind::Voicemeeter)
-            || s.endpoint_name.to_lowercase().contains("voicemeeter")
-    });
+    let app_already_on_vm = selected_session.is_some_and(|s| session_on_voicemeeter(snapshot, s));
     // 特定アプリの送り先が観測できているときは、Windows 既定が Voicemeeter でも加点・Ok 扱いにしない。
     let default_vm_applies = selected_session.is_none()
         && snapshot.endpoints.iter().any(|ep| {
@@ -1098,6 +1132,7 @@ fn build_process_loopback_candidate(
             && ep.id != physical_out.id
     })?;
 
+    // 原音はミュートした出力先へ出してもらう経路なので、ミュートを除く `is_sounding` では見ない。
     let app_is_playing = selected_session.is_some_and(|s| s.peak.is_above(ACTIVE_PEAK_THRESHOLD));
     let already_on_muted_spare = selected_session
         .is_some_and(|s| s.endpoint_id != physical_out.id && s.endpoint_muted == Some(true));
@@ -1472,6 +1507,7 @@ mod tests {
                 host: "WASAPI".to_string(),
                 input_id: None,
                 input_name: Some("CABLE Output (VB-Audio Virtual Cable)".to_string()),
+                app_input_name: None,
                 output_id: Some(removed_dac.id.clone()),
                 output_name: Some(removed_dac.name.clone()),
                 running: true,
@@ -1489,6 +1525,210 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.code == DiagnosticCode::BypassedOrNoActiveVst));
+    }
+
+    fn session(name: &str, endpoint: &EnvironmentEndpoint, peak: f32) -> ActiveAppSession {
+        ActiveAppSession {
+            app_key: name.to_lowercase(),
+            name: name.to_string(),
+            endpoint_id: endpoint.id.clone(),
+            endpoint_name: endpoint.name.clone(),
+            endpoint_muted: Some(false),
+            session_muted: Some(false),
+            peak: PeakReading::Measured { peak },
+        }
+    }
+
+    fn cable_and_dac() -> (EnvironmentEndpoint, EnvironmentEndpoint) {
+        (
+            render_ep(
+                "{0.0.0.00000000}.{cin}",
+                "CABLE Input (VB-Audio Virtual Cable)",
+                DeviceKind::VirtualCable,
+                EndpointState::Active,
+                false,
+                Some(48_000),
+            ),
+            render_ep(
+                "{0.0.0.00000000}.{dac}",
+                "TOPPING USB Audio Device",
+                DeviceKind::Physical,
+                EndpointState::Active,
+                true,
+                Some(48_000),
+            ),
+        )
+    }
+
+    fn running_on(input: &str) -> ActiveRouteInput {
+        ActiveRouteInput {
+            host: "WASAPI".to_string(),
+            input_id: None,
+            input_name: Some(input.to_string()),
+            app_input_name: None,
+            output_id: None,
+            output_name: Some("TOPPING USB Audio Device".to_string()),
+            running: true,
+            muted: false,
+            output_gain_zero: false,
+            compare_bypassed: false,
+            active_vst_count: 1,
+            input_signal_present: true,
+            sample_rate_hz: Some(48_000),
+            pass_through_answer: None,
+        }
+    }
+
+    #[test]
+    fn active_source_stays_put_while_other_apps_come_and_go() {
+        let (cable, dac) = cable_and_dac();
+        let muted = |mut session: ActiveAppSession| {
+            session.session_muted = Some(true);
+            session
+        };
+        // 壁紙が先頭に並ぶ観測、曲間、アプリのミュート、別の端点のアプリ、何も見えない観測。
+        let observations = [
+            vec![
+                session("wallpaper64.exe", &dac, 0.4),
+                session("Amazon Music.exe", &cable, 0.3),
+            ],
+            vec![
+                session("wallpaper64.exe", &cable, 0.4),
+                session("Amazon Music.exe", &cable, 0.0),
+            ],
+            vec![muted(session("Amazon Music.exe", &cable, 0.3))],
+            vec![session("chrome.exe", &dac, 0.4)],
+            Vec::new(),
+        ];
+        let app_input = ActiveRouteInput {
+            app_input_name: Some("Amazon Music.exe".to_string()),
+            ..running_on("Amazon Music.exe")
+        };
+        let voicemeeter = ActiveRouteInput {
+            host: "ASIO".to_string(),
+            ..running_on("Voicemeeter Insert Virtual ASIO")
+        };
+        let app = ActiveSource::App {
+            name: "Amazon Music".to_string(),
+        };
+        for (active, source, confidence) in [
+            (app_input, app, Confidence::Verified),
+            (
+                running_on("CABLE Output (VB-Audio Virtual Cable)"),
+                ActiveSource::SystemAudio,
+                Confidence::Verified,
+            ),
+            (voicemeeter, ActiveSource::SystemAudio, Confidence::Verified),
+            (
+                running_on("USB Microphone"),
+                ActiveSource::Unknown,
+                Confidence::Unverified,
+            ),
+        ] {
+            let evaluations: Vec<_> = observations
+                .iter()
+                .map(|sessions| {
+                    let snapshot = EnvironmentSnapshot {
+                        endpoints: vec![cable.clone(), dac.clone()],
+                        sessions: sessions.clone(),
+                        ..Default::default()
+                    };
+                    evaluate_active_route(&snapshot, &active)
+                })
+                .collect();
+            assert_eq!(evaluations[0].source, source);
+            assert_eq!(evaluations[0].segments[0].confidence, confidence);
+            for evaluation in &evaluations {
+                assert_eq!(evaluation, &evaluations[0], "観測で評価が替わった");
+            }
+        }
+    }
+
+    #[test]
+    fn source_is_inferred_until_the_running_input_has_signal() {
+        let snapshot = EnvironmentSnapshot::default();
+        let running = running_on("CABLE Output (VB-Audio Virtual Cable)");
+        let confidence = |active: &ActiveRouteInput| {
+            evaluate_active_route(&snapshot, active).segments[0].confidence
+        };
+        assert_eq!(confidence(&running), Confidence::Verified);
+        let silent = ActiveRouteInput {
+            input_signal_present: false,
+            ..running.clone()
+        };
+        assert_eq!(confidence(&silent), Confidence::Inferred);
+        let stopped = ActiveRouteInput {
+            running: false,
+            ..running
+        };
+        assert_eq!(confidence(&stopped), Confidence::Inferred);
+    }
+
+    #[test]
+    fn playing_elsewhere_is_a_note_for_a_silent_running_input_only() {
+        let (cable, dac) = cable_and_dac();
+        let silent = ActiveRouteInput {
+            input_signal_present: false,
+            ..running_on("CABLE Output (VB-Audio Virtual Cable)")
+        };
+        let elsewhere = |active: &ActiveRouteInput, sessions: Vec<ActiveAppSession>| {
+            let snapshot = EnvironmentSnapshot {
+                endpoints: vec![cable.clone(), dac.clone()],
+                sessions,
+                ..Default::default()
+            };
+            evaluate_active_route(&snapshot, active).playing_elsewhere
+        };
+        let music = session("Amazon Music.exe", &dac, 0.3);
+        assert!(elsewhere(&silent, vec![music.clone()]));
+
+        // 壁紙だけ、ミュート済みだけ、今の入力へ流すアプリがあるときは言わない。
+        assert!(!elsewhere(
+            &silent,
+            vec![session("wallpaper64.exe", &dac, 0.4)]
+        ));
+        let mut muted = music.clone();
+        muted.endpoint_muted = Some(true);
+        assert!(!elsewhere(&silent, vec![muted]));
+        assert!(!elsewhere(
+            &silent,
+            vec![session("chrome.exe", &cable, 0.3), music.clone()]
+        ));
+
+        // 信号があるとき、停止中、アプリの音声を取り込むときも言わない。
+        for active in [
+            running_on("CABLE Output (VB-Audio Virtual Cable)"),
+            ActiveRouteInput {
+                running: false,
+                ..silent.clone()
+            },
+            ActiveRouteInput {
+                app_input_name: Some("Amazon Music.exe".to_string()),
+                ..silent.clone()
+            },
+        ] {
+            assert!(!elsewhere(&active, vec![music.clone()]));
+        }
+    }
+
+    #[test]
+    fn sounding_ignores_confirmed_mutes_and_keeps_unknown_ones() {
+        let (cable, _) = cable_and_dac();
+        let base = session("Amazon Music.exe", &cable, 0.3);
+        assert!(is_sounding(&base));
+        for (app_muted, endpoint_muted, expected) in [
+            (None, None, true),
+            (Some(true), Some(false), false),
+            (Some(false), Some(true), false),
+        ] {
+            let session = ActiveAppSession {
+                session_muted: app_muted,
+                endpoint_muted,
+                ..base.clone()
+            };
+            assert_eq!(is_sounding(&session), expected);
+        }
+        assert!(!is_sounding(&session("Amazon Music.exe", &cable, 0.001)));
     }
 
     #[test]

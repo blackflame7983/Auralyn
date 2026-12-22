@@ -4,9 +4,10 @@
 //! - `last_flowing_good`: −40 dBFS 以上の実信号を 60 秒以上継続した構成（`last_verified_good` は絶対に上書きしない）。
 //! - 差分診断 `diff_known_good` は異常時に「前回と変わった点」を優先度順で最大 2 件へ絞って返す。
 
-use crate::route_eval::{DiagnosticCode, RecommendedAction};
+use crate::route_eval::{is_sounding, session_feeds_input, DiagnosticCode, RecommendedAction};
 use crate::routing::{
-    EndpointDirection, EndpointId, EndpointState, EnvironmentEndpoint, EnvironmentSnapshot,
+    app_label, is_ambient_app, ActiveAppSession, EndpointDirection, EndpointId, EndpointState,
+    EnvironmentEndpoint, EnvironmentSnapshot,
 };
 use serde::{Deserialize, Serialize};
 
@@ -101,6 +102,33 @@ pub struct KnownGoodDiff {
     pub previous: Option<String>,
     pub current: Option<String>,
     pub recommended_action: RecommendedAction,
+}
+
+/// 正常時の記録に残すアプリ。選んだアプリを優先し、無ければ今の入力へ流しているものが1つのときだけ選ぶ。
+pub fn app_to_record<'a>(
+    snapshot: &'a EnvironmentSnapshot,
+    input_name: Option<&str>,
+    selected_key: Option<&str>,
+) -> Option<&'a ActiveAppSession> {
+    let feeds = |session: &ActiveAppSession| {
+        input_name.is_some_and(|input| session_feeds_input(snapshot, input, session))
+    };
+    if let Some(selected) = snapshot
+        .sessions
+        .iter()
+        .filter(|session| Some(session.app_key.as_str()) == selected_key)
+        .max_by_key(|session| (feeds(session), is_sounding(session)))
+    {
+        return Some(selected);
+    }
+    let mut candidates = snapshot
+        .sessions
+        .iter()
+        .filter(|session| is_sounding(session) && !is_ambient_app(&session.name) && feeds(session));
+    let first = candidates.next()?;
+    candidates
+        .all(|session| session.app_key == first.app_key)
+        .then_some(first)
 }
 
 /// 前回正常時の記録と現在の `EnvironmentSnapshot` を比較し、優先度順で最大 2 件の差分を返す。
@@ -202,33 +230,38 @@ pub fn diff_known_good(
         }
     }
 
-    // 5. 再生アプリの出力先変化
-    if let (Some(app_name), Some(prev_ep_id)) =
-        (&record.active_app_name, &record.active_app_endpoint_id)
-    {
-        if let Some(cur_session) = snapshot
-            .sessions
-            .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(app_name))
-        {
-            if cur_session.endpoint_id != *prev_ep_id {
-                let target = record
-                    .active_app_endpoint_name
-                    .clone()
-                    .unwrap_or_else(|| cur_session.endpoint_name.clone());
-                ranked.push((
-                    65,
-                    KnownGoodDiff {
-                        code: DiagnosticCode::AppOutputNeedsRouting,
-                        subject: cur_session.name.clone(),
-                        previous: record.active_app_endpoint_name.clone(),
-                        current: Some(cur_session.endpoint_name.clone()),
-                        recommended_action: RecommendedAction::GuideRouteAppOutput {
-                            target_endpoint: target,
-                        },
+    // 5. 再生アプリの出力先変化（壁紙の記録は、一覧の先頭を記録していた版が残したもの）
+    if let (Some(app_name), Some(prev_ep_id)) = (
+        record
+            .active_app_name
+            .as_ref()
+            .filter(|name| !is_ambient_app(name)),
+        &record.active_app_endpoint_id,
+    ) {
+        let sessions = || {
+            snapshot
+                .sessions
+                .iter()
+                .filter(|s| s.name.eq_ignore_ascii_case(app_name))
+        };
+        let moved = !sessions().any(|s| s.endpoint_id == *prev_ep_id);
+        if let Some(cur_session) = sessions().next().filter(|_| moved) {
+            let target = record
+                .active_app_endpoint_name
+                .clone()
+                .unwrap_or_else(|| cur_session.endpoint_name.clone());
+            ranked.push((
+                65,
+                KnownGoodDiff {
+                    code: DiagnosticCode::AppOutputNeedsRouting,
+                    subject: app_label(&cur_session.name).to_string(),
+                    previous: record.active_app_endpoint_name.clone(),
+                    current: Some(cur_session.endpoint_name.clone()),
+                    recommended_action: RecommendedAction::GuideRouteAppOutput {
+                        target_endpoint: target,
                     },
-                ));
-            }
+                },
+            ));
         }
     }
 
@@ -505,5 +538,92 @@ mod tests {
         assert_eq!(diffs.len(), 2);
         assert_eq!(diffs[0].code, DiagnosticCode::AppOutputNeedsRouting);
         assert_eq!(diffs[1].code, DiagnosticCode::InputSilent);
+    }
+
+    fn session(name: &str, endpoint: &str, peak: f32) -> ActiveAppSession {
+        ActiveAppSession {
+            app_key: name.to_lowercase(),
+            name: name.to_string(),
+            endpoint_id: EndpointId::from_raw_mmdevice_id(endpoint),
+            endpoint_name: endpoint.to_string(),
+            endpoint_muted: Some(false),
+            session_muted: Some(false),
+            peak: PeakReading::Measured { peak },
+        }
+    }
+
+    fn with_sessions(sessions: Vec<ActiveAppSession>) -> EnvironmentSnapshot {
+        EnvironmentSnapshot {
+            sessions,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_an_unambiguous_listening_app_is_recorded() {
+        const INPUT: Option<&str> = Some("CABLE Output");
+        let recorded = |sessions: Vec<ActiveAppSession>, selected: Option<&str>| {
+            app_to_record(&with_sessions(sessions), INPUT, selected).map(|s| s.name.clone())
+        };
+        let music = || session("Amazon Music.exe", "CABLE Input", 0.3);
+        let wallpaper = || session("wallpaper64.exe", "CABLE Input", 0.4);
+        let chrome = || session("chrome.exe", "CABLE Input", 0.3);
+
+        assert_eq!(
+            recorded(vec![wallpaper(), music()], None).as_deref(),
+            Some("Amazon Music.exe")
+        );
+        assert_eq!(recorded(vec![wallpaper()], None), None);
+        assert_eq!(recorded(vec![chrome(), music()], None), None);
+        // 今の入力へ流していないアプリと、鳴っていないアプリは記録しない。
+        assert_eq!(
+            recorded(vec![session("chrome.exe", "Speakers", 0.3)], None),
+            None
+        );
+        assert_eq!(
+            recorded(vec![session("chrome.exe", "CABLE Input", 0.0)], None),
+            None
+        );
+        // 選んだアプリは曲間でも記録し、今の入力へ流している出力先を残す。
+        let sessions = with_sessions(vec![
+            chrome(),
+            session("Amazon Music.exe", "Speakers", 0.3),
+            session("Amazon Music.exe", "CABLE Input", 0.0),
+        ]);
+        let selected = app_to_record(&sessions, INPUT, Some("amazon music.exe")).unwrap();
+        assert_eq!(selected.name, "Amazon Music.exe");
+        assert_eq!(selected.endpoint_name, "CABLE Input");
+    }
+
+    #[test]
+    fn app_diff_skips_wallpaper_records_and_apps_still_on_the_recorded_output() {
+        let app_diffs = |app: &str, sessions: Vec<ActiveAppSession>| {
+            // 機器の差分が 2 件の枠を埋めると、アプリの差分が無いのか隠れたのか分からない。
+            let record = KnownGoodRecord {
+                active_app_name: Some(app.to_string()),
+                input_id: None,
+                input_name: None,
+                output_id: None,
+                output_name: None,
+                ..sample_record()
+            };
+            diff_known_good(&record, &with_sessions(sessions), false)
+                .into_iter()
+                .filter(|diff| diff.code == DiagnosticCode::AppOutputNeedsRouting)
+                .map(|diff| diff.subject)
+                .collect::<Vec<_>>()
+        };
+        let away = |name: &str| session(name, "{0.0.0}.{spk}", 0.3);
+        let there = |name: &str| session(name, "{0.0.0}.{cin}", 0.3);
+        assert_eq!(
+            app_diffs("Amazon Music.exe", vec![away("Amazon Music.exe")]),
+            ["Amazon Music"]
+        );
+        assert!(app_diffs("wallpaper64.exe", vec![away("wallpaper64.exe")]).is_empty());
+        assert!(app_diffs(
+            "Amazon Music.exe",
+            vec![away("Amazon Music.exe"), there("Amazon Music.exe")]
+        )
+        .is_empty());
     }
 }

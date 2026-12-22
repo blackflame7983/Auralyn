@@ -98,6 +98,29 @@ pub fn sanitized_app_display_name(image_path: &str) -> String {
     sanitize_external_label(file_name)
 }
 
+/// アプリの表示名。末尾の `.exe` を外す。
+pub fn app_label(name: &str) -> &str {
+    let name = name.trim();
+    name.len()
+        .checked_sub(4)
+        .filter(|&end| {
+            end > 0 && name.is_char_boundary(end) && name[end..].eq_ignore_ascii_case(".exe")
+        })
+        .map_or(name, |end| &name[..end])
+}
+
+/// 聴くために開いたのではない常駐アプリ（動く壁紙）。候補から外さず、後回しにするために使う。
+pub fn is_ambient_app(name: &str) -> bool {
+    [
+        "wallpaper32",
+        "wallpaper64",
+        "webwallpaper64",
+        "edgewallpaper64",
+    ]
+    .iter()
+    .any(|known| app_label(name).eq_ignore_ascii_case(known))
+}
+
 /// CPAL の `DeviceInfo.id` と Windows MMDevice ID・ASIO ドライバー識別子を統一表現する正規化 ID。
 /// WASAPI 生 ID は生成時・デシリアライズ時に小文字正規化し、`Eq`・`Hash`・`matches_raw_mmdevice_id` の等価性を一致させる。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
@@ -474,6 +497,26 @@ mod tests {
             sanitized_app_display_name("/opt/player/app\u{0000}\n\r\tname.exe"),
             "app name.exe"
         );
+    }
+
+    #[test]
+    fn app_label_drops_only_a_trailing_exe() {
+        assert_eq!(app_label("Amazon Music.exe"), "Amazon Music");
+        assert_eq!(app_label("CHROME.EXE"), "CHROME");
+        assert_eq!(app_label("音楽"), "音楽");
+        assert_eq!(app_label("setup.exe.old"), "setup.exe.old");
+        assert_eq!(app_label(".exe"), ".exe");
+        assert_eq!(app_label(""), "");
+    }
+
+    #[test]
+    fn only_known_wallpaper_apps_are_ambient() {
+        for name in ["wallpaper64.exe", "Wallpaper32.exe", "webwallpaper64"] {
+            assert!(is_ambient_app(name), "{name}");
+        }
+        for name in ["Amazon Music.exe", "wallpaper.exe", "mywallpaper64.exe", ""] {
+            assert!(!is_ambient_app(name), "{name}");
+        }
     }
 
     #[test]

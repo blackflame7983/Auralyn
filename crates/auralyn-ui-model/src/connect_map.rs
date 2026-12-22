@@ -14,7 +14,7 @@
 
 use crate::connect::DevicesState;
 use auralyn_core::route_eval::{
-    ActiveRouteEvaluation, DiagnosticCode, PassThroughAnswer, RouteSegmentKind,
+    ActiveRouteEvaluation, ActiveSource, DiagnosticCode, PassThroughAnswer, RouteSegmentKind,
 };
 use auralyn_core::routing::{without_rate, Confidence, HealthStatus};
 
@@ -46,7 +46,9 @@ pub struct MapContext {
 pub enum MapNodeLabel {
     /// 実測または選択済みの名前（周波数タグを除去済み）。
     Named(String),
-    /// 再生アプリ未特定時の既定ラベル。
+    /// 仮想ケーブルや Voicemeeter に集まる PC の再生音。
+    SystemAudio,
+    /// 再生元が分からない入力の既定ラベル。
     DefaultSourceApp,
     /// 機器一覧・保存済み設定の読み込み中。
     Loading,
@@ -63,9 +65,7 @@ pub enum MapNodeLabel {
 pub enum MapNodeDetail {
     /// 環境スナップショット取得前。
     CheckingEnvironment,
-    /// 再生中アプリが対になる端点へ出力中（端点名は言語中立）。
-    ActiveSource { endpoint: String },
-    /// 別の端点で再生中。
+    /// 動作中に入力が無音で、別の端点で再生中。
     PlayingElsewhere,
     /// 再生中ピーク未観測。
     NoPlaybackObserved,
@@ -274,12 +274,7 @@ pub fn build_connection_map(eval: &ActiveRouteEvaluation, ctx: &MapContext) -> C
         if has_rate_mismatch && seg.kind == RouteSegmentKind::AuralynInput {
             health = HealthStatus::Problem;
         }
-        // スナップショット取得前の再生元は未確認とする。
-        let confidence = if !ctx.has_snapshot && seg.kind == RouteSegmentKind::SourceApp {
-            Confidence::Unverified
-        } else {
-            seg.confidence
-        };
+        let confidence = seg.confidence;
 
         let is_first_blocker = if health == HealthStatus::Problem && first_blocker.is_none() {
             first_blocker = Some(seg.kind);
@@ -294,10 +289,11 @@ pub fn build_connection_map(eval: &ActiveRouteEvaluation, ctx: &MapContext) -> C
             has_input_silent,
             has_double_playback,
             has_not_passing,
+            playing_elsewhere: eval.playing_elsewhere,
             fallback_device_issue,
         };
-        let label = build_label(seg.kind, &seg.label, confidence, ctx);
-        let detail = build_detail(seg.kind, &seg.detail, confidence, health, ctx, flags);
+        let label = build_label(seg.kind, &seg.label, &eval.source, ctx);
+        let detail = build_detail(seg.kind, health, ctx, flags);
         let is_signal_active = is_node_signal_active(seg.kind, confidence, health, ctx);
         let action = choose_node_action(seg.kind, health, &detail, ctx);
 
@@ -520,17 +516,15 @@ fn missing_device_label(devices_state: DevicesState) -> MapNodeLabel {
 fn build_label(
     kind: RouteSegmentKind,
     raw_label: &str,
-    confidence: Confidence,
+    source: &ActiveSource,
     ctx: &MapContext,
 ) -> MapNodeLabel {
     match kind {
-        RouteSegmentKind::SourceApp => {
-            if confidence == Confidence::Unverified || raw_label.trim().is_empty() {
-                MapNodeLabel::DefaultSourceApp
-            } else {
-                MapNodeLabel::Named(without_rate(raw_label).to_string())
-            }
-        }
+        RouteSegmentKind::SourceApp => match source {
+            ActiveSource::App { name } => MapNodeLabel::Named(name.clone()),
+            ActiveSource::SystemAudio => MapNodeLabel::SystemAudio,
+            ActiveSource::Unknown => MapNodeLabel::DefaultSourceApp,
+        },
         RouteSegmentKind::AuralynInput => {
             if !ctx.input_selected || raw_label.trim().is_empty() {
                 missing_device_label(ctx.devices_state)
@@ -563,13 +557,12 @@ struct DetailFlags {
     has_input_silent: bool,
     has_double_playback: bool,
     has_not_passing: bool,
+    playing_elsewhere: bool,
     fallback_device_issue: Option<DiagnosticCode>,
 }
 
 fn build_detail(
     kind: RouteSegmentKind,
-    raw_detail: &str,
-    confidence: Confidence,
     health: HealthStatus,
     ctx: &MapContext,
     flags: DetailFlags,
@@ -580,17 +573,19 @@ fn build_detail(
         has_input_silent,
         has_double_playback,
         has_not_passing,
+        playing_elsewhere,
         fallback_device_issue,
     } = flags;
     match kind {
         RouteSegmentKind::SourceApp => {
-            if !ctx.has_snapshot {
+            // 曲間で替わらないよう、メーターではなく 5 秒継続の無音評価（`health`）で見る。
+            if ctx.running && health == HealthStatus::Ok {
+                MapNodeDetail::InputSignalPresent
+            } else if !ctx.has_snapshot {
                 MapNodeDetail::CheckingEnvironment
-            } else if confidence == Confidence::Verified {
-                MapNodeDetail::ActiveSource {
-                    endpoint: without_rate(raw_detail).to_string(),
-                }
-            } else if confidence == Confidence::Inferred {
+            } else if !ctx.running {
+                MapNodeDetail::Stopped
+            } else if playing_elsewhere {
                 MapNodeDetail::PlayingElsewhere
             } else {
                 MapNodeDetail::NoPlaybackObserved
@@ -821,6 +816,7 @@ mod tests {
             host: "WASAPI".into(),
             input_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.1}.{in}")),
             input_name: Some("CABLE Output (VB-Audio Virtual Cable) [48kHz]".into()),
+            app_input_name: None,
             output_id: Some(EndpointId::from_raw_mmdevice_id("{0.0.0}.{out}")),
             output_name: Some("TOPPING USB Audio Device [48kHz]".into()),
             running: true,
@@ -1049,6 +1045,7 @@ mod tests {
             host: String::new(),
             input_id: None,
             input_name: None,
+            app_input_name: None,
             output_id: None,
             output_name: None,
             running: false,
@@ -1077,6 +1074,77 @@ mod tests {
         let failed = build_connection_map(&eval, &ctx);
         assert_eq!(failed.nodes[1].label, MapNodeLabel::LoadFailed);
         assert_eq!(failed.nodes[3].label, MapNodeLabel::LoadFailed);
+    }
+
+    #[test]
+    fn source_node_does_not_change_with_observed_sessions_or_track_gaps() {
+        let base = sample_snapshot();
+        let mut wallpaper = base.sessions[0].clone();
+        wallpaper.app_key = "0".into();
+        wallpaper.name = "wallpaper64.exe".into();
+        let mut muted = base.sessions[0].clone();
+        muted.session_muted = Some(true);
+        let mut gap = base.sessions[0].clone();
+        gap.peak = PeakReading::Measured { peak: 0.0 };
+        let observations = [
+            base.sessions.clone(),
+            vec![wallpaper.clone(), base.sessions[0].clone()],
+            vec![wallpaper],
+            vec![muted],
+            vec![gap],
+            Vec::new(),
+        ];
+        let app_input = ActiveRouteInput {
+            app_input_name: Some("Amazon Music.exe".into()),
+            ..base_active_input()
+        };
+        for (active, label) in [
+            (base_active_input(), MapNodeLabel::SystemAudio),
+            (app_input, MapNodeLabel::Named("Amazon Music".into())),
+        ] {
+            for sessions in &observations {
+                for live_input_meter in [true, false] {
+                    let snapshot = EnvironmentSnapshot {
+                        sessions: sessions.clone(),
+                        ..base.clone()
+                    };
+                    let ctx = MapContext {
+                        live_input_meter,
+                        ..base_ctx()
+                    };
+                    let map =
+                        build_connection_map(&evaluate_active_route(&snapshot, &active), &ctx);
+                    let node = &map.nodes[0];
+                    assert_eq!(node.label, label);
+                    assert_eq!(node.confidence, Confidence::Verified);
+                    assert_eq!(node.detail, MapNodeDetail::InputSignalPresent);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn source_detail_names_playback_elsewhere_only_while_running_silently() {
+        let mut snap = sample_snapshot();
+        snap.sessions[0].endpoint_id = snap.endpoints[1].id.clone();
+        snap.sessions[0].endpoint_name = snap.endpoints[1].name.clone();
+        let mut active = base_active_input();
+        active.input_signal_present = false;
+        let detail = |snap: &EnvironmentSnapshot, active: &ActiveRouteInput| {
+            let ctx = MapContext {
+                running: active.running,
+                ..base_ctx()
+            };
+            build_connection_map(&evaluate_active_route(snap, active), &ctx).nodes[0]
+                .detail
+                .clone()
+        };
+        assert_eq!(detail(&snap, &active), MapNodeDetail::PlayingElsewhere);
+        active.running = false;
+        assert_eq!(detail(&snap, &active), MapNodeDetail::Stopped);
+        active.running = true;
+        snap.sessions.clear();
+        assert_eq!(detail(&snap, &active), MapNodeDetail::NoPlaybackObserved);
     }
 
     #[test]
@@ -1228,15 +1296,15 @@ mod tests {
         );
         assert!(map_gap.summary.can_probe_asio);
 
-        // M5: 通過確認済みでも再生アプリが未確認なら「正常」と言い切らず要約と揃える。
-        let mut no_session_snap = sample_snapshot();
-        no_session_snap.sessions.clear();
+        // M5: 通過確認済みでも再生元が分からない入力なら「正常」と言い切らず要約と揃える。
         let mut verified_active = base_active_input();
+        verified_active.input_id = None;
+        verified_active.input_name = Some("USB Audio Line In".into());
         verified_active.pass_through_answer = Some(PassThroughAnswer::ClearlyQuieter);
         let mut verified_ctx = base_ctx();
         verified_ctx.pass_through_answer = Some(PassThroughAnswer::ClearlyQuieter);
         let map_partial = build_connection_map(
-            &evaluate_active_route(&no_session_snap, &verified_active),
+            &evaluate_active_route(&snap, &verified_active),
             &verified_ctx,
         );
         assert_eq!(

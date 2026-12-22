@@ -66,6 +66,7 @@ use auralyn_ui_model::connect_map::{
 };
 use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
+use auralyn_ui_model::guided_connect::ManualStart;
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
 use auralyn_ui_model::music::{home_focus, should_auto_start, AuroraState, AutoStart, HomeFocus};
@@ -133,6 +134,8 @@ pub struct MainView {
     page_epoch: u64,
     /// 中央の列と右の列の送り位置（続きの印に使う）。
     page_scroll: ScrollHandle,
+    /// 音楽鑑賞の接続の詳細設定。おすすめのつなぎ方を引き継いだら、ここまで送る。
+    manual_anchor: ScrollAnchor,
     safety_scroll: ScrollHandle,
     /// 行き先（レール）を替えた回数。子の列を出し直すのに使う。
     page_opened: u64,
@@ -344,7 +347,7 @@ impl MainView {
         }
         for state in connect.detail_choices() {
             cx.subscribe(state, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
-                this.connect.handoff.edited();
+                this.connect.edited();
                 cx.notify();
             })
             .detach();
@@ -418,7 +421,7 @@ impl MainView {
             &connect.host,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.handoff.edited();
+                this.connect.edited();
                 this.connect.fill(window, cx);
                 cx.notify();
             },
@@ -438,7 +441,7 @@ impl MainView {
             &connect.source,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.handoff.edited();
+                this.connect.edited();
                 this.connect.devices_changed(window, cx);
                 // アプリの音声を選んだら、一覧をすぐ読む。
                 if this.connect.uses_app(cx) {
@@ -452,7 +455,7 @@ impl MainView {
             &connect.app,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.handoff.edited();
+                this.connect.edited();
                 this.connect.app_changed(window, cx);
                 cx.notify();
             },
@@ -463,7 +466,7 @@ impl MainView {
                 state,
                 window,
                 move |this, _, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
-                    this.connect.handoff.edited();
+                    this.connect.edited();
                     if is_input {
                         this.connect.picks.input_picked();
                     }
@@ -587,6 +590,7 @@ impl MainView {
                 cx.notify();
             }
         });
+        let page_scroll = ScrollHandle::default();
         let mut view = Self {
             engine,
             desktop: shared,
@@ -597,7 +601,8 @@ impl MainView {
             lang,
             page: Page::Home,
             page_epoch: 0,
-            page_scroll: ScrollHandle::default(),
+            manual_anchor: ScrollAnchor::for_handle(page_scroll.clone()),
+            page_scroll,
             safety_scroll: ScrollHandle::default(),
             page_opened: 0,
             settings_section: Section::first(music),
@@ -1749,6 +1754,7 @@ impl MainView {
             Section::Connect => {
                 self.engine.send(Command::ListDevices);
                 if self.music {
+                    self.connect_assist.rearrange_sources();
                     self.refresh_environment(false);
                 }
             }
@@ -2255,7 +2261,11 @@ impl MainView {
                     ))
                     .child(crate::part::across(self.render_connect_assist(lang, cx)))
                 })
-                .child(crate::part::across(self.render_connect_form(lang, cx)))
+                .child(
+                    crate::part::across(self.render_connect_form(lang, cx))
+                        .id("connect-manual")
+                        .anchor_scroll(Some(self.manual_anchor.clone())),
+                )
                 .into_any_element(),
             // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
             Section::Plugins => crate::part::columns(
@@ -2417,7 +2427,7 @@ impl MainView {
                 }
             }
             Section::Help => crate::part::columns(
-                settings::trouble(lang, self.desktop.borrow().tray_error.is_none()),
+                settings::trouble(lang, self.music, self.desktop.borrow().tray_error.is_none()),
                 settings::glossary(lang),
             )
             .into_any_element(),
@@ -2554,12 +2564,13 @@ impl MainView {
     fn handle_assist_action(
         &mut self,
         action: AssistAction,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
         match action {
             AssistAction::RefreshEnvironment => {
+                self.connect_assist.rearrange_sources();
                 self.refresh_environment(true);
                 self.engine.send(Command::RefreshDevices);
             }
@@ -2569,24 +2580,29 @@ impl MainView {
             AssistAction::SelectOutput(output) => {
                 self.connect_assist.set_output(output);
             }
-            AssistAction::StartCandidate(candidate) => {
-                if self.buffer_trial.is_freezing_lkg() {
+            AssistAction::Start(start) => {
+                let ready = self.phase == Phase::Running || self.phase.can_start();
+                if self.buffer_trial.is_freezing_lkg() || !ready {
                     return;
                 }
-                if let Some(start) =
-                    ConnectAssist::candidate_to_start_with(&candidate, self.connect.devices_slice())
-                {
-                    self.connect_assist.on_route_changed();
-                    if self.phase == Phase::Running {
-                        self.restarting = true;
-                        self.advance(SessionEvent::RestartRequested);
-                        self.send(Command::Restart(start));
-                    } else if self.phase.can_start() {
-                        self.advance(SessionEvent::StartRequested);
-                        self.message = None;
-                        self.send(Command::StartWith(start));
-                    }
+                self.connect.discard_draft();
+                self.connect_assist.on_route_changed();
+                if self.phase == Phase::Running {
+                    self.restarting = true;
+                    self.advance(SessionEvent::RestartRequested);
+                    self.send(Command::Restart(start));
+                } else {
+                    self.advance(SessionEvent::StartRequested);
+                    self.message = None;
+                    self.send(Command::StartWith(start));
                 }
+            }
+            AssistAction::ContinueManually(start) => {
+                self.connect.continue_manually(&start, window, cx);
+                if matches!(start, ManualStart::App { .. }) {
+                    self.send(Command::Mix(MixAction::Apps));
+                }
+                self.manual_anchor.scroll_to(window, cx);
             }
             AssistAction::StartPassThrough => {
                 if self.buffer_trial.is_freezing_lkg() {
@@ -2666,6 +2682,7 @@ impl MainView {
             }
             AssistAction::RescanDevices => {
                 self.connect_assist.reload_known_good(&self.config_dir);
+                self.connect_assist.rearrange_sources();
                 self.refresh_environment(true);
                 self.engine.send(Command::RefreshDevices);
             }
@@ -2787,7 +2804,7 @@ impl MainView {
         self.connect_assist.render(
             lang,
             vctx,
-            self.connect.devices_slice(),
+            (self.connect.devices_slice(), self.connect.devices_state()),
             move |action, window, cx| {
                 entity.update(cx, |this, cx| {
                     this.handle_assist_action(action, window, cx);
@@ -2829,6 +2846,9 @@ impl MainView {
             host,
             input_id: input_id.clone(),
             input_name: input_name.clone(),
+            app_input_name: saved
+                .and_then(|s| s.app.as_ref())
+                .map(|app| app.name.clone()),
             output_id: output_id.clone(),
             output_name: output_name.clone(),
             running,

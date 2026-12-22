@@ -456,6 +456,7 @@ pub mod keys {
     pub const HELP_RECEIVER_BODY: &str = "gpuiShell.helpReceiverBody";
     pub const HELP_DROPOUTS: &str = "help.trouble.dropouts";
     pub const HELP_DROPOUTS_BODY: &str = "gpuiShell.helpDropoutsBody";
+    pub const MUSIC_HELP_DROPOUTS_BODY: &str = "music.helpDropoutsBody";
     pub const HELP_KEEPS_RUNNING: &str = "help.trouble.keepsRunning";
     pub const HELP_KEEPS_RUNNING_BODY: &str = "gpuiShell.helpKeepsRunningBody";
     pub const ROUTING_INDEPENDENT: &str = "settings.routing.independent";
@@ -870,6 +871,13 @@ pub mod keys {
     pub const MUSIC_ASSIST_PLAYING_TAG: &str = "music.assistPlayingTag";
     pub const MUSIC_ASSIST_CURRENT_OUTPUT: &str = "music.assistCurrentOutput";
     pub const MUSIC_ASSIST_START_RECOMMENDED: &str = "music.assistStartRecommended";
+    pub const MUSIC_ASSIST_CONTINUE_MANUALLY: &str = "music.assistContinueManually";
+    pub const MUSIC_ASSIST_MANUAL_APP: &str = "music.assistManualApp";
+    pub const MUSIC_ASSIST_MANUAL_CHANNELS: &str = "music.assistManualChannels";
+    pub const MUSIC_ASSIST_DEVICES_LOADING: &str = "music.assistDevicesLoading";
+    pub const MUSIC_ASSIST_DEVICE_MISSING: &str = "music.assistDeviceMissing";
+    pub const MUSIC_ASSIST_TRIAL_ACTIVE: &str = "music.assistTrialActive";
+    pub const MUSIC_CONNECT_MANUAL: &str = "music.connectManual";
     pub const MUSIC_ASSIST_BUS_WIDE: &str = "music.assistBusWide";
     pub const MUSIC_ASSIST_CHECK_PATCH_INSERT: &str = "music.assistCheckPatchInsert";
     pub const MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR: &str = "music.assistCheckPatchInsertPair";
@@ -933,6 +941,7 @@ pub mod keys {
     pub const MUSIC_MAP_NODE_ENGINE: &str = "music.mapNodeEngine";
     pub const MUSIC_MAP_NODE_OUTPUT: &str = "music.mapNodeOutput";
     pub const MUSIC_MAP_DEFAULT_SOURCE: &str = "music.mapDefaultSource";
+    pub const MUSIC_MAP_SYSTEM_AUDIO: &str = "music.mapSystemAudio";
     pub const MUSIC_MAP_LOADING: &str = "music.mapLoading";
     pub const MUSIC_MAP_LOAD_FAILED: &str = "music.mapLoadFailed";
     pub const MUSIC_MAP_UNSELECTED: &str = "music.mapUnselected";
@@ -1021,7 +1030,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 1007] = [
+    pub const ALL: [&str; 1016] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1627,6 +1636,7 @@ pub mod keys {
         HELP_RECEIVER_BODY,
         HELP_DROPOUTS,
         HELP_DROPOUTS_BODY,
+        MUSIC_HELP_DROPOUTS_BODY,
         HELP_KEEPS_RUNNING,
         HELP_KEEPS_RUNNING_BODY,
         ROUTING_INDEPENDENT,
@@ -1880,6 +1890,13 @@ pub mod keys {
         MUSIC_ASSIST_PLAYING_TAG,
         MUSIC_ASSIST_CURRENT_OUTPUT,
         MUSIC_ASSIST_START_RECOMMENDED,
+        MUSIC_ASSIST_CONTINUE_MANUALLY,
+        MUSIC_ASSIST_MANUAL_APP,
+        MUSIC_ASSIST_MANUAL_CHANNELS,
+        MUSIC_ASSIST_DEVICES_LOADING,
+        MUSIC_ASSIST_DEVICE_MISSING,
+        MUSIC_ASSIST_TRIAL_ACTIVE,
+        MUSIC_CONNECT_MANUAL,
         MUSIC_ASSIST_BUS_WIDE,
         MUSIC_ASSIST_CHECK_PATCH_INSERT,
         MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR,
@@ -1943,6 +1960,7 @@ pub mod keys {
         MUSIC_MAP_NODE_ENGINE,
         MUSIC_MAP_NODE_OUTPUT,
         MUSIC_MAP_DEFAULT_SOURCE,
+        MUSIC_MAP_SYSTEM_AUDIO,
         MUSIC_MAP_LOADING,
         MUSIC_MAP_LOAD_FAILED,
         MUSIC_MAP_UNSELECTED,

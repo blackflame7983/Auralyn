@@ -226,7 +226,7 @@ enum SetupStart {
     Pending,
     /// 始めたあとに、接続の画面の選択を手で変えた。届いても上書きしない。
     Edited,
-    /// 初回の保存を受け取った。続けて届く一覧でも、手で変えた下書きを保つ。
+    /// 初回の保存を受け取った、またはおすすめのつなぎ方を引き継いだ。続けて届く一覧でも、下書きを保つ。
     Draft,
 }
 
@@ -256,6 +256,14 @@ impl Handoff {
     pub fn edited(&mut self) {
         if self.start == SetupStart::Pending {
             self.start = SetupStart::Edited;
+        }
+    }
+
+    /// おすすめのつなぎ方から、接続の画面の選択へ下書きを入れた。適用するまで一覧で上書きしない。
+    pub fn drafted(&mut self) {
+        self.edited();
+        if self.start == SetupStart::Idle {
+            self.start = SetupStart::Draft;
         }
     }
 
@@ -560,6 +568,11 @@ pub fn music_insert(purpose: Purpose, device: &Device) -> bool {
         && device
             .name
             .eq_ignore_ascii_case("Voicemeeter Insert Virtual ASIO")
+}
+
+/// 入力のペアを選ぶまで始められないか。Insert 用ドライバーは機種で番号が違い、任せるとエンジンが 1/2 で始める。
+pub fn needs_input_pair(purpose: Purpose, input: &Device, routing: Routing) -> bool {
+    music_insert(purpose, input) && routing.input.is_none()
 }
 
 /// VAIO の左右を同じ番号に返せる候補。実際のチャンネル数が判明したら、その範囲を優先する。
@@ -1089,6 +1102,23 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_from_the_recommendation_survives_lists_until_it_is_started() {
+        let saved = Saved::default();
+        let mut handoff = Handoff::default();
+        handoff.drafted();
+        for _ in 0..2 {
+            assert_eq!(handoff.arrive(Some(&saved)), Arrival::Refresh);
+            assert!(handoff.keeps_draft());
+        }
+        // 「はじめての設定」の開始を待つ間に引き継いでも、届いた接続で上書きしない。
+        let mut handoff = Handoff::default();
+        handoff.start_from_setup();
+        handoff.drafted();
+        assert_eq!(handoff.arrive(Some(&saved)), Arrival::Keep);
+        assert!(handoff.keeps_draft());
+    }
+
+    #[test]
     fn a_failed_start_or_a_later_edit_is_not_overwritten() {
         let saved = Saved {
             host: "WASAPI".into(),
@@ -1550,6 +1580,20 @@ mod tests {
         );
         assert_eq!(offered_pairs(MUSIC, &insert_driver(2), None), [[0, 1]]);
         assert_eq!(offered_pairs(MUSIC, &insert_driver(8), None).len(), 4);
+    }
+
+    #[test]
+    fn only_a_music_insert_driver_needs_a_chosen_input_pair() {
+        let driver = insert_driver(0);
+        let routing = |input| Routing {
+            input,
+            output: Output::Insert,
+        };
+        assert!(needs_input_pair(MUSIC, &driver, routing(None)));
+        assert!(!needs_input_pair(MUSIC, &driver, routing(Some([6, 7]))));
+        assert!(!needs_input_pair(Purpose::Voice, &driver, routing(None)));
+        let other = device("ASIO", "Voicemeeter Virtual ASIO", true, false);
+        assert!(!needs_input_pair(MUSIC, &other, routing(None)));
     }
 
     #[test]
