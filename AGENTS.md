@@ -4,7 +4,7 @@
 
 - 開発の優先順位と次の作業は[製品ロードマップ](docs/plans/product-roadmap.md)を参照する。まず音楽鑑賞（Listening）を仕上げ、その後に配信・通話（Voice）を再設計する。
 - 機能から探す：[feature-map](docs/feature-map.md)。設計：[CODING_GUIDELINES](docs/CODING_GUIDELINES.md)。検査とその例外：[GARDENING](docs/GARDENING.md)。ビルド・容量・PowerShell の注意：[BUILD_GUIDE](docs/BUILD_GUIDE.md)。検証の手順：[TESTING](docs/TESTING.md)。依存の更新：[DEPENDENCY_MAINTENANCE](docs/DEPENDENCY_MAINTENANCE.md)。
-- GPUI の書き方と落とし穴は [docs/gpui/knowledge.md](docs/gpui/knowledge.md)、理由つきの決定は [docs/gpui/decisions.md](docs/gpui/decisions.md)。作って分かったことはここへ足す。見た目の決定は `docs/DESIGN.md` が外部スキルより優先する。外部スキルを使う前に、[.claude/skills/PROVENANCE.md](.claude/skills/PROVENANCE.md) の読み替えを読む。
+- GPUI の書き方と落とし穴は [docs/gpui/knowledge.md](docs/gpui/knowledge.md)、理由つきの決定は [docs/gpui/decisions.md](docs/gpui/decisions.md)。作って分かったことはここへ足す。見た目の決定は `docs/DESIGN.md` が外部スキルより優先する。`.claude/skills/` の外部スキル（`impeccable` など）は、使う前に [PROVENANCE.md](.claude/skills/PROVENANCE.md) のそのスキルの節を読み、読み替えに従う。
 - 版・タグ・リリースの提案は [version-management](.agents/skills/version-management/SKILL.md)、利用者向けドキュメントは [user-docs](.agents/skills/user-docs/SKILL.md) を読む。
 - `docs/plans/` の計画や過去のチェック済み記録は、現在の実装・検証済みの証拠ではない。
 
@@ -18,7 +18,7 @@
 
 ## 完了条件
 
-- `npm run verify` が通る（未コミット変更の静的検査）。Rust を変えたら `npm run verify -- --static --rust`。`--full` は静的検査とスクリプトの試験で、Rust のコンパイル・Clippy・試験は含まない。
+- `npm run verify` が通る（未コミット変更の静的検査）。Rust を変えたら `npm run verify -- --static --rust`、`scripts/*.cjs` を変えたら `npm run verify -- --full`（全ファイルの静的検査と `scripts/*.test.cjs`）。Rust の fmt・Clippy・試験は、`--rust` を付けたときだけ流れる。
 - GPUI の画面を変えたら、Windows の実機で実行時例外・フォーカス・狭い窓・日英の表示を確かめ、確かめた日・手順・結果を PR に書く（[src-gpui/README.md](src-gpui/README.md)）。クラウドでの型検査や CI の成功は実機の合格ではない。
 - RT を変えたら、既存の無割当・解放・状態遷移の試験も通す。検査の成功は実音声・聴感・長時間運転の合格ではない。
 - 試験の期待値は変えない。変えたくなったら理由を報告する。
