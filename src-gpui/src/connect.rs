@@ -5,8 +5,8 @@
 
 use auralyn_ui_model::channel_signal;
 use auralyn_ui_model::connect::{
-    self, AppSource, Arrival, Device, DevicesState, Handoff, Input, Output, Picks, Purpose,
-    RestartBlocker, Routing, Saved,
+    self, AppSource, Arrival, Device, DevicesState, Handoff, Input, Output, Picks, PrimaryStart,
+    Purpose, RestartBlocker, Routing, Saved,
 };
 use auralyn_ui_model::guided_connect::{ManualStart, PendingApp};
 use auralyn_ui_model::mix;
@@ -206,6 +206,12 @@ impl ConnectPage {
 
     pub fn devices_state(&self) -> DevicesState {
         self.devices_state
+    }
+
+    /// 音楽鑑賞で、開始を主ボタンにする場所。
+    pub fn primary_start(&self, phase: Phase) -> Option<PrimaryStart> {
+        let unsaved = self.devices_state == DevicesState::Ready && self.running.is_none();
+        connect::primary_start(phase, unsaved)
     }
 
     /// 最後に取得した機器一覧（目的別接続の推奨候補を実機 `StartWith` へ変換するのに使う）。
@@ -955,7 +961,12 @@ impl ConnectPage {
                     .gap_1p5()
                     .child(
                         if music {
-                            music_start("connect-start", lang, phase, self.running.is_some())
+                            music_start(
+                                "connect-start",
+                                lang,
+                                phase,
+                                self.primary_start(phase) == Some(PrimaryStart::Page),
+                            )
                         } else {
                             Button::new("connect-start")
                                 .label(core(
@@ -1009,15 +1020,15 @@ impl ConnectPage {
 }
 
 /// 音楽鑑賞の接続のページの開始ボタン（かんたんと詳細設定で同じ）。
-/// 保存した接続があれば上の帯の開始が主ボタンなので、ページでは枠線にする（DESIGN 2.1）。
-pub fn music_start(id: &'static str, lang: Lang, phase: Phase, saved: bool) -> Button {
+/// 主ボタンにするかは [`ConnectPage::primary_start`] で決める。
+pub fn music_start(id: &'static str, lang: Lang, phase: Phase, primary: bool) -> Button {
     let (label, icon) = if phase.can_start() {
         (keys::MUSIC_CONNECT_START, IconName::Play)
     } else {
         (keys::MUSIC_CONNECT_SWITCH, IconName::RefreshCw)
     };
     let button = Button::new(id).label(core(lang, label)).icon(icon);
-    if phase.can_start() && !saved {
+    if primary {
         button.primary()
     } else {
         button.outline()

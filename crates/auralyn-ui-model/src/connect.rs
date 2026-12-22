@@ -163,6 +163,43 @@ pub fn band_action(
     }
 }
 
+/// 音楽鑑賞で、開始を主ボタンにする場所。1つしか返さないので、同時に2つにならない（DESIGN 2.1）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrimaryStart {
+    /// 上の帯の開始。
+    Band,
+    /// 接続のページの「この設定で開始」。
+    Page,
+}
+
+/// `unsaved` は、機器の一覧を読み終えて、保存した接続が無いと分かったか。
+/// 初めての開始に失敗すると停止中になるが、帯から始められる接続はまだ無いので、ページに残す。
+pub fn primary_start(phase: Phase, unsaved: bool) -> Option<PrimaryStart> {
+    match phase {
+        Phase::Unconfigured => Some(PrimaryStart::Page),
+        Phase::Stopped if unsaved => Some(PrimaryStart::Page),
+        Phase::Stopped => Some(PrimaryStart::Band),
+        Phase::Starting | Phase::Running | Phase::Stopping => None,
+    }
+}
+
+#[test]
+fn a_failed_first_start_keeps_the_primary_start_on_the_page() {
+    use crate::session::Event;
+
+    let first = Phase::LAUNCH.next(Event::NoSavedConfig);
+    assert_eq!(primary_start(first, true), Some(PrimaryStart::Page));
+    let failed = first.next(Event::StartRequested).next(Event::StartFailed);
+    assert_eq!(primary_start(failed, true), Some(PrimaryStart::Page));
+    // 保存した接続があれば、失敗しても帯からもう一度始められる。
+    let retry = Phase::Stopped
+        .next(Event::StartRequested)
+        .next(Event::StartFailed);
+    assert_eq!(primary_start(retry, false), Some(PrimaryStart::Band));
+    assert_eq!(primary_start(Phase::Running, false), None);
+    assert_eq!(primary_start(Phase::Starting, true), None);
+}
+
 #[test]
 fn start_immediately_only_runs_from_idle() {
     let mut change = Switch::default();

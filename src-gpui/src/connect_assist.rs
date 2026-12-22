@@ -108,6 +108,8 @@ pub struct StartContext<'a> {
     pub trial_active: bool,
     /// 動いている接続。停止中は保存した接続。
     pub saved: Option<&'a Saved>,
+    /// ページの開始を主ボタンにするか。
+    pub primary: bool,
     pub devices: &'a [Device],
     pub devices_state: DevicesState,
 }
@@ -494,15 +496,17 @@ impl ConnectAssist {
 
     /// 確認中・確認の結果・前回正常時との違い。出すものが無ければ `None`。
     /// 確認の入口と「再確認」は上の接続マップにあるので、ここには置かない。
+    /// `map_offers_pass` は、接続マップの次の1手が「通過を確認」か。そのときは結果のカードに同じボタンを重ねない。
     pub fn render_status(
         &self,
         lang: Lang,
         ctx: VerifyContext,
+        map_offers_pass: bool,
         restart: RestartNote,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> Option<AnyElement> {
         let pass = (self.pass_through != PassThroughUi::Idle).then(|| {
-            self.render_pass_card(lang, ctx, on_action.clone())
+            self.render_pass_card(lang, ctx, map_offers_pass, on_action.clone())
                 .into_any_element()
         });
         let probe = self.probe.as_ref().map(|probe| {
@@ -743,10 +747,22 @@ impl ConnectAssist {
         &self,
         lang: Lang,
         ctx: VerifyContext,
+        map_offers_pass: bool,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
         let can_start_pass =
             ctx.can_start_pass_through(self.probe_active() || self.pass_through_active());
+        let retry = (!map_offers_pass).then(|| {
+            let on_action = on_action.clone();
+            Button::new("music-pass-retry")
+                .label(core(lang, keys::MUSIC_MAP_ACTION_PASS))
+                .outline()
+                .small()
+                .disabled(!can_start_pass)
+                .on_click(move |_, window, cx| {
+                    on_action(AssistAction::StartPassThrough, window, cx)
+                })
+        });
         let mut pass_box = div()
             .flex()
             .flex_col()
@@ -762,19 +778,7 @@ impl ConnectAssist {
                 } else {
                     err.clone()
                 };
-                pass_box = pass_box.child(note(text)).child(
-                    Button::new("music-pass-start")
-                        .label(core(lang, keys::MUSIC_MAP_ACTION_PASS))
-                        .outline()
-                        .small()
-                        .disabled(!can_start_pass)
-                        .on_click({
-                            let on_action = on_action.clone();
-                            move |_, window, cx| {
-                                on_action(AssistAction::StartPassThrough, window, cx)
-                            }
-                        }),
-                );
+                pass_box = pass_box.child(note(text)).children(retry);
             }
             PassThroughUi::Starting { .. } => {
                 pass_box = pass_box.child(note(core(lang, keys::STARTING)));
@@ -846,19 +850,7 @@ impl ConnectAssist {
                     PassThroughAnswer::NoChange => keys::MUSIC_PASS_RESULT_NONE,
                     PassThroughAnswer::Unsure => keys::MUSIC_PASS_RESULT_UNSURE,
                 };
-                pass_box = pass_box.child(note(core(lang, key))).child(
-                    Button::new("music-pass-retry")
-                        .label(core(lang, keys::MUSIC_MAP_ACTION_PASS))
-                        .ghost()
-                        .small()
-                        .disabled(!can_start_pass)
-                        .on_click({
-                            let on_action = on_action.clone();
-                            move |_, window, cx| {
-                                on_action(AssistAction::StartPassThrough, window, cx)
-                            }
-                        }),
-                );
+                pass_box = pass_box.child(note(core(lang, key))).children(retry);
             }
         }
         card(core(lang, keys::MUSIC_PASS_TITLE), div(), pass_box).icon(IconName::Check)
@@ -1124,12 +1116,7 @@ fn render_start(
     on_action: impl Fn(AssistAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let reason = start_note(lang, &candidate, context.phase);
-    let button = music_start(
-        "music-assist-start",
-        lang,
-        context.phase,
-        context.saved.is_some(),
-    );
+    let button = music_start("music-assist-start", lang, context.phase, context.primary);
     let (button, action) = match candidate {
         CandidateStart::Ready(start) => (button, Some(AssistAction::Start(start))),
         CandidateStart::Manual(start) => (

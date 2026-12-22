@@ -61,7 +61,7 @@ use auralyn_ui_model::buffer_trial::{trial_start, BufferTrialSession, TrialPhase
 use auralyn_ui_model::chain::{self, Reductions};
 use auralyn_ui_model::channel_signal::Signal;
 use auralyn_ui_model::connect::{
-    band_action, switch_allows, BandAction, Input, Purpose, Switch, SYSTEM_ROUTING,
+    band_action, switch_allows, BandAction, Input, PrimaryStart, Purpose, Switch, SYSTEM_ROUTING,
 };
 use auralyn_ui_model::connect_map::{
     build_connection_map, ConnectionMapModel, HomeMapMode, MapContext, MapNodeAction,
@@ -2276,9 +2276,11 @@ impl MainView {
                 });
             }
         };
+        let map = self.connection_map_model(cx);
         let status = self.connect_assist.render_status(
             lang,
             self.verify_context(cx),
+            map.summary.next_step.action == Some(MapNodeAction::RunPassThroughTest),
             RestartNote::new(lang, self.phase, locked, trial_active),
             on_assist.clone(),
         );
@@ -2292,6 +2294,7 @@ impl MainView {
                         locked,
                         trial_active,
                         saved: self.connect.running.as_ref(),
+                        primary: self.connect.primary_start(self.phase) == Some(PrimaryStart::Page),
                         devices: self.connect.devices_slice(),
                         devices_state: self.connect.devices_state(),
                     },
@@ -2317,7 +2320,7 @@ impl MainView {
         );
         crate::part::stack()
             .child(crate::part::across(
-                self.render_connection_map_full(lang, cx),
+                self.render_connection_map_full(&map, lang, cx),
             ))
             .children(status.map(crate::part::across))
             .child(
@@ -3096,10 +3099,14 @@ impl MainView {
         }
     }
 
-    fn render_connection_map_full(&self, lang: Lang, cx: &mut Context<Self>) -> impl IntoElement {
-        let model = self.connection_map_model(cx);
+    fn render_connection_map_full(
+        &self,
+        model: &ConnectionMapModel,
+        lang: Lang,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let entity = cx.entity();
-        connect_map::render_full(&model, lang, move |action, window, cx| {
+        connect_map::render_full(model, lang, move |action, window, cx| {
             entity.update(cx, |this, cx| {
                 this.handle_map_action(action, window, cx);
             });
@@ -3685,6 +3692,11 @@ impl Render for MainView {
         let band = shell::band(
             shell::Band {
                 phase: self.phase,
+                primary: if self.music {
+                    self.connect.primary_start(self.phase) == Some(PrimaryStart::Band)
+                } else {
+                    self.phase == Phase::Stopped
+                },
                 show_elapsed: !self.music,
                 elapsed: self
                     .elapsed_shown
