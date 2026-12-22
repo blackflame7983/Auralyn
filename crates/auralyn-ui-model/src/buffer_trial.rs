@@ -649,7 +649,28 @@ impl BufferTrialSession {
         };
     }
 
-    /// 案内・失敗表示を閉じる、または音声停止時に初期化する。
+    /// この試行の開始か復元の応答を待っているか。
+    pub fn awaits(&self, trial_id: u64) -> bool {
+        match self.phase {
+            TrialPhase::StartingTrial { trial_id: id, .. }
+            | TrialPhase::RollingBack { trial_id: id } => id == trial_id,
+            _ => false,
+        }
+    }
+
+    /// 音声が止まった。応答を待っている試行と戻せる試行は、エンジンが元の構成を持っているので ID を残す。
+    pub fn on_audio_stopped(&mut self) {
+        if !matches!(
+            self.phase,
+            TrialPhase::StartingTrial { .. }
+                | TrialPhase::RollingBack { .. }
+                | TrialPhase::RollbackFailed { .. }
+        ) {
+            self.reset();
+        }
+    }
+
+    /// 案内・失敗表示を閉じる。
     pub fn reset(&mut self) {
         self.phase = TrialPhase::Idle;
     }
@@ -724,6 +745,30 @@ mod tests {
         session.on_rolled_back(id, Err(failed("gone", true, false)));
         assert_eq!(session.begin_rollback(), None);
         assert!(!session.is_freezing_lkg());
+    }
+
+    #[test]
+    fn a_stop_before_the_answer_keeps_the_trial_restorable() {
+        let mut session = BufferTrialSession::default();
+        let id = session.begin(128, 256, &sample_stats(12, 3, 5));
+        session.on_audio_stopped();
+        assert!(session.awaits(id));
+        assert!(!session.awaits(id + 1), "別の試行の応答");
+        session.on_trial_started(id, Err(failed("unplugged", false, true)), Instant::now());
+        assert_eq!(session.begin_rollback(), Some(id));
+        session.on_audio_stopped();
+        assert!(session.awaits(id));
+        session.on_rolled_back(id, Err(failed("unplugged", false, true)));
+        session.on_audio_stopped();
+        assert_eq!(session.begin_rollback(), Some(id));
+        session.on_rolled_back(id, Ok(()));
+
+        // 計測に入っていれば、止まったところで終える。
+        let id = session.begin(128, 256, &sample_stats(12, 3, 5));
+        let started = TrialStartOutcome::Started { actual_buffer: 256 };
+        session.on_trial_started(id, Ok(started), Instant::now());
+        session.on_audio_stopped();
+        assert_eq!(session.phase(), &TrialPhase::Idle);
     }
 
     #[test]

@@ -23,9 +23,15 @@ pub struct SourceHint {
 
 impl SourceHint {
     /// 届かない状態を測り、ホームに案内を出すかを返す。
-    /// アプリの音声を再生元にしているときは、アプリから直接受けるので出さない。
+    /// アプリの音声を再生元にしているときは、アプリから直接受けるので出さない。値が届かないだけのときも、
+    /// アプリの音を測れていないだけなので、無音とは数えない。
     pub fn update(&mut self, running: bool, from_app: bool, input: State, now: Instant) -> bool {
-        let quiet = running && matches!(input, State::Waiting | State::Stale | State::Silent);
+        let unheard = match input {
+            State::Silent => true,
+            State::Waiting | State::Stale => !from_app,
+            State::Stopped | State::Live => false,
+        };
+        let quiet = running && unheard;
         if !quiet {
             *self = Self::default();
             return false;
@@ -608,6 +614,12 @@ mod tests {
         assert!(hint.silent());
         hint.update(true, true, State::Live, at(6));
         assert!(!hint.silent());
+        // 値が届かない間は、測れていないだけで無音とは言わない。
+        for unmeasured in [State::Waiting, State::Stale] {
+            hint.update(true, true, unmeasured, at(10));
+            hint.update(true, true, unmeasured, at(20));
+            assert!(!hint.silent(), "{unmeasured:?}");
+        }
     }
 
     #[test]

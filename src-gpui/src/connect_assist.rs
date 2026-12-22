@@ -185,6 +185,8 @@ pub struct ConnectAssist {
     output: OutputGoal,
     /// かんたんから最後に頼んだ開始。
     guided: Option<GuidedStart>,
+    /// `guided` の開始の結果を待っている。
+    guided_pending: bool,
     pass_through: PassThroughUi,
     pass_through_route: Option<RouteKey>,
     next_test_id: u64,
@@ -213,6 +215,7 @@ impl ConnectAssist {
             sources: SourceChoices::default(),
             output: OutputGoal::CurrentActiveOutput,
             guided: None,
+            guided_pending: false,
             pass_through: PassThroughUi::Idle,
             pass_through_route: None,
             next_test_id: 1,
@@ -272,13 +275,23 @@ impl ConnectAssist {
             source: self.source.clone(),
             output: self.output.clone(),
         });
+        self.guided_pending = true;
     }
 
-    /// いまの選択が、動き始めた接続に効いているか。
-    pub fn choice_runs(&self, running: &Saved) -> bool {
-        self.guided
-            .as_ref()
-            .is_some_and(|guided| guided.settles(running, &self.source, &self.output))
+    /// 頼んだ開始が失敗した、または音声が止まった。
+    pub fn start_failed(&mut self) {
+        self.guided_pending = false;
+    }
+
+    /// 接続が動き始めた。かんたんから頼んだ開始の結果で、いまの選択に効いていれば `true`。
+    /// 帯などから始めたものは、前にかんたんで始めた接続と同じでも `false`。
+    pub fn choice_started(&mut self, running: Option<&Saved>) -> bool {
+        std::mem::take(&mut self.guided_pending)
+            && running
+                .zip(self.guided.as_ref())
+                .is_some_and(|(running, guided)| {
+                    guided.settles(running, &self.source, &self.output)
+                })
     }
 
     /// チャンネル探索・通過確認テスト中は LKG の自動記録を凍結する。
@@ -456,6 +469,7 @@ impl ConnectAssist {
     }
 
     pub fn on_audio_stopped(&mut self) {
+        self.start_failed();
         self.on_route_changed();
     }
 
@@ -524,10 +538,10 @@ impl ConnectAssist {
             .as_ref()
             .map(|app| app.key.as_str())
             .or_else(|| self.guided.as_ref()?.app_on(saved));
-        let chosen_session = self
-            .snapshot
-            .as_ref()
-            .and_then(|snap| app_to_record(snap, saved.input.as_deref(), selected));
+        let chosen_session = self.snapshot.as_ref().and_then(|snap| {
+            let device = saved.input.as_deref().filter(|_| saved.app.is_none());
+            app_to_record(snap, device, selected)
+        });
         let host = saved.host.clone();
         Some(KnownGoodRecord {
             recorded_at_unix_ms: now_ms,
@@ -1695,7 +1709,23 @@ mod tests {
         // 始めるのに失敗して、元の接続（DAC）が動いている。
         assist.starting(&start(device("HDMI", "HDMI", false)));
         assert_eq!(recorded(&assist, "DAC").as_deref(), Some("a"));
+        // 始まっても、b の音がケーブルへ流れるまでは記録しない。
+        assert_eq!(recorded(&assist, "HDMI").as_deref(), Some("a"));
+        assist.set_snapshot(EnvironmentSnapshot {
+            sessions: vec![session("a", "CABLE Input"), session("b", "CABLE Input")],
+            ..EnvironmentSnapshot::default()
+        });
         assert_eq!(recorded(&assist, "HDMI").as_deref(), Some("b"));
+
+        // 選択が済みになるのは、かんたんから頼んだ開始の結果だけ。
+        assert!(assist.choice_started(Some(&running("HDMI"))));
+        assert!(!assist.choice_started(Some(&running("HDMI"))), "帯から再開");
+        assist.starting(&start(device("HDMI", "HDMI", false)));
+        assist.start_failed();
+        assert!(
+            !assist.choice_started(Some(&running("HDMI"))),
+            "失敗のあと帯から開始"
+        );
     }
 
     #[test]

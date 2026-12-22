@@ -105,6 +105,8 @@ pub struct KnownGoodDiff {
 }
 
 /// 正常時の記録に残すアプリ。選んだアプリを優先し、無ければ今の入力へ流しているものが1つのときだけ選ぶ。
+/// `input_name` は音の集まる機器。アプリから直接取り込むときは `None` で、選んだアプリをそのまま使う。
+/// 機器から取り込むときは、選んだアプリでも、今の入力へ流していなければ使わない。
 pub fn app_to_record<'a>(
     snapshot: &'a EnvironmentSnapshot,
     input_name: Option<&str>,
@@ -117,7 +119,8 @@ pub fn app_to_record<'a>(
         .sessions
         .iter()
         .filter(|session| Some(session.app_key.as_str()) == selected_key)
-        .max_by_key(|session| (feeds(session), is_sounding(session)))
+        .filter(|session| input_name.is_none() || feeds(session))
+        .max_by_key(|session| is_sounding(session))
     {
         return Some(selected);
     }
@@ -593,6 +596,16 @@ mod tests {
         let selected = app_to_record(&sessions, INPUT, Some("amazon music.exe")).unwrap();
         assert_eq!(selected.name, "Amazon Music.exe");
         assert_eq!(selected.endpoint_name, "CABLE Input");
+        // 選んだアプリでも、今の入力へ流していなければ、流しているアプリを記録する。
+        let away = vec![session("chrome.exe", "Speakers", 0.3), music()];
+        assert_eq!(
+            recorded(away.clone(), Some("chrome.exe")).as_deref(),
+            Some("Amazon Music.exe")
+        );
+        // アプリから直接取り込むときは、出力先によらない。
+        let direct = with_sessions(away);
+        let selected = app_to_record(&direct, None, Some("chrome.exe")).unwrap();
+        assert_eq!(selected.endpoint_name, "Speakers");
     }
 
     #[test]

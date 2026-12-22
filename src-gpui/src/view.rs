@@ -1151,7 +1151,7 @@ impl MainView {
                     self.message = None;
                 }
                 self.advance(SessionEvent::Started);
-                if connection.is_some_and(|running| self.connect_assist.choice_runs(&running)) {
+                if self.connect_assist.choice_started(connection.as_ref()) {
                     self.connect_side.settle();
                 }
                 self.connect_assist.on_route_changed();
@@ -1170,9 +1170,14 @@ impl MainView {
                 self.reread_mix();
             }
             Notice::BufferTrialStarted { trial_id, result } => {
-                self.trial_answered(result.as_ref().err());
+                self.trial_answered(trial_id, result.as_ref().err());
+                let started = result.is_ok();
                 self.buffer_trial
                     .on_trial_started(trial_id, result, Instant::now());
+                if started && self.phase == Phase::Stopped {
+                    // 試行の音声は、応答が届く前に途切れている。
+                    self.buffer_trial.on_audio_stopped();
+                }
                 if self.buffer_trial.needs_stats_poll() {
                     self.trial_stats_polled = Instant::now();
                     self.engine.send(Command::ReadStats);
@@ -1183,7 +1188,7 @@ impl MainView {
                 self.engine.send(Command::ReadStats);
             }
             Notice::BufferTrialRolledBack { trial_id, result } => {
-                self.trial_answered(result.as_ref().err());
+                self.trial_answered(trial_id, result.as_ref().err());
                 self.buffer_trial.on_rolled_back(trial_id, result);
                 self.engine.send(Command::ReadStats);
             }
@@ -1487,6 +1492,7 @@ impl MainView {
         }
         if event == SessionEvent::StartFailed {
             self.connect.handoff.start_failed();
+            self.connect_assist.start_failed();
         }
         // 手で始めた・止めた・はじめての設定のあとは、自動では始めない。
         if matches!(
@@ -1594,9 +1600,7 @@ impl MainView {
         self.actual_buffer_size = None;
         self.actual_sample_rate = None;
         self.stability_warned = false;
-        if !matches!(self.buffer_trial.phase(), TrialPhase::RollbackFailed { .. }) {
-            self.buffer_trial.reset();
-        }
+        self.buffer_trial.on_audio_stopped();
         self.connect_assist.on_audio_stopped();
         if self.music {
             // 再生中の USB 抜去や StreamError 後もすぐ最新の機器状態を反映する。
@@ -1610,7 +1614,10 @@ impl MainView {
     }
 
     /// バッファ試行の応答が届いた。失敗なら、音声の状態を応答に合わせる。
-    fn trial_answered(&mut self, failure: Option<&TrialFailure>) {
+    fn trial_answered(&mut self, trial_id: u64, failure: Option<&TrialFailure>) {
+        if !self.buffer_trial.awaits(trial_id) {
+            return;
+        }
         self.restarting = false;
         if let Some(event) = failure.and_then(|failure| failure.settles(self.phase)) {
             self.advance(event);
