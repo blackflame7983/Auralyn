@@ -434,7 +434,7 @@ impl MainView {
             &connect.host,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.edited();
+                this.connect.app_edited();
                 this.connect.fill(window, cx);
                 cx.notify();
             },
@@ -454,7 +454,7 @@ impl MainView {
             &connect.source,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.edited();
+                this.connect.app_edited();
                 this.connect.devices_changed(window, cx);
                 // アプリの音声を選んだら、一覧をすぐ読む。
                 if this.connect.uses_app(cx) {
@@ -468,8 +468,16 @@ impl MainView {
             &connect.app,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.edited();
+                this.connect.app_edited();
                 this.connect.app_changed(window, cx);
+                cx.notify();
+            },
+        )
+        .detach();
+        cx.subscribe(
+            &connect.route,
+            |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
+                this.connect.app_edited();
                 cx.notify();
             },
         )
@@ -1115,6 +1123,7 @@ impl MainView {
             Notice::Started {
                 input,
                 output,
+                connection,
                 asio_pair,
                 buffer_size,
                 sample_rate,
@@ -1141,7 +1150,9 @@ impl MainView {
                     self.message = None;
                 }
                 self.advance(SessionEvent::Started);
-                self.connect_side.settle();
+                if connection.is_some_and(|running| self.connect_assist.choice_runs(&running)) {
+                    self.connect_side.settle();
+                }
                 self.connect_assist.on_route_changed();
                 if !matches!(
                     self.buffer_trial.phase(),
@@ -2783,6 +2794,7 @@ impl MainView {
                 };
                 self.connect_side.guided_used();
                 self.connect.discard_draft();
+                self.connect_assist.starting(&start);
                 self.connect_assist.on_route_changed();
                 if self.phase == Phase::Running {
                     self.restarting = true;

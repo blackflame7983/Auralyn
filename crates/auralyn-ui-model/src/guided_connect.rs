@@ -1,12 +1,12 @@
 //! 音楽鑑賞の接続のページ：「かんたん」と「詳細設定」のどちらを出すか、聴きたいアプリの候補の並び、おすすめの始め方。
 
 use auralyn_core::route_eval::{
-    is_sounding, DiagnosticCode, RouteCandidate, RouteKind, SourceGoal,
+    is_sounding, DiagnosticCode, OutputGoal, RouteCandidate, RouteKind, SourceGoal,
 };
 use auralyn_core::routing::{app_label, is_ambient_app, ActiveAppSession, EndpointId};
 
 use crate::connect::{
-    restart_blocker, same_as_saved, shares_device, Device, DevicesState, Input, Output, Purpose,
+    restart_blocker, same_connection, shares_device, Device, DevicesState, Input, Output, Purpose,
     RestartBlocker, Routing, Saved, StartWith,
 };
 use crate::mix::App;
@@ -186,7 +186,8 @@ impl CandidateStart {
         } else if phase != Phase::Running {
             return self;
         } else {
-            let unchanged = saved.is_some_and(|saved| same_as_saved(start, saved));
+            // おすすめは周波数とバッファを指定しないので、今の値のままとみなして接続だけを比べる。
+            let unchanged = saved.is_some_and(|saved| same_connection(start, saved));
             match restart_blocker(unchanged, locked) {
                 Some(RestartBlocker::Unchanged) => BlockedStart::Unchanged,
                 Some(RestartBlocker::Locked) => BlockedStart::Locked,
@@ -211,6 +212,32 @@ impl CandidateStart {
             }),
             CandidateStart::Manual(start) => Some(start),
             CandidateStart::Ready(_) | CandidateStart::Blocked(_) => None,
+        }
+    }
+}
+
+/// かんたんから最後に頼んだ開始と、そのときの選択。始まったかは、動いている接続と比べて決める
+/// （始めるのに失敗して元の接続へ戻った・帯から保存した接続を始めたときは、効いていない）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct GuidedStart {
+    pub start: StartWith,
+    pub source: SourceGoal,
+    pub output: OutputGoal,
+}
+
+impl GuidedStart {
+    /// いまの選択 `source`・`output` が、動いている接続 `running` に効いているか。
+    pub fn settles(&self, running: &Saved, source: &SourceGoal, output: &OutputGoal) -> bool {
+        same_connection(&self.start, running) && self.source == *source && self.output == *output
+    }
+
+    /// 動いている接続 `running` で聴くために選んだアプリのキー。
+    pub fn app_on(&self, running: &Saved) -> Option<&str> {
+        match &self.source {
+            SourceGoal::App { app_key, .. } if same_connection(&self.start, running) => {
+                Some(app_key)
+            }
+            _ => None,
         }
     }
 }
@@ -362,7 +389,7 @@ fn find_device(
 }
 
 /// 接続の欄へ引き継いだアプリ（キー）。起動中のアプリの一覧はあとから届くので、原音の出力先まで決まるか、
-/// 欄を手で変えるまで待つ。
+/// アプリの入力に関わる欄を手で変えるまで待つ。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PendingApp(Option<String>);
 
@@ -371,7 +398,7 @@ impl PendingApp {
         self.0 = Some(key);
     }
 
-    /// 欄を手で変えた・別の接続を始めた。あとから届く一覧で選択を替えない。
+    /// アプリの入力に関わる欄を手で変えた・別の接続を始めた。あとから届く一覧で選択を替えない。
     pub fn forget(&mut self) {
         self.0 = None;
     }
@@ -786,6 +813,18 @@ mod tests {
             assert_eq!(blocked(Phase::Running, saved, locked, trial), reason);
         }
 
+        // 始めたあとの接続には、エンジンが決めた周波数とバッファが入る。
+        let started = Saved {
+            sample_rate: Some(48_000),
+            buffer_size: Some(480),
+            routing: Some(Routing::default()),
+            ..running.clone()
+        };
+        assert_eq!(
+            blocked(Phase::Running, &started, false, false),
+            Some(BlockedStart::Unchanged)
+        );
+
         // 詳細設定へ移るだけなら、音は途切れないので止めない。
         let manual = CandidateStart::Manual(ManualStart::Insert {
             driver: devices()[0].clone(),
@@ -796,6 +835,41 @@ mod tests {
                 .guard(Phase::Running, Some(&other), true, true),
             manual
         );
+    }
+
+    #[test]
+    fn a_guided_choice_is_settled_only_when_its_connection_runs() {
+        let guided = GuidedStart {
+            start: cable_start(),
+            source: app_goal(),
+            output: OutputGoal::CurrentActiveOutput,
+        };
+        let started = Saved {
+            host: "WASAPI".into(),
+            input: Some(CABLE.into()),
+            input_id: Some("wasapi:{0.0.1}.{cable}".into()),
+            output: Some(DAC.into()),
+            output_id: Some("wasapi:{0.0.0}.{dac}".into()),
+            sample_rate: Some(48_000),
+            buffer_size: Some(480),
+            purpose: Purpose::Music,
+            ..Saved::default()
+        };
+        // 始めるのに失敗して戻った元の接続と、帯から始めた保存した接続。
+        let other = Saved {
+            output: Some("HDMI".into()),
+            output_id: Some("wasapi:{0.0.0}.{hdmi}".into()),
+            ..started.clone()
+        };
+        let current = (&app_goal(), &OutputGoal::CurrentActiveOutput);
+        assert!(guided.settles(&started, current.0, current.1));
+        assert!(!guided.settles(&other, current.0, current.1));
+        // 始めたあとに選び直していれば、同じ接続が始まり直しても、選び直したものは残す。
+        assert!(!guided.settles(&started, &SourceGoal::SystemBus, current.1));
+
+        // 選んだだけ・始められなかったアプリは、動いている接続のアプリではない。
+        assert_eq!(guided.app_on(&started), Some("key:Spotify.exe"));
+        assert_eq!(guided.app_on(&other), None);
     }
 
     #[test]

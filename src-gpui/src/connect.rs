@@ -68,7 +68,7 @@ pub struct ConnectPage {
     pub handoff: Handoff,
     /// 入力にするアプリと、その原音の出力先。アプリを選び直したら出力先を入れ直す（`MainView` が購読する）。
     pub app: Entity<Choices>,
-    route: Entity<Choices>,
+    pub route: Entity<Choices>,
     /// 最後に読んだ起動中のアプリ（配信ミックスのオケと同じ一覧）。
     apps: Vec<mix::App>,
     apps_failed: Option<String>,
@@ -130,20 +130,24 @@ impl ConnectPage {
     }
 
     /// 手動の変更を見守る欄。方式や機器と違い、ほかの候補の作り直しは要らない。
-    pub fn detail_choices(&self) -> [&Entity<Choices>; 6] {
+    pub fn detail_choices(&self) -> [&Entity<Choices>; 5] {
         [
             &self.rate,
             &self.buffer,
             &self.input_pair,
             &self.output_mode,
             &self.output_pair,
-            &self.route,
         ]
     }
 
     /// 使い道のほかの欄を手で変えた。
     pub fn edited(&mut self) {
         self.handoff.edited();
+    }
+
+    /// 接続方式・入力元・アプリ・原音の出力先を手で変えた。引き継いで待っていたアプリは、もう入れない。
+    pub fn app_edited(&mut self) {
+        self.edited();
         self.pending_app.forget();
     }
 
@@ -178,6 +182,7 @@ impl ConnectPage {
             .iter()
             .position(|listed| Some(listed) == host.as_ref());
         select(&self.host, row, window, cx);
+        let (rate, buffer) = self.shown_values(true, &self.host_name(cx), cx);
         self.refill(self.chosen_purpose(cx), false, window, cx);
         select(&self.source, Some(usize::from(input.is_none())), window, cx);
         for (state, device) in [(&self.input, input), (&self.output, output)] {
@@ -188,7 +193,8 @@ impl ConnectPage {
                 select(state, row, window, cx);
             }
         }
-        self.devices_changed(window, cx);
+        self.fill_values(rate, buffer, window, cx);
+        self.fill_routing(None, window, cx);
         let (routing, undecided) = match start {
             ManualStart::Devices { routing, .. } => (*routing, None),
             ManualStart::App { .. } => return Some(self.app.focus_handle(cx)),
@@ -304,12 +310,18 @@ impl ConnectPage {
         }
     }
 
+    /// 方式 `host` の欄に入れる周波数とバッファ（`Picks::values`）。
+    fn shown_values(&self, keep: bool, host: &str, cx: &App) -> (Option<u32>, Option<u32>) {
+        self.picks
+            .values(keep, host, self.values(cx), self.saved.as_ref())
+    }
+
     /// 選んでいる接続方式の機器を、マイクと出力先の選択肢に入れる。
     /// `keep` なら今の選択を保つ。そうでなければ、機器・周波数・バッファを保存した値から選び直す。
     fn refill(&mut self, purpose: Purpose, keep: bool, window: &mut Window, cx: &mut App) {
         let host = self.host_name(cx);
         let same = keep && self.picks.same_host(&host);
-        let values = same.then(|| self.values(cx));
+        let (rate, buffer) = self.shown_values(keep, &host, cx);
         let routing = (same && !self.input_pairs.is_empty()).then(|| self.routing(cx));
         let saved = self.saved.as_ref();
         let rows = self
@@ -325,12 +337,6 @@ impl ConnectPage {
                 .collect();
             set(state, names, selected, window, cx);
         }
-        let (rate, buffer) = values.unwrap_or_else(|| {
-            (
-                connect::saved_value(saved, &host, |s| s.sample_rate),
-                connect::saved_value(saved, &host, |s| s.buffer_size),
-            )
-        });
         // 一度入れたあと（機器の一覧の読み直し・接続方式の選び直し）は、選んでいた入力元を保つ。
         let app = if self.source.read(cx).selected_index(cx).is_none() {
             connect::starts_with_app(saved, &host)
@@ -460,20 +466,18 @@ impl ConnectPage {
         self.fill_apps(current, window, cx);
     }
 
-    /// アプリの選択肢を入れる。`current`（選んでいたアプリ）、無ければ保存したアプリがまだあれば選ぶ。
+    /// アプリの選択肢を入れる。`current`（選んでいたアプリ）などがまだあれば選ぶ（`Handoff::app_to_keep`）。
     fn fill_apps(
         &mut self,
         current: Option<(String, AppSource)>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        // 引き継いだアプリが見つからなくても、保存したアプリで埋めない。
         let handed = self.pending_app.resolve(&self.apps);
         let saved = self.saved.as_ref().and_then(|s| s.app.clone());
-        let keep = current
-            .as_ref()
-            .map(|(id, s)| (Some(id.as_str()), s))
-            .or(saved.as_ref().map(|s| (None, s)))
+        let keep = self
+            .handoff
+            .app_to_keep(current.as_ref(), saved.as_ref())
             .filter(|_| handed.is_none());
         let row = match handed {
             Some((app, _)) => app,

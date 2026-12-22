@@ -388,6 +388,8 @@ pub enum Notice {
     Started {
         input: Option<String>,
         output: Option<String>,
+        /// 動き始めた接続（始めるのに失敗して戻したときは、元の接続）。
+        connection: Option<Saved>,
         /// 動いている接続が ASIO の機器なら、その入力のペア（`connect::running_asio_pair`）。
         asio_pair: Option<[usize; 2]>,
         /// 実際に開始されたバッファサイズ（ASIO 固定バッファ照合・段階試行の基準値）。
@@ -1623,6 +1625,7 @@ impl Control {
         let _ = self.notices.send(Notice::Started {
             input,
             output,
+            connection: config.clone().map(saved_of),
             asio_pair,
             buffer_size,
             sample_rate,

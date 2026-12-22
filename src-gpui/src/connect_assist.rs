@@ -20,7 +20,7 @@ use auralyn_core::routing::{
 use auralyn_ui_model::channel_probe::{ChannelProbeSession, ProbeOutcome, ProbePhase, ProbeSample};
 use auralyn_ui_model::connect::{Device, DevicesState, Purpose, Saved, StartWith};
 use auralyn_ui_model::guided_connect::{
-    candidate_start, BlockedStart, CandidateStart, ManualStart, SourceChoices,
+    candidate_start, BlockedStart, CandidateStart, GuidedStart, ManualStart, SourceChoices,
 };
 use auralyn_ui_model::known_good::{
     FlowingGoodInput, FlowingGoodTracker, PassThroughUi, PASS_THROUGH_DURATION_SECS,
@@ -143,6 +143,8 @@ pub struct ConnectAssist {
     /// 「何を聴きたいですか？」の候補。
     sources: SourceChoices,
     output: OutputGoal,
+    /// かんたんから最後に頼んだ開始。
+    guided: Option<GuidedStart>,
     pass_through: PassThroughUi,
     pass_through_route: Option<RouteKey>,
     next_test_id: u64,
@@ -170,6 +172,7 @@ impl ConnectAssist {
             source: SourceGoal::SystemBus,
             sources: SourceChoices::default(),
             output: OutputGoal::CurrentActiveOutput,
+            guided: None,
             pass_through: PassThroughUi::Idle,
             pass_through_route: None,
             next_test_id: 1,
@@ -220,6 +223,22 @@ impl ConnectAssist {
 
     pub fn set_output(&mut self, output: OutputGoal) {
         self.output = output;
+    }
+
+    /// いまの選択での開始を頼んだ。
+    pub fn starting(&mut self, start: &StartWith) {
+        self.guided = Some(GuidedStart {
+            start: start.clone(),
+            source: self.source.clone(),
+            output: self.output.clone(),
+        });
+    }
+
+    /// いまの選択が、動き始めた接続に効いているか。
+    pub fn choice_runs(&self, running: &Saved) -> bool {
+        self.guided
+            .as_ref()
+            .is_some_and(|guided| guided.settles(running, &self.source, &self.output))
     }
 
     /// チャンネル探索・通過確認テスト中は LKG の自動記録を凍結する。
@@ -459,12 +478,12 @@ impl ConnectAssist {
                     && ep.is_default
             })
         });
-        // 動いている接続のアプリを、案内で選んだだけのアプリより優先する。
+        // かんたんで選んだだけのアプリは、動いている接続のアプリではない。
         let selected = saved
             .app
             .as_ref()
             .map(|app| app.key.as_str())
-            .or(selected_app(&self.source));
+            .or_else(|| self.guided.as_ref()?.app_on(saved));
         let chosen_session = self
             .snapshot
             .as_ref()
@@ -1346,8 +1365,9 @@ fn format_checklist_issue(
 mod tests {
     use super::{route_text, start_note, ConnectAssist, RouteKey, VerifyContext};
     use crate::i18n::Lang;
-    use auralyn_core::route_eval::PassThroughAnswer;
-    use auralyn_ui_model::connect::Device;
+    use auralyn_core::route_eval::{OutputGoal, PassThroughAnswer, SourceGoal};
+    use auralyn_core::routing::{ActiveAppSession, EndpointId, EnvironmentSnapshot, PeakReading};
+    use auralyn_ui_model::connect::{Device, Input, Purpose, Routing, Saved, StartWith};
     use auralyn_ui_model::guided_connect::{BlockedStart, CandidateStart, ManualStart};
     use auralyn_ui_model::session::Phase;
     use std::time::Instant;
@@ -1509,6 +1529,71 @@ mod tests {
             "バッファ試行中の通過確認で gpui_known_good.json を書き換えてはならない"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_app_picked_but_not_started_is_not_recorded_as_known_good() {
+        let dir = std::env::temp_dir().join(format!("auralyn-assist-app-{}", std::process::id()));
+        let mut assist = ConnectAssist::new(&dir, true);
+        let session = |name: &str, endpoint: &str| ActiveAppSession {
+            app_key: name.into(),
+            name: name.into(),
+            endpoint_id: EndpointId::from_raw_mmdevice_id(endpoint),
+            endpoint_name: endpoint.into(),
+            endpoint_muted: Some(false),
+            session_muted: Some(false),
+            peak: PeakReading::Measured { peak: 0.3 },
+        };
+        assist.set_snapshot(EnvironmentSnapshot {
+            sessions: vec![session("a", "CABLE Input"), session("b", "Speakers")],
+            ..EnvironmentSnapshot::default()
+        });
+        let device = |id: &str, name: &str, is_input| Device {
+            host: "WASAPI".into(),
+            id: Some(id.into()),
+            name: name.into(),
+            label: None,
+            is_input,
+            is_default: false,
+            channels: 2,
+            rates: None,
+            buffers: None,
+        };
+        let start = |output: Device| StartWith {
+            input: Input::Device(device("cable", "CABLE Output", true)),
+            purpose: Purpose::Music,
+            output,
+            sample_rate: None,
+            buffer_size: None,
+            routing: Routing::default(),
+        };
+        let running = |output: &str| Saved {
+            host: "WASAPI".into(),
+            input: Some("CABLE Output".into()),
+            input_id: Some("cable".into()),
+            output: Some(output.into()),
+            output_id: Some(output.into()),
+            sample_rate: Some(48_000),
+            buffer_size: Some(480),
+            purpose: Purpose::Music,
+            ..Saved::default()
+        };
+        let recorded = |assist: &ConnectAssist, output: &str| {
+            assist
+                .build_record(Some(&running(output)), None)
+                .and_then(|record| record.active_app_name)
+        };
+        assist.set_source(SourceGoal::App {
+            app_key: "b".into(),
+            app_name: "b".into(),
+        });
+        assist.set_output(OutputGoal::CurrentActiveOutput);
+        assert_eq!(recorded(&assist, "DAC").as_deref(), Some("a"));
+
+        // 始めるのに失敗して、元の接続（DAC）が動いている。
+        assist.starting(&start(device("HDMI", "HDMI", false)));
+        assert_eq!(recorded(&assist, "DAC").as_deref(), Some("a"));
+        assert_eq!(recorded(&assist, "HDMI").as_deref(), Some("b"));
     }
 
     #[test]

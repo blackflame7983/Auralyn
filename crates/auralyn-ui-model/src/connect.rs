@@ -330,6 +330,22 @@ impl Handoff {
         matches!(self.start, SetupStart::Edited | SetupStart::Draft)
     }
 
+    /// アプリの一覧を入れ直すときに選び直すアプリ（候補の id と音の元）。選んでいたもの、無ければ保存したもの。
+    /// 下書きの間は、選んでいないアプリを保存したアプリで埋めない（選んだつもりのない音で始めないように）。
+    pub fn app_to_keep<'a>(
+        &self,
+        current: Option<&'a (String, AppSource)>,
+        saved: Option<&'a AppSource>,
+    ) -> Option<(Option<&'a str>, &'a AppSource)> {
+        current
+            .map(|(id, source)| (Some(id.as_str()), source))
+            .or_else(|| {
+                saved
+                    .filter(|_| !self.keeps_draft())
+                    .map(|source| (None, source))
+            })
+    }
+
     /// 「はじめての設定」で使い道を選んだ。接続の画面の選択はまだ変えない。
     pub fn pick(&mut self, purpose: Purpose) {
         self.picked = Some(purpose);
@@ -404,6 +420,25 @@ impl Picks {
             let choices = of_host(devices, host, is_input);
             let row = label.and_then(|label| labels(&choices).iter().position(|l| l == label));
             choice.sync(row, &choices);
+        }
+    }
+
+    /// 方式 `host` の欄に入れる周波数とバッファ（`None` は自動）。`keep` なら、欄の方式が同じ範囲で今の欄の値
+    /// `shown` を保つ。そうでなければ保存した値。機器を入れ直す前に呼ぶ。
+    pub fn values(
+        &self,
+        keep: bool,
+        host: &str,
+        shown: (Option<u32>, Option<u32>),
+        saved: Option<&Saved>,
+    ) -> (Option<u32>, Option<u32>) {
+        if keep && self.same_host(host) {
+            shown
+        } else {
+            (
+                saved_value(saved, host, |s| s.sample_rate),
+                saved_value(saved, host, |s| s.buffer_size),
+            )
         }
     }
 
@@ -914,9 +949,16 @@ fn is_saved_device(id: Option<&str>, name: Option<&str>, device: &Device) -> boo
 }
 
 /// 選んだ開始が、保存した接続（最後に始めた＝動いている接続）と同じか。
+pub fn same_as_saved(start: &StartWith, saved: &Saved) -> bool {
+    same_connection(start, saved)
+        && start.sample_rate == saved.sample_rate
+        && start.buffer_size == saved.buffer_size
+}
+
+/// 選んだ開始が、保存した接続と同じ機器・割り当て・使い道か。周波数とバッファは比べない。
 /// アプリの候補 id は一覧を読み直すと変わるので、アプリはキーと出力先で比べる。
 /// 保存に無い値（ASIO の割り当てが無い、など）は違うものとして扱い、始め直しを止めない。
-pub fn same_as_saved(start: &StartWith, saved: &Saved) -> bool {
+pub fn same_connection(start: &StartWith, saved: &Saved) -> bool {
     let input = match &start.input {
         Input::Device(input) => {
             saved.app.is_none()
@@ -941,8 +983,6 @@ pub fn same_as_saved(start: &StartWith, saved: &Saved) -> bool {
             saved.output.as_deref(),
             &start.output,
         )
-        && start.sample_rate == saved.sample_rate
-        && start.buffer_size == saved.buffer_size
 }
 
 /// 動いている接続を始め直せない理由。
@@ -1741,6 +1781,57 @@ mod tests {
             ..start.clone()
         };
         assert!(!same_as_saved(&auto, &saved));
+    }
+
+    #[test]
+    fn a_draft_keeps_its_values_within_the_same_host() {
+        let saved = Saved {
+            host: "WASAPI".into(),
+            sample_rate: Some(48_000),
+            buffer_size: Some(480),
+            ..Saved::default()
+        };
+        let mut picks = Picks::default();
+        let shown = (None, Some(1024));
+        let from_saved = (Some(48_000), Some(480));
+        // まだ欄に何も入れていない。
+        assert_eq!(
+            picks.values(true, "WASAPI", shown, Some(&saved)),
+            from_saved
+        );
+        picks.refresh(false, &[], "WASAPI", Purpose::Music, Some(&saved));
+        assert_eq!(picks.values(true, "WASAPI", shown, Some(&saved)), shown);
+        assert_eq!(
+            picks.values(false, "WASAPI", shown, Some(&saved)),
+            from_saved
+        );
+        assert_eq!(
+            picks.values(true, "ASIO", shown, Some(&saved)),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn a_draft_never_fills_an_unselected_app_from_the_saved_one() {
+        let source = |key: &str| AppSource {
+            key: key.into(),
+            name: key.into(),
+            route: "Speaker".into(),
+        };
+        let (saved, picked) = (source("a"), ("1".to_owned(), source("b")));
+        let mut handoff = Handoff::default();
+        assert_eq!(
+            handoff.app_to_keep(None, Some(&saved)),
+            Some((None, &saved))
+        );
+        handoff.drafted();
+        // 出力先など、アプリに関わらない欄を直しても下書きのまま。
+        handoff.edited();
+        assert_eq!(handoff.app_to_keep(None, Some(&saved)), None);
+        assert_eq!(
+            handoff.app_to_keep(Some(&picked), Some(&saved)),
+            Some((Some("1"), &picked.1))
+        );
     }
 
     #[test]
