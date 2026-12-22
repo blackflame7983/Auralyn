@@ -765,6 +765,7 @@ pub mod keys {
     pub const SCAN_FOUND: &str = "pluginBrowser.found";
     pub const SCAN_ADD_IN_EFFECTS: &str = "pluginBrowser.addInEffects";
     pub const SCAN_NONE_INSTALLED: &str = "pluginBrowser.noneInstalled";
+    pub const SCAN_CHECK_FOLDERS: &str = "pluginBrowser.checkFolders";
     pub const USAGE_LOAD: &str = "gpuiShell.usageLoad";
     pub const USAGE_SWITCH_DEVICES: &str = "purpose.switchDevices";
     pub const MUSIC_PLAYBACK: &str = "music.playback";
@@ -1039,7 +1040,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 1025] = [
+    pub static ALL: [&str; 1026] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1844,6 +1845,7 @@ pub mod keys {
         SCAN_FOUND,
         SCAN_ADD_IN_EFFECTS,
         SCAN_NONE_INSTALLED,
+        SCAN_CHECK_FOLDERS,
         USAGE_LOAD,
         USAGE_SWITCH_DEVICES,
         MUSIC_PLAYBACK,

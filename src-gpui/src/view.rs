@@ -1288,6 +1288,9 @@ impl MainView {
                 answered,
             } => self.sound.limiter(limit).set(peak, answered, window, cx),
             Notice::Measurement(reading) => self.sound.measure.set(reading),
+            Notice::Catalog(_) if self.vst.restart_scan() => {
+                self.engine.send(Command::ScanPlugins);
+            }
             Notice::Catalog(Ok(catalog)) => {
                 for failure in &catalog.failures {
                     log::info!(
@@ -2470,20 +2473,19 @@ impl MainView {
             // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
             Section::Plugins => crate::part::columns(
                 crate::part::stack()
-                    .child(
-                        self.vst.render_scan(lang, send.clone()).children(
-                            self.vst.render_scan_result(
-                                lang,
-                                self.candidates.len(),
-                                move |_, cx| {
-                                    entity.update(cx, |this, cx| {
-                                        this.open_effect_part(EffectPart::Vst);
-                                        cx.notify();
-                                    })
-                                },
-                            ),
+                    .child(self.vst.render_scan(lang, send.clone()).children(
+                        self.vst.render_scan_result(
+                            lang,
+                            self.candidates.len(),
+                            self.scan_folders.skipped(),
+                            move |_, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.open_effect_part(EffectPart::Vst);
+                                    cx.notify();
+                                })
+                            },
                         ),
-                    )
+                    ))
                     .children(self.vst.render_failures(lang, send.clone())),
                 crate::part::stack()
                     .child(
@@ -3201,8 +3203,10 @@ impl MainView {
         ) {
             self.connect_assist.on_route_changed();
         }
-        if matches!(command, Command::ScanPlugins | Command::RetryPluginScan(_)) {
-            self.vst.scan_started();
+        if matches!(command, Command::ScanPlugins | Command::RetryPluginScan(_))
+            && !self.vst.request_scan()
+        {
+            return;
         }
         if matches!(command, Command::ApplyProfile { .. }) {
             self.applying_preset = true;

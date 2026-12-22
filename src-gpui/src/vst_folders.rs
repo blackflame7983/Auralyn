@@ -125,6 +125,11 @@ impl ScanFolders {
         self.skipped = skipped;
     }
 
+    /// 前のスキャンで探さなかった追加のフォルダーの数。
+    pub fn skipped(&self) -> usize {
+        self.skipped.len()
+    }
+
     fn issue(&self, path: &str) -> Option<&'static str> {
         let key = scan_folders::key(path);
         self.skipped

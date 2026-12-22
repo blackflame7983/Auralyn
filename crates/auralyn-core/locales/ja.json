@@ -702,6 +702,7 @@
   "pluginBrowser.found": "VSTが{count}件見つかりました",
   "pluginBrowser.addInEffects": "エフェクトで追加",
   "pluginBrowser.noneInstalled": "VSTが見つかりません。使うには、VST3のプラグインをパソコンに入れてから「{refresh}」を押してください。標準以外の場所に入れたときは、「{folders}」に足してください。",
+  "pluginBrowser.checkFolders": "VSTが見つかりません。探せなかったフォルダーがあります。「{folders}」で場所を確かめてから「{refresh}」を押してください。",
   "rack.card.enable": "{arg0}を有効にする",
   "rack.card.gainAccessible": "{arg0}の音量",
   "rack.card.muteAccessible": "{arg0}をミュート",

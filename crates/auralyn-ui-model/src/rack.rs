@@ -30,9 +30,34 @@ pub enum Scan {
     #[default]
     NotYet,
     Scanning,
+    /// 探している間に、もう一度頼まれた（探すフォルダーを変えたなど）。
+    Queued,
     Finished,
     /// 最後まで探せなかった。
     Failed,
+}
+
+impl Scan {
+    /// 探すよう頼む。今すぐ始めるなら `true`。
+    /// ホストは同時に1つしか探せないので、探している間に頼まれた分は、終わったあとの1回にまとめる。
+    pub fn request(&mut self) -> bool {
+        let start = !self.scanning();
+        *self = if start { Scan::Scanning } else { Scan::Queued };
+        start
+    }
+
+    /// 結果が届いた。頼まれていた探し直しを始めるなら `true`（届いたのは変える前の構成の結果なので、出さない）。
+    pub fn restart(&mut self) -> bool {
+        let queued = *self == Scan::Queued;
+        if queued {
+            *self = Scan::Scanning;
+        }
+        queued
+    }
+
+    pub fn scanning(self) -> bool {
+        matches!(self, Scan::Scanning | Scan::Queued)
+    }
 }
 
 /// 探し終えたあとに出す、次の1手。
@@ -42,12 +67,21 @@ pub enum ScanResult {
     Found(usize),
     /// 1件も無い。VST3 を入れるか、入れた場所を足す必要がある。
     NoneInstalled,
+    /// 1件も無いが、探せなかったフォルダーがある。入っていないとは言えない。
+    CheckFolders,
 }
 
 /// 探し終えたあとに出すこと。探せなかったときは、前の一覧の件数を今の結果のように出さない。
 /// 見つかったものがすべて読み込めなかったときは、無いとは言わない（理由は「読み込めなかった VST」に出る）。
-pub fn scan_result(scan: Scan, found: usize, failures: usize) -> Option<ScanResult> {
+/// `skipped` は、見つからない・使えないために探さなかったフォルダーの数。
+pub fn scan_result(
+    scan: Scan,
+    found: usize,
+    failures: usize,
+    skipped: usize,
+) -> Option<ScanResult> {
     match (scan, found, failures) {
+        (Scan::Finished, 0, 0) if skipped > 0 => Some(ScanResult::CheckFolders),
         (Scan::Finished, 0, 0) => Some(ScanResult::NoneInstalled),
         (Scan::Finished, 1.., _) => Some(ScanResult::Found(found)),
         _ => None,
@@ -315,20 +349,49 @@ mod tests {
     }
 
     #[test]
+    fn requests_during_a_scan_run_once_after_it_ends() {
+        let mut scan = Scan::default();
+        assert!(scan.request());
+        assert!(!scan.restart(), "頼まれていなければ、届いた結果を出す");
+        // 探している間に、探すフォルダーを2回変えた。
+        assert!(!scan.request());
+        assert!(!scan.request());
+        assert!(scan.scanning());
+        assert_eq!(scan_result(scan, 3, 0, 0), None);
+        assert!(scan.restart());
+        assert!(scan.scanning());
+        assert!(!scan.restart());
+        scan = Scan::Finished;
+        assert!(scan.request());
+    }
+
+    #[test]
+    fn an_unusable_folder_is_checked_before_installing_anything() {
+        assert_eq!(
+            scan_result(Scan::Finished, 0, 0, 1),
+            Some(ScanResult::CheckFolders)
+        );
+        assert_eq!(
+            scan_result(Scan::Finished, 3, 0, 1),
+            Some(ScanResult::Found(3))
+        );
+    }
+
+    #[test]
     fn only_a_finished_scan_says_what_it_found() {
         assert_eq!(
-            scan_result(Scan::Finished, 3, 1),
+            scan_result(Scan::Finished, 3, 1, 0),
             Some(ScanResult::Found(3))
         );
         assert_eq!(
-            scan_result(Scan::Finished, 0, 0),
+            scan_result(Scan::Finished, 0, 0, 0),
             Some(ScanResult::NoneInstalled)
         );
         // 見つかったが読み込めなかっただけなら、入れるようには勧めない。
-        assert_eq!(scan_result(Scan::Finished, 0, 2), None);
+        assert_eq!(scan_result(Scan::Finished, 0, 2, 0), None);
         for scan in [Scan::NotYet, Scan::Scanning, Scan::Failed] {
-            assert_eq!(scan_result(scan, 3, 0), None, "{scan:?}");
-            assert_eq!(scan_result(scan, 0, 0), None, "{scan:?}");
+            assert_eq!(scan_result(scan, 3, 0, 0), None, "{scan:?}");
+            assert_eq!(scan_result(scan, 0, 0, 0), None, "{scan:?}");
         }
     }
 

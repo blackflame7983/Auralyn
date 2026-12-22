@@ -702,6 +702,7 @@
   "pluginBrowser.found": "VSTs found: {count}",
   "pluginBrowser.addInEffects": "Add in Effects",
   "pluginBrowser.noneInstalled": "No VSTs found. Install a VST3 plugin on this PC, then choose “{refresh}”. If you installed it outside the standard folders, add its location under “{folders}”.",
+  "pluginBrowser.checkFolders": "No VSTs found, and some folders couldn’t be searched. Check them under “{folders}”, then choose “{refresh}”.",
   "rack.card.enable": "Enable {arg0}",
   "rack.card.gainAccessible": "{arg0} volume",
   "rack.card.muteAccessible": "Mute {arg0}",

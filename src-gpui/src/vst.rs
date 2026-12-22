@@ -220,8 +220,14 @@ impl VstPage {
         self.scan == Scan::NotYet
     }
 
-    pub fn scan_started(&mut self) {
-        self.scan = Scan::Scanning;
+    /// 探すよう頼む。今すぐ始めるなら `true`（`Scan::request`）。
+    pub fn request_scan(&mut self) -> bool {
+        self.scan.request()
+    }
+
+    /// 結果が届いた。頼まれていた探し直しを始めるなら `true`（`Scan::restart`）。
+    pub fn restart_scan(&mut self) -> bool {
+        self.scan.restart()
     }
 
     /// 並びを替え、音量のスライダーをエンジンの値に合わせる。`send` はスライダーの音量の送り先。
@@ -280,7 +286,7 @@ impl VstPage {
     }
 
     pub fn scanning(&self) -> bool {
-        self.scan == Scan::Scanning
+        self.scan.scanning()
     }
 
     pub fn scan_failed(&mut self) {
@@ -536,15 +542,27 @@ impl VstPage {
             })
     }
 
-    /// 探し終えたあとの次の1手（音楽鑑賞のプラグイン管理）。`found` は見つかった候補の数、`on_add` はエフェクトを開く。
+    /// 探し終えたあとの次の1手（音楽鑑賞のプラグイン管理）。`found` は見つかった候補の数、
+    /// `skipped` は探さなかったフォルダーの数、`on_add` はエフェクトを開く。
     pub fn render_scan_result(
         &self,
         lang: Lang,
         found: usize,
+        skipped: usize,
         on_add: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Option<impl IntoElement> {
+        let next_step = |key| {
+            div().text_sm().child(core_with(
+                lang,
+                key,
+                &[
+                    ("refresh", &core(lang, keys::VST_REFRESH)),
+                    ("folders", &core(lang, keys::SCAN_FOLDERS)),
+                ],
+            ))
+        };
         Some(
-            match rack::scan_result(self.scan, found, self.failures.len())? {
+            match rack::scan_result(self.scan, found, self.failures.len(), skipped)? {
                 ScanResult::Found(count) => div()
                     .flex()
                     .flex_wrap()
@@ -559,14 +577,8 @@ impl VstPage {
                             .small()
                             .on_click(move |_, window, cx| on_add(window, cx)),
                     ),
-                ScanResult::NoneInstalled => div().text_sm().child(core_with(
-                    lang,
-                    keys::SCAN_NONE_INSTALLED,
-                    &[
-                        ("refresh", &core(lang, keys::VST_REFRESH)),
-                        ("folders", &core(lang, keys::SCAN_FOLDERS)),
-                    ],
-                )),
+                ScanResult::NoneInstalled => next_step(keys::SCAN_NONE_INSTALLED),
+                ScanResult::CheckFolders => next_step(keys::SCAN_CHECK_FOLDERS),
             },
         )
     }
