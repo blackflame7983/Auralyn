@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use auralyn_ui_model::rack::{self, Candidate};
+use auralyn_ui_model::rack::{self, Candidate, Scan, ScanResult};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -193,8 +193,7 @@ pub struct VstPage {
     rack: Vec<Slot>,
     gains: Gains,
     catalog: Entity<Choices>,
-    /// 候補を探している。`None` はまだ一度も探していない。
-    scanning: Option<bool>,
+    scan: Scan,
     /// 直前のスキャンで読み込めなかった VST。
     failures: Vec<rack::ScanFailure>,
     /// 選んだ候補の詳細の開閉（普段は畳む）。
@@ -210,7 +209,7 @@ impl VstPage {
             rack: Vec::new(),
             gains: Gains::default(),
             catalog: new_catalog(window, cx),
-            scanning: None,
+            scan: Scan::NotYet,
             failures: Vec::new(),
             details: Fold::default(),
         }
@@ -218,11 +217,11 @@ impl VstPage {
 
     /// 開いたとき、まだ探していなければ候補を探す。
     pub fn needs_scan(&self) -> bool {
-        self.scanning.is_none()
+        self.scan == Scan::NotYet
     }
 
     pub fn scan_started(&mut self) {
-        self.scanning = Some(true);
+        self.scan = Scan::Scanning;
     }
 
     /// 並びを替え、音量のスライダーをエンジンの値に合わせる。`send` はスライダーの音量の送り先。
@@ -254,7 +253,7 @@ impl VstPage {
 
     /// スキャンの結果が届いた（候補は `refill` で入れる）。
     pub fn scan_done(&mut self) {
-        self.scanning = Some(false);
+        self.scan = Scan::Finished;
     }
 
     /// 読み込めなかった VST を、届いたスキャンの結果に替える。
@@ -281,11 +280,11 @@ impl VstPage {
     }
 
     pub fn scanning(&self) -> bool {
-        self.scanning == Some(true)
+        self.scan == Scan::Scanning
     }
 
     pub fn scan_failed(&mut self) {
-        self.scanning = Some(false);
+        self.scan = Scan::Failed;
     }
 
     /// ホームの右の列の先頭に置く短い一覧：通す・外すと編集だけ。足す・並べ替えるのは VST の画面で。
@@ -325,7 +324,7 @@ impl VstPage {
     /// 狭い窓で1列に折り返しても、足す操作が並びより先に（Tab でも先に）来るよう、並びのカードの先頭に置く。
     /// `on_favorite` は、並びの行の VST のファイルをお気に入りに足す・外す。
     /// `on_open_plugins` が `Some`（音楽鑑賞）のときは、右列の再スキャンカードを置かず、
-    /// 検索欄の横に再スキャンのアイコンボタンと、異常時だけの短い案内をここへ集約する。
+    /// 検索欄の横に再スキャンのアイコンボタンと「探すフォルダー」への入口、異常時だけの短い案内をここへ集約する。
     pub fn render(
         &self,
         lang: Lang,
@@ -335,7 +334,7 @@ impl VstPage {
         on_favorite: impl Fn(&str, &mut Window, &mut App) + 'static,
         on_open_plugins: Option<OnOpenPlugins>,
     ) -> impl IntoElement {
-        let scanning = self.scanning == Some(true);
+        let scanning = self.scanning();
         let chosen = self.catalog.read(cx).selected_value().cloned();
         let favoriting = Favoriting {
             favorites,
@@ -424,6 +423,15 @@ impl VstPage {
                                 .accessibility_label(core(lang, keys::VST_REFRESH))
                                 .on_click(move |_, _, cx| send(Command::ScanPlugins, cx)),
                         )
+                    })
+                    .when_some(on_open_plugins, |this, open| {
+                        this.child(
+                            Button::new("vst-open-folders")
+                                .label(core(lang, keys::SCAN_FOLDERS))
+                                .icon(IconName::FolderSearch)
+                                .outline()
+                                .on_click(move |_, window, cx| open(window, cx)),
+                        )
                     }),
             )
             .when(compact_scan && (has_missing || failure_count > 0), |this| {
@@ -447,21 +455,15 @@ impl VstPage {
                         .when(failure_count > 0, |this| {
                             this.child(
                                 div()
+                                    .flex_1()
+                                    .min_w(color::width("flex-min"))
                                     .text_xs()
                                     .text_color(color::warning())
-                                    .child(core(lang, keys::VST_FAILED_TITLE)),
-                            )
-                            .when_some(
-                                on_open_plugins.clone(),
-                                |this, open| {
-                                    this.child(
-                                        Button::new("vst-open-plugins-settings")
-                                            .label(core(lang, keys::PLUGINS_TITLE))
-                                            .outline()
-                                            .small()
-                                            .on_click(move |_, window, cx| open(window, cx)),
-                                    )
-                                },
+                                    .child(core_with(
+                                        lang,
+                                        keys::VST_FAILED_WHERE,
+                                        &[("folders", &core(lang, keys::SCAN_FOLDERS))],
+                                    )),
                             )
                         }),
                 )
@@ -491,9 +493,9 @@ impl VstPage {
             })
     }
 
-    /// VST のページの右の先頭：候補を探し直す・その様子・読めていない VST を読み直す。
-    pub fn render_scan(&self, lang: Lang, send: OnCommand) -> impl IntoElement {
-        let scanning = self.scanning == Some(true);
+    /// 候補を探し直す・その様子・読めていない VST を読み直す（声は VST のページの右の先頭、音楽鑑賞はプラグイン管理の先頭）。
+    pub fn render_scan(&self, lang: Lang, send: OnCommand) -> Div {
+        let scanning = self.scanning();
         crate::part::panel()
             .child(
                 div()
@@ -534,12 +536,47 @@ impl VstPage {
             })
     }
 
+    /// 探し終えたあとの次の1手（音楽鑑賞のプラグイン管理）。`found` は見つかった候補の数、`on_add` はエフェクトを開く。
+    pub fn render_scan_result(
+        &self,
+        lang: Lang,
+        found: usize,
+        on_add: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Option<impl IntoElement> {
+        Some(
+            match rack::scan_result(self.scan, found, self.failures.len())? {
+                ScanResult::Found(count) => div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(core_with(lang, keys::SCAN_FOUND, &[("count", &count)]))
+                    .child(
+                        Button::new("vst-add-in-effects")
+                            .label(core(lang, keys::SCAN_ADD_IN_EFFECTS))
+                            .outline()
+                            .small()
+                            .on_click(move |_, window, cx| on_add(window, cx)),
+                    ),
+                ScanResult::NoneInstalled => div().text_sm().child(core_with(
+                    lang,
+                    keys::SCAN_NONE_INSTALLED,
+                    &[
+                        ("refresh", &core(lang, keys::VST_REFRESH)),
+                        ("folders", &core(lang, keys::SCAN_FOLDERS)),
+                    ],
+                )),
+            },
+        )
+    }
+
     /// 読み込めなかった VST の一覧。1つずつ調べ直せる（スキャン中は押せない）。無ければ出さない。
     pub fn render_failures(&self, lang: Lang, send: OnCommand) -> Option<impl IntoElement> {
         if self.failures.is_empty() {
             return None;
         }
-        let scanning = self.scanning == Some(true);
+        let scanning = self.scanning();
         let rows = self.failures.iter().enumerate().map(|(index, failure)| {
             let (reason, detail) = failure_reason(&failure.reason);
             let retry = {

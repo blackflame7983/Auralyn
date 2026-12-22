@@ -2091,7 +2091,7 @@ impl MainView {
                 .child(self.vst.render_scan(lang, send.clone()))
                 .child(
                     self.scan_folders
-                        .render(lang, self.vst.scanning(), send.clone()),
+                        .render(lang, false, self.vst.scanning(), send.clone()),
                 )
                 .children(self.vst.render_failures(lang, send)),
         )
@@ -2448,14 +2448,27 @@ impl MainView {
             // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
             Section::Plugins => crate::part::columns(
                 crate::part::stack()
-                    .child(self.vst.render_scan(lang, send.clone()))
+                    .child(
+                        self.vst.render_scan(lang, send.clone()).children(
+                            self.vst.render_scan_result(
+                                lang,
+                                self.candidates.len(),
+                                move |_, cx| {
+                                    entity.update(cx, |this, cx| {
+                                        this.open_effect_part(EffectPart::Vst);
+                                        cx.notify();
+                                    })
+                                },
+                            ),
+                        ),
+                    )
                     .children(self.vst.render_failures(lang, send.clone())),
                 crate::part::stack()
                     .child(
                         self.scan_folders
-                            .render(lang, self.vst.scanning(), send.clone()),
+                            .render(lang, true, self.vst.scanning(), send.clone()),
                     )
-                    .child(settings::plugins(lang, self.cleared.as_ref(), send)),
+                    .child(settings::plugins(lang, true, self.cleared.as_ref(), send)),
             )
             .into_any_element(),
             Section::General | Section::Appearance => {
@@ -2583,7 +2596,7 @@ impl MainView {
                             .child(diagnostics),
                         crate::part::stack()
                             .child(mix_diagnostics())
-                            .child(settings::plugins(lang, self.cleared.as_ref(), send)),
+                            .child(settings::plugins(lang, false, self.cleared.as_ref(), send)),
                     )
                     .into_any_element()
                 }

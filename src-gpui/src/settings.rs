@@ -790,29 +790,38 @@ pub fn mix_diagnostics(lang: Lang, mix: &diagnostics::Mix, fold: &Fold) -> impl 
 }
 
 /// 読み込みを止めた VST のリセット。`cleared` は直前の結果（失敗なら理由）。
+/// 音楽鑑賞では「プラグイン管理」がタブの名前なので、カードは中身の名前にする。
 pub fn plugins(
     lang: Lang,
+    music: bool,
     cleared: Option<&Result<(), String>>,
     send: OnCommand,
 ) -> impl IntoElement {
+    let title = if music {
+        keys::EXCL_TITLE
+    } else {
+        keys::PLUGINS_TITLE
+    };
     card(
-        core(lang, keys::PLUGINS_TITLE),
+        core(lang, title),
         div(),
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                with_hint(
-                    "exclusions-hint",
-                    lang,
-                    core(lang, keys::EXCL_LEAD),
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(core(lang, keys::EXCL_TITLE)),
+            .when(!music, |this| {
+                this.child(
+                    with_hint(
+                        "exclusions-hint",
+                        lang,
+                        core(lang, keys::EXCL_LEAD),
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(core(lang, keys::EXCL_TITLE)),
+                    )
+                    .text_sm(),
                 )
-                .text_sm(),
-            )
+            })
             .child(
                 div().flex().child(
                     Button::new("exclusions-clear")
@@ -847,6 +856,7 @@ pub fn plugins(
             }),
     )
     .icon(IconName::Puzzle)
+    .when(music, |card| card.hint(lang, core(lang, keys::EXCL_LEAD)))
 }
 
 /// 統計の1行：名前と値。

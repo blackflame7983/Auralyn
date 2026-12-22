@@ -182,6 +182,7 @@ pub mod keys {
     pub const VST_DETAIL_CLASS: &str = "vst.detailClass";
     pub const VST_DETAIL_UNKNOWN: &str = "vst.detailUnknown";
     pub const VST_FAILED_TITLE: &str = "vst.failedTitle";
+    pub const VST_FAILED_WHERE: &str = "vst.failedWhere";
     pub const VST_FAILED_RETRY_NAMED: &str = "vst.failedRetryNamed";
     pub const VST_FAILED_CRASHED: &str = "vst.failedCrashed";
     pub const VST_FAILED_TIMED_OUT: &str = "vst.failedTimedOut";
@@ -759,6 +760,11 @@ pub mod keys {
     pub const SCAN_FOLDER_EMPTY: &str = "pluginBrowser.scanFolderEmpty";
     pub const SCAN_FOLDER_SAVE_FAILED: &str = "pluginBrowser.scanFolderSaveFailed";
     pub const SCAN_FOLDER_FULL: &str = "pluginBrowser.scanFolderFull";
+    pub const SCAN_FOLDER_CHOOSE: &str = "pluginBrowser.scanFolderChoose";
+    pub const SCAN_FOLDER_CHOOSE_FAILED: &str = "pluginBrowser.scanFolderChooseFailed";
+    pub const SCAN_FOUND: &str = "pluginBrowser.found";
+    pub const SCAN_ADD_IN_EFFECTS: &str = "pluginBrowser.addInEffects";
+    pub const SCAN_NONE_INSTALLED: &str = "pluginBrowser.noneInstalled";
     pub const USAGE_LOAD: &str = "gpuiShell.usageLoad";
     pub const USAGE_SWITCH_DEVICES: &str = "purpose.switchDevices";
     pub const MUSIC_PLAYBACK: &str = "music.playback";
@@ -1032,7 +1038,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 1018] = [
+    pub const ALL: [&str; 1024] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1365,6 +1371,7 @@ pub mod keys {
         VST_DETAIL_CLASS,
         VST_DETAIL_UNKNOWN,
         VST_FAILED_TITLE,
+        VST_FAILED_WHERE,
         VST_FAILED_RETRY_NAMED,
         VST_FAILED_CRASHED,
         VST_FAILED_TIMED_OUT,
@@ -1831,6 +1838,11 @@ pub mod keys {
         SCAN_FOLDER_EMPTY,
         SCAN_FOLDER_SAVE_FAILED,
         SCAN_FOLDER_FULL,
+        SCAN_FOLDER_CHOOSE,
+        SCAN_FOLDER_CHOOSE_FAILED,
+        SCAN_FOUND,
+        SCAN_ADD_IN_EFFECTS,
+        SCAN_NONE_INSTALLED,
         USAGE_LOAD,
         USAGE_SWITCH_DEVICES,
         MUSIC_PLAYBACK,

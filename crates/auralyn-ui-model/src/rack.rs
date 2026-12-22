@@ -23,6 +23,37 @@ pub struct ScanFailure {
     pub reason: String,
 }
 
+/// VST を探した様子。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scan {
+    /// まだ一度も探していない。
+    #[default]
+    NotYet,
+    Scanning,
+    Finished,
+    /// 最後まで探せなかった。
+    Failed,
+}
+
+/// 探し終えたあとに出す、次の1手。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanResult {
+    /// 見つかった件数。エフェクトで追加できる。
+    Found(usize),
+    /// 1件も無い。VST3 を入れるか、入れた場所を足す必要がある。
+    NoneInstalled,
+}
+
+/// 探し終えたあとに出すこと。探せなかったときは、前の一覧の件数を今の結果のように出さない。
+/// 見つかったものがすべて読み込めなかったときは、無いとは言わない（理由は「読み込めなかった VST」に出る）。
+pub fn scan_result(scan: Scan, found: usize, failures: usize) -> Option<ScanResult> {
+    match (scan, found, failures) {
+        (Scan::Finished, 0, 0) => Some(ScanResult::NoneInstalled),
+        (Scan::Finished, 1.., _) => Some(ScanResult::Found(found)),
+        _ => None,
+    }
+}
+
 /// 読み込めなかった VST の呼び名。パスのファイル名から拡張子を除き、取れなければパスのまま。
 pub fn failure_name(path: &str) -> String {
     let file = path
@@ -281,6 +312,24 @@ mod tests {
         let c = candidate("Comp", "Acme", None);
         assert_eq!(candidate_title(&c, true), "★ Comp — Acme");
         assert_eq!(candidate_title(&c, false), c.title());
+    }
+
+    #[test]
+    fn only_a_finished_scan_says_what_it_found() {
+        assert_eq!(
+            scan_result(Scan::Finished, 3, 1),
+            Some(ScanResult::Found(3))
+        );
+        assert_eq!(
+            scan_result(Scan::Finished, 0, 0),
+            Some(ScanResult::NoneInstalled)
+        );
+        // 見つかったが読み込めなかっただけなら、入れるようには勧めない。
+        assert_eq!(scan_result(Scan::Finished, 0, 2), None);
+        for scan in [Scan::NotYet, Scan::Scanning, Scan::Failed] {
+            assert_eq!(scan_result(scan, 3, 0), None, "{scan:?}");
+            assert_eq!(scan_result(scan, 0, 0), None, "{scan:?}");
+        }
     }
 
     #[test]

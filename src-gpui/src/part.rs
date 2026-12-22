@@ -722,6 +722,28 @@ pub fn open_file(cx: &mut App, then: impl FnOnce(PathBuf, &mut App) + 'static) {
     .detach();
 }
 
+/// フォルダーを1つ聞いてから `then` を呼ぶ。やめたときは何もしない。
+/// 選べなかったときは、画面で伝えられるように `Err` を渡す。
+pub fn open_folder(cx: &mut App, then: impl FnOnce(anyhow::Result<PathBuf>, &mut App) + 'static) {
+    let chosen = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |cx| {
+        // 外側の `Err` は、答える前にアプリの窓が閉じたとき。
+        let Ok(answer) = chosen.await else { return };
+        let folder = answer
+            .map(|paths| paths.and_then(|paths| paths.into_iter().next()))
+            .transpose();
+        if let Some(folder) = folder {
+            cx.update(|cx| then(folder, cx));
+        }
+    })
+    .detach();
+}
+
 /// ファイルの窓の答え。やめた・窓を開けなかったときは `None`（開けなかったときは記録に残す）。
 fn picked<T, E>(answer: Result<anyhow::Result<Option<T>>, E>) -> Option<T> {
     match answer {
