@@ -91,7 +91,7 @@ pub struct Term {
 }
 
 /// 声（配信・通話）の画面にしか出ない言葉の印。音楽鑑賞の用語集には出さない。
-const VOICE_ONLY_TERMS: [&str; 8] = [
+const VOICE_ONLY_TERMS: [&str; 9] = [
     "term-destination",
     "term-noise",
     "term-voice",
@@ -100,6 +100,7 @@ const VOICE_ONLY_TERMS: [&str; 8] = [
     "term-singing",
     "term-talking",
     "term-monitor",
+    "term-lock",
 ];
 
 impl Term {
@@ -225,7 +226,6 @@ mod tests {
                 "term-cable",
                 "term-vst",
                 "term-modes",
-                "term-lock",
                 "term-clip",
                 "term-buffer",
                 "term-drivers",
