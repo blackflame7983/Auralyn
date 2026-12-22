@@ -186,6 +186,8 @@ pub enum NextStepKind {
     InputSilent,
     /// 選んだアプリから直接受けている音が無い。アプリの出力先は関係しない。
     AppSilent,
+    /// 入力は無音だが、鳴っているアプリも無い。曲が始まるのを待つ。
+    AwaitingPlayback,
     /// 音は届いているが通過確認がまだ。
     PassThroughReady,
     /// 通過確認済みで正常（再生元も含め全区間確認済み）。
@@ -351,6 +353,7 @@ pub fn build_connection_map(eval: &ActiveRouteEvaluation, ctx: &MapContext) -> C
         &nodes,
         ctx,
         has_input_silent.then_some(&eval.source),
+        eval.awaiting_playback,
         overall_health,
         overall_confidence,
     );
@@ -410,6 +413,7 @@ fn choose_next_step(
     nodes: &[MapNode],
     ctx: &MapContext,
     silent_source: Option<&ActiveSource>,
+    awaiting_playback: bool,
     overall_health: HealthStatus,
     overall_confidence: Confidence,
 ) -> MapNextStep {
@@ -485,6 +489,12 @@ fn choose_next_step(
                 kind: NextStepKind::InputSilent,
                 action: Some(MapNodeAction::RefreshEnvironment),
             }
+        };
+    }
+    if awaiting_playback {
+        return MapNextStep {
+            kind: NextStepKind::AwaitingPlayback,
+            action: None,
         };
     }
     if ctx.pass_through_answer == Some(PassThroughAnswer::ClearlyQuieter) {
@@ -1152,6 +1162,37 @@ mod tests {
         active.running = true;
         snap.sessions.clear();
         assert_eq!(detail(&snap, &active), MapNodeDetail::NoPlaybackObserved);
+    }
+
+    #[test]
+    fn paused_playback_waits_without_a_blocker() {
+        let mut snap = sample_snapshot();
+        snap.sessions[0].peak = PeakReading::Measured { peak: 0.0 };
+        let mut active = base_active_input();
+        active.input_signal_present = false;
+        let ctx = MapContext {
+            live_input_meter: false,
+            can_probe_asio: true,
+            ..base_ctx()
+        };
+        let map = build_connection_map(&evaluate_active_route(&snap, &active), &ctx);
+        assert_eq!(map.summary.overall_health, HealthStatus::ActionNeeded);
+        assert_eq!(map.summary.first_blocker, None);
+        assert_eq!(
+            map.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::AwaitingPlayback,
+                action: None,
+            }
+        );
+        // ASIO の再生は見えないので、チャンネルを探す導線は残す。
+        assert!(map.summary.can_probe_asio);
+        assert_eq!(map.summary.home_mode, HomeMapMode::Hidden);
+
+        let muted = MapContext { muted: true, ..ctx };
+        active.muted = true;
+        let map = build_connection_map(&evaluate_active_route(&snap, &active), &muted);
+        assert_eq!(map.summary.next_step.kind, NextStepKind::Muted);
     }
 
     #[test]

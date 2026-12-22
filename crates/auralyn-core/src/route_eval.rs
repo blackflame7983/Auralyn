@@ -285,6 +285,8 @@ pub struct ActiveRouteEvaluation {
     pub source: ActiveSource,
     /// 動作中に入力が無音で、別の出力先で鳴っているアプリがある。
     pub playing_elsewhere: bool,
+    /// 動作中に入力が無音で、鳴っているアプリも見えない（曲を止めているだけ）。
+    pub awaiting_playback: bool,
     pub segments: Vec<RouteSegment>,
     pub issues: Vec<DiagnosticIssue>,
 }
@@ -425,6 +427,9 @@ pub fn evaluate_active_route(
     let playing_elsewhere = silent
         && !matches!(source, ActiveSource::App { .. })
         && is_playing_elsewhere(snapshot, active.input_name.as_deref());
+    // 曲を止めているだけの無音は異常にしない。音が出ているのに届かないときだけ、入口で止まっているとみなす。
+    let awaiting_playback =
+        silent && !source_is_sounding(snapshot, active.app_input_name.as_deref());
     segments.push(RouteSegment {
         kind: RouteSegmentKind::SourceApp,
         label: match &source {
@@ -452,7 +457,7 @@ pub fn evaluate_active_route(
     };
     let input_health = if input_ep.is_some_and(|e| e.state != EndpointState::Active) {
         HealthStatus::Problem
-    } else if silent {
+    } else if silent && !awaiting_playback {
         issues.push(DiagnosticIssue {
             code: DiagnosticCode::InputSilent,
             confidence: Confidence::Verified,
@@ -608,6 +613,7 @@ pub fn evaluate_active_route(
     ActiveRouteEvaluation {
         source,
         playing_elsewhere,
+        awaiting_playback,
         segments,
         issues,
     }
@@ -645,6 +651,18 @@ fn session_on_voicemeeter(snapshot: &EnvironmentSnapshot, session: &ActiveAppSes
         .iter()
         .any(|ep| ep.id == session.endpoint_id && ep.kind == DeviceKind::Voicemeeter)
         || session.endpoint_name.to_lowercase().contains("voicemeeter")
+}
+
+/// 入力へ届くはずの音が、Windows から見える範囲で鳴っているか。`app` はアプリの音声を取り込むときの名前で、そのアプリだけを見る。
+/// ASIO や排他モードの再生は見えないので、`false` でも鳴っていることがある。
+pub fn source_is_sounding(snapshot: &EnvironmentSnapshot, app: Option<&str>) -> bool {
+    snapshot.sessions.iter().any(|session| {
+        is_sounding(session)
+            && match app {
+                Some(app) => app_label(&session.name).eq_ignore_ascii_case(app_label(app)),
+                None => !is_ambient_app(&session.name),
+            }
+    })
 }
 
 fn is_playing_elsewhere(snapshot: &EnvironmentSnapshot, input_name: Option<&str>) -> bool {
@@ -1716,6 +1734,67 @@ mod tests {
             },
         ] {
             assert!(!elsewhere(&active, vec![music.clone()]));
+        }
+    }
+
+    #[test]
+    fn silence_is_a_problem_only_while_something_is_sounding() {
+        let (cable, dac) = cable_and_dac();
+        let silent = ActiveRouteInput {
+            input_signal_present: false,
+            ..running_on("CABLE Output (VB-Audio Virtual Cable)")
+        };
+        // 待っているだけか、入口の異常か。どちらか一方だけになる。
+        let awaiting = |active: &ActiveRouteInput, sessions: Vec<ActiveAppSession>| {
+            let snapshot = EnvironmentSnapshot {
+                endpoints: vec![cable.clone(), dac.clone()],
+                sessions,
+                ..Default::default()
+            };
+            let eval = evaluate_active_route(&snapshot, active);
+            let problem = eval
+                .issues
+                .iter()
+                .any(|issue| issue.code == DiagnosticCode::InputSilent);
+            assert_eq!(
+                problem,
+                active.running && !active.input_signal_present && !eval.awaiting_playback
+            );
+            eval.awaiting_playback
+        };
+        let paused = session("Amazon Music.exe", &cable, 0.0);
+        let wallpaper = session("wallpaper64.exe", &cable, 0.4);
+        assert!(awaiting(&silent, Vec::new()));
+        assert!(awaiting(&silent, vec![paused.clone(), wallpaper]));
+        // 入力へ流しているのに届かない（チャンネル違いなど）、別の出力先で鳴っている。
+        for endpoint in [&cable, &dac] {
+            assert!(!awaiting(
+                &silent,
+                vec![session("Amazon Music.exe", endpoint, 0.3)]
+            ));
+        }
+
+        // アプリの音声を取り込むときは、そのアプリだけを見る。
+        let app = ActiveRouteInput {
+            app_input_name: Some("Amazon Music.exe".to_string()),
+            ..silent.clone()
+        };
+        let other = session("chrome.exe", &dac, 0.3);
+        assert!(awaiting(&app, vec![paused, other]));
+        assert!(!awaiting(
+            &app,
+            vec![session("Amazon Music.exe", &dac, 0.3)]
+        ));
+
+        // 信号があるとき、停止中は待っていない。
+        for active in [
+            running_on("CABLE Output (VB-Audio Virtual Cable)"),
+            ActiveRouteInput {
+                running: false,
+                ..silent
+            },
+        ] {
+            assert!(!awaiting(&active, Vec::new()));
         }
     }
 

@@ -4,7 +4,9 @@
 //! - `last_flowing_good`: −40 dBFS 以上の実信号を 60 秒以上継続した構成（`last_verified_good` は絶対に上書きしない）。
 //! - 差分診断 `diff_known_good` は異常時に「前回と変わった点」を優先度順で最大 2 件へ絞って返す。
 
-use crate::route_eval::{is_sounding, session_feeds_input, DiagnosticCode, RecommendedAction};
+use crate::route_eval::{
+    is_sounding, session_feeds_input, source_is_sounding, DiagnosticCode, RecommendedAction,
+};
 use crate::routing::{
     app_label, is_ambient_app, ActiveAppSession, EndpointDirection, EndpointId, EndpointState,
     EnvironmentEndpoint, EnvironmentSnapshot,
@@ -268,8 +270,8 @@ pub fn diff_known_good(
         }
     }
 
-    // 6. 入力無音継続（他の原因が無いとき、または 2 件枠に余裕があるときに提示）
-    if input_silent {
+    // 6. 入力無音継続（他の原因が無いとき、または 2 件枠に余裕があるときに提示）。曲を止めているだけなら出さない
+    if input_silent && source_is_sounding(snapshot, None) {
         ranked.push((
             50,
             KnownGoodDiff {

@@ -37,11 +37,15 @@ pub fn render_full(
     lang: Lang,
     on_action: impl Fn(MapNodeAction, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
+    let next_kind = model.summary.next_step.kind;
     let aria_summary = core_with(
         lang,
         keys::MUSIC_MAP_COMPACT_SUMMARY,
         &[
-            ("health", &health_label(lang, model.summary.overall_health)),
+            (
+                "health",
+                &summary_label(lang, model.summary.overall_health, next_kind),
+            ),
             (
                 "confidence",
                 &confidence_label(lang, model.summary.overall_confidence),
@@ -50,7 +54,6 @@ pub fn render_full(
     );
 
     let next_action = primary_connect_action(model.summary.next_step.action);
-    let next_kind = model.summary.next_step.kind;
     let show_header_probe = model.summary.can_probe_asio
         && !matches!(
             next_action,
@@ -182,15 +185,24 @@ pub fn render_full(
     let card = Card::new(core(lang, keys::MUSIC_MAP_TITLE), body)
         .icon(health_icon(model.summary.overall_health))
         .trailing(trailing);
-    match visible_health(lang, model.summary.overall_health) {
+    match visible_health(lang, model.summary.overall_health, next_kind) {
         Some(health) => card.summary(health),
         None => card,
     }
 }
 
 /// 見出しに出す状態。正常なときは何も出さない。
-fn visible_health(lang: Lang, health: HealthStatus) -> Option<&'static str> {
-    (health != HealthStatus::Ok).then(|| health_label(lang, health))
+fn visible_health(lang: Lang, health: HealthStatus, next: NextStepKind) -> Option<&'static str> {
+    (health != HealthStatus::Ok).then(|| summary_label(lang, health, next))
+}
+
+/// 全体の状態の名前。曲を待っているだけのときは「要確認」と言わない。
+fn summary_label(lang: Lang, health: HealthStatus, next: NextStepKind) -> &'static str {
+    if next == NextStepKind::AwaitingPlayback {
+        core(lang, keys::MUSIC_MAP_HEALTH_AWAITING)
+    } else {
+        health_label(lang, health)
+    }
 }
 
 /// 「再確認」と名乗る操作か。
@@ -441,6 +453,7 @@ fn next_step_icon(kind: NextStepKind) -> IconName {
         | NextStepKind::InputSilentProbe
         | NextStepKind::InputSilent
         | NextStepKind::AppSilent
+        | NextStepKind::AwaitingPlayback
         | NextStepKind::PassThroughReady
         | NextStepKind::PassThroughVerifiedSourceUnverified
         | NextStepKind::HealthyUnverified => IconName::Info,
@@ -465,6 +478,7 @@ fn next_step_color(kind: NextStepKind) -> Hsla {
         | NextStepKind::InputSilentProbe
         | NextStepKind::InputSilent
         | NextStepKind::AppSilent
+        | NextStepKind::AwaitingPlayback
         | NextStepKind::PassThroughReady
         | NextStepKind::PassThroughVerifiedSourceUnverified
         | NextStepKind::HealthyUnverified => color::primary(),
@@ -494,6 +508,7 @@ fn next_step_text(lang: Lang, kind: NextStepKind) -> &'static str {
         NextStepKind::InputSilentProbe => core(lang, keys::MUSIC_MAP_NEXT_SILENT_PROBE),
         NextStepKind::InputSilent => core(lang, keys::MUSIC_MAP_NEXT_SILENT),
         NextStepKind::AppSilent => core(lang, keys::MUSIC_MAP_NEXT_APP_SILENT),
+        NextStepKind::AwaitingPlayback => core(lang, keys::MUSIC_MAP_NEXT_AWAITING),
         NextStepKind::PassThroughReady => core(lang, keys::MUSIC_MAP_NEXT_PASS_READY),
         NextStepKind::HealthyVerified => core(lang, keys::MUSIC_MAP_NEXT_VERIFIED),
         NextStepKind::PassThroughVerifiedSourceUnverified => {
@@ -600,10 +615,19 @@ mod tests {
     #[test]
     fn the_heading_names_the_health_only_when_something_is_wrong() {
         for lang in [Lang::Ja, Lang::En] {
-            assert_eq!(visible_health(lang, HealthStatus::Ok), None);
+            let next = NextStepKind::HealthyUnverified;
+            assert_eq!(visible_health(lang, HealthStatus::Ok, next), None);
             for health in [HealthStatus::ActionNeeded, HealthStatus::Problem] {
-                assert!(visible_health(lang, health).is_some_and(|text| !text.is_empty()));
+                assert!(visible_health(lang, health, next).is_some_and(|text| !text.is_empty()));
             }
+            assert_eq!(
+                visible_health(
+                    lang,
+                    HealthStatus::ActionNeeded,
+                    NextStepKind::AwaitingPlayback
+                ),
+                Some(core(lang, keys::MUSIC_MAP_HEALTH_AWAITING))
+            );
         }
     }
 
@@ -660,6 +684,7 @@ mod tests {
             NextStepKind::InputSilentProbe,
             NextStepKind::InputSilent,
             NextStepKind::AppSilent,
+            NextStepKind::AwaitingPlayback,
             NextStepKind::PassThroughReady,
             NextStepKind::HealthyVerified,
             NextStepKind::PassThroughVerifiedSourceUnverified,

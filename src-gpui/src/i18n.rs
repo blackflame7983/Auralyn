@@ -946,6 +946,7 @@ pub mod keys {
     pub const MUSIC_MAP_HEALTH_OK: &str = "music.mapHealthOk";
     pub const MUSIC_MAP_HEALTH_CHECK: &str = "music.mapHealthCheck";
     pub const MUSIC_MAP_HEALTH_PROBLEM: &str = "music.mapHealthProblem";
+    pub const MUSIC_MAP_HEALTH_AWAITING: &str = "music.mapHealthAwaiting";
     pub const MUSIC_MAP_CONF_VERIFIED: &str = "music.mapConfVerified";
     pub const MUSIC_MAP_CONF_INFERRED: &str = "music.mapConfInferred";
     pub const MUSIC_MAP_CONF_UNVERIFIED: &str = "music.mapConfUnverified";
@@ -1006,6 +1007,7 @@ pub mod keys {
     pub const MUSIC_MAP_NEXT_SILENT_PROBE: &str = "music.mapNextSilentProbe";
     pub const MUSIC_MAP_NEXT_SILENT: &str = "music.mapNextSilent";
     pub const MUSIC_MAP_NEXT_APP_SILENT: &str = "music.mapNextAppSilent";
+    pub const MUSIC_MAP_NEXT_AWAITING: &str = "music.mapNextAwaiting";
     pub const MUSIC_MAP_NEXT_PASS_READY: &str = "music.mapNextPassReady";
     pub const MUSIC_MAP_NEXT_VERIFIED: &str = "music.mapNextVerified";
     pub const MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED: &str =
@@ -1046,7 +1048,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1032] = [
+    pub static ALL: [&str; 1034] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1981,6 +1983,7 @@ pub mod keys {
         MUSIC_MAP_HEALTH_OK,
         MUSIC_MAP_HEALTH_CHECK,
         MUSIC_MAP_HEALTH_PROBLEM,
+        MUSIC_MAP_HEALTH_AWAITING,
         MUSIC_MAP_CONF_VERIFIED,
         MUSIC_MAP_CONF_INFERRED,
         MUSIC_MAP_CONF_UNVERIFIED,
@@ -2041,6 +2044,7 @@ pub mod keys {
         MUSIC_MAP_NEXT_SILENT_PROBE,
         MUSIC_MAP_NEXT_SILENT,
         MUSIC_MAP_NEXT_APP_SILENT,
+        MUSIC_MAP_NEXT_AWAITING,
         MUSIC_MAP_NEXT_PASS_READY,
         MUSIC_MAP_NEXT_VERIFIED,
         MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED,
