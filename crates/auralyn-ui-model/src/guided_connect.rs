@@ -1,12 +1,72 @@
-//! 音楽鑑賞の「目的からつなぐ」：聴きたいアプリの候補の並びと、おすすめのつなぎ方の始め方。
+//! 音楽鑑賞の接続のページ：「かんたん」と「詳細設定」のどちらを出すか、聴きたいアプリの候補の並び、おすすめの始め方。
 
 use auralyn_core::route_eval::{
     is_sounding, DiagnosticCode, RouteCandidate, RouteKind, SourceGoal,
 };
 use auralyn_core::routing::{app_label, is_ambient_app, ActiveAppSession, EndpointId};
 
-use crate::connect::{Device, DevicesState, Input, Output, Purpose, Routing, StartWith};
+use crate::connect::{
+    restart_blocker, same_as_saved, shares_device, Device, DevicesState, Input, Output, Purpose,
+    RestartBlocker, Routing, Saved, StartWith,
+};
 use crate::mix::App;
+use crate::session::Phase;
+
+/// 接続のページで出す側。両方を同時には出さない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectSide {
+    /// 聴きたいものと出力先から、おすすめのつなぎ方を選ぶ。
+    Guided,
+    /// 接続方式と機器を自分で選ぶ。
+    Manual,
+}
+
+/// 出している側の選び方。利用者がその側を使う（切り替える・選ぶ・始める）までは、保存した接続で決める。
+/// 使ったあとは保存した接続が変わっても替えない（始めた直後に画面が入れ替わらないように）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SidePick {
+    #[default]
+    BySaved,
+    Guided {
+        /// かんたんで選び直した。まだ始めていない。
+        changed: bool,
+    },
+    Manual,
+}
+
+impl SidePick {
+    /// いま出す側。`host` は保存した接続の方式。
+    pub fn side(self, host: Option<&str>) -> ConnectSide {
+        match self {
+            SidePick::BySaved if host.is_some_and(shares_device) => ConnectSide::Manual,
+            SidePick::BySaved | SidePick::Guided { .. } => ConnectSide::Guided,
+            SidePick::Manual => ConnectSide::Manual,
+        }
+    }
+
+    /// 出す側を切り替える。かんたんで選んだ内容を詳細設定の欄へ引き継ぐなら `true`。
+    pub fn switch(&mut self, to: ConnectSide) -> bool {
+        let hands_over = to == ConnectSide::Manual && *self == SidePick::Guided { changed: true };
+        *self = match (to, *self) {
+            (ConnectSide::Manual, _) => SidePick::Manual,
+            (ConnectSide::Guided, SidePick::Guided { changed }) => SidePick::Guided { changed },
+            (ConnectSide::Guided, _) => SidePick::Guided { changed: false },
+        };
+        hands_over
+    }
+
+    /// かんたんで選び直した、または始めた。始めるのに失敗しても、選んだ内容は詳細設定へ引き継げる。
+    pub fn guided_used(&mut self) {
+        *self = SidePick::Guided { changed: true };
+    }
+
+    /// 接続が始まった。詳細設定の欄には始めた接続が入るので、かんたんの選択は引き継がない。
+    pub fn settle(&mut self) {
+        if let SidePick::Guided { changed } = self {
+            *changed = false;
+        }
+    }
+}
 
 /// 一度に出す候補の数。選んだアプリは、これを超えても出す。
 const SHOWN: usize = 6;
@@ -106,9 +166,64 @@ pub enum CandidateStart {
     Blocked(BlockedStart),
 }
 
+impl CandidateStart {
+    /// 画面の状態で始められないものを、理由に替える。詳細設定へ移るだけのものは止めない。
+    /// `saved` は最後に始めた接続（動いている間は動いている接続）。
+    pub fn guard(
+        self,
+        phase: Phase,
+        saved: Option<&Saved>,
+        locked: bool,
+        trial_active: bool,
+    ) -> CandidateStart {
+        let CandidateStart::Ready(start) = &self else {
+            return self;
+        };
+        let blocked = if phase.busy() {
+            BlockedStart::Busy
+        } else if trial_active {
+            BlockedStart::BufferTrial
+        } else if phase != Phase::Running {
+            return self;
+        } else {
+            let unchanged = saved.is_some_and(|saved| same_as_saved(start, saved));
+            match restart_blocker(unchanged, locked) {
+                Some(RestartBlocker::Unchanged) => BlockedStart::Unchanged,
+                Some(RestartBlocker::Locked) => BlockedStart::Locked,
+                None => return self,
+            }
+        };
+        CandidateStart::Blocked(blocked)
+    }
+
+    /// 詳細設定の欄へ引き継ぐ項目。始められない候補からは引き継がない。
+    pub fn hand_over(self) -> Option<ManualStart> {
+        match self {
+            CandidateStart::Ready(StartWith {
+                input: Input::Device(input),
+                output,
+                routing,
+                ..
+            }) => Some(ManualStart::Devices {
+                input,
+                output,
+                routing,
+            }),
+            CandidateStart::Manual(start) => Some(start),
+            CandidateStart::Ready(_) | CandidateStart::Blocked(_) => None,
+        }
+    }
+}
+
 /// 接続の欄へ渡す、決まっている項目。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManualStart {
+    /// そのまま始められる機器と割り当て。周波数とバッファは欄の値のまま。
+    Devices {
+        input: Device,
+        output: Device,
+        routing: Routing,
+    },
     /// アプリの音声。`key` のアプリは、起動中のアプリの一覧が届いてから選ぶ。
     App { key: String, output: Device },
     /// Voicemeeter の Insert。入力のチャンネルが決まらない。
@@ -126,6 +241,12 @@ pub enum BlockedStart {
     CableLoop,
     /// バッファの大きさを試している間。
     BufferTrial,
+    /// 開始・停止の結果を待っている。
+    Busy,
+    /// 動いている接続と同じ。
+    Unchanged,
+    /// 動いている間の操作ロック。
+    Locked,
 }
 
 /// おすすめの候補を、機器の一覧と照らして始め方に直す。
@@ -562,6 +683,142 @@ mod tests {
                 CandidateStart::Blocked(BlockedStart::DeviceNotListed { name: CABLE.into() })
             );
         }
+    }
+
+    #[test]
+    fn the_first_side_follows_the_saved_connection_until_the_user_picks_one() {
+        let mut pick = SidePick::default();
+        for (host, side) in [
+            (None, ConnectSide::Guided),
+            (Some("WASAPI"), ConnectSide::Guided),
+            (Some("ASIO"), ConnectSide::Manual),
+        ] {
+            assert_eq!(pick.side(host), side);
+        }
+        // 接続が始まっただけでは、利用者が選んだことにしない。
+        pick.settle();
+        assert_eq!(pick.side(Some("ASIO")), ConnectSide::Manual);
+
+        assert!(!pick.switch(ConnectSide::Guided));
+        assert_eq!(pick.side(Some("ASIO")), ConnectSide::Guided);
+        assert!(!pick.switch(ConnectSide::Manual));
+        assert_eq!(pick.side(Some("WASAPI")), ConnectSide::Manual);
+
+        // かんたんから ASIO で始めても、出している側は替わらない。
+        let mut started = SidePick::default();
+        started.guided_used();
+        started.settle();
+        assert_eq!(started.side(Some("ASIO")), ConnectSide::Guided);
+    }
+
+    #[test]
+    fn only_an_unstarted_guided_choice_is_handed_over() {
+        let mut pick = SidePick::default();
+        assert!(!pick.switch(ConnectSide::Manual), "選び直していない");
+
+        pick.switch(ConnectSide::Guided);
+        pick.guided_used();
+        // 同じ側を押し直しても、選び直したことは消えない。
+        assert!(!pick.switch(ConnectSide::Guided));
+        assert!(pick.switch(ConnectSide::Manual));
+        // 引き継いだあとに戻って、選び直さずに移っても、直した欄を上書きしない。
+        pick.switch(ConnectSide::Guided);
+        assert!(!pick.switch(ConnectSide::Manual));
+
+        pick.switch(ConnectSide::Guided);
+        pick.guided_used();
+        pick.settle();
+        assert!(!pick.switch(ConnectSide::Manual), "始めた接続は欄にある");
+    }
+
+    fn cable_start() -> StartWith {
+        let list = devices();
+        StartWith {
+            input: Input::Device(list[2].clone()),
+            purpose: Purpose::Music,
+            output: list[3].clone(),
+            sample_rate: None,
+            buffer_size: None,
+            routing: Routing::default(),
+        }
+    }
+
+    #[test]
+    fn a_ready_candidate_is_blocked_only_while_it_would_cut_the_audio() {
+        let ready = || CandidateStart::Ready(cable_start());
+        let running = Saved {
+            host: "WASAPI".into(),
+            input: Some(CABLE.into()),
+            input_id: Some("wasapi:{0.0.1}.{cable}".into()),
+            output: Some(DAC.into()),
+            output_id: Some("wasapi:{0.0.0}.{dac}".into()),
+            purpose: Purpose::Music,
+            ..Saved::default()
+        };
+        let other = Saved {
+            output: Some("HDMI".into()),
+            output_id: Some("wasapi:{0.0.0}.{hdmi}".into()),
+            ..running.clone()
+        };
+        let blocked = |phase, saved: &Saved, locked, trial| match ready().guard(
+            phase,
+            Some(saved),
+            locked,
+            trial,
+        ) {
+            CandidateStart::Blocked(reason) => Some(reason),
+            CandidateStart::Ready(_) => None,
+            CandidateStart::Manual(start) => panic!("{start:?}"),
+        };
+        // 止まっている間は、ロック中でも始められる。
+        for phase in [Phase::Stopped, Phase::Unconfigured] {
+            assert_eq!(blocked(phase, &running, true, false), None);
+        }
+        for phase in [Phase::Starting, Phase::Stopping] {
+            assert_eq!(blocked(phase, &other, true, true), Some(BlockedStart::Busy));
+        }
+        for (saved, locked, trial, reason) in [
+            (&other, false, false, None),
+            (&other, true, false, Some(BlockedStart::Locked)),
+            (&running, true, false, Some(BlockedStart::Unchanged)),
+            (&other, true, true, Some(BlockedStart::BufferTrial)),
+        ] {
+            assert_eq!(blocked(Phase::Running, saved, locked, trial), reason);
+        }
+
+        // 詳細設定へ移るだけなら、音は途切れないので止めない。
+        let manual = CandidateStart::Manual(ManualStart::Insert {
+            driver: devices()[0].clone(),
+        });
+        assert_eq!(
+            manual
+                .clone()
+                .guard(Phase::Running, Some(&other), true, true),
+            manual
+        );
+    }
+
+    #[test]
+    fn everything_but_a_blocked_candidate_is_handed_over() {
+        assert_eq!(
+            CandidateStart::Ready(cable_start()).hand_over(),
+            Some(ManualStart::Devices {
+                input: devices()[2].clone(),
+                output: devices()[3].clone(),
+                routing: Routing::default(),
+            })
+        );
+        let insert = ManualStart::Insert {
+            driver: devices()[0].clone(),
+        };
+        assert_eq!(
+            CandidateStart::Manual(insert.clone()).hand_over(),
+            Some(insert)
+        );
+        assert_eq!(
+            CandidateStart::Blocked(BlockedStart::CableLoop).hand_over(),
+            None
+        );
     }
 
     fn app(id: &str, key: &str, routes: &[&str]) -> App {

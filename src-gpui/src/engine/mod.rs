@@ -72,7 +72,7 @@ pub enum Command {
     Recover(Option<Hold>),
     /// 機器の一覧と保存した設定を読む（キャッシュがあれば再利用）。
     ListDevices,
-    /// キャッシュを破棄して機器の一覧を再走査する（「機器を再検出」など）。
+    /// キャッシュを破棄して機器の一覧を再走査する（接続マップの「再確認」など）。
     RefreshDevices,
     /// ASIO の入力チャンネルごとの信号を送らせるか。届いたピークは `Notice::ChannelLevels`。
     ChannelScan(bool),

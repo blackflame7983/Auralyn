@@ -862,22 +862,24 @@ pub mod keys {
     pub const AUTOSTART_TITLE: &str = "gpuiShell.autostartTitle";
     pub const AUTOSTART_NOTE: &str = "gpuiShell.autostartNote";
     pub const AUTOSTART_SAVE_FAILED: &str = "gpuiShell.autostartSaveFailed";
-    pub const MUSIC_ASSIST_TITLE: &str = "music.assistTitle";
-    pub const MUSIC_ASSIST_REFRESH: &str = "music.assistRefresh";
+    pub const MUSIC_CONNECT_GUIDED: &str = "music.connectGuided";
+    pub const MUSIC_CONNECT_MANUAL: &str = "music.connectManual";
+    pub const MUSIC_CONNECT_START: &str = "music.connectStart";
+    pub const MUSIC_CONNECT_SWITCH: &str = "music.connectSwitch";
+    pub const MUSIC_CUTS_OUT: &str = "music.cutsOut";
+    pub const MUSIC_REASON_BUSY: &str = "music.reasonBusy";
     pub const MUSIC_ASSIST_STEP1: &str = "music.assistStep1";
     pub const MUSIC_ASSIST_STEP2: &str = "music.assistStep2";
     pub const MUSIC_ASSIST_STEP3: &str = "music.assistStep3";
     pub const MUSIC_ASSIST_SYSTEM_BUS: &str = "music.assistSystemBus";
     pub const MUSIC_ASSIST_PLAYING_TAG: &str = "music.assistPlayingTag";
     pub const MUSIC_ASSIST_CURRENT_OUTPUT: &str = "music.assistCurrentOutput";
-    pub const MUSIC_ASSIST_START_RECOMMENDED: &str = "music.assistStartRecommended";
     pub const MUSIC_ASSIST_CONTINUE_MANUALLY: &str = "music.assistContinueManually";
     pub const MUSIC_ASSIST_MANUAL_APP: &str = "music.assistManualApp";
     pub const MUSIC_ASSIST_MANUAL_CHANNELS: &str = "music.assistManualChannels";
     pub const MUSIC_ASSIST_DEVICES_LOADING: &str = "music.assistDevicesLoading";
     pub const MUSIC_ASSIST_DEVICE_MISSING: &str = "music.assistDeviceMissing";
     pub const MUSIC_ASSIST_TRIAL_ACTIVE: &str = "music.assistTrialActive";
-    pub const MUSIC_CONNECT_MANUAL: &str = "music.connectManual";
     pub const MUSIC_ASSIST_BUS_WIDE: &str = "music.assistBusWide";
     pub const MUSIC_ASSIST_CHECK_PATCH_INSERT: &str = "music.assistCheckPatchInsert";
     pub const MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR: &str = "music.assistCheckPatchInsertPair";
@@ -887,7 +889,6 @@ pub mod keys {
     pub const MUSIC_ASSIST_VM_NOT_RUNNING: &str = "music.assistVmNotRunning";
     pub const MUSIC_ASSIST_NO_VIRTUAL: &str = "music.assistNoVirtual";
     pub const MUSIC_PASS_TITLE: &str = "music.passTitle";
-    pub const MUSIC_PASS_START: &str = "music.passStart";
     pub const MUSIC_PASS_NOTE: &str = "music.passNote";
     pub const MUSIC_PASS_ATTENUATING: &str = "music.passAttenuating";
     pub const MUSIC_PASS_RESTORE_NOW: &str = "music.passRestoreNow";
@@ -901,7 +902,6 @@ pub mod keys {
     pub const MUSIC_PASS_RESULT_NONE: &str = "music.passResultNone";
     pub const MUSIC_PASS_RESULT_UNSURE: &str = "music.passResultUnsure";
     pub const MUSIC_PROBE_TITLE: &str = "music.probeTitle";
-    pub const MUSIC_PROBE_START: &str = "music.probeStart";
     pub const MUSIC_PROBE_PLAYING: &str = "music.probePlaying";
     pub const MUSIC_PROBE_SINGLE_FOUND: &str = "music.probeSingleFound";
     pub const MUSIC_PROBE_USE_PAIR: &str = "music.probeUsePair";
@@ -938,7 +938,6 @@ pub mod keys {
     pub const MUSIC_MAP_NODE_SOURCE: &str = "music.mapNodeSource";
     pub const MUSIC_MAP_NODE_BUS: &str = "music.mapNodeBus";
     pub const MUSIC_MAP_NODE_INPUT: &str = "music.mapNodeInput";
-    pub const MUSIC_MAP_NODE_ENGINE: &str = "music.mapNodeEngine";
     pub const MUSIC_MAP_NODE_OUTPUT: &str = "music.mapNodeOutput";
     pub const MUSIC_MAP_DEFAULT_SOURCE: &str = "music.mapDefaultSource";
     pub const MUSIC_MAP_SYSTEM_AUDIO: &str = "music.mapSystemAudio";
@@ -971,7 +970,6 @@ pub mod keys {
     pub const MUSIC_MAP_ACTION_CONNECT: &str = "music.mapActionConnect";
     pub const MUSIC_MAP_ACTION_PROBE: &str = "music.mapActionProbe";
     pub const MUSIC_MAP_ACTION_CANCEL_PROBE: &str = "music.mapActionCancelProbe";
-    pub const MUSIC_MAP_ACTION_RESCAN: &str = "music.mapActionRescan";
     pub const MUSIC_MAP_ACTION_UNBYPASS: &str = "music.mapActionUnbypass";
     pub const MUSIC_MAP_ACTION_EFFECTS: &str = "music.mapActionEffects";
     pub const MUSIC_MAP_ACTION_PASS: &str = "music.mapActionPass";
@@ -1000,6 +998,9 @@ pub mod keys {
     pub const MUSIC_MAP_NEXT_UNVERIFIED: &str = "music.mapNextUnverified";
     pub const MUSIC_TRIAL_TITLE: &str = "music.trialTitle";
     pub const MUSIC_TRIAL_PROPOSE: &str = "music.trialPropose";
+    pub const MUSIC_TRIAL_POINTER: &str = "music.trialPointer";
+    pub const MUSIC_TRIAL_NO_LARGER: &str = "music.trialNoLarger";
+    pub const MUSIC_TRIAL_VERIFYING: &str = "music.trialVerifying";
     pub const MUSIC_TRIAL_START: &str = "music.trialStart";
     pub const MUSIC_TRIAL_STARTING: &str = "music.trialStarting";
     pub const MUSIC_TRIAL_FIXED_DRIVER: &str = "music.trialFixedDriver";
@@ -1030,7 +1031,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 1016] = [
+    pub const ALL: [&str; 1017] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1881,22 +1882,24 @@ pub mod keys {
         AUTOSTART_TITLE,
         AUTOSTART_NOTE,
         AUTOSTART_SAVE_FAILED,
-        MUSIC_ASSIST_TITLE,
-        MUSIC_ASSIST_REFRESH,
+        MUSIC_CONNECT_GUIDED,
+        MUSIC_CONNECT_MANUAL,
+        MUSIC_CONNECT_START,
+        MUSIC_CONNECT_SWITCH,
+        MUSIC_CUTS_OUT,
+        MUSIC_REASON_BUSY,
         MUSIC_ASSIST_STEP1,
         MUSIC_ASSIST_STEP2,
         MUSIC_ASSIST_STEP3,
         MUSIC_ASSIST_SYSTEM_BUS,
         MUSIC_ASSIST_PLAYING_TAG,
         MUSIC_ASSIST_CURRENT_OUTPUT,
-        MUSIC_ASSIST_START_RECOMMENDED,
         MUSIC_ASSIST_CONTINUE_MANUALLY,
         MUSIC_ASSIST_MANUAL_APP,
         MUSIC_ASSIST_MANUAL_CHANNELS,
         MUSIC_ASSIST_DEVICES_LOADING,
         MUSIC_ASSIST_DEVICE_MISSING,
         MUSIC_ASSIST_TRIAL_ACTIVE,
-        MUSIC_CONNECT_MANUAL,
         MUSIC_ASSIST_BUS_WIDE,
         MUSIC_ASSIST_CHECK_PATCH_INSERT,
         MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR,
@@ -1906,7 +1909,6 @@ pub mod keys {
         MUSIC_ASSIST_VM_NOT_RUNNING,
         MUSIC_ASSIST_NO_VIRTUAL,
         MUSIC_PASS_TITLE,
-        MUSIC_PASS_START,
         MUSIC_PASS_NOTE,
         MUSIC_PASS_ATTENUATING,
         MUSIC_PASS_RESTORE_NOW,
@@ -1920,7 +1922,6 @@ pub mod keys {
         MUSIC_PASS_RESULT_NONE,
         MUSIC_PASS_RESULT_UNSURE,
         MUSIC_PROBE_TITLE,
-        MUSIC_PROBE_START,
         MUSIC_PROBE_PLAYING,
         MUSIC_PROBE_SINGLE_FOUND,
         MUSIC_PROBE_USE_PAIR,
@@ -1957,7 +1958,6 @@ pub mod keys {
         MUSIC_MAP_NODE_SOURCE,
         MUSIC_MAP_NODE_BUS,
         MUSIC_MAP_NODE_INPUT,
-        MUSIC_MAP_NODE_ENGINE,
         MUSIC_MAP_NODE_OUTPUT,
         MUSIC_MAP_DEFAULT_SOURCE,
         MUSIC_MAP_SYSTEM_AUDIO,
@@ -1990,7 +1990,6 @@ pub mod keys {
         MUSIC_MAP_ACTION_CONNECT,
         MUSIC_MAP_ACTION_PROBE,
         MUSIC_MAP_ACTION_CANCEL_PROBE,
-        MUSIC_MAP_ACTION_RESCAN,
         MUSIC_MAP_ACTION_UNBYPASS,
         MUSIC_MAP_ACTION_EFFECTS,
         MUSIC_MAP_ACTION_PASS,
@@ -2018,6 +2017,9 @@ pub mod keys {
         MUSIC_MAP_NEXT_UNVERIFIED,
         MUSIC_TRIAL_TITLE,
         MUSIC_TRIAL_PROPOSE,
+        MUSIC_TRIAL_POINTER,
+        MUSIC_TRIAL_NO_LARGER,
+        MUSIC_TRIAL_VERIFYING,
         MUSIC_TRIAL_START,
         MUSIC_TRIAL_STARTING,
         MUSIC_TRIAL_FIXED_DRIVER,

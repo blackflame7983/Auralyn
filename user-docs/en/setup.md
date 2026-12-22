@@ -2,7 +2,7 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings"]
+uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings", "Advanced settings", "System"]
 ---
 
 ## What to do first {#first-steps}
@@ -38,13 +38,13 @@ If there is no sound, see [No sound](./troubleshooting.md#no-sound).
 
 1. Stop playback and lower the volume on your listening device. Send your player to Voicemeeter Input. Route Banana's VAIO strip to the output connected to your listening device, such as A1. Other apps using VAIO will go through the same effects.
 2. In Banana's System Settings / Options, enable PATCH INSERT for both sides of VAIO. The main VAIO stereo pair is 7/8. AUX and other editions use different channel assignments.
-3. On first launch, select “Listen to music”, listed first, and press “Choose ASIO in Connection”. If you already set up audio, open “Connection” under “Settings”. If the current use is voice, press “Switch to music listening” and confirm, then select ASIO and the Voicemeeter Insert Virtual ASIO driver.
+3. On first launch, select “Listen to music”, listed first, and press “Choose ASIO in Connection”. If you already set up audio, open “Connection” under “Settings”. If the current use is voice, press “Switch to music listening” and confirm. Then, in “Advanced settings”, select ASIO and the Voicemeeter Insert Virtual ASIO driver.
 4. Set “Input channels” to 7/8 and “Return routing” to “Return to matching channels (Insert)”. Check both settings before starting audio, especially if you have a saved connection.
 5. Play a track quietly. If you still hear it when you mute Auralyn, stop playback and check PATCH INSERT and any other routes playing the original audio. Stop playback before quitting Auralyn, as the original audio may return at a different volume.
 
 ## Choose what to use it for {#purpose}
 
-“Setup” is a single card that appears on Home only while there is no saved connection yet. Once audio has started, it no longer appears. To change devices after that, open “Connection” on the left for voice, or “Connection” under “Settings” for listening to music. To change between music and voice, use “Switch to music listening” or “Switch to streaming & calls” in “Connection” for voice, or in “Connection” under “Settings” for music. The confirmation says “This saves the current settings and stops audio. Check your devices and volume before starting again.” Press the same button to continue, or “Cancel” to stay. After the switch, Auralyn shows “Check your devices and volume before starting audio.” and audio stays stopped.
+“Setup” is a single card that appears on Home only while there is no saved connection yet. Once audio has started, it no longer appears. To change devices after that, open “Connection” on the left for voice, or “Connection” under “Settings” for listening to music. To change between music and voice, use “Switch to music listening” in “Connection” for voice, or “Switch to streaming & calls” in “System” under “Settings” for music. The confirmation says “This saves the current settings and stops audio. Check your devices and volume before starting again.” Press the same button to continue, or “Cancel” to stay. After the switch, Auralyn shows “Check your devices and volume before starting audio.” and audio stays stopped.
 
 1. Under “What will you use it for?”, “Listen to music” is listed first, then “Stream with OBS”, “Calls (Discord, etc.)” and “Hear my own voice”. Choosing music or a voice use switches to that workspace at once.
 2. Check the suggested input and output. Choose a device if a field is empty or shows the wrong one.
@@ -53,7 +53,7 @@ If there is no sound, see [No sound](./troubleshooting.md#no-sound).
 
 Music and voice keep separate volume, loud-peak protection, VST chain and presets. Switching does not unmute.
 
-For ASIO, choose a use first, then press “Choose ASIO in Connection”. For voice, check “Input purpose” and select the input and output channels of the same ASIO driver. Listening “Connection” does not show “Input purpose”; change the use with “Switch to streaming & calls”. To listen to music, your player's audio must reach those inputs.
+For ASIO, choose a use first, then press “Choose ASIO in Connection”. For voice, check “Input purpose” and select the input and output channels of the same ASIO driver. Listening “Connection” does not show “Input purpose”; change the use with “Switch to streaming & calls” in “System” under “Settings”. To listen to music, your player's audio must reach those inputs.
 
 ## Choose a microphone {#microphone}
 

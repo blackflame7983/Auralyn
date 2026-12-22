@@ -2,7 +2,7 @@
 title: "Hotkeys"
 description: "Learn the available keyboard actions and assignment precautions."
 order: 9
-uiLabels: ["Help", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign", "Switch to streaming & calls", "Connection", "System"]
+uiLabels: ["Help", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign", "Switch to streaming & calls", "System"]
 ---
 
 ## Open help {#help}
@@ -36,7 +36,7 @@ These actions can be assigned. Keys are not automatically assigned to every acti
 
 ## Assign keys {#assign}
 
-Key assignment is done in “Hotkeys” in Voice “Settings”. Listening “Settings” does not include “Hotkeys”. To change assignments, press “Switch to streaming & calls” in “Connection” under “Settings”, confirm, then open this section.
+Key assignment is done in “Hotkeys” in Voice “Settings”. Listening “Settings” does not include “Hotkeys”. To change assignments, press “Switch to streaming & calls” in “System” under “Settings”, confirm, then open this section.
 
 1. Open “Settings” → “Hotkeys”.
 2. On the action's row, select “Change”, then press a key together with Ctrl, Alt or Windows. It is saved and works right away. Press Esc to cancel.

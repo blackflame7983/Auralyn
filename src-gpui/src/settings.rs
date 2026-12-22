@@ -4,8 +4,10 @@
 //! Windows の起動時にアプリを開く設定・更新・音声処理の調整・再起動は、まだこの画面に無い。数え方の規則は `auralyn-ui-model` の `diagnostics`。
 
 use auralyn_core::design::Theme;
-use auralyn_core::stability::{StabilityRecommendation, StabilityReport, TrialVerdict};
-use auralyn_ui_model::buffer_trial::TrialPhase;
+use auralyn_core::stability::{
+    BufferStep, StabilityRecommendation, StabilityReport, StabilityStatus, TrialVerdict,
+};
+use auralyn_ui_model::buffer_trial::{TrialBlocker, TrialPhase};
 use auralyn_ui_model::diagnostics::{self, Stats};
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -263,7 +265,7 @@ pub fn app_keys(lang: Lang, music: bool) -> impl IntoElement {
     .icon(IconName::Keyboard)
 }
 
-/// 音切れ改善・バッファ段階試行の操作（音楽鑑賞の設定＞システム＞診断情報）。
+/// 音切れの改善（バッファの試行）の操作（音楽鑑賞の設定＞接続）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrialAction {
     Start(u32),
@@ -277,7 +279,11 @@ pub enum TrialAction {
 
 /// バッファ段階試行の描画入力。
 pub struct BufferTrialPanel<'a> {
-    pub report: Option<&'a StabilityReport>,
+    pub report: &'a StabilityReport,
+    /// いまの接続で試せる1段大きいバッファ。
+    pub step: &'a BufferStep,
+    /// 試すバッファ、または試せない理由。
+    pub start: Result<u32, TrialBlocker>,
     pub phase: &'a TrialPhase,
     pub can_isolate_vst: bool,
     pub locked: bool,
@@ -286,23 +292,17 @@ pub struct BufferTrialPanel<'a> {
 pub type OnTrialAction = Rc<dyn Fn(TrialAction, &mut Window, &mut App)>;
 
 /// 診断：稼働統計。`stats` が `None` なら読めなかった（音声が止まっているときは、すべて 0 として読める）。
-/// `fold` が `Some`（音楽鑑賞）のときは普段畳んでおき、直近の音切れ警告または試行中だけ開く。
+/// `fold` が `Some`（音楽鑑賞）のときは普段畳んでおき、直近の音切れの警告があるときだけ開く。
 pub fn diagnostics(
     lang: Lang,
     stats: Option<&Stats>,
     fold: Option<&Fold>,
-    trial: Option<(BufferTrialPanel<'_>, OnTrialAction)>,
     send: OnCommand,
 ) -> impl IntoElement {
     let value = |read: fn(&Stats) -> String| stats.map_or_else(|| "-".to_owned(), read);
     let health = stats.and_then(|s| s.health);
     let warns = health.is_some_and(|h| h.warns());
-    let trial_active = trial
-        .as_ref()
-        .is_some_and(|(panel, _)| !matches!(panel.phase, TrialPhase::Idle));
     let summary = stats.map(|s| format!("{}: {}", core(lang, keys::DIAG_GLITCHES), s.glitches));
-    let trial_section =
-        trial.and_then(|(panel, on_trial)| render_trial_section(lang, panel, on_trial));
     card(
         core(lang, keys::DIAG_TITLE),
         Button::new("diag-refresh")
@@ -365,94 +365,91 @@ pub fn diagnostics(
                         .text_color(color::warning())
                         .child(core(lang, keys::DIAG_RECENT_HIGH)),
                 )
-            })
-            .children(trial_section),
+            }),
     )
     .icon(IconName::Stethoscope)
     .hint(lang, core(lang, keys::DIAG_RECENT_NOTE))
     .when_some(fold, |card, fold| {
-        card.fold(fold, warns || trial_active)
+        card.fold(fold, warns)
             .when_some(summary, |card, text| card.summary(text))
     })
 }
 
-fn render_trial_section(
+/// 音切れの改善：1段大きいバッファを、保存せずに試す（音楽鑑賞の設定＞接続）。
+/// 普段は畳んでおき、直近の音切れの警告があるときと試している間は開いたままにする。
+pub fn buffer_trial(
     lang: Lang,
     panel: BufferTrialPanel<'_>,
+    fold: &Fold,
     on_trial: OnTrialAction,
-) -> Option<AnyElement> {
-    let mut box_el = div()
-        .mt_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(color::border())
-        .flex()
-        .flex_col()
-        .gap_1p5()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(core(lang, keys::MUSIC_TRIAL_TITLE)),
-        );
+) -> impl IntoElement {
+    let warns = panel.report.status == StabilityStatus::Warning;
+    let attention = warns || !matches!(panel.phase, TrialPhase::Idle);
+    let mut box_el = div().flex().flex_col().gap_1p5();
 
     match panel.phase {
         TrialPhase::Idle => {
-            let rec = panel.report.and_then(|r| r.recommendation.as_ref())?;
-            match rec {
-                StabilityRecommendation::TryBufferStep(step) => {
-                    let ms = format!("{:.1}", step.added_latency_ms);
-                    let next = step.proposed_buffer_size;
-                    box_el = box_el
+            let isolates =
+                panel.report.recommendation == Some(StabilityRecommendation::IsolateVstLoad);
+            let start = panel.start.as_ref().ok().copied();
+            let beside = trial_note(lang, &panel.start);
+            box_el = match panel.step {
+                BufferStep::Try(step) => {
+                    let button = Button::new("music-trial-start")
+                        .label(core(lang, keys::MUSIC_TRIAL_START))
+                        .icon(IconName::Play)
+                        .small()
+                        .disabled(start.is_none())
+                        .on_click(move |_, window, cx| {
+                            if let Some(next) = start {
+                                on_trial(TrialAction::Start(next), window, cx)
+                            }
+                        });
+                    box_el
                         .child(note(core_with(
                             lang,
                             keys::MUSIC_TRIAL_PROPOSE,
                             &[
                                 ("current", &step.current_buffer_size),
-                                ("next", &next),
-                                ("ms", &ms),
+                                ("next", &step.proposed_buffer_size),
+                                ("ms", &format!("{:.1}", step.added_latency_ms)),
                             ],
                         )))
                         .child(
-                            div().flex().flex_wrap().gap_1p5().child(
-                                Button::new("music-trial-start")
-                                    .label(core(lang, keys::MUSIC_TRIAL_START))
-                                    .icon(IconName::Play)
-                                    .primary()
-                                    .small()
-                                    .disabled(panel.locked)
-                                    .on_click(move |_, window, cx| {
-                                        on_trial(TrialAction::Start(next), window, cx)
-                                    }),
-                            ),
-                        );
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .child(if warns {
+                                    button.primary()
+                                } else {
+                                    button.outline()
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(color::width("flex-min"))
+                                        .child(note(beside)),
+                                ),
+                        )
                 }
-                StabilityRecommendation::AdjustDriverPanel {
-                    current_buffer_size,
-                } => {
-                    box_el = box_el.child(note(core_with(
-                        lang,
-                        keys::MUSIC_TRIAL_DRIVER_PANEL_HINT,
-                        &[("current", current_buffer_size)],
-                    )));
-                }
-                StabilityRecommendation::IsolateVstLoad => {
-                    box_el = box_el
-                        .child(note(core(lang, keys::MUSIC_TRIAL_ISOLATE_HINT)))
-                        .child(
-                            div().flex().flex_wrap().gap_1p5().child(
-                                Button::new("music-trial-isolate-idle")
-                                    .label(core(lang, keys::MUSIC_TRIAL_ISOLATE_VST))
-                                    .outline()
-                                    .small()
-                                    .disabled(!panel.can_isolate_vst || panel.locked)
-                                    .on_click(move |_, window, cx| {
-                                        on_trial(TrialAction::IsolateVst, window, cx)
-                                    }),
-                            ),
-                        );
-                }
-            }
+                _ if isolates => box_el
+                    .child(note(core(lang, keys::MUSIC_TRIAL_ISOLATE_HINT)))
+                    .child(
+                        div().flex().flex_wrap().gap_1p5().child(
+                            Button::new("music-trial-isolate-idle")
+                                .label(core(lang, keys::MUSIC_TRIAL_ISOLATE_VST))
+                                .outline()
+                                .small()
+                                .disabled(!panel.can_isolate_vst || panel.locked)
+                                .on_click(move |_, window, cx| {
+                                    on_trial(TrialAction::IsolateVst, window, cx)
+                                }),
+                        ),
+                    ),
+                _ => box_el.child(note(beside)),
+            };
         }
         TrialPhase::StartingTrial { .. } => {
             box_el = box_el.child(note(core(lang, keys::MUSIC_TRIAL_STARTING)));
@@ -750,7 +747,28 @@ fn render_trial_section(
         }
     }
 
-    Some(box_el.into_any_element())
+    card(core(lang, keys::MUSIC_TRIAL_TITLE), div(), box_el)
+        .icon(IconName::AudioWaveform)
+        .fold(fold, attention)
+}
+
+/// 試すボタンの横に出す1行：押すと起きること、または試せない理由。
+fn trial_note(lang: Lang, start: &Result<u32, TrialBlocker>) -> String {
+    let key = match start {
+        Ok(_) => keys::MUSIC_CUTS_OUT,
+        Err(TrialBlocker::DriverFixed { current }) => {
+            return core_with(
+                lang,
+                keys::MUSIC_TRIAL_DRIVER_PANEL_HINT,
+                &[("current", current)],
+            )
+        }
+        Err(TrialBlocker::NoLarger) => keys::MUSIC_TRIAL_NO_LARGER,
+        Err(TrialBlocker::Busy) => keys::MUSIC_REASON_BUSY,
+        Err(TrialBlocker::Locked) => keys::REASON_LOCKED,
+        Err(TrialBlocker::Verifying) => keys::MUSIC_TRIAL_VERIFYING,
+    };
+    core(lang, key).to_owned()
 }
 
 /// 配信ミックスの診断。診断と一緒に読む（「読み直す」で両方）。読めない項目は「-」。
@@ -965,7 +983,7 @@ fn trouble_text(lang: Lang, trouble: Trouble, music: bool) -> (&'static str, Str
                 },
                 &[
                     ("diagnostics", &core(lang, keys::DIAG_TITLE)),
-                    ("quality", &core(lang, keys::CONNECT_ADVANCED)),
+                    ("trial", &core(lang, keys::MUSIC_TRIAL_TITLE)),
                 ],
             ),
         ),

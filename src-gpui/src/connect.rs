@@ -153,41 +153,55 @@ impl ConnectPage {
         self.pending_app.forget();
     }
 
-    /// おすすめのつなぎ方を引き継ぐ。決まっている項目だけを入れ、決まらない項目は選ばずに残して最初の1つへ移る。
-    pub fn continue_manually(&mut self, start: &ManualStart, window: &mut Window, cx: &mut App) {
-        let (device, is_input) = match start {
-            ManualStart::App { output, .. } => (output, false),
-            ManualStart::Insert { driver } => (driver, true),
+    /// かんたんで選んだつなぎ方を引き継ぐ。決まっている項目だけを入れ、決まらない項目は選ばずに残す。
+    /// 次に選んでもらう欄を返す（全部決まっていれば `None`）。
+    pub fn continue_manually(
+        &mut self,
+        start: &ManualStart,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<FocusHandle> {
+        let (input, output) = match start {
+            ManualStart::Devices { input, output, .. } => (Some(input), Some(output)),
+            ManualStart::App { output, .. } => (None, Some(output)),
+            ManualStart::Insert { driver } => (Some(driver), None),
         };
         self.handoff.drafted();
         // 候補の id は一覧を読み直すまでしか使えないので、前の一覧からは選ばない。
         self.apps.clear();
         match start {
             ManualStart::App { key, .. } => self.pending_app.wait(key.clone()),
-            ManualStart::Insert { .. } => self.pending_app.forget(),
+            ManualStart::Devices { .. } | ManualStart::Insert { .. } => self.pending_app.forget(),
         }
-        let hosts = connect::hosts(&self.devices);
-        let host = hosts.iter().position(|host| *host == device.host);
-        let row = connect::of_host(&self.devices, &device.host, is_input)
+        let host = input.or(output).map(|device| device.host.clone());
+        let row = connect::hosts(&self.devices)
             .iter()
-            .position(|listed| *listed == device);
-        select(&self.host, host, window, cx);
+            .position(|listed| Some(listed) == host.as_ref());
+        select(&self.host, row, window, cx);
         self.refill(self.chosen_purpose(cx), false, window, cx);
-        select(&self.source, Some(usize::from(!is_input)), window, cx);
-        let devices = if is_input { &self.input } else { &self.output };
-        select(devices, row, window, cx);
+        select(&self.source, Some(usize::from(input.is_none())), window, cx);
+        for (state, device) in [(&self.input, input), (&self.output, output)] {
+            if let Some(device) = device {
+                let row = connect::of_host(&self.devices, &device.host, device.is_input)
+                    .iter()
+                    .position(|listed| *listed == device);
+                select(state, row, window, cx);
+            }
+        }
         self.devices_changed(window, cx);
-        let undecided = if is_input {
-            let routing = Routing {
-                input: None,
-                output: Output::Insert,
-            };
-            self.fill_routing(Some(routing), window, cx);
-            &self.input_pair
-        } else {
-            &self.app
+        let (routing, undecided) = match start {
+            ManualStart::Devices { routing, .. } => (*routing, None),
+            ManualStart::App { .. } => return Some(self.app.focus_handle(cx)),
+            ManualStart::Insert { .. } => (
+                Routing {
+                    input: None,
+                    output: Output::Insert,
+                },
+                Some(self.input_pair.focus_handle(cx)),
+            ),
         };
-        window.focus(&undecided.focus_handle(cx), cx);
+        self.fill_routing(Some(routing), window, cx);
+        undecided
     }
 
     pub fn devices_state(&self) -> DevicesState {
@@ -779,7 +793,8 @@ impl ConnectPage {
             phase,
             locked,
             lang,
-            hide_purpose,
+            music,
+            trial_active,
         } = screen;
         let Actions {
             on_start,
@@ -808,55 +823,45 @@ impl ConnectPage {
         } else {
             self.needs_input_pair(cx).then(|| channel_hint(lang))
         };
-        // 声では見出しがページの題名（接続）なので、区画はカードの面だけにする。
+        let restart = music.then(|| RestartNote::new(lang, phase, locked, trial_active));
+        // 見出しは、声ではページの題名（接続）、音楽では上の切り替えにあるので、区画はカードの面だけにする。
         crate::part::panel()
-            .when(hide_purpose, |this| {
-                this.child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(core(lang, keys::MUSIC_CONNECT_MANUAL)),
-                )
-            })
             .children(undecided.map(note))
-            .when(!hide_purpose, |this| {
+            .when(!music, |this| {
                 this.child(field(core(lang, keys::PURPOSE), Select::new(&self.purpose)))
             })
             // もう一方の使い道の読み込みも使い道を替える操作なので、欄と一緒に隠す。
-            .when_some(
-                self.other_usage(cx).filter(|_| !hide_purpose),
-                |this, other| {
-                    let input = other
-                        .app
-                        .as_ref()
-                        .map(|app| app.name.clone())
-                        .or_else(|| other.input.clone())
-                        .unwrap_or_default();
-                    let output = other.output.clone().unwrap_or_default();
-                    let name = core(lang, purpose_label(other.purpose));
-                    this.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(div().flex_1().min_w(color::width("flex-min")).child(note(
-                                core_with(
-                                    lang,
-                                    keys::USAGE_SWITCH_DEVICES,
-                                    &[("input", &input), ("output", &output), ("name", &name)],
-                                ),
-                            )))
-                            .child(
-                                Button::new("connect-switch-purpose")
-                                    .label(core(lang, keys::USAGE_LOAD))
-                                    .outline()
-                                    .small()
-                                    .on_click(move |_, window, cx| on_switch(window, cx)),
+            .when_some(self.other_usage(cx).filter(|_| !music), |this, other| {
+                let input = other
+                    .app
+                    .as_ref()
+                    .map(|app| app.name.clone())
+                    .or_else(|| other.input.clone())
+                    .unwrap_or_default();
+                let output = other.output.clone().unwrap_or_default();
+                let name = core(lang, purpose_label(other.purpose));
+                this.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w(color::width("flex-min")).child(note(
+                            core_with(
+                                lang,
+                                keys::USAGE_SWITCH_DEVICES,
+                                &[("input", &input), ("output", &output), ("name", &name)],
                             ),
-                    )
-                },
-            )
+                        )))
+                        .child(
+                            Button::new("connect-switch-purpose")
+                                .label(core(lang, keys::USAGE_LOAD))
+                                .outline()
+                                .small()
+                                .on_click(move |_, window, cx| on_switch(window, cx)),
+                        ),
+                )
+            })
             .child(field(
                 core(lang, keys::CONNECTION_METHOD),
                 Select::new(&self.host).placeholder(empty),
@@ -914,7 +919,13 @@ impl ConnectPage {
             .when(shared, |this| {
                 this.child(shift(
                     "connect-routing".into(),
-                    div().child(self.render_routing(lang, signal, on_use_pair, cx)),
+                    div().child(self.render_routing(
+                        lang,
+                        signal,
+                        restart.clone(),
+                        on_use_pair,
+                        cx,
+                    )),
                 ))
             })
             .child(self.render_advanced(lang, cx, |this| {
@@ -928,6 +939,14 @@ impl ConnectPage {
                     core(lang, keys::BUFFER_SIZE),
                     Select::new(&self.buffer),
                 ))
+                // 試行の区画は、音声が動いている間だけ下に出ている。
+                .when(music && running, |this| {
+                    this.child(note(core_with(
+                        lang,
+                        keys::MUSIC_TRIAL_POINTER,
+                        &[("trial", &core(lang, keys::MUSIC_TRIAL_TITLE))],
+                    )))
+                })
             }))
             .child(
                 div()
@@ -935,46 +954,108 @@ impl ConnectPage {
                     .flex_col()
                     .gap_1p5()
                     .child(
-                        Button::new("connect-start")
-                            .label(core(
-                                lang,
-                                if running {
-                                    keys::APPLY_RESTART
-                                } else {
-                                    keys::START
-                                },
-                            ))
-                            .icon(if running {
-                                IconName::RefreshCw
-                            } else {
-                                IconName::Play
-                            })
-                            .primary()
-                            .disabled(
-                                !(stopped || running) || unchosen || looped || blocker.is_some(),
-                            )
-                            .on_click(move |_, window, cx| on_start(window, cx)),
-                    )
-                    .map(|this| {
-                        if looped {
-                            this.child(note(core(lang, keys::REASON_CABLE_LOOP)))
-                        } else if unchosen && (hide_purpose || !running) {
-                            this.child(note(core(lang, keys::FIRST_START_HINT)))
-                        } else if running {
-                            this.child(note(core(
-                                lang,
-                                match blocker {
-                                    Some(RestartBlocker::Unchanged) => keys::REASON_UNCHANGED,
-                                    Some(RestartBlocker::Locked) => keys::REASON_LOCKED,
-                                    None => keys::RESTART_NOTE,
-                                },
-                            )))
+                        if music {
+                            music_start("connect-start", lang, phase, self.running.is_some())
                         } else {
-                            this
+                            Button::new("connect-start")
+                                .label(core(
+                                    lang,
+                                    if running {
+                                        keys::APPLY_RESTART
+                                    } else {
+                                        keys::START
+                                    },
+                                ))
+                                .icon(if running {
+                                    IconName::RefreshCw
+                                } else {
+                                    IconName::Play
+                                })
+                                .primary()
                         }
-                    }),
+                        .disabled(
+                            !(stopped || running)
+                                || unchosen
+                                || looped
+                                || trial_active
+                                || blocker.is_some(),
+                        )
+                        .on_click(move |_, window, cx| on_start(window, cx)),
+                    )
+                    .children(
+                        if looped {
+                            Some(core(lang, keys::REASON_CABLE_LOOP).to_owned())
+                        } else if unchosen && (music || !running) {
+                            Some(core(lang, keys::FIRST_START_HINT).to_owned())
+                        } else if blocker == Some(RestartBlocker::Unchanged) && !trial_active {
+                            Some(core(lang, keys::REASON_UNCHANGED).to_owned())
+                        } else if let Some(restart) =
+                            restart.filter(|restart| running || restart.blocked)
+                        {
+                            Some(restart.text)
+                        } else if running {
+                            let key = match blocker {
+                                Some(_) => keys::REASON_LOCKED,
+                                None => keys::RESTART_NOTE,
+                            };
+                            Some(core(lang, key).to_owned())
+                        } else {
+                            None
+                        }
+                        .map(note),
+                    ),
             )
     }
+}
+
+/// 音楽鑑賞の接続のページの開始ボタン（かんたんと詳細設定で同じ）。
+/// 保存した接続があれば上の帯の開始が主ボタンなので、ページでは枠線にする（DESIGN 2.1）。
+pub fn music_start(id: &'static str, lang: Lang, phase: Phase, saved: bool) -> Button {
+    let (label, icon) = if phase.can_start() {
+        (keys::MUSIC_CONNECT_START, IconName::Play)
+    } else {
+        (keys::MUSIC_CONNECT_SWITCH, IconName::RefreshCw)
+    };
+    let button = Button::new(id).label(core(lang, label)).icon(icon);
+    if phase.can_start() && !saved {
+        button.primary()
+    } else {
+        button.outline()
+    }
+}
+
+/// 動いている音声を始め直すボタンの添え書き（音楽鑑賞）。押せない理由か、押すと音が途切れること。
+#[derive(Clone)]
+pub struct RestartNote {
+    pub blocked: bool,
+    pub text: String,
+}
+
+impl RestartNote {
+    pub fn new(lang: Lang, phase: Phase, locked: bool, trial_active: bool) -> Self {
+        let reason = if phase.busy() {
+            Some(core(lang, keys::MUSIC_REASON_BUSY).to_owned())
+        } else if trial_active {
+            Some(trial_hint(lang))
+        } else if locked && phase == Phase::Running {
+            Some(core(lang, keys::REASON_LOCKED).to_owned())
+        } else {
+            None
+        };
+        Self {
+            blocked: reason.is_some(),
+            text: reason.unwrap_or_else(|| core(lang, keys::MUSIC_CUTS_OUT).to_owned()),
+        }
+    }
+}
+
+/// バッファを試している間は始められないことと、終わらせ方。
+pub fn trial_hint(lang: Lang) -> String {
+    core_with(
+        lang,
+        keys::MUSIC_ASSIST_TRIAL_ACTIVE,
+        &[("trial", &core(lang, keys::MUSIC_TRIAL_TITLE))],
+    )
 }
 
 impl ConnectPage {
@@ -1096,6 +1177,7 @@ impl ConnectPage {
         &self,
         lang: Lang,
         signal: Option<InputSignal>,
+        restart: Option<RestartNote>,
         on_use_pair: OnPair,
         cx: &App,
     ) -> impl IntoElement {
@@ -1122,7 +1204,7 @@ impl ConnectPage {
                 ))
             })
             .when_some(signal, |this, signal| {
-                this.child(render_signal(lang, signal, on_use_pair))
+                this.child(render_signal(lang, signal, restart, on_use_pair))
             })
             .child(field(
                 core(lang, keys::ROUTING_MODE),
@@ -1169,8 +1251,10 @@ pub struct Screen {
     /// 操作ロック中。
     pub locked: bool,
     pub lang: Lang,
-    /// 使い道の欄を出さない（音楽鑑賞は、上の切り替えのボタンで替える）。
-    pub hide_purpose: bool,
+    /// 音楽鑑賞の設定の「詳細設定」に出す。使い道は「システム」で替えるので、欄を出さない。
+    pub music: bool,
+    /// バッファを試している間（音楽鑑賞だけ）。
+    pub trial_active: bool,
 }
 
 /// 画面の操作。`MainView` がエンジンへの命令にする。
@@ -1194,7 +1278,13 @@ pub struct InputSignal<'a> {
 }
 
 /// 動いている ASIO の入力のどこに音が来ているか。選んでいるペアが無音で、ほかに音が来ていれば切り替えを勧める。
-fn render_signal(lang: Lang, signal: InputSignal, on_use_pair: OnPair) -> impl IntoElement {
+/// `restart` は切り替えのボタンの添え書き（音楽鑑賞だけ）。
+fn render_signal(
+    lang: Lang,
+    signal: InputSignal,
+    restart: Option<RestartNote>,
+    on_use_pair: OnPair,
+) -> impl IntoElement {
     let InputSignal { current, heard } = signal;
     let pairs = channel_signal::heard_pairs(heard.unwrap_or_default());
     let status = if heard.is_none() {
@@ -1254,13 +1344,15 @@ fn render_signal(lang: Lang, signal: InputSignal, on_use_pair: OnPair) -> impl I
                             ))
                             .icon(IconName::RefreshCw)
                             .small()
+                            .disabled(restart.as_ref().is_some_and(|restart| restart.blocked))
                             .on_click(move |_, window, cx| on_use_pair(pair, window, cx)),
                     )
                     .child(hint(
                         "connect-use-pair-hint",
                         lang,
                         core(lang, keys::CHANNEL_USE_HINT),
-                    )),
+                    ))
+                    .children(restart.map(|restart| note(restart.text))),
             )
         })
 }

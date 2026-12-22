@@ -22,11 +22,13 @@ use gpui_kit::*;
 use auralyn_core::design::Theme;
 use auralyn_core::route_eval::{evaluate_active_route, ActiveRouteInput, DiagnosticCode};
 use auralyn_core::routing::{EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot};
-use auralyn_core::stability::{diagnose_stability, StabilityReport, StabilitySnapshot};
+use auralyn_core::stability::{diagnose_stability, next_buffer_step, StabilitySnapshot};
 
 use crate::color;
-use crate::connect::ConnectPage;
-use crate::connect_assist::{AssistAction, AssistTick, ConnectAssist, RouteKey, VerifyContext};
+use crate::connect::{ConnectPage, RestartNote};
+use crate::connect_assist::{
+    AssistAction, AssistTick, ConnectAssist, RouteKey, StartContext, VerifyContext,
+};
 use crate::connect_map;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
@@ -55,7 +57,7 @@ use crate::sound::{EffectPart, Part, SoundPage};
 use crate::theme_file;
 use crate::voice::VoicePanel;
 use crate::vst::VstPage;
-use auralyn_ui_model::buffer_trial::{BufferTrialSession, TrialPhase, TrialTickInput};
+use auralyn_ui_model::buffer_trial::{trial_start, BufferTrialSession, TrialPhase, TrialTickInput};
 use auralyn_ui_model::chain::{self, Reductions};
 use auralyn_ui_model::channel_signal::Signal;
 use auralyn_ui_model::connect::{
@@ -66,7 +68,7 @@ use auralyn_ui_model::connect_map::{
 };
 use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
-use auralyn_ui_model::guided_connect::ManualStart;
+use auralyn_ui_model::guided_connect::{CandidateStart, ConnectSide, ManualStart, SidePick};
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
 use auralyn_ui_model::music::{home_focus, should_auto_start, AuroraState, AutoStart, HomeFocus};
@@ -115,7 +117,7 @@ enum Recovery {
     Editor(Option<String>),
     /// 音声が途切れた。止まっている間は、同じ設定で再開する操作を添える。
     Resume,
-    /// 直近の遅着・音切れ警告が出た。システム診断の「改善案を見る」へ移る。
+    /// 直近の遅着・音切れ警告が出た。「改善案を見る」で、設定の接続の「音切れの改善」へ移る。
     Stability,
 }
 
@@ -134,8 +136,10 @@ pub struct MainView {
     page_epoch: u64,
     /// 中央の列と右の列の送り位置（続きの印に使う）。
     page_scroll: ScrollHandle,
-    /// 音楽鑑賞の接続の詳細設定。おすすめのつなぎ方を引き継いだら、ここまで送る。
+    /// 音楽鑑賞の接続の「かんたん｜詳細設定」の切り替え。詳細設定で続けるときに、ここまで送る。
     manual_anchor: ScrollAnchor,
+    /// 音楽鑑賞の接続の「音切れの改善」。お知らせの「改善案を見る」で、ここまで送る。
+    trial_anchor: ScrollAnchor,
     safety_scroll: ScrollHandle,
     /// 行き先（レール）を替えた回数。子の列を出し直すのに使う。
     page_opened: u64,
@@ -193,6 +197,8 @@ pub struct MainView {
     actual_sample_rate: Option<u32>,
     /// 音楽鑑賞の非永続バッファ段階試行セッション。
     buffer_trial: BufferTrialSession,
+    /// 「音切れの改善」の開閉（普段は畳む）。
+    trial_fold: crate::part::Fold,
     trial_stats_polled: Instant,
     stability_watch_polled: Instant,
     stability_warned: bool,
@@ -216,6 +222,8 @@ pub struct MainView {
     env_diag_polled: Instant,
     /// 音楽鑑賞の 3 ステップ接続案内・通過確認・チャンネル探索・LKG 差分復旧。
     connect_assist: ConnectAssist,
+    /// 音楽鑑賞の接続で出している側（かんたん・詳細設定）。アプリを閉じるまで覚え、保存しない。
+    connect_side: SidePick,
     /// スキャンで見つかった VST（届いた順）。追加の候補は、最近足したものを先頭にして入れる。
     candidates: Vec<Candidate>,
     /// 最近足した VST の場所（新しい順、`recent_file`）。
@@ -602,6 +610,7 @@ impl MainView {
             page: Page::Home,
             page_epoch: 0,
             manual_anchor: ScrollAnchor::for_handle(page_scroll.clone()),
+            trial_anchor: ScrollAnchor::for_handle(page_scroll.clone()),
             page_scroll,
             safety_scroll: ScrollHandle::default(),
             page_opened: 0,
@@ -638,6 +647,7 @@ impl MainView {
             actual_buffer_size: None,
             actual_sample_rate: None,
             buffer_trial: BufferTrialSession::default(),
+            trial_fold: Default::default(),
             trial_stats_polled: now,
             stability_watch_polled: now,
             stability_warned: false,
@@ -653,6 +663,7 @@ impl MainView {
             resort: false,
             favorites: crate::favorite_file::load(&config_dir),
             connect_assist: ConnectAssist::new(&config_dir, music),
+            connect_side: SidePick::default(),
             env_diag: vst_host_lib::environment_diag::EnvironmentDiagWorker::new(),
             env_diag_pending: false,
             env_diag_polled: now,
@@ -1050,6 +1061,7 @@ impl MainView {
                 let setup_goal = self.setup_goal.take();
                 let engine = Engine::open(self.config_dir.clone(), workspace);
                 let draft = self.change.finish();
+                let mut connect_side = self.connect_side;
                 *self = Self::session(
                     engine,
                     self.lang,
@@ -1060,6 +1072,13 @@ impl MainView {
                     cx,
                 );
                 self.next_draft = draft;
+                // かんたんの選択は作り直して消えたので、引き継ぐものは無い。
+                connect_side.settle();
+                self.connect_side = connect_side;
+                // 選んで始めようとした接続は、詳細設定の欄に入る。
+                if self.next_draft.is_some() {
+                    self.show_manual_side();
+                }
                 // 使い道を切り替えたあとは、自動では始めない。
                 self.auto_start_attempted = true;
                 if muted {
@@ -1116,6 +1135,7 @@ impl MainView {
                     self.message = None;
                 }
                 self.advance(SessionEvent::Started);
+                self.connect_side.settle();
                 self.connect_assist.on_route_changed();
                 if !matches!(
                     self.buffer_trial.phase(),
@@ -1319,11 +1339,10 @@ impl MainView {
                         .and_then(|s| s.health)
                         .is_some_and(|h| h.warns());
                     let prev_warned = std::mem::replace(&mut self.stability_warned, warns);
-                    let on_system =
-                        self.page == Page::Settings && self.settings_section == Section::System;
+                    // 接続のページでは「音切れの改善」が開くので、お知らせは重ねない。
                     if warns
                         && !prev_warned
-                        && !on_system
+                        && !self.showing_connect()
                         && self.phase == Phase::Running
                         && !self.buffer_trial.is_freezing_lkg()
                         && self.message.is_none()
@@ -2145,7 +2164,7 @@ impl MainView {
         }
     }
 
-    /// 使い道を切り替えるボタン（声は接続の画面、音楽鑑賞は設定の接続の先頭）。
+    /// 使い道を切り替えるボタン（声は接続の画面の先頭、音楽鑑賞は設定のシステムの一番下）。
     fn render_change_purpose(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
@@ -2185,8 +2204,8 @@ impl MainView {
                     phase: self.phase,
                     locked: self.modes.armed(),
                     lang,
-                    // 音楽鑑賞の使い道は、上の切り替えのボタンで替える。
-                    hide_purpose: self.music,
+                    music: self.music,
+                    trial_active: self.buffer_trial.is_freezing_lkg(),
                 },
                 self.asio_pair.filter(|_| self.channel_scan).map(|current| {
                     crate::connect::InputSignal {
@@ -2243,6 +2262,169 @@ impl MainView {
             .into_any_element()
     }
 
+    /// 音楽鑑賞の設定の接続。上から、接続マップ、必要なときだけの確認、切り替えと選んだ側、動いている間の音切れの改善。
+    fn render_music_connect(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        let side = self.shown_connect_side();
+        let locked = self.modes.armed();
+        let trial_active = self.buffer_trial.is_freezing_lkg();
+        let on_assist = {
+            let entity = entity.clone();
+            move |action, window: &mut Window, cx: &mut App| {
+                entity.update(cx, |this, cx| {
+                    this.handle_assist_action(action, window, cx);
+                });
+            }
+        };
+        let status = self.connect_assist.render_status(
+            lang,
+            self.verify_context(cx),
+            RestartNote::new(lang, self.phase, locked, trial_active),
+            on_assist.clone(),
+        );
+        let form = match side {
+            ConnectSide::Guided => self
+                .connect_assist
+                .render_guided(
+                    lang,
+                    StartContext {
+                        phase: self.phase,
+                        locked,
+                        trial_active,
+                        saved: self.connect.running.as_ref(),
+                        devices: self.connect.devices_slice(),
+                        devices_state: self.connect.devices_state(),
+                    },
+                    on_assist,
+                )
+                .into_any_element(),
+            ConnectSide::Manual => self.render_connect_form(lang, cx),
+        };
+        let sides = crate::part::segment(
+            "connect-side",
+            lang,
+            &[
+                (ConnectSide::Guided, keys::MUSIC_CONNECT_GUIDED),
+                (ConnectSide::Manual, keys::MUSIC_CONNECT_MANUAL),
+            ],
+            Some(side),
+            move |side, window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.pick_connect_side(side, window, cx);
+                    cx.notify();
+                })
+            },
+        );
+        crate::part::stack()
+            .child(crate::part::across(
+                self.render_connection_map_full(lang, cx),
+            ))
+            .children(status.map(crate::part::across))
+            .child(
+                crate::part::across(div().flex().flex_col().gap_3().child(sides).child(form))
+                    .id("connect-side-form")
+                    .anchor_scroll(Some(self.manual_anchor.clone())),
+            )
+            .when(self.shows_trial(), |this| {
+                this.child(
+                    crate::part::across(self.render_buffer_trial(lang, cx))
+                        .id("connect-trial")
+                        .anchor_scroll(Some(self.trial_anchor.clone())),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// 音楽鑑賞の接続で、いま出す側。
+    fn shown_connect_side(&self) -> ConnectSide {
+        self.connect_side.side(
+            self.connect
+                .running
+                .as_ref()
+                .map(|saved| saved.host.as_str()),
+        )
+    }
+
+    /// 「かんたん｜詳細設定」を押した。かんたんで選び直していれば、その内容を詳細設定の欄へ入れる。
+    fn pick_connect_side(
+        &mut self,
+        side: ConnectSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.connect_side.switch(side) {
+            return;
+        }
+        let start = self
+            .connect_assist
+            .hand_over(self.connect.devices_slice(), self.connect.devices_state());
+        if let Some(start) = start {
+            self.fill_manual(&start, window, cx);
+        }
+    }
+
+    /// 詳細設定の欄へ引き継ぐ。次に選んでもらう欄を返す。
+    fn fill_manual(
+        &mut self,
+        start: &ManualStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        let undecided = self.connect.continue_manually(start, window, cx);
+        if matches!(start, ManualStart::App { .. }) {
+            self.send(Command::Mix(MixAction::Apps));
+        }
+        undecided
+    }
+
+    /// 音楽鑑賞の「音切れの改善」を出すか。試すには音声が要るので、止まっている間は、途中の試行があるときだけ出す。
+    fn shows_trial(&self) -> bool {
+        self.phase.running()
+            || self.restarting
+            || !matches!(self.buffer_trial.phase(), TrialPhase::Idle)
+    }
+
+    fn render_buffer_trial(&self, lang: Lang, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let snapshot = self.stability_snapshot();
+        let step = next_buffer_step(&snapshot);
+        settings::buffer_trial(
+            lang,
+            settings::BufferTrialPanel {
+                report: &diagnose_stability(&snapshot),
+                start: trial_start(&step, self.phase, self.modes.armed(), self.verifying()),
+                step: &step,
+                phase: self.buffer_trial.phase(),
+                can_isolate_vst: self.phase == Phase::Running
+                    && !self.bypassed
+                    && self.vst.counts().0 > 0,
+                locked: self.modes.armed(),
+            },
+            &self.trial_fold,
+            Rc::new(move |action, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.handle_trial_action(action);
+                    cx.notify();
+                });
+            }),
+        )
+    }
+
+    /// お知らせの「改善案を見る」：設定の接続の「音切れの改善」を開いて、そこまで送る。
+    fn open_trial(&mut self, window: &mut Window) {
+        self.open_settings(Section::Connect);
+        if !self.shows_trial() {
+            return;
+        }
+        self.trial_fold.set(true);
+        // 送り先の位置は1枚描くまで決まらないので、描いた次の枚で送り、送ってから描き直す。
+        let anchor = self.trial_anchor.clone();
+        window.on_next_frame(move |window, cx| {
+            anchor.scroll_to(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+        });
+    }
+
     /// 設定の区切りの中身。
     fn render_section(
         &self,
@@ -2253,20 +2435,8 @@ impl MainView {
     ) -> AnyElement {
         let entity = cx.entity();
         match self.settings_section {
-            Section::Connect => crate::part::stack()
-                .child(self.render_change_purpose(lang, cx))
-                .when(self.music, |this| {
-                    this.child(crate::part::across(
-                        self.render_connection_map_full(lang, cx),
-                    ))
-                    .child(crate::part::across(self.render_connect_assist(lang, cx)))
-                })
-                .child(
-                    crate::part::across(self.render_connect_form(lang, cx))
-                        .id("connect-manual")
-                        .anchor_scroll(Some(self.manual_anchor.clone())),
-                )
-                .into_any_element(),
+            // 音楽鑑賞だけの区切り（声の接続はレールの画面）。
+            Section::Connect => self.render_music_connect(lang, cx),
             // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
             Section::Plugins => crate::part::columns(
                 crate::part::stack()
@@ -2367,32 +2537,10 @@ impl MainView {
             }
             Section::System => {
                 let desktop = settings::desktop(lang, self.desktop.borrow().tray_error.as_deref());
-                let stability = self.music.then(|| self.stability_report());
-                let trial_ui = self.music.then(|| {
-                    let entity = entity.clone();
-                    let on_trial: settings::OnTrialAction = Rc::new(move |action, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            this.handle_trial_action(action);
-                            cx.notify();
-                        });
-                    });
-                    (
-                        settings::BufferTrialPanel {
-                            report: stability.as_ref(),
-                            phase: self.buffer_trial.phase(),
-                            can_isolate_vst: self.phase == Phase::Running
-                                && !self.bypassed
-                                && self.vst.counts().0 > 0,
-                            locked: self.modes.armed(),
-                        },
-                        on_trial,
-                    )
-                });
                 let diagnostics = settings::diagnostics(
                     lang,
                     self.stats.as_ref(),
                     self.music.then_some(&self.diag_fold),
-                    trial_ui,
                     send.clone(),
                 );
                 let mix_diagnostics =
@@ -2408,14 +2556,16 @@ impl MainView {
                             })
                         }
                     });
-                    crate::part::columns(
-                        crate::part::stack().child(desktop).child(startup),
-                        crate::part::stack()
-                            .child(diagnostics)
-                            .child(settings::app_keys(lang, self.music))
-                            .when(self.mix.in_use(), |this| this.child(mix_diagnostics())),
-                    )
-                    .into_any_element()
+                    crate::part::stack()
+                        .child(crate::part::columns(
+                            crate::part::stack().child(desktop).child(startup),
+                            crate::part::stack()
+                                .child(diagnostics)
+                                .child(settings::app_keys(lang, self.music))
+                                .when(self.mix.in_use(), |this| this.child(mix_diagnostics())),
+                        ))
+                        .child(self.render_change_purpose(lang, cx))
+                        .into_any_element()
                 } else {
                     crate::part::columns(
                         crate::part::stack().child(desktop).child(diagnostics),
@@ -2494,7 +2644,7 @@ impl MainView {
         self.page_scroll.set_offset(Point::default());
     }
 
-    /// 設定の区切りを移るとき。システムは、開いた時点の統計と VST のリセットの結果を読み直す。
+    /// 設定の区切りを移るとき。システムと音楽鑑賞の接続（音切れの改善）は、開いた時点の統計を読み直す。
     fn open_section(&mut self, section: Section) {
         if section != self.settings_section {
             self.turn_page();
@@ -2502,6 +2652,8 @@ impl MainView {
         self.settings_section = section;
         if section == Section::System {
             self.cleared = None;
+        }
+        if matches!(section, Section::System | Section::Connect) {
             self.engine.send(Command::ReadStats);
         }
         self.read_section();
@@ -2575,16 +2727,24 @@ impl MainView {
                 self.engine.send(Command::RefreshDevices);
             }
             AssistAction::SelectSource(source) => {
+                self.connect_side.guided_used();
                 self.connect_assist.set_source(source);
             }
             AssistAction::SelectOutput(output) => {
+                self.connect_side.guided_used();
                 self.connect_assist.set_output(output);
             }
             AssistAction::Start(start) => {
-                let ready = self.phase == Phase::Running || self.phase.can_start();
-                if self.buffer_trial.is_freezing_lkg() || !ready {
+                // 描いてから押すまでに状態が変わっていることがあるので、ボタンと同じ規則でもう一度確かめる。
+                let CandidateStart::Ready(start) = CandidateStart::Ready(start).guard(
+                    self.phase,
+                    self.connect.running.as_ref(),
+                    self.modes.armed(),
+                    self.buffer_trial.is_freezing_lkg(),
+                ) else {
                     return;
-                }
+                };
+                self.connect_side.guided_used();
                 self.connect.discard_draft();
                 self.connect_assist.on_route_changed();
                 if self.phase == Phase::Running {
@@ -2598,9 +2758,9 @@ impl MainView {
                 }
             }
             AssistAction::ContinueManually(start) => {
-                self.connect.continue_manually(&start, window, cx);
-                if matches!(start, ManualStart::App { .. }) {
-                    self.send(Command::Mix(MixAction::Apps));
+                self.connect_side.switch(ConnectSide::Manual);
+                if let Some(undecided) = self.fill_manual(&start, window, cx) {
+                    window.focus(&undecided, cx);
                 }
                 self.manual_anchor.scroll_to(window, cx);
             }
@@ -2669,17 +2829,7 @@ impl MainView {
             AssistAction::CancelProbe => {
                 self.connect_assist.cancel_probe();
             }
-            AssistAction::UseProbePair(pair) => {
-                if self.buffer_trial.is_freezing_lkg() {
-                    return;
-                }
-                self.connect_assist.on_route_changed();
-                if self.phase == Phase::Running {
-                    self.restarting = true;
-                    self.advance(SessionEvent::RestartRequested);
-                    self.send(Command::UseInputPair(pair));
-                }
-            }
+            AssistAction::UseProbePair(pair) => self.use_input_pair(pair),
             AssistAction::RescanDevices => {
                 self.connect_assist.reload_known_good(&self.config_dir);
                 self.connect_assist.rearrange_sources();
@@ -2690,7 +2840,13 @@ impl MainView {
         cx.notify();
     }
 
-    fn stability_report(&self) -> StabilityReport {
+    /// 通過確認かチャンネルの探索の途中か。
+    fn verifying(&self) -> bool {
+        self.connect_assist.pass_through_active() || self.connect_assist.probe_active()
+    }
+
+    /// 音切れの診断と、試せるバッファを決めるための今の状態。
+    fn stability_snapshot(&self) -> StabilitySnapshot {
         let running = self.phase == Phase::Running;
         let saved = self.connect.running.as_ref();
         let host = saved.map(|s| s.host.clone()).unwrap_or_default();
@@ -2718,7 +2874,7 @@ impl MainView {
         });
         let stats = self.stats.unwrap_or_default();
         let health = stats.health;
-        diagnose_stability(&StabilitySnapshot {
+        StabilitySnapshot {
             running,
             host,
             sample_rate_hz,
@@ -2731,18 +2887,19 @@ impl MainView {
             recent_late: health.map(|h| h.recent_late),
             recent_underflow: health.map(|h| h.recent_underflow),
             window_secs: health.map(|h| h.window_secs),
-        })
+        }
     }
 
     fn handle_trial_action(&mut self, action: settings::TrialAction) {
         match action {
             settings::TrialAction::Start(next_buffer) => {
-                if self.phase != Phase::Running
-                    || self.modes.armed()
-                    || self.buffer_trial.is_freezing_lkg()
-                    || self.connect_assist.pass_through_active()
-                    || self.connect_assist.probe_active()
-                {
+                let start = trial_start(
+                    &next_buffer_step(&self.stability_snapshot()),
+                    self.phase,
+                    self.modes.armed(),
+                    self.verifying(),
+                );
+                if start != Ok(next_buffer) || self.buffer_trial.is_freezing_lkg() {
                     return;
                 }
                 let original_saved = self.connect.running.as_ref().and_then(|s| s.buffer_size);
@@ -2796,21 +2953,6 @@ impl MainView {
                 self.buffer_trial.reset();
             }
         }
-    }
-
-    fn render_connect_assist(&self, lang: Lang, cx: &mut Context<Self>) -> impl IntoElement {
-        let entity = cx.entity();
-        let vctx = self.verify_context(cx);
-        self.connect_assist.render(
-            lang,
-            vctx,
-            (self.connect.devices_slice(), self.connect.devices_state()),
-            move |action, window, cx| {
-                entity.update(cx, |this, cx| {
-                    this.handle_assist_action(action, window, cx);
-                });
-            },
-        )
     }
 
     fn connection_map_model(&self, cx: &App) -> ConnectionMapModel {
@@ -3087,10 +3229,18 @@ impl MainView {
     /// 接続の画面で選んだ入力・出力先で開始する。
     fn start_chosen(&mut self, cx: &App) {
         if let Some(start) = self.connect.start_with(cx) {
+            self.show_manual_side();
             if self.phase.can_start() {
                 self.connect.handoff = Default::default();
             }
             self.start_with(start);
+        }
+    }
+
+    /// 音楽鑑賞の接続で詳細設定を出し、保存した接続の方式が変わっても出しておく。
+    fn show_manual_side(&mut self) {
+        if self.music {
+            self.connect_side.switch(ConnectSide::Manual);
         }
     }
 
@@ -3108,6 +3258,7 @@ impl MainView {
         if self.request_change(&start) {
             return;
         }
+        self.show_manual_side();
         self.connect.handoff = Default::default();
         self.message = None;
         self.restarting = true;
@@ -3126,7 +3277,7 @@ impl MainView {
         self.message = None;
         self.restarting = true;
         self.advance(SessionEvent::RestartRequested);
-        self.engine.send(Command::UseInputPair(pair));
+        self.send(Command::UseInputPair(pair));
     }
 
     /// 操作ロック中なら、始め直しを断ったことを上の帯に出す（本番中に音を途切れさせない）。
@@ -3696,6 +3847,8 @@ impl Render for MainView {
                                                 move |window, cx| {
                                                     entity.update(cx, |this, cx| {
                                                         this.connect.follow_setup_link(window, cx);
+                                                        // ASIO は詳細設定で選ぶ。
+                                                        this.show_manual_side();
                                                         this.open(Page::Connect);
                                                         cx.notify();
                                                     })
@@ -4046,10 +4199,10 @@ fn message_banner(
                                         .icon(IconName::ChevronRight)
                                         .outline()
                                         .xsmall()
-                                        .on_click(move |_, _, cx| {
+                                        .on_click(move |_, window, cx| {
                                             entity.update(cx, |this, cx| {
                                                 this.message = None;
-                                                this.open_settings(Section::System);
+                                                this.open_trial(window);
                                                 cx.notify();
                                             })
                                         })

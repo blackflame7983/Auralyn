@@ -1229,7 +1229,7 @@ mod tests {
     fn stopped_and_silent_states_give_one_beginner_next_step_and_hide_home_banner() {
         let snap = sample_snapshot();
 
-        // 停止中（未選択）→ まず目的からつなぐ案内、ホームは非表示
+        // 停止中（未選択）→ まず聴きたい音と出力先を選ぶ案内、ホームは非表示
         let mut stopped = base_active_input();
         stopped.running = false;
         stopped.input_signal_present = false;

@@ -7,8 +7,9 @@
 //! - 「設定 ＞ 接続」では、入れ子カードや多数のバッジを廃し、
 //!   「1 本のスリムな流れバー」＋「次に手を付ける 1 ステップ案内（最大 1 ボタン）」だけで
 //!   初心者が迷わず 1 手目を踏める構成にする。
-//! - 確度（確認済み / 推定 / 未確認）と状態（正常 / 要確認 / 異常）の 2 軸は、
-//!   見出しの要約・案内文・読み上げ（`aria_label`）で欠かさず伝える。
+//! - 状態（要確認 / 異常）は、正常でないときだけ見出しに出す。確度（確認済み / 推定 / 未確認）は
+//!   見える所には出さず、案内文と読み上げ（`aria_label`）で伝える。
+//! - 「再確認」はこのページにここの 1 つだけ。次の 1 手が再確認なら、見出し右のボタンは隠す。
 
 use auralyn_core::route_eval::{DiagnosticCode, RouteSegmentKind};
 use auralyn_core::routing::{Confidence, HealthStatus};
@@ -36,11 +37,6 @@ pub fn render_full(
     lang: Lang,
     on_action: impl Fn(MapNodeAction, &mut Window, &mut App) + Clone + 'static,
 ) -> impl IntoElement {
-    let summary_text = format!(
-        "{} · {}",
-        health_label(lang, model.summary.overall_health),
-        confidence_label(lang, model.summary.overall_confidence),
-    );
     let aria_summary = core_with(
         lang,
         keys::MUSIC_MAP_COMPACT_SUMMARY,
@@ -77,17 +73,19 @@ pub fn render_full(
                     }),
             )
         })
-        .child(
-            Button::new("music-map-refresh")
-                .label(core(lang, keys::MUSIC_MAP_ACTION_REFRESH))
-                .icon(IconName::RefreshCw)
-                .ghost()
-                .xsmall()
-                .on_click({
-                    let on_action = on_action.clone();
-                    move |_, window, cx| on_action(MapNodeAction::RefreshEnvironment, window, cx)
-                }),
-        );
+        .when(!is_refresh(next_action), |this| {
+            let on_action = on_action.clone();
+            this.child(
+                Button::new("music-map-refresh")
+                    .label(core(lang, keys::MUSIC_MAP_ACTION_REFRESH))
+                    .icon(IconName::RefreshCw)
+                    .ghost()
+                    .xsmall()
+                    .on_click(move |_, window, cx| {
+                        on_action(MapNodeAction::RefreshEnvironment, window, cx)
+                    }),
+            )
+        });
 
     let total = model.nodes.len();
     let mut flow_row = div()
@@ -181,10 +179,26 @@ pub fn render_full(
         .child(flow_row)
         .child(next_bar);
 
-    Card::new(core(lang, keys::MUSIC_MAP_TITLE), body)
+    let card = Card::new(core(lang, keys::MUSIC_MAP_TITLE), body)
         .icon(health_icon(model.summary.overall_health))
-        .summary(summary_text)
-        .trailing(trailing)
+        .trailing(trailing);
+    match visible_health(lang, model.summary.overall_health) {
+        Some(health) => card.summary(health),
+        None => card,
+    }
+}
+
+/// 見出しに出す状態。正常なときは何も出さない。
+fn visible_health(lang: Lang, health: HealthStatus) -> Option<&'static str> {
+    (health != HealthStatus::Ok).then(|| health_label(lang, health))
+}
+
+/// 「再確認」と名乗る操作か。
+fn is_refresh(action: Option<MapNodeAction>) -> bool {
+    matches!(
+        action,
+        Some(MapNodeAction::RescanDevices | MapNodeAction::RefreshEnvironment)
+    )
 }
 
 /// 実配線・機器異常検出時（`HomeMapMode::Alert`）だけホーム画面に出す最小限の 1 行警告帯。
@@ -277,8 +291,12 @@ fn primary_connect_action(action: Option<MapNodeAction>) -> Option<MapNodeAction
 
 fn render_step(idx: usize, node: &MapNode, lang: Lang) -> impl IntoElement {
     let role_name = segment_role_label(lang, node.kind);
-    let display_name = node_label_text(lang, &node.label);
     let detail_text = node_detail_text(lang, &node.detail);
+    // Auralyn の段は役割名と名前が同じなので、名前の場所には今していることを出す。
+    let (display_name, spoken_detail) = match &node.label {
+        MapNodeLabel::Auralyn => (detail_text, String::new()),
+        label => (node_label_text(lang, label), format!(" - {detail_text}")),
+    };
     let health_text = health_label(lang, node.health);
     let conf_text = confidence_label(lang, node.confidence);
 
@@ -289,12 +307,12 @@ fn render_step(idx: usize, node: &MapNode, lang: Lang) -> impl IntoElement {
     };
     let spoken = if node.is_first_blocker {
         format!(
-            "{role_name}: {display_name} ({health_text}, {conf_text}, {}) - {detail_text}",
+            "{role_name}: {display_name} ({health_text}, {conf_text}, {}){spoken_detail}",
             core(lang, keys::MUSIC_MAP_STOPPED_HERE)
         )
     } else {
         format!(
-            "{role_name}: {display_name} ({health_text}, {conf_text}{active_spoken}) - {detail_text}"
+            "{role_name}: {display_name} ({health_text}, {conf_text}{active_spoken}){spoken_detail}"
         )
     };
 
@@ -376,7 +394,7 @@ fn segment_role_label(lang: Lang, kind: RouteSegmentKind) -> &'static str {
         RouteSegmentKind::SourceApp => core(lang, keys::MUSIC_MAP_NODE_SOURCE),
         RouteSegmentKind::VirtualBus => core(lang, keys::MUSIC_MAP_NODE_BUS),
         RouteSegmentKind::AuralynInput => core(lang, keys::MUSIC_MAP_NODE_INPUT),
-        RouteSegmentKind::AuralynEngine => core(lang, keys::MUSIC_MAP_NODE_ENGINE),
+        RouteSegmentKind::AuralynEngine => "Auralyn",
         RouteSegmentKind::OutputTarget => core(lang, keys::MUSIC_MAP_NODE_OUTPUT),
     }
 }
@@ -549,11 +567,12 @@ fn node_detail_text(lang: Lang, detail: &MapNodeDetail) -> String {
 
 fn action_label(lang: Lang, action: MapNodeAction) -> &'static str {
     match action {
-        MapNodeAction::RefreshEnvironment => core(lang, keys::MUSIC_MAP_ACTION_REFRESH),
+        MapNodeAction::RefreshEnvironment | MapNodeAction::RescanDevices => {
+            core(lang, keys::MUSIC_MAP_ACTION_REFRESH)
+        }
         MapNodeAction::OpenConnect => core(lang, keys::MUSIC_MAP_ACTION_CONNECT),
         MapNodeAction::RunChannelProbe => core(lang, keys::MUSIC_MAP_ACTION_PROBE),
         MapNodeAction::CancelProbe => core(lang, keys::MUSIC_MAP_ACTION_CANCEL_PROBE),
-        MapNodeAction::RescanDevices => core(lang, keys::MUSIC_MAP_ACTION_RESCAN),
         MapNodeAction::DisableCompareBypass => core(lang, keys::MUSIC_MAP_ACTION_UNBYPASS),
         MapNodeAction::OpenEffects => core(lang, keys::MUSIC_MAP_ACTION_EFFECTS),
         MapNodeAction::RunPassThroughTest => core(lang, keys::MUSIC_MAP_ACTION_PASS),
@@ -564,12 +583,40 @@ fn action_label(lang: Lang, action: MapNodeAction) -> &'static str {
 #[cfg(test)]
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性を持ち込むため、必要な項目だけ明示輸入する。
-    use super::{action_label, next_step_text, primary_connect_action, STEP_MIN_WIDTH};
+    use super::{
+        action_label, is_refresh, next_step_text, primary_connect_action, visible_health,
+        STEP_MIN_WIDTH,
+    };
     use crate::i18n::{core, keys, Lang};
     use crate::{color, part, shell, typeface, view};
     use auralyn_core::route_eval::DiagnosticCode;
+    use auralyn_core::routing::HealthStatus;
     use auralyn_ui_model::connect_map::{MapNodeAction, NextStepKind};
     use gpui_kit::{px, FontWeight};
+
+    #[test]
+    fn the_heading_names_the_health_only_when_something_is_wrong() {
+        for lang in [Lang::Ja, Lang::En] {
+            assert_eq!(visible_health(lang, HealthStatus::Ok), None);
+            for health in [HealthStatus::ActionNeeded, HealthStatus::Problem] {
+                assert!(visible_health(lang, health).is_some_and(|text| !text.is_empty()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_next_step_that_refreshes_replaces_the_refresh_button() {
+        let refresh = core(Lang::Ja, keys::MUSIC_MAP_ACTION_REFRESH);
+        for action in [
+            MapNodeAction::RefreshEnvironment,
+            MapNodeAction::RescanDevices,
+        ] {
+            assert!(is_refresh(Some(action)));
+            assert_eq!(action_label(Lang::Ja, action), refresh);
+        }
+        assert!(!is_refresh(None));
+        assert!(!is_refresh(Some(MapNodeAction::RunPassThroughTest)));
+    }
 
     /// 最小の窓（900×600）の「設定 ＞ 接続」で 2 列のステップと区切り矢印がはみ出さないことを確認する。
     #[test]

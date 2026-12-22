@@ -2,7 +2,7 @@
 title: "Troubleshooting"
 description: "Find checks and a next action for each symptom."
 order: 7
-uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music listening", "Switch to streaming & calls", "Start audio on launch", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects"]
+uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music listening", "Switch to streaming & calls", "Start audio on launch", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects", "Reduce dropouts", "Try without saving", "Advanced settings"]
 ---
 
 ## Settings will not open {#settings-open}
@@ -27,13 +27,13 @@ uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset
 ## Sound cuts out {#dropouts}
 
 1. Check first: check how many processing delays and dropouts happened in “Diagnostics” under “Settings” → “System”.
-2. One action in Auralyn: increase “Buffer size” under “Quality and latency” in “Connection” on the left for voice, or in “Connection” under “Settings” for listening to music, then press “Apply changes”. This may improve stability but increases latency.
+2. One action in Auralyn: for voice, increase “Buffer size” under “Quality and latency” in “Connection” on the left, then press “Apply changes”. For listening to music, keep audio running, open “Reduce dropouts” in “Connection” under “Settings”, then press “Try without saving” and compare. This may improve stability but increases latency.
 3. If it persists: compare with external VSTs bypassed using “Bypass VST”. For call-only dropouts, also compare [receiving-app processing](./discord.md#processing).
 
 ## Audio is delayed {#latency}
 
 1. Check first: whether monitoring passes through OBS or Windows.
-2. One action in Auralyn: try a smaller “Buffer size” under “Quality and latency” in “Connection” on the left for voice, or in “Connection” under “Settings” for listening to music. Revert if dropouts increase.
+2. One action in Auralyn: try a smaller “Buffer size” under “Quality and latency” in “Connection” on the left for voice, or in “Advanced settings” in “Connection” under “Settings” for listening to music. Revert if dropouts increase.
 3. If it persists: compare external VSTs and monitoring routes one at a time. OBS sync offset cannot speed up your own monitor.
 
 ## VST will not load {#vst-load}

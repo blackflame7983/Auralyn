@@ -1,4 +1,4 @@
-//! 音楽鑑賞の「目的からつなぐ 3 ステップ案内」「通過確認テスト」「チャンネル探索」「LKG 差分復旧」UI。
+//! 音楽鑑賞の「かんたん」の3つの質問、通過の確認、チャンネルを探す、前回正常時との違いの UI。
 //!
 //! - 診断・経路評価・LKG 差分は `auralyn-core`、状態機械は `auralyn-ui-model` に置き、
 //!   このファイルは描画と操作イベントの橋渡しだけに絞る。
@@ -12,7 +12,7 @@ use auralyn_core::known_good::{
 };
 use auralyn_core::route_eval::{
     evaluate_listening_routes, DiagnosticCode, OutputGoal, PassThroughAnswer, RecommendedAction,
-    RouteGoal, SourceGoal,
+    RouteGoal, RoutePlan, SourceGoal,
 };
 use auralyn_core::routing::{
     DeviceKind, EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot,
@@ -25,17 +25,18 @@ use auralyn_ui_model::guided_connect::{
 use auralyn_ui_model::known_good::{
     FlowingGoodInput, FlowingGoodTracker, PassThroughUi, PASS_THROUGH_DURATION_SECS,
 };
+use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
-use crate::connect::{app_hint, channel_hint};
+use crate::connect::{app_hint, channel_hint, music_start, trial_hint, RestartNote};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::known_good_file;
-use crate::part::{card, note, Fold};
+use crate::part::{card, note, panel};
 
 /// 通過確認テスト開始時の接続を識別するための鍵（再接続後に別構成へ誤記録しない）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +100,18 @@ impl VerifyContext {
     }
 }
 
+/// 「かんたん」で始められるかを決める、いまの接続の状態。
+#[derive(Clone, Copy)]
+pub struct StartContext<'a> {
+    pub phase: Phase,
+    pub locked: bool,
+    pub trial_active: bool,
+    /// 動いている接続。停止中は保存した接続。
+    pub saved: Option<&'a Saved>,
+    pub devices: &'a [Device],
+    pub devices_state: DevicesState,
+}
+
 /// 画面からの操作通知（`MainView` が受け取ってエンジン命令や設定保存を実行する）。
 #[derive(Clone, Debug)]
 pub enum AssistAction {
@@ -139,8 +152,6 @@ pub struct ConnectAssist {
     known_good_quarantined: bool,
     known_good_writable: bool,
     flowing_tracker: FlowingGoodTracker,
-    /// 目的からつなぐ 3 ステップ案内カードの開閉状態（停止中は既定で開き、動作中は畳む）。
-    guided_fold: Fold,
 }
 
 impl ConnectAssist {
@@ -167,7 +178,6 @@ impl ConnectAssist {
             known_good_quarantined,
             known_good_writable,
             flowing_tracker: FlowingGoodTracker::default(),
-            guided_fold: Fold::default(),
         }
     }
 
@@ -482,72 +492,91 @@ impl ConnectAssist {
         })
     }
 
-    /// 音楽鑑賞の「設定 ＞ 接続」上部に表示する支援カード群を描く。
-    pub fn render(
+    /// 確認中・確認の結果・前回正常時との違い。出すものが無ければ `None`。
+    /// 確認の入口と「再確認」は上の接続マップにあるので、ここには置かない。
+    pub fn render_status(
         &self,
         lang: Lang,
         ctx: VerifyContext,
-        devices: (&[Device], DevicesState),
+        restart: RestartNote,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
-    ) -> impl IntoElement {
-        let mut root = div().flex().flex_col().gap_3();
+    ) -> Option<AnyElement> {
+        let pass = (self.pass_through != PassThroughUi::Idle).then(|| {
+            self.render_pass_card(lang, ctx, on_action.clone())
+                .into_any_element()
+        });
+        let probe = self.probe.as_ref().map(|probe| {
+            self.render_probe_card(lang, probe, ctx, restart, on_action)
+                .into_any_element()
+        });
+        // 停止中か無音のときに、前回正常時との違いを出す。
+        let changes = (!ctx.running || ctx.input_silent)
+            .then(|| {
+                let diffs = diff_known_good(
+                    self.known_good.preferred()?,
+                    self.snapshot.as_ref()?,
+                    ctx.running && ctx.input_silent,
+                );
+                (!diffs.is_empty()).then(|| render_changes(lang, &diffs).into_any_element())
+            })
+            .flatten();
+        let quarantined = self
+            .known_good_quarantined
+            .then(|| note(core(lang, keys::MUSIC_LKG_QUARANTINED)).into_any_element());
 
-        if self.known_good_quarantined {
-            root = root.child(note(core(lang, keys::MUSIC_LKG_QUARANTINED)));
-        }
-
-        // 1. 通過確認・チャンネル探索が進行中、または結果・回答待ちがあるときだけ検証カードを最上部へ出す。
-        // 待機中は上の接続マップの単一アクション（「通過を確認」「チャンネル探索」）から 1 クリックで開始できる。
-        let verify_active = self.pass_through_active() || self.probe_active();
-        let show_verify = self.pass_through != PassThroughUi::Idle || self.probe.is_some();
-        if verify_active {
-            root = root.child(self.render_verify_card(lang, ctx, on_action.clone()));
-        }
-
-        // 2. LKG 差分復旧カード（停止中または無音時に、前回正常時との違いを最大 2 件表示）
-        if (!ctx.running || ctx.input_silent) && self.known_good.preferred().is_some() {
-            if let (Some(record), Some(snapshot)) =
-                (self.known_good.preferred(), self.snapshot.as_ref())
-            {
-                let diffs = diff_known_good(record, snapshot, ctx.running && ctx.input_silent);
-                if !diffs.is_empty() {
-                    root = root.child(render_lkg_card(
-                        lang,
-                        &diffs,
-                        ctx.can_start_probe(self.pass_through_active() || self.probe_active()),
-                        on_action.clone(),
-                    ));
-                }
-            }
-        }
-
-        // 3. 回答後・完了後の検証結果カード
-        if show_verify && !verify_active {
-            root = root.child(self.render_verify_card(lang, ctx, on_action.clone()));
-        }
-
-        // 4. 目的からつなぐ 3 ステップ案内カード（停止中は既定で開き、動作中は畳んで画面をすっきり保つ）
-        root.child(self.render_guided_card(lang, ctx, devices, on_action))
+        // 答えや操作を待っているものを先に、済んだ結果は違いの後に出す。
+        let checks = [pass, probe].into_iter().flatten();
+        let cards: Vec<AnyElement> = if self.pass_through_active() || self.probe_active() {
+            quarantined
+                .into_iter()
+                .chain(checks)
+                .chain(changes)
+                .collect()
+        } else {
+            quarantined
+                .into_iter()
+                .chain(changes)
+                .chain(checks)
+                .collect()
+        };
+        (!cards.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .children(cards)
+                .into_any_element()
+        })
     }
 
-    fn render_guided_card(
+    /// いまの選択に合うおすすめのつなぎ方。機器を確かめ終わるまでは `None`。
+    fn plan(&self) -> Option<RoutePlan> {
+        self.snapshot.as_ref().map(|snapshot| {
+            evaluate_listening_routes(
+                snapshot,
+                &RouteGoal {
+                    source: self.source.clone(),
+                    output: self.output.clone(),
+                    target_sample_rate_hz: Some(48_000),
+                },
+            )
+        })
+    }
+
+    /// 詳細設定の欄へ引き継ぐ、いまの選択に合うつなぎ方。始められないものは引き継がない。
+    pub fn hand_over(&self, devices: &[Device], state: DevicesState) -> Option<ManualStart> {
+        let recommended = self.plan()?.recommended?;
+        candidate_start(&recommended, &self.source, devices, state).hand_over()
+    }
+
+    /// 「かんたん」の中身：聴きたいもの、聴く機器、おすすめのつなぎ方。
+    pub fn render_guided(
         &self,
         lang: Lang,
-        ctx: VerifyContext,
-        (devices, devices_state): (&[Device], DevicesState),
+        start: StartContext,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
-        let refresh = Button::new("music-assist-refresh")
-            .label(core(lang, keys::MUSIC_ASSIST_REFRESH))
-            .icon(IconName::RefreshCw)
-            .ghost()
-            .small()
-            .on_click({
-                let on_action = on_action.clone();
-                move |_, window, cx| on_action(AssistAction::RefreshEnvironment, window, cx)
-            });
-
-        let mut body = div().flex().flex_col().gap_3();
+        let mut body = panel();
 
         // Step 1: 何を聴きたいですか？
         let mut step1_row = div().flex().flex_wrap().gap_1p5();
@@ -679,23 +708,12 @@ impl ConnectAssist {
                 .child(core(lang, keys::MUSIC_ASSIST_STEP3)),
         );
 
-        if let Some(snap) = &self.snapshot {
-            let plan = evaluate_listening_routes(
-                snap,
-                &RouteGoal {
-                    source: self.source.clone(),
-                    output: self.output.clone(),
-                    target_sample_rate_hz: Some(48_000),
-                },
-            );
+        if let Some(plan) = self.plan() {
             if let Some(rec) = plan.recommended {
-                let route_line = format!(
-                    "{}: {} -> {}",
-                    rec.host,
-                    rec.input_name.as_deref().unwrap_or("-"),
-                    rec.output_name.as_deref().unwrap_or("-")
-                );
-                step3 = step3.child(div().text_sm().child(route_line));
+                step3 = step3.child(div().text_sm().child(route_text(
+                    rec.input_name.as_deref(),
+                    rec.output_name.as_deref(),
+                )));
                 for issue in &rec.checklist {
                     if let Some(text) =
                         format_checklist_issue(lang, issue.code, issue.recommended_action.as_ref())
@@ -703,66 +721,50 @@ impl ConnectAssist {
                         step3 = step3.child(note(text));
                     }
                 }
-                let start = match candidate_start(&rec, &self.source, devices, devices_state) {
-                    CandidateStart::Ready(_) if ctx.trial_active => {
-                        CandidateStart::Blocked(BlockedStart::BufferTrial)
-                    }
-                    start => start,
-                };
-                step3 = step3.child(render_start(lang, start, on_action));
+                let candidate = candidate_start(
+                    &rec,
+                    &self.source,
+                    start.devices,
+                    start.devices_state,
+                )
+                .guard(start.phase, start.saved, start.locked, start.trial_active);
+                step3 = step3.child(render_start(lang, candidate, &start, on_action));
             } else if plan.fallback.is_some() {
                 step3 = step3.child(note(core(lang, keys::MUSIC_ASSIST_NO_VIRTUAL)));
             }
         } else {
             step3 = step3.child(note(core(lang, keys::MUSIC_ROUTE_LOADING)));
         }
-        body = body.child(step3);
-
-        card(core(lang, keys::MUSIC_ASSIST_TITLE), refresh, body)
-            .icon(IconName::Sparkles)
-            .fold(&self.guided_fold, false)
-            .open_by_default(!ctx.running)
+        body.child(step3)
     }
 
-    fn render_verify_card(
+    /// 通過確認の途中と結果。
+    fn render_pass_card(
         &self,
         lang: Lang,
         ctx: VerifyContext,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
-        let mut body = div().flex().flex_col().gap_3();
         let can_start_pass =
             ctx.can_start_pass_through(self.probe_active() || self.pass_through_active());
-        let can_start_probe =
-            ctx.can_start_probe(self.pass_through_active() || self.probe_active());
-
-        // 通過確認テスト
         let mut pass_box = div()
             .flex()
             .flex_col()
             .gap_1p5()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(core(lang, keys::MUSIC_PASS_TITLE)),
-            )
             .child(note(core(lang, keys::MUSIC_PASS_NOTE)));
 
         let now = Instant::now();
         match &self.pass_through {
-            PassThroughUi::Idle | PassThroughUi::Failed(_) => {
-                if let PassThroughUi::Failed(err) = &self.pass_through {
-                    let text = if err == "not_running" {
-                        core(lang, keys::REASON_START_AUDIO).to_string()
-                    } else {
-                        err.clone()
-                    };
-                    pass_box = pass_box.child(note(text));
-                }
-                pass_box = pass_box.child(
+            PassThroughUi::Idle => {}
+            PassThroughUi::Failed(err) => {
+                let text = if err == "not_running" {
+                    core(lang, keys::REASON_START_AUDIO).to_string()
+                } else {
+                    err.clone()
+                };
+                pass_box = pass_box.child(note(text)).child(
                     Button::new("music-pass-start")
-                        .label(core(lang, keys::MUSIC_PASS_START))
+                        .label(core(lang, keys::MUSIC_MAP_ACTION_PASS))
                         .outline()
                         .small()
                         .disabled(!can_start_pass)
@@ -846,7 +848,7 @@ impl ConnectAssist {
                 };
                 pass_box = pass_box.child(note(core(lang, key))).child(
                     Button::new("music-pass-retry")
-                        .label(core(lang, keys::MUSIC_PASS_START))
+                        .label(core(lang, keys::MUSIC_MAP_ACTION_PASS))
                         .ghost()
                         .small()
                         .disabled(!can_start_pass)
@@ -859,39 +861,36 @@ impl ConnectAssist {
                 );
             }
         }
-        body = body.child(pass_box);
-
-        // ASIO チャンネル探索（動作中または進行中）
-        if ctx.can_probe_asio || self.probe.is_some() {
-            body = body.child(self.render_probe_section(lang, can_start_probe, on_action));
-        }
-
-        card(core(lang, keys::MUSIC_PASS_TITLE), div(), body).icon(IconName::Check)
+        card(core(lang, keys::MUSIC_PASS_TITLE), div(), pass_box).icon(IconName::Check)
     }
 
-    fn render_probe_section(
+    /// チャンネルの探索の途中と結果。`restart` は見つけた組に替えるボタンの添え書き。
+    fn render_probe_card(
         &self,
         lang: Lang,
-        can_start_probe: bool,
+        probe: &ChannelProbeSession,
+        ctx: VerifyContext,
+        restart: RestartNote,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
-        let mut box_el = div().flex().flex_col().gap_1p5().child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(core(lang, keys::MUSIC_PROBE_TITLE)),
-        );
-
-        let Some(probe) = &self.probe else {
-            return box_el.child(
-                Button::new("music-probe-start")
-                    .label(core(lang, keys::MUSIC_PROBE_START))
-                    .outline()
-                    .small()
-                    .disabled(!can_start_probe)
-                    .on_click(move |_, window, cx| on_action(AssistAction::StartProbe, window, cx)),
-            );
+        let can_start_probe =
+            ctx.can_start_probe(self.pass_through_active() || self.probe_active());
+        let mut box_el = div().flex().flex_col().gap_1p5();
+        let use_pair = |id: ElementId, pair: [usize; 2]| {
+            let on_action = on_action.clone();
+            Button::new(id)
+                .label(core_with(
+                    lang,
+                    keys::MUSIC_PROBE_USE_PAIR,
+                    &[("left", &(pair[0] + 1)), ("right", &(pair[1] + 1))],
+                ))
+                .small()
+                .disabled(restart.blocked)
+                .on_click(move |_, window, cx| {
+                    on_action(AssistAction::UseProbePair(pair), window, cx)
+                })
         };
+        let restart_text = note(restart.text.clone());
 
         let cancel_btn = Button::new("music-probe-cancel")
             .label(core(lang, keys::MUSIC_PROBE_CANCEL))
@@ -909,36 +908,18 @@ impl ConnectAssist {
                     .child(cancel_btn);
             }
             ProbePhase::SingleCandidateReady(ev) => {
-                let left = ev.pair[0] + 1;
-                let right = ev.pair[1] + 1;
-                let pair = ev.pair;
                 box_el = box_el
                     .child(note(core_with(
                         lang,
                         keys::MUSIC_PROBE_SINGLE_FOUND,
-                        &[("left", &left), ("right", &right)],
+                        &[("left", &(ev.pair[0] + 1)), ("right", &(ev.pair[1] + 1))],
                     )))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap_1p5()
-                            .child(
-                                Button::new("music-probe-use-single")
-                                    .label(core_with(
-                                        lang,
-                                        keys::MUSIC_PROBE_USE_PAIR,
-                                        &[("left", &left), ("right", &right)],
-                                    ))
-                                    .primary()
-                                    .small()
-                                    .on_click({
-                                        let on_action = on_action.clone();
-                                        move |_, window, cx| {
-                                            on_action(AssistAction::UseProbePair(pair), window, cx)
-                                        }
-                                    }),
-                            )
+                            .child(use_pair("music-probe-use-single".into(), ev.pair).primary())
                             .child(
                                 Button::new("music-probe-verify-pause")
                                     .label(core(lang, keys::MUSIC_PROBE_VERIFY_PAUSE))
@@ -956,7 +937,8 @@ impl ConnectAssist {
                                     }),
                             )
                             .child(cancel_btn),
-                    );
+                    )
+                    .child(restart_text);
             }
             ProbePhase::AwaitingPause { .. } => {
                 box_el = box_el
@@ -1016,14 +998,11 @@ impl ConnectAssist {
             }
             ProbePhase::Finished(outcome) => match outcome {
                 ProbeOutcome::ConfirmedSingle(ev) | ProbeOutcome::SingleCandidate(ev) => {
-                    let left = ev.pair[0] + 1;
-                    let right = ev.pair[1] + 1;
-                    let pair = ev.pair;
                     box_el = box_el
                         .child(note(core_with(
                             lang,
                             keys::MUSIC_PROBE_CONFIRMED,
-                            &[("left", &left), ("right", &right)],
+                            &[("left", &(ev.pair[0] + 1)), ("right", &(ev.pair[1] + 1))],
                         )))
                         .child(
                             div()
@@ -1031,58 +1010,24 @@ impl ConnectAssist {
                                 .flex_wrap()
                                 .gap_1p5()
                                 .child(
-                                    Button::new("music-probe-use-confirmed")
-                                        .label(core_with(
-                                            lang,
-                                            keys::MUSIC_PROBE_USE_PAIR,
-                                            &[("left", &left), ("right", &right)],
-                                        ))
-                                        .primary()
-                                        .small()
-                                        .on_click({
-                                            let on_action = on_action.clone();
-                                            move |_, window, cx| {
-                                                on_action(
-                                                    AssistAction::UseProbePair(pair),
-                                                    window,
-                                                    cx,
-                                                )
-                                            }
-                                        }),
+                                    use_pair("music-probe-use-confirmed".into(), ev.pair).primary(),
                                 )
                                 .child(cancel_btn),
-                        );
+                        )
+                        .child(restart_text);
                 }
                 ProbeOutcome::MultipleCandidates(list) => {
                     let mut row = div().flex().flex_wrap().gap_1p5();
                     for (idx, ev) in list.iter().enumerate() {
-                        let left = ev.pair[0] + 1;
-                        let right = ev.pair[1] + 1;
-                        let pair = ev.pair;
-                        row = row.child(
-                            Button::new(ElementId::NamedInteger(
-                                "music-probe-use-multi".into(),
-                                idx as u64,
-                            ))
-                            .label(core_with(
-                                lang,
-                                keys::MUSIC_PROBE_USE_PAIR,
-                                &[("left", &left), ("right", &right)],
-                            ))
-                            .outline()
-                            .small()
-                            .on_click({
-                                let on_action = on_action.clone();
-                                move |_, window, cx| {
-                                    on_action(AssistAction::UseProbePair(pair), window, cx)
-                                }
-                            }),
-                        );
+                        let id =
+                            ElementId::NamedInteger("music-probe-use-multi".into(), idx as u64);
+                        row = row.child(use_pair(id, ev.pair).outline());
                     }
                     row = row.child(cancel_btn);
                     box_el = box_el
                         .child(note(core(lang, keys::MUSIC_PROBE_MULTIPLE)))
-                        .child(row);
+                        .child(row)
+                        .child(restart_text);
                 }
                 ProbeOutcome::NoSignalDetected => {
                     box_el = box_el
@@ -1127,7 +1072,7 @@ impl ConnectAssist {
                 ProbeOutcome::Cancelled => {
                     box_el = box_el.child(
                         Button::new("music-probe-restart")
-                            .label(core(lang, keys::MUSIC_PROBE_START))
+                            .label(core(lang, keys::MUSIC_MAP_ACTION_PROBE))
                             .outline()
                             .small()
                             .disabled(!can_start_probe)
@@ -1138,7 +1083,7 @@ impl ConnectAssist {
                 }
             },
         }
-        box_el
+        card(core(lang, keys::MUSIC_PROBE_TITLE), div(), box_el).icon(IconName::Check)
     }
 }
 
@@ -1154,7 +1099,7 @@ fn probe_retry_row(
         .gap_1p5()
         .child(
             Button::new("music-probe-retry")
-                .label(core(lang, keys::MUSIC_PROBE_START))
+                .label(core(lang, keys::MUSIC_MAP_ACTION_PROBE))
                 .outline()
                 .small()
                 .disabled(!can_start_probe)
@@ -1163,25 +1108,37 @@ fn probe_retry_row(
         .child(cancel_btn)
 }
 
-/// おすすめのつなぎ方のボタンと、押せない理由か続きで選ぶもの。
+/// おすすめの経路の1行。入力と出力が同じ機器（Voicemeeter の Insert）なら名前は1回だけ出す。
+fn route_text(input: Option<&str>, output: Option<&str>) -> String {
+    match (input, output) {
+        (Some(input), Some(output)) if input != output => format!("{input} → {output}"),
+        (input, output) => input.or(output).unwrap_or("-").to_string(),
+    }
+}
+
+/// おすすめのつなぎ方のボタンと、押せない理由・続きで選ぶもの・押すと起きること。
 fn render_start(
     lang: Lang,
-    start: CandidateStart,
+    candidate: CandidateStart,
+    context: &StartContext,
     on_action: impl Fn(AssistAction, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let reason = start_note(lang, &start);
-    let (label, icon, action) = match start {
-        CandidateStart::Ready(start) => (
-            keys::MUSIC_ASSIST_START_RECOMMENDED,
-            IconName::Play,
-            Some(AssistAction::Start(start)),
-        ),
+    let reason = start_note(lang, &candidate, context.phase);
+    let button = music_start(
+        "music-assist-start",
+        lang,
+        context.phase,
+        context.saved.is_some(),
+    );
+    let (button, action) = match candidate {
+        CandidateStart::Ready(start) => (button, Some(AssistAction::Start(start))),
         CandidateStart::Manual(start) => (
-            keys::MUSIC_ASSIST_CONTINUE_MANUALLY,
-            IconName::ChevronRight,
+            button
+                .label(core(lang, keys::MUSIC_ASSIST_CONTINUE_MANUALLY))
+                .icon(IconName::ChevronRight),
             Some(AssistAction::ContinueManually(start)),
         ),
-        CandidateStart::Blocked(_) => (keys::MUSIC_ASSIST_START_RECOMMENDED, IconName::Play, None),
+        CandidateStart::Blocked(_) => (button, None),
     };
     div()
         .flex()
@@ -1189,11 +1146,7 @@ fn render_start(
         .items_center()
         .gap_2()
         .child(
-            Button::new("music-assist-start")
-                .label(core(lang, label))
-                .icon(icon)
-                .primary()
-                .small()
+            button
                 .disabled(action.is_none())
                 .on_click(move |_, window, cx| {
                     if let Some(action) = action.clone() {
@@ -1209,12 +1162,17 @@ fn render_start(
         }))
 }
 
-/// そのまま始められないときに、ボタンの横に出す1行。
-fn start_note(lang: Lang, start: &CandidateStart) -> Option<String> {
+/// ボタンの横に出す1行。押せない理由、続きで選ぶもの、または動作中に押すと起きること。
+fn start_note(lang: Lang, start: &CandidateStart, phase: Phase) -> Option<String> {
     let blocked = match start {
-        CandidateStart::Ready(_) => return None,
+        CandidateStart::Ready(_) => {
+            return phase
+                .running()
+                .then(|| core(lang, keys::MUSIC_CUTS_OUT).to_string());
+        }
         CandidateStart::Manual(ManualStart::App { .. }) => return Some(app_hint(lang)),
         CandidateStart::Manual(ManualStart::Insert { .. }) => return Some(channel_hint(lang)),
+        CandidateStart::Manual(ManualStart::Devices { .. }) => return None,
         CandidateStart::Blocked(blocked) => blocked,
     };
     Some(match blocked {
@@ -1224,14 +1182,17 @@ fn start_note(lang: Lang, start: &CandidateStart) -> Option<String> {
             keys::MUSIC_ASSIST_DEVICE_MISSING,
             &[
                 ("name", name),
-                ("refresh", &core(lang, keys::MUSIC_ASSIST_REFRESH)),
+                ("refresh", &core(lang, keys::MUSIC_MAP_ACTION_REFRESH)),
             ],
         ),
         BlockedStart::VoicemeeterNotRunning => {
             core(lang, keys::MUSIC_ASSIST_VM_NOT_RUNNING).to_string()
         }
         BlockedStart::CableLoop => core(lang, keys::REASON_CABLE_LOOP).to_string(),
-        BlockedStart::BufferTrial => core(lang, keys::MUSIC_ASSIST_TRIAL_ACTIVE).to_string(),
+        BlockedStart::Busy => core(lang, keys::MUSIC_REASON_BUSY).to_string(),
+        BlockedStart::BufferTrial => trial_hint(lang),
+        BlockedStart::Unchanged => core(lang, keys::REASON_UNCHANGED).to_string(),
+        BlockedStart::Locked => core(lang, keys::REASON_LOCKED).to_string(),
     })
 }
 
@@ -1249,13 +1210,14 @@ fn choice_button(
     selected: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Button {
-    let btn = Button::new(id).label(label).small();
-    let btn = if selected {
-        btn.primary()
-    } else {
-        btn.outline()
-    };
-    btn.on_click(move |_, window, cx| on_click(window, cx))
+    Button::new(id)
+        .label(label)
+        .small()
+        .outline()
+        .selected(selected)
+        .toggled(selected)
+        .when(selected, |button| button.border_color(color::primary()))
+        .on_click(move |_, window, cx| on_click(window, cx))
 }
 
 fn pass_answer_button(
@@ -1273,41 +1235,13 @@ fn pass_answer_button(
         })
 }
 
-fn render_lkg_card(
-    lang: Lang,
-    diffs: &[KnownGoodDiff],
-    can_start_probe: bool,
-    on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
-) -> impl IntoElement {
-    let mut body = div().flex().flex_col().gap_1p5();
-    let mut has_probe_action = false;
-    for diff in diffs {
-        body = body.child(note(format_lkg_diff(lang, diff)));
-        if diff.recommended_action == RecommendedAction::RunChannelProbe {
-            has_probe_action = true;
-        }
-    }
-    let mut actions = div().flex().flex_wrap().gap_1p5().child(
-        Button::new("music-lkg-rescan")
-            .label(core(lang, keys::MUSIC_ASSIST_REFRESH))
-            .icon(IconName::RefreshCw)
-            .outline()
-            .small()
-            .on_click({
-                let on_action = on_action.clone();
-                move |_, window, cx| on_action(AssistAction::RescanDevices, window, cx)
-            }),
-    );
-    if has_probe_action && can_start_probe {
-        actions = actions.child(
-            Button::new("music-lkg-probe")
-                .label(core(lang, keys::MUSIC_PROBE_START))
-                .outline()
-                .small()
-                .on_click(move |_, window, cx| on_action(AssistAction::StartProbe, window, cx)),
-        );
-    }
-    body = body.child(actions);
+/// 前回正常時との違い。直す操作は上の接続マップの次の1手にある。
+fn render_changes(lang: Lang, diffs: &[KnownGoodDiff]) -> impl IntoElement {
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .children(diffs.iter().map(|diff| note(format_lkg_diff(lang, diff))));
     card(core(lang, keys::MUSIC_LKG_TITLE), div(), body).icon(IconName::TriangleAlert)
 }
 
@@ -1423,11 +1357,12 @@ fn format_checklist_issue(
 
 #[cfg(test)]
 mod tests {
-    use super::{start_note, ConnectAssist, RouteKey, VerifyContext};
+    use super::{route_text, start_note, ConnectAssist, RouteKey, VerifyContext};
     use crate::i18n::Lang;
     use auralyn_core::route_eval::PassThroughAnswer;
     use auralyn_ui_model::connect::Device;
     use auralyn_ui_model::guided_connect::{BlockedStart, CandidateStart, ManualStart};
+    use auralyn_ui_model::session::Phase;
     use std::time::Instant;
 
     #[test]
@@ -1492,7 +1427,10 @@ mod tests {
             BlockedStart::DeviceNotListed { name: "DAC".into() },
             BlockedStart::VoicemeeterNotRunning,
             BlockedStart::CableLoop,
+            BlockedStart::Busy,
             BlockedStart::BufferTrial,
+            BlockedStart::Unchanged,
+            BlockedStart::Locked,
         ]
         .map(CandidateStart::Blocked);
         let manual = [
@@ -1505,11 +1443,25 @@ mod tests {
         .map(CandidateStart::Manual);
         for lang in [Lang::Ja, Lang::En] {
             for start in blocked.iter().chain(&manual) {
-                let text = start_note(lang, start).unwrap_or_default();
+                let text = start_note(lang, start, Phase::Stopped).unwrap_or_default();
                 assert!(!text.is_empty(), "{start:?}");
                 assert!(!text.contains('{'), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn the_recommended_route_names_each_device_once() {
+        assert_eq!(
+            route_text(Some("CABLE Output"), Some("DAC")),
+            "CABLE Output → DAC"
+        );
+        let insert = Some("Voicemeeter Insert Virtual ASIO");
+        assert_eq!(
+            route_text(insert, insert),
+            "Voicemeeter Insert Virtual ASIO"
+        );
+        assert_eq!(route_text(None, Some("DAC")), "DAC");
     }
 
     #[test]
