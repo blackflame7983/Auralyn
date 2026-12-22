@@ -1119,6 +1119,7 @@
   "music.mapNextBypassed": "現在は原音をそのまま再生中（VSTオフ）です。加工音に戻せます。",
   "music.mapNextSilentProbe": "入力に音が届いていません。曲を再生した状態でチャンネルを探せます。",
   "music.mapNextSilent": "入力に音が届いていません。再生アプリが音を出し、正しい出力先に向いているか確認してください。",
+  "music.mapNextAppSilent": "アプリから音が届いていません。アプリで曲を再生しているか確認してください。",
   "music.mapNextPassReady": "音は届いています。念のためAuralynを経由しているか確認できます（一時的に −24 dB 減衰）。",
   "music.mapNextVerified": "正常に接続されています（通過確認済み）。そのまま音楽を楽しめます。",
   "music.mapNextVerifiedSourceUnverified": "Auralynの通過は確認済みです（再生アプリは未確認）。",

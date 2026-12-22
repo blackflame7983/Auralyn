@@ -998,6 +998,7 @@ pub mod keys {
     pub const MUSIC_MAP_NEXT_BYPASSED: &str = "music.mapNextBypassed";
     pub const MUSIC_MAP_NEXT_SILENT_PROBE: &str = "music.mapNextSilentProbe";
     pub const MUSIC_MAP_NEXT_SILENT: &str = "music.mapNextSilent";
+    pub const MUSIC_MAP_NEXT_APP_SILENT: &str = "music.mapNextAppSilent";
     pub const MUSIC_MAP_NEXT_PASS_READY: &str = "music.mapNextPassReady";
     pub const MUSIC_MAP_NEXT_VERIFIED: &str = "music.mapNextVerified";
     pub const MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED: &str =
@@ -1038,7 +1039,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 1024] = [
+    pub const ALL: [&str; 1025] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -2025,6 +2026,7 @@ pub mod keys {
         MUSIC_MAP_NEXT_BYPASSED,
         MUSIC_MAP_NEXT_SILENT_PROBE,
         MUSIC_MAP_NEXT_SILENT,
+        MUSIC_MAP_NEXT_APP_SILENT,
         MUSIC_MAP_NEXT_PASS_READY,
         MUSIC_MAP_NEXT_VERIFIED,
         MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED,

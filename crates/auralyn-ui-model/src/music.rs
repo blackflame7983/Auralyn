@@ -18,19 +18,26 @@ pub use auralyn_core::routing::{cable_loops, cable_playback_name, without_rate};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SourceHint {
     quiet_since: Option<Instant>,
+    silent: bool,
 }
 
 impl SourceHint {
-    /// 案内を出すか。アプリの音声を再生元にしているときは、アプリから直接受けるので出さない。
+    /// 届かない状態を測り、ホームに案内を出すかを返す。
+    /// アプリの音声を再生元にしているときは、アプリから直接受けるので出さない。
     pub fn update(&mut self, running: bool, from_app: bool, input: State, now: Instant) -> bool {
-        let quiet =
-            running && !from_app && matches!(input, State::Waiting | State::Stale | State::Silent);
+        let quiet = running && matches!(input, State::Waiting | State::Stale | State::Silent);
         if !quiet {
-            self.quiet_since = None;
+            *self = Self::default();
             return false;
         }
         let since = *self.quiet_since.get_or_insert(now);
-        now.duration_since(since) >= SOURCE_HINT_AFTER
+        self.silent = now.duration_since(since) >= SOURCE_HINT_AFTER;
+        self.silent && !from_app
+    }
+
+    /// 届かない状態が続いているか（曲の合間は含まない）。ホームの案内と違い、アプリの音声でも測る。
+    pub fn silent(&self) -> bool {
+        self.silent
     }
 }
 
@@ -587,6 +594,20 @@ mod tests {
             State::Stopped,
             start + Duration::from_secs(30)
         ));
+    }
+
+    #[test]
+    fn app_silence_is_measured_without_the_home_hint() {
+        let start = Instant::now();
+        let mut hint = SourceHint::default();
+        let at = |secs| start + Duration::from_secs(secs);
+        assert!(!hint.update(true, true, State::Silent, at(0)));
+        assert!(!hint.update(true, true, State::Silent, at(4)));
+        assert!(!hint.silent(), "曲の合間");
+        assert!(!hint.update(true, true, State::Silent, at(5)));
+        assert!(hint.silent());
+        hint.update(true, true, State::Live, at(6));
+        assert!(!hint.silent());
     }
 
     #[test]

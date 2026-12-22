@@ -440,6 +440,7 @@ fn next_step_icon(kind: NextStepKind) -> IconName {
         | NextStepKind::CompareBypassed
         | NextStepKind::InputSilentProbe
         | NextStepKind::InputSilent
+        | NextStepKind::AppSilent
         | NextStepKind::PassThroughReady
         | NextStepKind::PassThroughVerifiedSourceUnverified
         | NextStepKind::HealthyUnverified => IconName::Info,
@@ -463,6 +464,7 @@ fn next_step_color(kind: NextStepKind) -> Hsla {
         | NextStepKind::CompareBypassed
         | NextStepKind::InputSilentProbe
         | NextStepKind::InputSilent
+        | NextStepKind::AppSilent
         | NextStepKind::PassThroughReady
         | NextStepKind::PassThroughVerifiedSourceUnverified
         | NextStepKind::HealthyUnverified => color::primary(),
@@ -491,6 +493,7 @@ fn next_step_text(lang: Lang, kind: NextStepKind) -> &'static str {
         NextStepKind::CompareBypassed => core(lang, keys::MUSIC_MAP_NEXT_BYPASSED),
         NextStepKind::InputSilentProbe => core(lang, keys::MUSIC_MAP_NEXT_SILENT_PROBE),
         NextStepKind::InputSilent => core(lang, keys::MUSIC_MAP_NEXT_SILENT),
+        NextStepKind::AppSilent => core(lang, keys::MUSIC_MAP_NEXT_APP_SILENT),
         NextStepKind::PassThroughReady => core(lang, keys::MUSIC_MAP_NEXT_PASS_READY),
         NextStepKind::HealthyVerified => core(lang, keys::MUSIC_MAP_NEXT_VERIFIED),
         NextStepKind::PassThroughVerifiedSourceUnverified => {
@@ -656,6 +659,7 @@ mod tests {
             NextStepKind::CompareBypassed,
             NextStepKind::InputSilentProbe,
             NextStepKind::InputSilent,
+            NextStepKind::AppSilent,
             NextStepKind::PassThroughReady,
             NextStepKind::HealthyVerified,
             NextStepKind::PassThroughVerifiedSourceUnverified,

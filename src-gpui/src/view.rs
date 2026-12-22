@@ -243,7 +243,7 @@ pub struct MainView {
     /// 保存した接続の入力がアプリの音声（再生元の案内を出さない）。
     from_app: bool,
     source_hint: auralyn_ui_model::music::SourceHint,
-    /// 音楽の再生元から音が届かない状態が続いている。
+    /// ホームに再生元の案内を出す。
     show_source_hint: bool,
     presets: PresetsPanel,
     voice: VoicePanel,
@@ -948,19 +948,20 @@ impl MainView {
                 );
             }
         }
+        let was_silent = self.input_silent();
         let quiet = self.source_hint.update(
             self.phase.running(),
             self.from_app,
             self.input.state(),
             Instant::now(),
         );
-        let shown = self.music && quiet;
-        let prev_shown = std::mem::replace(&mut self.show_source_hint, shown);
-        if shown && !prev_shown {
+        self.show_source_hint = self.music && quiet;
+        let silent = self.input_silent();
+        if silent && !was_silent {
             // 5 秒無音が成立したタイミングで環境スナップショットを更新し、LKG 差分を最新化する。
             self.refresh_environment(true);
         }
-        changed |= prev_shown != shown;
+        changed |= was_silent != silent;
         if changed {
             // 音の流れの帯は声だけ。音楽鑑賞はオーロラ（`tick_aurora`）が受け持つ。
             if !self.music {
@@ -2750,12 +2751,17 @@ impl MainView {
         }
     }
 
+    /// 音楽の再生元から音が届かない状態が続いているか（アプリの音声でも測る）。
+    fn input_silent(&self) -> bool {
+        self.music && self.source_hint.silent()
+    }
+
     fn verify_context(&self, cx: &App) -> VerifyContext {
         VerifyContext {
             running: self.phase == Phase::Running,
             muted: self.muted,
             output_gain_positive: self.output_gain.value(cx) > 0.0,
-            input_silent: self.show_source_hint,
+            input_silent: self.input_silent(),
             can_probe_asio: self.phase == Phase::Running && self.asio_pair.is_some(),
             trial_active: self.buffer_trial.is_freezing_lkg(),
         }
@@ -3048,7 +3054,7 @@ impl MainView {
             compare_bypassed,
             active_vst_count,
             // 5 秒以上の無音継続（SOURCE_HINT_AFTER）成立前は無音異常にしない。
-            input_signal_present: running && !self.show_source_hint,
+            input_signal_present: running && !self.input_silent(),
             sample_rate_hz: saved.and_then(|s| s.sample_rate),
             pass_through_answer,
         };

@@ -184,6 +184,8 @@ pub enum NextStepKind {
     InputSilentProbe,
     /// 入力無音（再生アプリや出力先を確認）。
     InputSilent,
+    /// 選んだアプリから直接受けている音が無い。アプリの出力先は関係しない。
+    AppSilent,
     /// 音は届いているが通過確認がまだ。
     PassThroughReady,
     /// 通過確認済みで正常（再生元も含め全区間確認済み）。
@@ -348,7 +350,7 @@ pub fn build_connection_map(eval: &ActiveRouteEvaluation, ctx: &MapContext) -> C
     let next_step = choose_next_step(
         &nodes,
         ctx,
-        has_input_silent,
+        has_input_silent.then_some(&eval.source),
         overall_health,
         overall_confidence,
     );
@@ -407,7 +409,7 @@ fn detect_structural_issue(nodes: &[MapNode]) -> Option<NextStepKind> {
 fn choose_next_step(
     nodes: &[MapNode],
     ctx: &MapContext,
-    has_input_silent: bool,
+    silent_source: Option<&ActiveSource>,
     overall_health: HealthStatus,
     overall_confidence: Confidence,
 ) -> MapNextStep {
@@ -466,9 +468,14 @@ fn choose_next_step(
             action: Some(MapNodeAction::DisableCompareBypass),
         };
     }
-    // 曲間の一瞬の無音でボタンが入れ替わらないよう、5 秒継続の無音評価（`has_input_silent`）に揃える。
-    if has_input_silent {
-        return if ctx.can_probe_asio {
+    // 曲間の一瞬の無音でボタンが入れ替わらないよう、5 秒継続の無音評価に揃える。
+    if let Some(source) = silent_source {
+        return if matches!(source, ActiveSource::App { .. }) {
+            MapNextStep {
+                kind: NextStepKind::AppSilent,
+                action: None,
+            }
+        } else if ctx.can_probe_asio {
             MapNextStep {
                 kind: NextStepKind::InputSilentProbe,
                 action: Some(MapNodeAction::RunChannelProbe),
@@ -1145,6 +1152,34 @@ mod tests {
         active.running = true;
         snap.sessions.clear();
         assert_eq!(detail(&snap, &active), MapNodeDetail::NoPlaybackObserved);
+    }
+
+    #[test]
+    fn app_silence_asks_for_playback_and_adds_nothing_to_home() {
+        let mut active = base_active_input();
+        active.input_id = None;
+        active.input_name = Some("Spotify".into());
+        active.app_input_name = Some("Spotify".into());
+        active.input_signal_present = false;
+        // 同じアプリが別の端点で鳴っていても、出力先の変更は勧めない。
+        let mut snap = sample_snapshot();
+        snap.sessions[0].name = "Spotify.exe".into();
+        snap.sessions[0].endpoint_id = snap.endpoints[1].id.clone();
+        snap.sessions[0].endpoint_name = snap.endpoints[1].name.clone();
+        let ctx = MapContext {
+            live_input_meter: false,
+            ..base_ctx()
+        };
+        let map = build_connection_map(&evaluate_active_route(&snap, &active), &ctx);
+        assert_eq!(map.nodes[0].detail, MapNodeDetail::NoPlaybackObserved);
+        assert_eq!(
+            map.summary.next_step,
+            MapNextStep {
+                kind: NextStepKind::AppSilent,
+                action: None,
+            }
+        );
+        assert_eq!(map.summary.home_mode, HomeMapMode::Hidden);
     }
 
     #[test]
