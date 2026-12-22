@@ -2,7 +2,7 @@
 title: "Adjusting sound"
 description: "Make small changes and check them by recording and listening."
 order: 6
-uiLabels: ["Sound", "Noise reduction", "Shape voice", "Standard", "Warm", "Bright", "VST", "Open VST page", "Add VST", "Folders to search", "Bypass VST", "Rescan", "Presets", "Save", "Switch VSTs too", "Switch", "Create a preset", "Import from file", "Restore the previous state", "Lock controls", "Voice Check", "Switch to music listening", "Switch to streaming & calls", "Add to favorites", "Remove from favorites", "Details", "Vendor", "Version", "Category", "Location", "Class ID", "Unknown", "Learn more", "VSTs that couldn’t load", "Retry", "Effects", "Open Effects", "Settings", "Plugin management", "Reduce loud peaks"]
+uiLabels: ["Sound", "Noise reduction", "Shape voice", "Standard", "Warm", "Bright", "VST", "Open VST page", "Add VST", "Folders to search", "Bypass VST", "Rescan", "Presets", "Save", "Switch VSTs too", "Switch", "Create a preset", "Import from file", "Restore the previous state", "Lock controls", "Voice Check", "Switch to music listening", "Switch to streaming & calls", "Add to favorites", "Remove from favorites", "Details", "Vendor", "Version", "Category", "Location", "Class ID", "Unknown", "Learn more", "VSTs that couldn’t load", "Retry", "Effects", "Open Effects", "Settings", "Plugin management", "Choose folder…", "Add folder", "Add in Effects", "Reduce loud peaks"]
 ---
 
 ## Noise reduction {#noise-reduction}
@@ -21,11 +21,11 @@ uiLabels: ["Sound", "Noise reduction", "Shape voice", "Standard", "Warm", "Brigh
 
 1. For voice, open the VST page from “VST” on the rail, or from “Open VST page” on the “VST” card on Home. For listening to music, open “VST” under “Effects” on the rail, or use “Open Effects” on Home. Choose a VST in the box at the top and press “Add VST”. Favorites come first, then recently added VSTs (up to 8). Starred VSTs show ★ in the list. To favorite a VST, add it to the rack first, listen, then use ★ / ☆ on the rack row for “Add to favorites” or “Remove from favorites”. You can keep up to 64 favorites.
 2. Open “Details” for the chosen VST to see “Vendor”, “Version”, “Category”, “Location” and, when present, “Class ID”. A missing value shows “Unknown”.
-3. For voice, use “Folders to search” on the VST page to include places other than the standard folders. For listening to music, add them in “Plugin management” under “Settings”. The two standard folders cannot be removed. Only VST3 plugins are supported. Added folders remain the next time you open the app. A folder that cannot be found is listed without stopping the scan.
+3. For voice, use “Folders to search” on the VST page to include places other than the standard folders. For listening to music, press “Folders to search” on the “VST” screen to open “Plugin management” under “Settings”. Pick a folder with “Choose folder…”, or type its path and press “Add folder”; Auralyn adds it and searches again. When the search finishes, it shows how many VSTs were found, and “Add in Effects” takes you back to the “VST” screen. The two standard folders cannot be removed. Only VST3 plugins are supported. Added folders remain the next time you open the app. A folder that cannot be found is listed without stopping the scan.
 4. Adjust values in each VST's editor. For a loaded VST, open “Learn more” on the row to see the file location. A VST that cannot be loaded shows the location under the row.
 5. Use “Bypass VST” to listen with and without external VST effects.
 
-VSTs that failed during the scan appear under “VSTs that couldn’t load” on the right for voice, or in “Plugin management” under “Settings” for listening to music (with a notice on the music “VST” screen), showing the reason and location. After you fix the cause, press “Retry” on that row to check that file again. Retry is unavailable while a scan is running.
+VSTs that failed during the scan appear under “VSTs that couldn’t load” on the right for voice, or in “Plugin management” under “Settings” for listening to music (with a notice on the music “VST” screen, where “Folders to search” opens it), showing the reason and location. After you fix the cause, press “Retry” on that row to check that file again. Retry is unavailable while a scan is running.
 
 While the saved chain is protected, current VST changes are not saved automatically. Read the notice on screen.
 

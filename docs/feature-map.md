@@ -1,6 +1,6 @@
 # 機能から実装と検証を探す
 
-画面は `src-gpui/`（GPUI Kit）。左のレールの行き先は `src-gpui/src/shell.rs` の `Page`。声はホーム・音づくり・VST・接続・設定。音楽鑑賞はホーム・エフェクト・設定（接続は設定の子、VST はエフェクトの子）。
+画面は `src-gpui/`（GPUI Kit）。左のレールの行き先は `src-gpui/src/shell.rs` の `Page`。声はホーム・音づくり・VST・接続・設定。音楽鑑賞はホーム・エフェクト・設定（接続は設定のタブ、VST はエフェクトの中）。
 画面は描くだけにし、振る舞いの規則は `crates/auralyn-ui-model/`、音声とエンジンの操作は `crates/vst-host/` に置く。エンジンの命令は `src-gpui/src/engine/` の専用のスレッドで受付順に実行する。
 
 | 利用者の機能 | 行き先 | 画面（`src-gpui/src/`） | 規則（`crates/auralyn-ui-model/src/`） | 中核（`crates/vst-host/src/`） |
@@ -16,8 +16,8 @@
 | 自分用と配信用の分離出力 | 接続 | `live.rs` | `live_output.rs` | `audio_engine/live_output.rs` |
 | ボイスチェック（録音・試聴） | 音づくり | `voice.rs` | `voice_check.rs` | `audio_engine/` |
 | OBS連携・シーン | 設定 | `obs.rs`、`obs_link.rs`、`obs_changes.rs`、`obs_text.rs`、`obs_timing.rs`、`scenes.rs`、`scene_file.rs` | `obs.rs`、`obs_timing.rs`、`scene_routing.rs` | `obs.rs`、`obs_setup/`、`obs_credentials.rs` |
-| 外観・言語・ショートカット・トレイ・演出 | 設定 | `settings.rs`、`theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`desktop.rs`、`typeface.rs`、`color.rs` | `shortcuts.rs`、`music.rs` | `desktop_integration.rs` |
-| 使い方 | 設定 | `settings.rs` | `docs.rs`（`user-docs/`） | — |
+| 外観・言語・ショートカット・トレイ・演出 | 声は設定の外観・ホットキー・システム。音楽鑑賞は設定の一般 | `settings.rs`、`theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`desktop.rs`、`typeface.rs`、`color.rs` | `settings.rs`（区切りの並び）、`shortcuts.rs`、`music.rs` | `desktop_integration.rs` |
+| 使い方 | 左のレールのヘルプ（F1）。声は設定の「困ったとき」 | `settings.rs` | `docs.rs`（`user-docs/`） | — |
 | 日英の文言・色 | 全画面 | `i18n.rs`、`color.rs` | — | 文言は `crates/auralyn-core/locales/`、色は `crates/auralyn-core/tokens.json` |
 
 規則は `cargo test -p auralyn-ui-model`、中核は `crates/vst-host` の `cargo test --locked --lib <対象名>`、まとめては `npm run verify -- --static --rust`。表は探す入口であり、そのファイルの試験の成功だけで機能全体を合格にしない。
@@ -41,7 +41,7 @@
 | LUFS・true peak をもとにゲインを提案・適用・復元 | `src-gpui` に自動ゲインとラウドネスの参照は無い。処理は `crates/vst-host` の `audio_engine`（`auto_gain`、`loudness`）。画面からは行えない |
 | ボイスチェックや原音比較で調整前後を聞く | 原音比較は全ページ右列の VST バイパス（`SetBypass`）。ボタン名は「VSTを外して比較」に固定し、音楽で比較中は下の文で VST を一時オフにして原音と比較中であることとピーク保護の設定が変わらないことを示す。停止中と本番ロック中は比較を始められない。解除はいつでもできる。ボイスチェックは声の音づくりだけ。解析と候補の比較は未実装 |
 | ラックを保存し、プリセットや用途別テンプレートから呼ぶ | プリセットはある。VST 画面の注釈は、テンプレートはまだこの画面に無い、と書く。接続、ラック、音量・ミュート・ピーク保護、プリセットは用途ごとに分ける（`workspaces/music` と `workspaces/voice`）。共通の `gpui_usage_devices.json` は接続候補の履歴 |
-| 自動起動・更新 | Windows へのアプリ自動起動と更新の操作は、現行の GPUI の設定画面にない。音楽鑑賞の「システム」には、起動時に音声を始める「起動時に自動で開始」（はじめ OFF、`gpui_autostart.json`）がある。配布形式の案内と区別する |
+| 自動起動・更新 | Windows へのアプリ自動起動と更新の操作は、現行の GPUI の設定画面にない。音楽鑑賞の「一般」には、起動時に音声を始める「起動時に自動で開始」（はじめ OFF、`gpui_autostart.json`）がある。配布形式の案内と区別する |
 | ホットキーでミュート・原音比較・出力ゲイン | `shortcuts.json` の操作はミュート、バイパス、ノイズ、ゲイン上下、プリセット。専用の Stream Deck 同期は README のとおり画面に無い |
 
 [設定の反映・保存ルール](SETTINGS_APPLY_RULES.md) は、冒頭で規則を GPUI にも当てはめると書き、文中の `src/` は 2026-11-28 に除いた Tauri 版だと断っている。3節は 2026-11-09、HEAD `492213424d90e1f4006377a899015c2650028e95` の調査で、確認場所の `src/components/features/AudioSettings/*.tsx` は今のツリーに無い。
@@ -77,8 +77,8 @@
 | ミックス後の VST | 声 | 継続利用 | ホーム `post_mix.rs`。追加、削除、並べ替え、有効化は止めてから。ON/OFF、ミュート、音量、編集は動かしたまま。見た世代と違えばホストが断る | `post-mix.json`。起動後は保存した VST の復元。読めない保存は復旧で脇へ退ける | `post_mix.rs`、`engine/post_mix.rs`。中核 `audio/post_mix.rs` | 拡張は後の候補。音楽ではミックスを使っているときだけ、同じ条件で出る |
 | ボイスチェック | 声 | 改善 | 音づくり。最大10秒録り、加工前と加工後を WAV にし、配信に乗らない出力で聴く。失敗理由を残す | 利用者が WAV を書く。録音状態の設定ファイルはモジュールに無い | `voice_check.rs`。中核 `audio_engine/voice_check.rs` | 解析と候補の比較は無い。録音試聴の音量補正（`voice_check_preview.rs`）とは条件が違う。実録音は未実施 |
 | OBS とシーン | 声 | 継続利用 | 設定の OBS。接続と、シーンに応じた切り替え | `gpui_scene_routing.json`。資格情報は `obs-credentials.dpapi` | `obs.rs`、`obs_timing.rs`、`scene_routing.rs`、`scene_file.rs`。中核 `obs.rs` | 接続の成功と、受け側への到達は別。実 OBS は未確認 |
-| ホットキーとトレイ | 共通 | 継続利用 | 設定のショートカットとシステム。キー取得中の Esc は取得の中止。窓の閉じる操作はトレイへ隠し、音は止めない | `shortcuts.json` | `shortcuts.rs`、`desktop.rs` | OS への登録失敗は実機未確認。専用の Stream Deck は開発保留 |
-| 外観・言語・使い方 | 共通 | 継続利用 | 設定の外観とヘルプ。音楽鑑賞の外観にオーロラと波形の演出の ON/OFF。同じ切り替えはホームの舞台の「演出」でもできる | `gpui_theme.json`。`gpui_locale.json`（無ければ `display-locale.json` を読むだけ。そこへは書かない）。演出は共通の `gpui_visuals.json` | `theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`docs.rs`、`i18n.rs` | 日英・狭い窓は初回設定と接続を中心に確認。読み上げは未実施 |
+| ホットキーとトレイ | 共通 | 継続利用 | 声は設定のショートカットとシステム、音楽鑑賞のトレイの状態は設定の一般。キー取得中の Esc は取得の中止。窓の閉じる操作はトレイへ隠し、音は止めない | `shortcuts.json` | `shortcuts.rs`、`desktop.rs` | OS への登録失敗は実機未確認。専用の Stream Deck は開発保留 |
+| 外観・言語・使い方 | 共通 | 継続利用 | 声は設定の外観と「困ったとき」。音楽鑑賞は設定の一般（オーロラと波形の演出の ON/OFF も）と、左のレールのヘルプ。同じ切り替えはホームの舞台の「演出」でもできる | `gpui_theme.json`。`gpui_locale.json`（無ければ `display-locale.json` を読むだけ。そこへは書かない）。演出は共通の `gpui_visuals.json` | `theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`docs.rs`、`i18n.rs` | 日英・狭い窓は初回設定と接続を中心に確認。読み上げは未実施 |
 
 用途別のファイルは `workspaces/music` と `workspaces/voice` に置く。共通の `gpui_usage_devices.json` は接続候補の履歴。起動時の音声の自動開始は共通の `gpui_autostart.json`（はじめ OFF）。用途変更後は停止している。起動直後は、音楽鑑賞で自動開始を入れ、前回の機器が使えるときだけ始まる。[保存と復元](features/presets.md)を参照。
 

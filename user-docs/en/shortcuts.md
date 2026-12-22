@@ -7,7 +7,7 @@ uiLabels: ["Help", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys i
 
 ## Open help {#help}
 
-Press F1, or use “Help” at the bottom of the left rail, to open “Troubleshooting” in “Settings”, including when an input field has focus. It has checks for each symptom and the “Glossary”. For voice, view current assignments in “Hotkeys” in “Settings”.
+Press F1, or use “Help” at the bottom of the left rail. F1 also works when an input field has focus. Help has “Troubleshooting”, with checks for each symptom, and the “Glossary”. For listening to music, the “Glossary” lists only words related to music and is folded by default. For voice, view current assignments in “Hotkeys” in “Settings”.
 
 ## Keys in the app {#app-keys}
 
