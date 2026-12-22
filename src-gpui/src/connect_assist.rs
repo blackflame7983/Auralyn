@@ -572,7 +572,6 @@ impl ConnectAssist {
             self.render_probe_card(lang, probe, ctx, restart, on_action)
                 .into_any_element()
         });
-        // 停止中か無音のときに、前回正常時との違いを出す。
         let changes = (!ctx.running || ctx.input_silent)
             .then(|| {
                 let diffs = diff_known_good(
@@ -629,7 +628,7 @@ impl ConnectAssist {
     /// 詳細設定の欄へ引き継ぐ、いまの選択に合うつなぎ方。始められないものは引き継がない。
     pub fn hand_over(&self, devices: &[Device], state: DevicesState) -> Option<ManualStart> {
         let recommended = self.plan()?.recommended?;
-        candidate_start(&recommended, &self.source, devices, state).hand_over()
+        candidate_start(&recommended, devices, state).hand_over()
     }
 
     /// 「かんたん」の中身：聴きたいもの、聴く機器、おすすめのつなぎ方。
@@ -784,13 +783,12 @@ impl ConnectAssist {
                         step3 = step3.child(note(text));
                     }
                 }
-                let candidate = candidate_start(
-                    &rec,
-                    &self.source,
-                    start.devices,
-                    start.devices_state,
-                )
-                .guard(start.phase, start.saved, start.locked, start.trial_active);
+                let candidate = candidate_start(&rec, start.devices, start.devices_state).guard(
+                    start.phase,
+                    start.saved,
+                    start.locked,
+                    start.trial_active,
+                );
                 step3 = step3.child(render_start(lang, candidate, &start, on_action));
             } else if plan.fallback.is_some() {
                 step3 = step3.child(note(core(lang, keys::MUSIC_ASSIST_NO_VIRTUAL)));
@@ -1235,7 +1233,6 @@ fn start_note(lang: Lang, start: &CandidateStart, phase: Phase) -> Option<String
     })
 }
 
-/// 案内で選んでいるアプリのキー。
 fn selected_app(source: &SourceGoal) -> Option<&str> {
     match source {
         SourceGoal::App { app_key, .. } => Some(app_key),
@@ -1274,7 +1271,7 @@ fn pass_answer_button(
         })
 }
 
-/// 前回正常時との違い。直す操作は上の接続マップの次の1手にある。
+/// 前回正常時との違い。ここには直す操作を置かない。
 fn render_changes(lang: Lang, diffs: &[KnownGoodDiff]) -> impl IntoElement {
     let body = div()
         .flex()

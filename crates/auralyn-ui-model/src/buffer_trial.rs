@@ -33,7 +33,7 @@ pub enum TrialBlocker {
     DriverFixed { current: u32 },
     /// 試せる段がもう無い。
     NoLarger,
-    /// 開始・停止の結果を待っている。
+    /// 音声が動いていない（開始・停止の途中を含む）。
     Busy,
     /// 操作ロック中。
     Locked,

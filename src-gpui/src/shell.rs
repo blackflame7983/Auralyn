@@ -312,7 +312,7 @@ pub enum Route {
 /// `on_open_muted` は音を消している VST があるときだけ渡す（押すとその VST を開く）。
 pub struct Band {
     pub phase: Phase,
-    /// 開始を主ボタンにするか（止まっているときだけ）。
+    /// 開始を主ボタンにするか。主な開始がページ側にあるときは false。
     pub primary: bool,
     /// 経過時間の欄を出すか（配信・通話では常設し、音楽鑑賞では省いて経路を広く見せる）。
     pub show_elapsed: bool,
@@ -433,7 +433,6 @@ pub fn band(
             // 止まっているときの開始は主な操作なので目立たせる。止めるボタンは短い札にし、説明はツールチップへ。
             Button::new("band-control")
                 .label(button_label(phase, lang))
-                // 未設定のときの主操作は、ホームのセットアップか接続のページにあるので、帯の開始は主ボタンにしない。
                 .when(primary, |this| this.primary())
                 .when(!primary, |this| this.outline())
                 .when(phase == Phase::Running, |this| {

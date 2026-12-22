@@ -230,7 +230,7 @@ pub fn diff_known_good(
         }
     }
 
-    // 5. 再生アプリの出力先変化（壁紙の記録は、一覧の先頭を記録していた版が残したもの）
+    // 5. 再生アプリの出力先変化（保存済みの記録に壁紙が残っていることがあるので、壁紙は比べない）
     if let (Some(app_name), Some(prev_ep_id)) = (
         record
             .active_app_name

@@ -67,12 +67,15 @@ pub struct RouteGoal {
 }
 
 /// 提案される接続経路の種類。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RouteKind {
     VoicemeeterInsertAsio,
     VbCableWasapi,
-    ProcessLoopbackWasapi,
+    /// 選んだアプリの音声だけを取り込む。
+    ProcessLoopbackWasapi {
+        app_key: String,
+    },
 }
 
 /// 接続マップ上の各ノード種別。
@@ -1123,7 +1126,7 @@ fn build_process_loopback_candidate(
     selected_session: Option<&ActiveAppSession>,
     target_output: Option<&EnvironmentEndpoint>,
 ) -> Option<(u8, RouteCandidate)> {
-    let SourceGoal::App { app_name, .. } = &goal.source else {
+    let SourceGoal::App { app_key, app_name } = &goal.source else {
         return None;
     };
     let physical_out = target_output.filter(|ep| ep.state == EndpointState::Active)?;
@@ -1195,7 +1198,9 @@ fn build_process_loopback_candidate(
     Some((
         score,
         RouteCandidate {
-            kind: RouteKind::ProcessLoopbackWasapi,
+            kind: RouteKind::ProcessLoopbackWasapi {
+                app_key: app_key.clone(),
+            },
             host: "WASAPI".to_string(),
             input_id: None,
             input_name: Some(app_name.clone()),

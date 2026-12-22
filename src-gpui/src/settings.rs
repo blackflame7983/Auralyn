@@ -57,7 +57,6 @@ pub fn tabs(
     )
 }
 
-/// 版。
 pub fn version(lang: Lang) -> impl IntoElement {
     note(format!(
         "{} {}",

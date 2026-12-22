@@ -280,16 +280,14 @@ pub enum BlockedStart {
 /// 同じ名前の別の機器や、分からないチャンネルを推測で選ばない。
 pub fn candidate_start(
     candidate: &RouteCandidate,
-    source: &SourceGoal,
     devices: &[Device],
     state: DevicesState,
 ) -> CandidateStart {
-    resolve(candidate, source, devices, state).unwrap_or_else(CandidateStart::Blocked)
+    resolve(candidate, devices, state).unwrap_or_else(CandidateStart::Blocked)
 }
 
 fn resolve(
     candidate: &RouteCandidate,
-    source: &SourceGoal,
     devices: &[Device],
     state: DevicesState,
 ) -> Result<CandidateStart, BlockedStart> {
@@ -319,7 +317,7 @@ fn resolve(
         buffer_size: None,
         routing,
     };
-    match candidate.kind {
+    match &candidate.kind {
         RouteKind::VoicemeeterInsertAsio => {
             if candidate
                 .checklist
@@ -356,14 +354,12 @@ fn resolve(
                 Ok(CandidateStart::Ready(start))
             }
         }
-        RouteKind::ProcessLoopbackWasapi => Ok(CandidateStart::Manual(ManualStart::App {
-            key: match source {
-                SourceGoal::App { app_key, .. } => app_key.clone(),
-                // この候補はアプリを選んだときだけ出る。空のキーはどのアプリにも合わない。
-                SourceGoal::SystemBus => String::new(),
-            },
-            output: output()?,
-        })),
+        RouteKind::ProcessLoopbackWasapi { app_key } => {
+            Ok(CandidateStart::Manual(ManualStart::App {
+                key: app_key.clone(),
+                output: output()?,
+            }))
+        }
     }
 }
 
@@ -624,12 +620,7 @@ mod tests {
             target_sample_rate_hz: Some(48_000),
         };
         let plan = evaluate_listening_routes(snapshot, &goal);
-        candidate_start(
-            &plan.recommended.expect("おすすめがある"),
-            &goal.source,
-            devices,
-            state,
-        )
+        candidate_start(&plan.recommended.expect("おすすめがある"), devices, state)
     }
 
     #[test]

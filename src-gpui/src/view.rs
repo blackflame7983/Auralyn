@@ -2602,7 +2602,6 @@ impl MainView {
                 let mix_diagnostics =
                     || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
                 if self.music {
-                    // 配信ミックスの診断は、使っているときだけ出す。
                     crate::part::stack()
                         .child(crate::part::columns(
                             crate::part::stack()
@@ -2897,7 +2896,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// 通過確認かチャンネルの探索の途中か。
     fn verifying(&self) -> bool {
         self.connect_assist.pass_through_active() || self.connect_assist.probe_active()
     }

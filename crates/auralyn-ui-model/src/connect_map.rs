@@ -1331,7 +1331,7 @@ mod tests {
         );
         assert!(map_gap.summary.can_probe_asio);
 
-        // M5: 通過確認済みでも再生元が分からない入力なら「正常」と言い切らず要約と揃える。
+        // 通過確認済みでも再生元が分からない入力なら「正常」と言い切らず要約と揃える。
         let mut verified_active = base_active_input();
         verified_active.input_id = None;
         verified_active.input_name = Some("USB Audio Line In".into());

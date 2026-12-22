@@ -214,7 +214,6 @@ impl ConnectPage {
         self.devices_state
     }
 
-    /// 音楽鑑賞で、開始を主ボタンにする場所。
     pub fn primary_start(&self, phase: Phase) -> Option<PrimaryStart> {
         let unsaved = self.devices_state == DevicesState::Ready && self.running.is_none();
         connect::primary_start(phase, unsaved)
@@ -765,14 +764,12 @@ impl ConnectPage {
         self.draft(cx).filter(|start| !start.cable_loop())
     }
 
-    /// 入力のペアを選ぶまで始められないか。
     fn needs_input_pair(&self, cx: &App) -> bool {
         self.chosen(cx).is_some_and(|(input, _)| {
             connect::needs_input_pair(self.chosen_purpose(cx), &input, self.routing(cx))
         })
     }
 
-    /// 選び終えていない欄。
     fn missing_fields(&self, cx: &App) -> Vec<Field> {
         let output = self.chosen_output(cx).is_some();
         if self.uses_app(cx) {
