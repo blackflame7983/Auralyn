@@ -11,7 +11,7 @@
 
 use crate::diagnostics::Stats;
 use crate::known_good::FLOWING_PEAK_THRESHOLD;
-use crate::session::Phase;
+use crate::session::{Event, Phase};
 use auralyn_core::stability::{
     evaluate_trial_verdict, BufferStep, TrialVerdict, TrialWindowMetrics,
 };
@@ -81,6 +81,41 @@ pub enum TrialStartOutcome {
         actual: u32,
         is_asio: bool,
     },
+}
+
+/// 試行の開始か復元の失敗と、そのときのエンジンの状態。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrialFailure {
+    pub message: String,
+    /// 音声が動いている（断った・元へ戻した・止められず試行の構成のまま）。
+    pub running: bool,
+    /// エンジンが試行を持ったままで、元に戻す操作をもう一度送れる。
+    pub restorable: bool,
+}
+
+impl TrialFailure {
+    /// 断ったときは開始の結果が別に届かないので、待っている画面を今の稼働状態へ戻す。
+    pub fn settles(&self, phase: Phase) -> Option<Event> {
+        (phase == Phase::Starting).then_some(if self.running {
+            Event::Started
+        } else {
+            Event::Stopped
+        })
+    }
+
+    /// 戻せる試行が残っていれば、試行の ID を持ったまま再試行を待つ。
+    fn phase(self, trial_id: u64) -> TrialPhase {
+        if self.restorable {
+            TrialPhase::RollbackFailed {
+                trial_id,
+                message: self.message,
+            }
+        } else {
+            TrialPhase::StartFailed {
+                message: self.message,
+            }
+        }
+    }
 }
 
 /// バッファ試行の状態。
@@ -160,19 +195,10 @@ pub enum TrialPhase {
         message: String,
     },
     /// 元の構成へ復元中。
-    RollingBack {
-        trial_id: u64,
-        actual_buffer: u32,
-        before: TrialWindowMetrics,
-    },
+    RollingBack { trial_id: u64 },
     /// 復元に失敗（再ロールバック操作を保持）。
-    RollbackFailed {
-        trial_id: u64,
-        actual_buffer: u32,
-        before: TrialWindowMetrics,
-        message: String,
-    },
-    /// 試行開始に失敗した（エンジン側で元構成を維持または安全停止済み）。
+    RollbackFailed { trial_id: u64, message: String },
+    /// 試行に失敗した（エンジンに戻すべき試行は残っていない）。
     StartFailed { message: String },
 }
 
@@ -269,7 +295,7 @@ impl BufferTrialSession {
     pub fn on_trial_started(
         &mut self,
         trial_id: u64,
-        result: Result<TrialStartOutcome, String>,
+        result: Result<TrialStartOutcome, TrialFailure>,
         now: Instant,
     ) {
         let TrialPhase::StartingTrial {
@@ -310,9 +336,7 @@ impl BufferTrialSession {
                     last_tick_at: Some(now),
                 };
             }
-            Err(message) => {
-                self.phase = TrialPhase::StartFailed { message };
-            }
+            Err(failure) => self.phase = failure.phase(trial_id),
         }
     }
 
@@ -601,77 +625,27 @@ impl BufferTrialSession {
 
     /// ロールバック開始時に `trial_id` を返して `RollingBack` へ移る。
     pub fn begin_rollback(&mut self) -> Option<u64> {
-        let (trial_id, actual_buffer, before) = match self.phase.clone() {
-            TrialPhase::Measuring {
-                trial_id,
-                actual_buffer,
-                before,
-                ..
-            }
-            | TrialPhase::AwaitingFinalStats {
-                trial_id,
-                actual_buffer,
-                before,
-                ..
-            }
-            | TrialPhase::StatsUnavailable {
-                trial_id,
-                actual_buffer,
-                before,
-            }
-            | TrialPhase::Invalidated {
-                trial_id,
-                actual_buffer,
-                before,
-            }
-            | TrialPhase::Comparing {
-                trial_id,
-                actual_buffer,
-                before,
-                ..
-            }
-            | TrialPhase::CommitFailed {
-                trial_id,
-                actual_buffer,
-                before,
-                ..
-            }
-            | TrialPhase::RollbackFailed {
-                trial_id,
-                actual_buffer,
-                before,
-                ..
-            } => (trial_id, actual_buffer, before),
+        let trial_id = match self.phase {
+            TrialPhase::Measuring { trial_id, .. }
+            | TrialPhase::AwaitingFinalStats { trial_id, .. }
+            | TrialPhase::StatsUnavailable { trial_id, .. }
+            | TrialPhase::Invalidated { trial_id, .. }
+            | TrialPhase::Comparing { trial_id, .. }
+            | TrialPhase::CommitFailed { trial_id, .. }
+            | TrialPhase::RollbackFailed { trial_id, .. } => trial_id,
             _ => return None,
         };
-        self.phase = TrialPhase::RollingBack {
-            trial_id,
-            actual_buffer,
-            before,
-        };
+        self.phase = TrialPhase::RollingBack { trial_id };
         Some(trial_id)
     }
 
-    pub fn on_rolled_back(&mut self, trial_id: u64, result: Result<(), String>) {
-        let TrialPhase::RollingBack {
-            trial_id: expected,
-            actual_buffer,
-            before,
-        } = self.phase.clone()
-        else {
-            return;
-        };
-        if trial_id != expected {
+    pub fn on_rolled_back(&mut self, trial_id: u64, result: Result<(), TrialFailure>) {
+        if self.phase != (TrialPhase::RollingBack { trial_id }) {
             return;
         }
         self.phase = match result {
             Ok(()) => TrialPhase::Idle,
-            Err(message) => TrialPhase::RollbackFailed {
-                trial_id,
-                actual_buffer,
-                before,
-                message,
-            },
+            Err(failure) => failure.phase(trial_id),
         };
     }
 
@@ -701,6 +675,55 @@ mod tests {
                 window_secs: 60,
             }),
         }
+    }
+
+    fn failed(message: &str, running: bool, restorable: bool) -> TrialFailure {
+        TrialFailure {
+            message: message.into(),
+            running,
+            restorable,
+        }
+    }
+
+    #[test]
+    fn a_refused_trial_returns_the_screen_to_the_running_audio() {
+        let mut session = BufferTrialSession::default();
+        let id = session.begin(128, 256, &sample_stats(12, 3, 5));
+        let refused = failed("busy", true, false);
+        let waiting = Phase::Running.next(Event::RestartRequested);
+        assert_eq!(
+            refused.settles(waiting).map(|event| waiting.next(event)),
+            Some(Phase::Running)
+        );
+        session.on_trial_started(id, Err(refused), Instant::now());
+        assert_eq!(
+            session.phase(),
+            &TrialPhase::StartFailed {
+                message: "busy".into()
+            }
+        );
+        assert!(!session.is_freezing_lkg());
+        // 開始の結果が先に届いていれば、画面はもう合っている。
+        assert_eq!(failed("busy", true, true).settles(Phase::Running), None);
+        assert_eq!(failed("busy", false, true).settles(Phase::Stopped), None);
+        assert_eq!(
+            failed("busy", false, true).settles(Phase::Starting),
+            Some(Event::Stopped)
+        );
+    }
+
+    #[test]
+    fn a_trial_that_could_not_be_restored_keeps_its_id_for_a_retry() {
+        let mut session = BufferTrialSession::default();
+        let id = session.begin(128, 256, &sample_stats(12, 3, 5));
+        session.on_trial_started(id, Err(failed("busy", false, true)), Instant::now());
+        assert!(session.is_freezing_lkg());
+        assert_eq!(session.begin_rollback(), Some(id));
+
+        // エンジンがもう試行を持っていなければ、再試行を出し続けない。
+        session.on_rolled_back(id, Err(failed("gone", true, false)));
+        assert_eq!(session.begin_rollback(), None);
+        assert!(!session.is_freezing_lkg());
     }
 
     #[test]
@@ -917,7 +940,7 @@ mod tests {
 
         // ロールバック失敗しても RollbackFailed で再ロールバック可能
         assert_eq!(session.begin_rollback(), Some(id));
-        session.on_rolled_back(id, Err("busy".into()));
+        session.on_rolled_back(id, Err(failed("busy", true, true)));
         assert!(matches!(session.phase(), TrialPhase::RollbackFailed { .. }));
         assert_eq!(session.begin_rollback(), Some(id));
         session.on_rolled_back(id, Ok(()));

@@ -57,7 +57,9 @@ use crate::sound::{EffectPart, Part, SoundPage};
 use crate::theme_file;
 use crate::voice::VoicePanel;
 use crate::vst::VstPage;
-use auralyn_ui_model::buffer_trial::{trial_start, BufferTrialSession, TrialPhase, TrialTickInput};
+use auralyn_ui_model::buffer_trial::{
+    trial_start, BufferTrialSession, TrialFailure, TrialPhase, TrialTickInput,
+};
 use auralyn_ui_model::chain::{self, Reductions};
 use auralyn_ui_model::channel_signal::Signal;
 use auralyn_ui_model::connect::{
@@ -1156,7 +1158,7 @@ impl MainView {
                 self.reread_mix();
             }
             Notice::BufferTrialStarted { trial_id, result } => {
-                self.restarting = false;
+                self.trial_answered(result.as_ref().err());
                 self.buffer_trial
                     .on_trial_started(trial_id, result, Instant::now());
                 if self.buffer_trial.needs_stats_poll() {
@@ -1169,7 +1171,7 @@ impl MainView {
                 self.engine.send(Command::ReadStats);
             }
             Notice::BufferTrialRolledBack { trial_id, result } => {
-                self.restarting = false;
+                self.trial_answered(result.as_ref().err());
                 self.buffer_trial.on_rolled_back(trial_id, result);
                 self.engine.send(Command::ReadStats);
             }
@@ -1590,6 +1592,14 @@ impl MainView {
         self.voice.audio_stopped();
         self.reread_peak();
         self.reread_mix();
+    }
+
+    /// バッファ試行の応答が届いた。失敗なら、音声の状態を応答に合わせる。
+    fn trial_answered(&mut self, failure: Option<&TrialFailure>) {
+        self.restarting = false;
+        if let Some(event) = failure.and_then(|failure| failure.settles(self.phase)) {
+            self.advance(event);
+        }
     }
 
     /// 復旧のカードで選んだ方法。始め直す方法は、止まっているときだけ受ける。

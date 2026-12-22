@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use auralyn_core::event::{EmitError, Event, EventSink};
-use auralyn_ui_model::buffer_trial::TrialStartOutcome;
+use auralyn_ui_model::buffer_trial::{TrialFailure, TrialStartOutcome};
 use auralyn_ui_model::connect::{self, AppSource, Device, Input, Output, Purpose, Routing, Saved};
 use auralyn_ui_model::diagnostics::{self, Health, Stats};
 use auralyn_ui_model::measurement::{self, Measurement, Quality, Take};
@@ -398,7 +398,7 @@ pub enum Notice {
     /// 非永続バッファ試行の開始応答（要求一致・ドライバー固定復元済み・失敗）。
     BufferTrialStarted {
         trial_id: u64,
-        result: Result<TrialStartOutcome, String>,
+        result: Result<TrialStartOutcome, TrialFailure>,
     },
     /// バッファ試行の確定保存（「このまま使う」）の結果。
     BufferTrialCommitted {
@@ -408,7 +408,7 @@ pub enum Notice {
     /// バッファ試行のロールバック（「元に戻す」）の結果。
     BufferTrialRolledBack {
         trial_id: u64,
-        result: Result<(), String>,
+        result: Result<(), TrialFailure>,
     },
     Stopped,
     /// 入力チャンネルごとのピーク（`Command::ChannelScan` の間だけ）。
@@ -935,6 +935,8 @@ struct Control {
     asio_used_in_child: bool,
     /// まだ効かせていない緊急ミュート（`Engine` と共有する）。
     urgent_mute: Arc<AtomicBool>,
+    /// 最後の開始が成功し、その後に止めていない。
+    playing: bool,
     /// 非永続のバッファ試行セッション。確定保存または元構成への復元成功まで保持し、
     /// `Stop` や `leave`・手動再接続・入力ペア変更で未確定設定が永続化されるのを防ぐ。
     active_trial: Option<ActiveTrial>,
@@ -1021,6 +1023,7 @@ impl Control {
             levels_dirty: false,
             channel_scan: false,
             urgent_mute,
+            playing: false,
             active_trial: None,
         }
     }
@@ -1388,36 +1391,42 @@ impl Control {
 
     /// 音切れ改善のための非永続バッファ試行開始（`last_audio_config.json`・履歴を書き換えない）。
     fn start_buffer_trial(&mut self, trial_id: u64, requested_buffer: u32) {
+        let result = self
+            .try_buffer(trial_id, requested_buffer)
+            .map_err(|message| self.trial_failure(trial_id, message));
+        let _ = self
+            .notices
+            .send(Notice::BufferTrialStarted { trial_id, result });
+    }
+
+    /// 失敗の応答に、今も動いているか・もう一度戻せるかを添える。
+    fn trial_failure(&self, trial_id: u64, message: String) -> TrialFailure {
+        TrialFailure {
+            message,
+            running: self.playing && !self.exited.load(Ordering::SeqCst),
+            restorable: self
+                .active_trial
+                .as_ref()
+                .is_some_and(|trial| trial.trial_id == trial_id),
+        }
+    }
+
+    fn try_buffer(
+        &mut self,
+        trial_id: u64,
+        requested_buffer: u32,
+    ) -> Result<TrialStartOutcome, String> {
         if self.purpose != Purpose::Music {
-            let _ = self.notices.send(Notice::BufferTrialStarted {
-                trial_id,
-                result: Err("音楽鑑賞モードでのみ利用できます".to_string()),
-            });
-            return;
+            return Err("音楽鑑賞モードでのみ利用できます".to_string());
         }
         if self.active_trial.is_some() || self.host.mode_vst_pending() {
-            let _ = self.notices.send(Notice::BufferTrialStarted {
-                trial_id,
-                result: Err("別の切替または試行が進行中です".to_string()),
-            });
-            return;
+            return Err("別の切替または試行が進行中です".to_string());
         }
         let Some(original) = self.running_config() else {
-            let _ = self.notices.send(Notice::BufferTrialStarted {
-                trial_id,
-                result: Err("音声が動いていません".to_string()),
-            });
-            return;
+            return Err("音声が動いていません".to_string());
         };
-        if let Err(e) = self.halt() {
-            let _ = self.notices.send(Notice::BufferTrialStarted {
-                trial_id,
-                result: Err(e),
-            });
-            let (input, output) = self::names(&original);
-            self.started_with_persistence(Ok(()), input, output, false);
-            return;
-        }
+        // 止められなければ元のまま動いているので、応答だけを返す。
+        self.halt()?;
         let _ = self.notices.send(Notice::Stopped);
 
         // 停止中に押された緊急ミュートを再開直前に必ず反映する（H6）。
@@ -1434,78 +1443,59 @@ impl Control {
                 // 要求値が反映されなかった（ASIO 固定バッファ / WASAPI 代替設定）。
                 // 直ちに元構成を非永続で復元し、UI とエンジンの試行状態を一致させる（H3）。
                 let actual = started.buffer_size;
-                let (orig_in, orig_out) = self::names(&original);
                 if let Err(stop_err) = self.halt() {
                     self.active_trial = Some(ActiveTrial { trial_id, original });
                     self.started_with_persistence(Ok(()), input, output, false);
-                    let _ = self.notices.send(Notice::BufferTrialStarted {
-                        trial_id,
-                        result: Err(format!("元の設定へ戻せませんでした: {stop_err}")),
-                    });
-                    return;
+                    return Err(stop_err);
                 }
                 let _ = self.notices.send(Notice::Stopped);
-                self.apply_urgent_mute();
-                let (back_res, _) =
-                    self.start_with_asio_recycle(original.clone(), None, false, !recycled_once);
-                match back_res {
-                    Ok(_) => {
-                        self.active_trial = None;
-                        self.started_with_persistence(Ok(()), orig_in, orig_out, false);
-                        let _ = self.notices.send(Notice::BufferTrialStarted {
-                            trial_id,
-                            result: Ok(TrialStartOutcome::DriverFixed {
-                                requested: requested_buffer,
-                                actual,
-                                is_asio,
-                            }),
-                        });
-                    }
-                    Err(back_err) => {
-                        let msg = vst_host_lib::audio::localize_audio_error(back_err.to_string());
-                        self.active_trial = Some(ActiveTrial { trial_id, original });
-                        let _ = self.notices.send(Notice::Stopped);
-                        let _ = self.notices.send(Notice::NotStarted(msg.clone()));
-                        let _ = self.notices.send(Notice::BufferTrialStarted {
-                            trial_id,
-                            result: Err(msg),
-                        });
-                    }
-                }
+                self.restore_original(trial_id, original, !recycled_once)?;
+                Ok(TrialStartOutcome::DriverFixed {
+                    requested: requested_buffer,
+                    actual,
+                    is_asio,
+                })
             }
             Ok(started) => {
                 self.active_trial = Some(ActiveTrial { trial_id, original });
                 self.started_with_persistence(Ok(()), input, output, false);
-                let _ = self.notices.send(Notice::BufferTrialStarted {
-                    trial_id,
-                    result: Ok(TrialStartOutcome::Started {
-                        actual_buffer: started.buffer_size,
-                    }),
-                });
+                Ok(TrialStartOutcome::Started {
+                    actual_buffer: started.buffer_size,
+                })
             }
             Err(err) => {
-                let err_msg = vst_host_lib::audio::localize_audio_error(err.to_string());
-                let (orig_in, orig_out) = self::names(&original);
-                self.apply_urgent_mute();
-                // 失敗時は元の完全構成へ非永続で戻し、保存設定を汚さない。
-                let (back_res, _) =
-                    self.start_with_asio_recycle(original.clone(), None, false, !recycled_once);
-                match back_res {
-                    Ok(_) => {
-                        self.active_trial = None;
-                        self.started_with_persistence(Ok(()), orig_in, orig_out, false);
-                    }
-                    Err(back_err) => {
-                        log::warn!("試行失敗後の元構成復元にも失敗しました: {back_err}");
-                        self.active_trial = Some(ActiveTrial { trial_id, original });
-                        let _ = self.notices.send(Notice::Stopped);
-                        let _ = self.notices.send(Notice::NotStarted(err_msg.clone()));
-                    }
-                }
-                let _ = self.notices.send(Notice::BufferTrialStarted {
-                    trial_id,
-                    result: Err(err_msg),
-                });
+                let err = vst_host_lib::audio::localize_audio_error(err.to_string());
+                log::warn!("バッファ試行を開始できません: {err}");
+                self.restore_original(trial_id, original, !recycled_once)?;
+                Err(err)
+            }
+        }
+    }
+
+    /// 止まっている状態から、試行前の完全な構成へ非永続で戻す（保存設定を汚さない）。
+    /// 戻せなければ試行を持ったままにして、停止したことと理由を知らせる（C1/H4）。
+    fn restore_original(
+        &mut self,
+        trial_id: u64,
+        original: ActiveAudioConfig,
+        allow_recycle: bool,
+    ) -> Result<(), String> {
+        // 再開直前にも緊急ミュートを必ず反映する（H6）。
+        self.apply_urgent_mute();
+        let (input, output) = self::names(&original);
+        let (restored, _) =
+            self.start_with_asio_recycle(original.clone(), None, false, allow_recycle);
+        match restored {
+            Ok(_) => {
+                self.active_trial = None;
+                self.started_with_persistence(Ok(()), input, output, false);
+                Ok(())
+            }
+            Err(e) => {
+                let message = vst_host_lib::audio::localize_audio_error(e.to_string());
+                self.active_trial = Some(ActiveTrial { trial_id, original });
+                let _ = self.notices.send(Notice::NotStarted(message.clone()));
+                Err(message)
             }
         }
     }
@@ -1570,53 +1560,29 @@ impl Control {
 
     /// 非永続バッファ試行を中止して元の完全構成へ戻す（保存設定は触らない）。
     fn rollback_buffer_trial(&mut self, trial_id: u64) {
+        let result = self
+            .roll_back(trial_id)
+            .map_err(|message| self.trial_failure(trial_id, message));
+        let _ = self
+            .notices
+            .send(Notice::BufferTrialRolledBack { trial_id, result });
+    }
+
+    fn roll_back(&mut self, trial_id: u64) -> Result<(), String> {
         let Some(original) = self
             .active_trial
             .as_ref()
             .filter(|t| t.trial_id == trial_id)
             .map(|t| t.original.clone())
         else {
-            let _ = self.notices.send(Notice::BufferTrialRolledBack {
-                trial_id,
-                result: Err("対象のバッファ試行が見つかりません".to_string()),
-            });
-            return;
+            return Err("対象のバッファ試行が見つかりません".to_string());
         };
         if self.running_config().is_some() {
-            if let Err(e) = self.halt() {
-                // 停止失敗時は `active_trial` を保持して再ロールバック可能にし、未確定保存も防ぐ。
-                let _ = self.notices.send(Notice::BufferTrialRolledBack {
-                    trial_id,
-                    result: Err(e),
-                });
-                return;
-            }
+            // 停止失敗時は `active_trial` を保持して再ロールバック可能にし、未確定保存も防ぐ。
+            self.halt()?;
             let _ = self.notices.send(Notice::Stopped);
         }
-        // ロールバック再開直前にも緊急ミュートを必ず反映する（H6）。
-        self.apply_urgent_mute();
-        let (input, output) = self::names(&original);
-        let (rollback_res, _) = self.start_with_asio_recycle(original, None, false, true);
-        match rollback_res {
-            Ok(_) => {
-                self.active_trial = None;
-                self.started_with_persistence(Ok(()), input, output, false);
-                let _ = self.notices.send(Notice::BufferTrialRolledBack {
-                    trial_id,
-                    result: Ok(()),
-                });
-            }
-            Err(e) => {
-                let msg = vst_host_lib::audio::localize_audio_error(e.to_string());
-                // 復元失敗時は `active_trial` を保持し、UI には停止状態と再試行手段を返す（C1/H4）。
-                let _ = self.notices.send(Notice::Stopped);
-                let _ = self.notices.send(Notice::NotStarted(msg.clone()));
-                let _ = self.notices.send(Notice::BufferTrialRolledBack {
-                    trial_id,
-                    result: Err(msg),
-                });
-            }
-        }
+        self.restore_original(trial_id, original, true)
     }
 
     /// 開始の結果を画面へ送り、始まったら子に並びと音量を送り直す。
@@ -1639,6 +1605,7 @@ impl Control {
         // 開始で子が替わると走査の受付票は失効するので、捨てて（成功したら）頼み直す。
         // 同じ子なら、頼み直しても同じ走査を待ち続ける。
         self.scan = None;
+        self.playing = result.is_ok();
         if let Err(e) = result {
             let _ = self.notices.send(Notice::NotStarted(
                 vst_host_lib::audio::localize_audio_error(e.to_string()),
@@ -2089,6 +2056,7 @@ impl Control {
         // VST の窓を開いたまま止めても、それまでの調整を残す。
         self.save(true);
         let result = self.host.stop().map_err(|e| e.to_string());
+        self.playing &= result.is_err();
         // 止めるときに子を終わらせていれば、走査は失効している。同じ子なら同じ走査を待ち続ける。
         if self.scan.take().is_some() {
             self.list_devices();
@@ -2924,6 +2892,71 @@ mod tests {
             root.text("gpui_usage_devices.json").as_deref(),
             Some(saved_usage)
         );
+    }
+
+    fn trial_control(root: &Root) -> (Control, flume::Receiver<Notice>) {
+        // 途中の切り替えがある状態にして、子を起こさずに断らせる・開始を失敗させる。
+        let (mut control, received) = control(root, true);
+        control.purpose = Purpose::Music;
+        (control, received)
+    }
+
+    #[test]
+    fn a_refused_trial_says_the_audio_is_still_running() {
+        let root = Root::new("trial-refused");
+        let (mut control, received) = trial_control(&root);
+        control.playing = true;
+        control.execute(&Command::StartBufferTrial {
+            trial_id: 1,
+            buffer_size: 256,
+        });
+        control.execute(&Command::RollbackBufferTrial { trial_id: 2 });
+        let notices: Vec<Notice> = received.try_iter().collect();
+        assert!(notices.iter().any(|n| matches!(
+            n,
+            Notice::BufferTrialStarted {
+                trial_id: 1,
+                result: Err(failure)
+            } if failure.running && !failure.restorable
+        )));
+        assert!(notices.iter().any(|n| matches!(
+            n,
+            Notice::BufferTrialRolledBack {
+                trial_id: 2,
+                result: Err(failure)
+            } if failure.running && !failure.restorable
+        )));
+    }
+
+    #[test]
+    fn a_trial_that_cannot_be_restored_stops_and_can_be_retried() {
+        let root = Root::new("trial-restore");
+        let (mut control, received) = trial_control(&root);
+        control.active_trial = Some(ActiveTrial {
+            trial_id: 7,
+            original: ActiveAudioConfig {
+                host: "WASAPI".into(),
+                output: Some("DAC".into()),
+                ..ActiveAudioConfig::default()
+            },
+        });
+        for _ in 0..2 {
+            control.execute(&Command::RollbackBufferTrial { trial_id: 7 });
+            let notices: Vec<Notice> = received.try_iter().collect();
+            let stopped = notices
+                .iter()
+                .position(|n| matches!(n, Notice::NotStarted(_)));
+            let answered = notices.iter().position(|n| {
+                matches!(
+                    n,
+                    Notice::BufferTrialRolledBack {
+                        trial_id: 7,
+                        result: Err(failure)
+                    } if !failure.running && failure.restorable
+                )
+            });
+            assert!(stopped.is_some() && stopped < answered);
+        }
     }
 
     #[test]
