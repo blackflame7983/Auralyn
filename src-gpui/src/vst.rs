@@ -468,7 +468,10 @@ impl VstPage {
                                     .child(core_with(
                                         lang,
                                         keys::VST_FAILED_WHERE,
-                                        &[("folders", &core(lang, keys::SCAN_FOLDERS))],
+                                        &[
+                                            ("folders", &core(lang, keys::SCAN_FOLDERS)),
+                                            ("failed", &core(lang, keys::VST_FAILED_TITLE)),
+                                        ],
                                     )),
                             )
                         }),

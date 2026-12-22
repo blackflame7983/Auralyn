@@ -874,6 +874,8 @@ pub mod keys {
     pub const MUSIC_CONNECT_MANUAL: &str = "music.connectManual";
     pub const MUSIC_CONNECT_START: &str = "music.connectStart";
     pub const MUSIC_CONNECT_SWITCH: &str = "music.connectSwitch";
+    pub const MUSIC_CONNECT_MISSING_START: &str = "music.connectMissingStart";
+    pub const MUSIC_CONNECT_MISSING_SWITCH: &str = "music.connectMissingSwitch";
     pub const MUSIC_CUTS_OUT: &str = "music.cutsOut";
     pub const MUSIC_REASON_BUSY: &str = "music.reasonBusy";
     pub const MUSIC_ASSIST_STEP1: &str = "music.assistStep1";
@@ -887,6 +889,9 @@ pub mod keys {
     pub const MUSIC_ASSIST_MANUAL_CHANNELS: &str = "music.assistManualChannels";
     pub const MUSIC_ASSIST_DEVICES_LOADING: &str = "music.assistDevicesLoading";
     pub const MUSIC_ASSIST_DEVICE_MISSING: &str = "music.assistDeviceMissing";
+    pub const MUSIC_ASSIST_OUTPUT_MISSING: &str = "music.assistOutputMissing";
+    pub const MUSIC_ASSIST_OUTPUT_UNPLUGGED: &str = "music.assistOutputUnplugged";
+    pub const MUSIC_ASSIST_OUTPUT_DISABLED: &str = "music.assistOutputDisabled";
     pub const MUSIC_ASSIST_TRIAL_ACTIVE: &str = "music.assistTrialActive";
     pub const MUSIC_ASSIST_BUS_WIDE: &str = "music.assistBusWide";
     pub const MUSIC_ASSIST_CHECK_PATCH_INSERT: &str = "music.assistCheckPatchInsert";
@@ -898,6 +903,7 @@ pub mod keys {
     pub const MUSIC_ASSIST_NO_VIRTUAL: &str = "music.assistNoVirtual";
     pub const MUSIC_PASS_TITLE: &str = "music.passTitle";
     pub const MUSIC_PASS_NOTE: &str = "music.passNote";
+    pub const MUSIC_PASS_STARTING: &str = "music.passStarting";
     pub const MUSIC_PASS_ATTENUATING: &str = "music.passAttenuating";
     pub const MUSIC_PASS_RESTORE_NOW: &str = "music.passRestoreNow";
     pub const MUSIC_PASS_ASK: &str = "music.passAsk";
@@ -1040,7 +1046,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1026] = [
+    pub static ALL: [&str; 1032] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1903,6 +1909,8 @@ pub mod keys {
         MUSIC_CONNECT_MANUAL,
         MUSIC_CONNECT_START,
         MUSIC_CONNECT_SWITCH,
+        MUSIC_CONNECT_MISSING_START,
+        MUSIC_CONNECT_MISSING_SWITCH,
         MUSIC_CUTS_OUT,
         MUSIC_REASON_BUSY,
         MUSIC_ASSIST_STEP1,
@@ -1916,6 +1924,9 @@ pub mod keys {
         MUSIC_ASSIST_MANUAL_CHANNELS,
         MUSIC_ASSIST_DEVICES_LOADING,
         MUSIC_ASSIST_DEVICE_MISSING,
+        MUSIC_ASSIST_OUTPUT_MISSING,
+        MUSIC_ASSIST_OUTPUT_UNPLUGGED,
+        MUSIC_ASSIST_OUTPUT_DISABLED,
         MUSIC_ASSIST_TRIAL_ACTIVE,
         MUSIC_ASSIST_BUS_WIDE,
         MUSIC_ASSIST_CHECK_PATCH_INSERT,
@@ -1927,6 +1938,7 @@ pub mod keys {
         MUSIC_ASSIST_NO_VIRTUAL,
         MUSIC_PASS_TITLE,
         MUSIC_PASS_NOTE,
+        MUSIC_PASS_STARTING,
         MUSIC_PASS_ATTENUATING,
         MUSIC_PASS_RESTORE_NOW,
         MUSIC_PASS_ASK,

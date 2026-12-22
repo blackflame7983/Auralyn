@@ -694,6 +694,22 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
+/// ボタンと、その横の1行（押せない理由、または押すと起きること）。狭い窓では下へ折り返す。
+pub fn noted(button: Button, text: Option<String>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(button)
+        .children(text.map(|text| {
+            div()
+                .flex_1()
+                .min_w(color::width("flex-min"))
+                .child(note(text))
+        }))
+}
+
 /// 保存先を聞いてから `then` を呼ぶ。やめたときは何もしない。
 pub fn save_as(suggested: String, cx: &mut App, then: impl FnOnce(PathBuf, &mut App) + 'static) {
     let chosen = cx.prompt_for_new_path(Path::new(""), Some(&suggested));

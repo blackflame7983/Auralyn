@@ -36,7 +36,7 @@ use crate::color;
 use crate::connect::{app_hint, channel_hint, music_start, trial_hint, RestartNote};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::known_good_file;
-use crate::part::{card, note, panel};
+use crate::part::{card, note, noted, panel};
 
 /// 通過確認テスト開始時の接続を識別するための鍵（再接続後に別構成へ誤記録しない）。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,18 +85,58 @@ pub struct VerifyContext {
     pub trial_active: bool,
 }
 
+/// 通過確認・チャンネルの探索を始められない理由。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerifyBlocker {
+    /// 音声（探索では ASIO の入力）が動いていない。
+    Stopped,
+    Trial,
+    /// 別の通過確認か探索の途中。
+    Verifying,
+    Muted,
+    OutputZero,
+    Silent,
+}
+
 impl VerifyContext {
-    pub fn can_start_pass_through(&self, probe_active: bool) -> bool {
-        self.running
-            && !self.muted
-            && self.output_gain_positive
-            && !self.input_silent
-            && !probe_active
-            && !self.trial_active
+    pub fn can_start_pass_through(&self, verifying: bool) -> bool {
+        self.pass_through_blocker(verifying).is_none()
     }
 
-    pub fn can_start_probe(&self, pass_through_busy: bool) -> bool {
-        self.running && self.can_probe_asio && !pass_through_busy && !self.trial_active
+    pub fn can_start_probe(&self, verifying: bool) -> bool {
+        self.probe_blocker(verifying).is_none()
+    }
+
+    fn pass_through_blocker(&self, verifying: bool) -> Option<VerifyBlocker> {
+        if !self.running {
+            Some(VerifyBlocker::Stopped)
+        } else if let Some(busy) = self.busy(verifying) {
+            Some(busy)
+        } else if self.muted {
+            Some(VerifyBlocker::Muted)
+        } else if !self.output_gain_positive {
+            Some(VerifyBlocker::OutputZero)
+        } else if self.input_silent {
+            Some(VerifyBlocker::Silent)
+        } else {
+            None
+        }
+    }
+
+    fn probe_blocker(&self, verifying: bool) -> Option<VerifyBlocker> {
+        if !self.running || !self.can_probe_asio {
+            Some(VerifyBlocker::Stopped)
+        } else {
+            self.busy(verifying)
+        }
+    }
+
+    fn busy(&self, verifying: bool) -> Option<VerifyBlocker> {
+        if self.trial_active {
+            Some(VerifyBlocker::Trial)
+        } else {
+            verifying.then_some(VerifyBlocker::Verifying)
+        }
     }
 }
 
@@ -769,18 +809,19 @@ impl ConnectAssist {
         map_offers_pass: bool,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
-        let can_start_pass =
-            ctx.can_start_pass_through(self.probe_active() || self.pass_through_active());
+        let blocker = ctx.pass_through_blocker(self.probe_active() || self.pass_through_active());
+        let reason = blocker.map(|blocker| blocked_text(lang, blocker));
         let retry = (!map_offers_pass).then(|| {
             let on_action = on_action.clone();
-            Button::new("music-pass-retry")
+            let button = Button::new("music-pass-retry")
                 .label(core(lang, keys::MUSIC_MAP_ACTION_PASS))
                 .outline()
                 .small()
-                .disabled(!can_start_pass)
+                .disabled(blocker.is_some())
                 .on_click(move |_, window, cx| {
                     on_action(AssistAction::StartPassThrough, window, cx)
-                })
+                });
+            noted(button, reason.clone())
         });
         let mut pass_box = div()
             .flex()
@@ -797,10 +838,13 @@ impl ConnectAssist {
                 } else {
                     err.clone()
                 };
-                pass_box = pass_box.child(note(text)).children(retry);
+                // ボタンの理由と同じ文は重ねない。
+                pass_box = pass_box
+                    .children((reason.as_ref() != Some(&text)).then(|| note(text)))
+                    .children(retry);
             }
             PassThroughUi::Starting { .. } => {
-                pass_box = pass_box.child(note(core(lang, keys::STARTING)));
+                pass_box = pass_box.child(note(core(lang, keys::MUSIC_PASS_STARTING)));
             }
             PassThroughUi::Attenuating { .. } | PassThroughUi::AwaitingAnswer { .. } => {
                 if let Some(secs) = self.pass_through.remaining_secs(now) {
@@ -884,8 +928,7 @@ impl ConnectAssist {
         restart: RestartNote,
         on_action: impl Fn(AssistAction, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
-        let can_start_probe =
-            ctx.can_start_probe(self.pass_through_active() || self.probe_active());
+        let blocker = ctx.probe_blocker(self.pass_through_active() || self.probe_active());
         let mut box_el = div().flex().flex_col().gap_1p5();
         let use_pair = |id: ElementId, pair: [usize; 2]| {
             let on_action = on_action.clone();
@@ -1043,54 +1086,28 @@ impl ConnectAssist {
                 ProbeOutcome::NoSignalDetected => {
                     box_el = box_el
                         .child(note(core(lang, keys::MUSIC_PROBE_NO_SIGNAL)))
-                        .child(probe_retry_row(
-                            lang,
-                            can_start_probe,
-                            on_action,
-                            cancel_btn,
-                        ));
+                        .child(probe_retry_row(lang, blocker, on_action, cancel_btn));
                 }
                 ProbeOutcome::NoTelemetry => {
                     box_el = box_el
                         .child(note(core(lang, keys::MUSIC_PROBE_NO_TELEMETRY)))
-                        .child(probe_retry_row(
-                            lang,
-                            can_start_probe,
-                            on_action,
-                            cancel_btn,
-                        ));
+                        .child(probe_retry_row(lang, blocker, on_action, cancel_btn));
                 }
                 ProbeOutcome::NoCorrelatedPair => {
                     box_el = box_el
                         .child(note(core(lang, keys::MUSIC_PROBE_NO_MATCH)))
-                        .child(probe_retry_row(
-                            lang,
-                            can_start_probe,
-                            on_action,
-                            cancel_btn,
-                        ));
+                        .child(probe_retry_row(lang, blocker, on_action, cancel_btn));
                 }
                 ProbeOutcome::TimedOut => {
                     box_el = box_el
                         .child(note(core(lang, keys::MUSIC_PROBE_TIMEOUT)))
-                        .child(probe_retry_row(
-                            lang,
-                            can_start_probe,
-                            on_action,
-                            cancel_btn,
-                        ));
+                        .child(probe_retry_row(lang, blocker, on_action, cancel_btn));
                 }
                 ProbeOutcome::Cancelled => {
-                    box_el = box_el.child(
-                        Button::new("music-probe-restart")
-                            .label(core(lang, keys::MUSIC_MAP_ACTION_PROBE))
-                            .outline()
-                            .small()
-                            .disabled(!can_start_probe)
-                            .on_click(move |_, window, cx| {
-                                on_action(AssistAction::StartProbe, window, cx)
-                            }),
-                    );
+                    box_el = box_el.child(noted(
+                        probe_again("music-probe-restart", lang, blocker, on_action),
+                        blocker.map(|blocker| blocked_text(lang, blocker)),
+                    ));
                 }
             },
         }
@@ -1100,23 +1117,49 @@ impl ConnectAssist {
 
 fn probe_retry_row(
     lang: Lang,
-    can_start_probe: bool,
+    blocker: Option<VerifyBlocker>,
     on_action: impl Fn(AssistAction, &mut Window, &mut App) + 'static,
     cancel_btn: Button,
 ) -> impl IntoElement {
     div()
         .flex()
-        .flex_wrap()
+        .flex_col()
         .gap_1p5()
         .child(
-            Button::new("music-probe-retry")
-                .label(core(lang, keys::MUSIC_MAP_ACTION_PROBE))
-                .outline()
-                .small()
-                .disabled(!can_start_probe)
-                .on_click(move |_, window, cx| on_action(AssistAction::StartProbe, window, cx)),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1p5()
+                .child(probe_again("music-probe-retry", lang, blocker, on_action))
+                .child(cancel_btn),
         )
-        .child(cancel_btn)
+        .children(blocker.map(|blocker| note(blocked_text(lang, blocker))))
+}
+
+fn probe_again(
+    id: &'static str,
+    lang: Lang,
+    blocker: Option<VerifyBlocker>,
+    on_action: impl Fn(AssistAction, &mut Window, &mut App) + 'static,
+) -> Button {
+    Button::new(id)
+        .label(core(lang, keys::MUSIC_MAP_ACTION_PROBE))
+        .outline()
+        .small()
+        .disabled(blocker.is_some())
+        .on_click(move |_, window, cx| on_action(AssistAction::StartProbe, window, cx))
+}
+
+fn blocked_text(lang: Lang, blocker: VerifyBlocker) -> String {
+    let key = match blocker {
+        VerifyBlocker::Stopped => keys::REASON_START_AUDIO,
+        VerifyBlocker::Trial => return trial_hint(lang),
+        VerifyBlocker::Verifying => keys::MUSIC_TRIAL_VERIFYING,
+        VerifyBlocker::Muted => keys::MUSIC_MAP_NEXT_MUTED,
+        VerifyBlocker::OutputZero => keys::MUSIC_MAP_NEXT_GAIN_ZERO,
+        VerifyBlocker::Silent => keys::MUSIC_LKG_SILENT,
+    };
+    core(lang, key).to_owned()
 }
 
 /// おすすめの経路の1行。入力と出力が同じ機器（Voicemeeter の Insert）なら名前は1回だけ出す。
@@ -1146,26 +1189,16 @@ fn render_start(
         ),
         CandidateStart::Blocked(_) => (button, None),
     };
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_2()
-        .child(
-            button
-                .disabled(action.is_none())
-                .on_click(move |_, window, cx| {
-                    if let Some(action) = action.clone() {
-                        on_action(action, window, cx);
-                    }
-                }),
-        )
-        .children(reason.map(|reason| {
-            div()
-                .flex_1()
-                .min_w(color::width("flex-min"))
-                .child(note(reason))
-        }))
+    noted(
+        button
+            .disabled(action.is_none())
+            .on_click(move |_, window, cx| {
+                if let Some(action) = action.clone() {
+                    on_action(action, window, cx);
+                }
+            }),
+        reason,
+    )
 }
 
 /// ボタンの横に出す1行。押せない理由、続きで選ぶもの、または動作中に押すと起きること。
@@ -1351,21 +1384,37 @@ fn format_checklist_issue(
                 ("target", target_hz),
             ],
         )),
+        // おすすめに付く機器の状態は、どれも選んだ出力先のもの（`evaluate_listening_routes`）。
+        (DiagnosticCode::DeviceNotPresent, _) => {
+            Some(output_issue(lang, keys::MUSIC_ASSIST_OUTPUT_MISSING))
+        }
+        (DiagnosticCode::DeviceUnplugged, _) => {
+            Some(output_issue(lang, keys::MUSIC_ASSIST_OUTPUT_UNPLUGGED))
+        }
+        (DiagnosticCode::DeviceDisabled, _) => {
+            Some(output_issue(lang, keys::MUSIC_ASSIST_OUTPUT_DISABLED))
+        }
         // Voicemeeter の未起動は、始められない理由としてボタンの横に出す。
-        (DiagnosticCode::DeviceNotPresent, _) => Some(core_with(
-            lang,
-            keys::MUSIC_LKG_NOT_PRESENT,
-            &[("name", &"")],
-        )),
         _ => None,
     }
 }
 
+fn output_issue(lang: Lang, key: &'static str) -> String {
+    core_with(
+        lang,
+        key,
+        &[("refresh", &core(lang, keys::MUSIC_MAP_ACTION_REFRESH))],
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{route_text, start_note, ConnectAssist, RouteKey, VerifyContext};
+    use super::{
+        format_checklist_issue, route_text, start_note, ConnectAssist, RouteKey, VerifyBlocker,
+        VerifyContext,
+    };
     use crate::i18n::Lang;
-    use auralyn_core::route_eval::{OutputGoal, PassThroughAnswer, SourceGoal};
+    use auralyn_core::route_eval::{DiagnosticCode, OutputGoal, PassThroughAnswer, SourceGoal};
     use auralyn_core::routing::{ActiveAppSession, EndpointId, EnvironmentSnapshot, PeakReading};
     use auralyn_ui_model::connect::{Device, Input, Purpose, Routing, Saved, StartWith};
     use auralyn_ui_model::guided_connect::{BlockedStart, CandidateStart, ManualStart};
@@ -1498,6 +1547,62 @@ mod tests {
             ..ok
         };
         assert!(!silent.can_start_pass_through(false));
+    }
+
+    #[test]
+    fn a_blocked_check_names_what_has_to_change() {
+        let ok = VerifyContext {
+            running: true,
+            muted: false,
+            output_gain_positive: true,
+            input_silent: false,
+            can_probe_asio: true,
+            trial_active: false,
+        };
+        let muted = VerifyContext { muted: true, ..ok };
+        let trial = VerifyContext {
+            trial_active: true,
+            ..muted
+        };
+        let stopped = VerifyContext {
+            running: false,
+            ..trial
+        };
+        assert_eq!(ok.pass_through_blocker(false), None);
+        assert_eq!(
+            ok.pass_through_blocker(true),
+            Some(VerifyBlocker::Verifying)
+        );
+        assert_eq!(
+            muted.pass_through_blocker(false),
+            Some(VerifyBlocker::Muted)
+        );
+        assert_eq!(
+            trial.pass_through_blocker(false),
+            Some(VerifyBlocker::Trial)
+        );
+        assert_eq!(
+            stopped.pass_through_blocker(false),
+            Some(VerifyBlocker::Stopped)
+        );
+        // 探索はミュート中でもできる。
+        assert_eq!(muted.probe_blocker(false), None);
+        assert_eq!(trial.probe_blocker(false), Some(VerifyBlocker::Trial));
+        assert_eq!(stopped.probe_blocker(false), Some(VerifyBlocker::Stopped));
+    }
+
+    #[test]
+    fn every_unusable_state_of_the_chosen_output_is_told() {
+        for lang in [Lang::Ja, Lang::En] {
+            let texts = [
+                DiagnosticCode::DeviceNotPresent,
+                DiagnosticCode::DeviceUnplugged,
+                DiagnosticCode::DeviceDisabled,
+            ]
+            .map(|code| format_checklist_issue(lang, code, None).unwrap());
+            assert!(texts.iter().all(|text| !text.contains(['{', '}'])));
+            assert!(texts[0] != texts[1] && texts[1] != texts[2] && texts[0] != texts[2]);
+        }
     }
 
     #[test]

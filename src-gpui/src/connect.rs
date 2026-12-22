@@ -5,8 +5,8 @@
 
 use auralyn_ui_model::channel_signal;
 use auralyn_ui_model::connect::{
-    self, AppSource, Arrival, Device, DevicesState, Handoff, Input, Output, Picks, PrimaryStart,
-    Purpose, RestartBlocker, Routing, Saved,
+    self, AppSource, Arrival, Device, DevicesState, Field, Fields, Handoff, Input, Output, Picks,
+    PrimaryStart, Purpose, RestartBlocker, Routing, Saved,
 };
 use auralyn_ui_model::guided_connect::{ManualStart, PendingApp};
 use auralyn_ui_model::mix;
@@ -579,9 +579,12 @@ impl ConnectPage {
 
     /// 選んでいる出力先（アプリの音声のときに使う。WASAPI だけ）。
     fn chosen_output(&self, cx: &App) -> Option<Device> {
-        let host = self.host_name(cx);
-        let label = self.output.read(cx).selected_value()?;
-        connect::by_label(&self.devices, &host, false, label).cloned()
+        self.picked(&self.output, false, cx).cloned()
+    }
+
+    fn picked(&self, state: &Entity<Devices>, is_input: bool, cx: &App) -> Option<&Device> {
+        let label = state.read(cx).selected_value()?;
+        connect::by_label(&self.devices, &self.host_name(cx), is_input, label)
     }
 
     /// 選んでいる機器が受け付ける周波数とバッファを選択肢に入れる。`rate`・`buffer` が候補にあれば選び、無ければ「自動」。
@@ -748,15 +751,11 @@ impl ConnectPage {
     /// 選んでいるマイクと出力先。ASIO では、出力はマイクと同じドライバー。
     pub fn chosen(&self, cx: &App) -> Option<(Device, Device)> {
         let host = self.host_name(cx);
-        let pick = |state: &Entity<Devices>, is_input: bool| {
-            let label = state.read(cx).selected_value()?;
-            connect::by_label(&self.devices, &host, is_input, label)
-        };
-        let input = pick(&self.input, true)?;
+        let input = self.picked(&self.input, true, cx)?;
         let output = if connect::shares_device(&host) {
             connect::shared_output(&connect::of_host(&self.devices, &host, false), input)?
         } else {
-            pick(&self.output, false)?
+            self.picked(&self.output, false, cx)?
         };
         Some((input.clone(), output.clone()))
     }
@@ -771,6 +770,29 @@ impl ConnectPage {
         self.chosen(cx).is_some_and(|(input, _)| {
             connect::needs_input_pair(self.chosen_purpose(cx), &input, self.routing(cx))
         })
+    }
+
+    /// 選び終えていない欄。
+    fn missing_fields(&self, cx: &App) -> Vec<Field> {
+        let output = self.chosen_output(cx).is_some();
+        if self.uses_app(cx) {
+            Fields::App {
+                app: self.chosen_app(cx).is_some(),
+                raw: self.app_source(cx).is_some(),
+                output,
+            }
+        } else if connect::shares_device(&self.host_name(cx)) {
+            Fields::Shared {
+                device: self.chosen(cx).is_some(),
+                pair: !self.needs_input_pair(cx),
+            }
+        } else {
+            Fields::Devices {
+                source: self.picked(&self.input, true, cx).is_some(),
+                output,
+            }
+        }
+        .missing()
     }
 
     /// 画面で開始できない理由を示すため、選択内容は検査前にまとめて読む。
@@ -1000,7 +1022,9 @@ impl ConnectPage {
                     .children(
                         if looped {
                             Some(core(lang, keys::REASON_CABLE_LOOP).to_owned())
-                        } else if unchosen && (music || !running) {
+                        } else if unchosen && music {
+                            Some(missing_text(lang, &self.missing_fields(cx), running))
+                        } else if unchosen && !running {
                             Some(core(lang, keys::FIRST_START_HINT).to_owned())
                         } else if blocker == Some(RestartBlocker::Unchanged) && !trial_active {
                             Some(core(lang, keys::REASON_UNCHANGED).to_owned())
@@ -1238,12 +1262,42 @@ impl ConnectPage {
     }
 }
 
+/// 選ぶ欄の名前と、選ぶとできること（音楽鑑賞の詳細設定）。
+fn missing_text(lang: Lang, missing: &[Field], running: bool) -> String {
+    let names: Vec<&str> = missing
+        .iter()
+        .map(|field| {
+            core(
+                lang,
+                match field {
+                    Field::Device => keys::DEVICE,
+                    Field::InputPair => keys::CHANNEL_TITLE,
+                    Field::Source => keys::SOURCE_HEADING,
+                    Field::App => keys::APP,
+                    Field::AppRaw => keys::APP_RAW,
+                    Field::Output => keys::OUTPUT,
+                },
+            )
+        })
+        .collect();
+    core_with(
+        lang,
+        if running {
+            keys::MUSIC_CONNECT_MISSING_SWITCH
+        } else {
+            keys::MUSIC_CONNECT_MISSING_START
+        },
+        &[("fields", &names.join(" / "))],
+    )
+}
+
 /// アプリの音声を引き継いだときに選ぶもの。
 pub fn app_hint(lang: Lang) -> String {
     core_with(
         lang,
         keys::MUSIC_ASSIST_MANUAL_APP,
         &[
+            ("manual", &core(lang, keys::MUSIC_CONNECT_MANUAL)),
             ("app", &core(lang, keys::APP)),
             ("raw", &core(lang, keys::APP_RAW)),
             ("refresh", &core(lang, keys::APP_REFRESH)),
@@ -1256,7 +1310,10 @@ pub fn channel_hint(lang: Lang) -> String {
     core_with(
         lang,
         keys::MUSIC_ASSIST_MANUAL_CHANNELS,
-        &[("channel", &core(lang, keys::CHANNEL_TITLE))],
+        &[
+            ("manual", &core(lang, keys::MUSIC_CONNECT_MANUAL)),
+            ("channel", &core(lang, keys::CHANNEL_TITLE)),
+        ],
     )
 }
 

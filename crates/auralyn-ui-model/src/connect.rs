@@ -985,6 +985,61 @@ pub fn same_connection(start: &StartWith, saved: &Saved) -> bool {
         )
 }
 
+/// 詳細設定で、始める前に選ぶ欄。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    /// 入力と出力を兼ねる機器（ASIO）。
+    Device,
+    InputPair,
+    Source,
+    App,
+    /// アプリの原音の出力先。
+    AppRaw,
+    Output,
+}
+
+/// 詳細設定に出ている欄の組と、欄ごとに選び終えているか。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fields {
+    /// 入力と出力が同じ機器（ASIO）。
+    Shared {
+        device: bool,
+        pair: bool,
+    },
+    App {
+        app: bool,
+        raw: bool,
+        output: bool,
+    },
+    Devices {
+        source: bool,
+        output: bool,
+    },
+}
+
+impl Fields {
+    /// 選び終えていない欄。画面に並ぶ順。
+    pub fn missing(self) -> Vec<Field> {
+        let missing = match self {
+            // 入力のチャンネルの候補は機器で決まるので、機器を先に伝える。
+            Fields::Shared { device: false, .. } => vec![(Field::Device, false)],
+            Fields::Shared { pair, .. } => vec![(Field::InputPair, pair)],
+            Fields::App { app, raw, output } => vec![
+                (Field::App, app),
+                (Field::AppRaw, raw),
+                (Field::Output, output),
+            ],
+            Fields::Devices { source, output } => {
+                vec![(Field::Source, source), (Field::Output, output)]
+            }
+        };
+        missing
+            .into_iter()
+            .filter_map(|(field, chosen)| (!chosen).then_some(field))
+            .collect()
+    }
+}
+
 /// 動いている接続を始め直せない理由。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RestartBlocker {
@@ -1005,6 +1060,27 @@ pub fn restart_blocker(unchanged: bool, locked: bool) -> Option<RestartBlocker> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_fields_left_to_choose_are_named() {
+        let app = |app, raw, output| Fields::App { app, raw, output }.missing();
+        assert_eq!(
+            app(false, false, false),
+            [Field::App, Field::AppRaw, Field::Output]
+        );
+        assert_eq!(app(true, false, true), [Field::AppRaw]);
+        assert_eq!(app(true, true, true), []);
+
+        let devices = |source, output| Fields::Devices { source, output }.missing();
+        assert_eq!(devices(false, false), [Field::Source, Field::Output]);
+        assert_eq!(devices(true, false), [Field::Output]);
+
+        let shared = |device, pair| Fields::Shared { device, pair }.missing();
+        assert_eq!(shared(false, false), [Field::Device]);
+        assert_eq!(shared(false, true), [Field::Device]);
+        assert_eq!(shared(true, false), [Field::InputPair]);
+        assert_eq!(shared(true, true), []);
+    }
+
     #[test]
     fn buffer_ms_needs_both_values() {
         assert_eq!(

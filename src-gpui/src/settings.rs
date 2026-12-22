@@ -24,7 +24,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, segment, segment_of, with_hint, Fold, OnCommand};
+use crate::part::{card, note, noted, segment, segment_of, with_hint, Fold, OnCommand};
 
 const LANGS: [(Lang, &str); 2] = [(Lang::Ja, "日本語"), (Lang::En, "English")];
 
@@ -356,6 +356,13 @@ pub fn buffer_trial(
 ) -> impl IntoElement {
     let warns = panel.report.status == StabilityStatus::Warning;
     let attention = warns || !matches!(panel.phase, TrialPhase::Idle);
+    // 切り分けは、有効なVSTがあって外していないときだけ勧める。押せないのは、開始・停止の途中かロック中。
+    let isolate_blocked = if !panel.can_isolate_vst {
+        Some(keys::MUSIC_REASON_BUSY)
+    } else {
+        panel.locked.then_some(keys::REASON_LOCKED)
+    }
+    .map(|key| core(lang, key).to_owned());
     let mut box_el = div().flex().flex_col().gap_1p5();
 
     match panel.phase {
@@ -386,39 +393,28 @@ pub fn buffer_trial(
                                 ("ms", &format!("{:.1}", step.added_latency_ms)),
                             ],
                         )))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_2()
-                                .child(if warns {
-                                    button.primary()
-                                } else {
-                                    button.outline()
-                                })
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(color::width("flex-min"))
-                                        .child(note(beside)),
-                                ),
-                        )
+                        .child(noted(
+                            if warns {
+                                button.primary()
+                            } else {
+                                button.outline()
+                            },
+                            Some(beside),
+                        ))
                 }
                 _ if isolates => box_el
                     .child(note(core(lang, keys::MUSIC_TRIAL_ISOLATE_HINT)))
-                    .child(
-                        div().flex().flex_wrap().gap_1p5().child(
-                            Button::new("music-trial-isolate-idle")
-                                .label(core(lang, keys::MUSIC_TRIAL_ISOLATE_VST))
-                                .outline()
-                                .small()
-                                .disabled(!panel.can_isolate_vst || panel.locked)
-                                .on_click(move |_, window, cx| {
-                                    on_trial(TrialAction::IsolateVst, window, cx)
-                                }),
-                        ),
-                    ),
+                    .child(noted(
+                        Button::new("music-trial-isolate-idle")
+                            .label(core(lang, keys::MUSIC_TRIAL_ISOLATE_VST))
+                            .outline()
+                            .small()
+                            .disabled(isolate_blocked.is_some())
+                            .on_click(move |_, window, cx| {
+                                on_trial(TrialAction::IsolateVst, window, cx)
+                            }),
+                        isolate_blocked,
+                    )),
                 _ => box_el.child(note(beside)),
             };
         }
@@ -630,13 +626,14 @@ pub fn buffer_trial(
                     let on_trial = on_trial.clone();
                     move |_, window, cx| on_trial(TrialAction::Rollback, window, cx)
                 }));
-            if *verdict != TrialVerdict::Improved && panel.can_isolate_vst {
+            let isolates = *verdict != TrialVerdict::Improved && panel.can_isolate_vst;
+            if isolates {
                 actions = actions.child(
                     Button::new("music-trial-isolate-after")
                         .label(core(lang, keys::MUSIC_TRIAL_ISOLATE_VST))
                         .outline()
                         .small()
-                        .disabled(panel.locked)
+                        .disabled(isolate_blocked.is_some())
                         .on_click(move |_, window, cx| {
                             on_trial(TrialAction::IsolateVst, window, cx)
                         }),
@@ -670,7 +667,8 @@ pub fn buffer_trial(
                         ("jitter", &after_jitter),
                     ],
                 )))
-                .child(actions);
+                .child(actions)
+                .children(isolate_blocked.filter(|_| isolates).map(note));
         }
         TrialPhase::Committing { .. } => {
             box_el = box_el.child(note(core(lang, keys::MUSIC_TRIAL_COMMITTING)));
@@ -802,6 +800,14 @@ pub fn plugins(
     } else {
         keys::PLUGINS_TITLE
     };
+    let lead = core_with(
+        lang,
+        keys::EXCL_LEAD,
+        &[
+            ("failed", &core(lang, keys::VST_FAILED_TITLE)),
+            ("retry", &core(lang, keys::WORKSPACE_RETRY)),
+        ],
+    );
     card(
         core(lang, title),
         div(),
@@ -814,7 +820,7 @@ pub fn plugins(
                     with_hint(
                         "exclusions-hint",
                         lang,
-                        core(lang, keys::EXCL_LEAD),
+                        lead.clone(),
                         div()
                             .font_weight(FontWeight::MEDIUM)
                             .child(core(lang, keys::EXCL_TITLE)),
@@ -856,7 +862,7 @@ pub fn plugins(
             }),
     )
     .icon(IconName::Puzzle)
-    .when(music, |card| card.hint(lang, core(lang, keys::EXCL_LEAD)))
+    .when(music, |card| card.hint(lang, lead))
 }
 
 /// 統計の1行：名前と値。
