@@ -37,7 +37,7 @@ cargo run -p auralyn-gpui
 ## 検証
 
 最初にPython 3.12以降で`python -m pip install --target node_modules/.cache/auralyn-python -r requirements-dev.txt`を実行する。Ruffはリポジトリのignored領域に固定版を入れる。CIは同じrequirementsをPython環境へ導入する。
-以後は`npm run verify -- --changed`。`scripts/*.cjs`を変えたら`npm run verify -- --full`（全ファイルの静的検査と`scripts/*.test.cjs`。`--rust`を付けない限りRustは流れない）。Rustのコンパイル・Clippy・試験（`vst-host` は lib・bins・tests の全件）は`npm run verify -- --static --rust`。CI でも PR ごとに `vst-host` の試験と Clippy を流す（[TESTING.md](TESTING.md)）。検証CLIは通常設定・音声開始・配布処理を呼ばない。詳細は[GARDENING.md](GARDENING.md)。
+以後は`npm run verify -- --changed`。`scripts/*.cjs`を変えたら`npm run verify -- --full`（全ファイルの静的検査と`scripts/*.test.cjs`。`--rust`を付けない限り、Rustのfmt・Clippy・試験は流れない）。Rustのコンパイル・Clippy・試験（`vst-host` は lib・bins・tests の全件）は`npm run verify -- --static --rust`。CI でも PR ごとに `vst-host` の試験と Clippy を流す（[TESTING.md](TESTING.md)）。検証CLIは通常設定・音声開始・配布処理を呼ばない。詳細は[GARDENING.md](GARDENING.md)。
 
 `crates/vst-host`で実行するRust側の例:
 
