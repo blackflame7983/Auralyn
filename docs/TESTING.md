@@ -2,7 +2,7 @@
 
 本アプリケーションの品質、安定性、および使いやすさを確認するための自動・手動テストの手順です。
 
-日常の入口は`npm run verify -- --changed`、全体は`--full`、Rustの関連検証は`--static --rust`。
+日常の入口は`npm run verify -- --changed`。`--full` は静的検査とスクリプトの試験で、Rust のコンパイル・Clippy・試験は含まない。Rustの関連検証は`--static --rust`。
 準備・出力・既存負債の扱いは[GARDENING](GARDENING.md)、機能からの探索は[feature-map](feature-map.md)、画面（GPUI 版）の確かめ方は [src-gpui/README.md](../src-gpui/README.md) を参照する。
 
 類似アプリとの比較やリソース使用量を含む評価の軸は [EVALUATION_CRITERIA.md](EVALUATION_CRITERIA.md) に定める。
