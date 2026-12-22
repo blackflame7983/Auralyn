@@ -773,6 +773,7 @@ pub mod keys {
     pub const MUSIC_SOURCE_HINT_GENERIC: &str = "music.sourceHintGeneric";
     pub const SETTINGS_OBS: &str = "settings.obs";
     pub const SETTINGS_SHORTCUTS: &str = "settings.shortcuts";
+    pub const SETTINGS_GENERAL: &str = "settings.general";
     pub const SETTINGS_SYSTEM: &str = "settings.system";
     pub const POST_ON: &str = "flow.enabled";
     pub const POST_OFF: &str = "flow.disabled";
@@ -1031,7 +1032,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 1017] = [
+    pub const ALL: [&str; 1018] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1844,6 +1845,7 @@ pub mod keys {
         MUSIC_SOURCE_HINT_GENERIC,
         SETTINGS_OBS,
         SETTINGS_SHORTCUTS,
+        SETTINGS_GENERAL,
         SETTINGS_SYSTEM,
         POST_ON,
         POST_OFF,

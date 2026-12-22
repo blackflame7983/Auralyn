@@ -90,6 +90,25 @@ pub struct Term {
     pub summary: String,
 }
 
+/// 声（配信・通話）の画面にしか出ない言葉の印。音楽鑑賞の用語集には出さない。
+const VOICE_ONLY_TERMS: [&str; 8] = [
+    "term-destination",
+    "term-noise",
+    "term-voice",
+    "term-voice-type",
+    "term-current",
+    "term-singing",
+    "term-talking",
+    "term-monitor",
+];
+
+impl Term {
+    /// この使い道の用語集に出すか。
+    pub fn applies(&self, music: bool) -> bool {
+        !(music && VOICE_ONLY_TERMS.contains(&self.anchor.as_str()))
+    }
+}
+
 /// `user-docs/{ja,en}/glossary.md` から各用語の見出しと直後の段落だけを取り出す。補足はサイトで読む。
 pub fn glossary(source: &str) -> Vec<Term> {
     let lines: Vec<&str> = source.lines().collect();
@@ -188,6 +207,37 @@ mod tests {
                 summary: "配信や通話など、 音を使う目的です。".to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn listening_glossary_leaves_out_voice_words() {
+        let terms = glossary(include_str!("../../../user-docs/ja/glossary.md"));
+        let shown = |music| {
+            terms
+                .iter()
+                .filter(|term| term.applies(music))
+                .map(|term| term.anchor.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(true),
+            [
+                "term-cable",
+                "term-vst",
+                "term-modes",
+                "term-lock",
+                "term-clip",
+                "term-buffer",
+                "term-drivers",
+                "term-asio",
+                "term-wasapi",
+                "term-dbfs",
+            ]
+        );
+        assert_eq!(shown(false).len(), terms.len());
+        for anchor in VOICE_ONLY_TERMS {
+            assert!(terms.iter().any(|term| term.anchor == anchor), "{anchor}");
+        }
     }
 
     #[test]

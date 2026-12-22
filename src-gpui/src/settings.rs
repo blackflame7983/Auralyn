@@ -1,6 +1,6 @@
-//! 設定の画面（声は外観・OBS連携・ホットキー・システム・困ったとき、音楽鑑賞は接続・プラグイン管理・外観・システム・困ったとき）：
+//! 設定の画面。区切り（声は子の列、音楽鑑賞は上部のタブ）と並びは `auralyn-ui-model` の `settings`。
 //! 表示言語・外観（テーマ）・オーロラと波形の演出、Windows との連携（トレイ・グローバルショートカット）の状態と、版。診断（稼働統計）と、読み込みを止めた VST のリセット。
-//! 困ったとき（症状ごとの次の1手と、公式サイトのドキュメントへのリンク）と、言葉の意味（user-docs の用語集から）。
+//! ヘルプ（困ったとき：症状ごとの次の1手と、公式サイトのドキュメントへのリンク）と、言葉の意味（user-docs の用語集から）。
 //! Windows の起動時にアプリを開く設定・更新・音声処理の調整・再起動は、まだこの画面に無い。数え方の規則は `auralyn-ui-model` の `diagnostics`。
 
 use auralyn_core::design::Theme;
@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
+use auralyn_ui_model::settings::Section;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::switch::Switch;
@@ -27,72 +28,42 @@ use crate::part::{card, note, segment, segment_of, with_hint, Fold, OnCommand};
 
 const LANGS: [(Lang, &str); 2] = [(Lang::Ja, "日本語"), (Lang::En, "English")];
 
-/// 設定の画面の区切り。
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Section {
-    #[default]
-    Appearance,
-    Obs,
-    Shortcuts,
-    System,
-    Help,
-    /// 音楽鑑賞だけ。声は左のレールの「接続」と「VST」が受け持つ。
-    Connect,
-    Plugins,
-}
-
-impl Section {
-    pub const ALL: [Section; 5] = [
-        Section::Appearance,
-        Section::Obs,
-        Section::Shortcuts,
-        Section::System,
-        Section::Help,
-    ];
-
-    /// 音楽鑑賞の区切り。
-    pub const MUSIC_ALL: [Section; 5] = [
-        Section::Connect,
-        Section::Plugins,
-        Section::Appearance,
-        Section::System,
-        Section::Help,
-    ];
-
-    /// 使い道ごとの区切りの並び。
-    pub fn list(music: bool) -> &'static [Section] {
-        if music {
-            &Self::MUSIC_ALL
-        } else {
-            &Self::ALL
-        }
-    }
-
-    /// はじめに開く区切り。
-    pub fn first(music: bool) -> Section {
-        Self::list(music)[0]
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Section::Appearance => keys::APPEARANCE,
-            Section::Obs => keys::SETTINGS_OBS,
-            Section::Shortcuts => keys::SETTINGS_SHORTCUTS,
-            Section::System => keys::SETTINGS_SYSTEM,
-            Section::Help => keys::HELP_TROUBLE,
-            Section::Connect => keys::RAIL_CONNECT,
-            Section::Plugins => keys::PLUGINS_TITLE,
-        }
+/// 子の列・タブに出す区切りの名前。
+pub fn label(section: Section) -> &'static str {
+    match section {
+        Section::General => keys::SETTINGS_GENERAL,
+        Section::Appearance => keys::APPEARANCE,
+        Section::Obs => keys::SETTINGS_OBS,
+        Section::Shortcuts => keys::SETTINGS_SHORTCUTS,
+        Section::System => keys::SETTINGS_SYSTEM,
+        Section::Help => keys::HELP_TROUBLE,
+        Section::Connect => keys::RAIL_CONNECT,
+        Section::Plugins => keys::PLUGINS_TITLE,
     }
 }
 
-/// 選んだ区切りの中身（カードを `part::columns` で2列に振り分けたもの）と、版。区切りは左のレールの子で選ぶ。
-pub fn render(body: impl IntoElement, lang: Lang) -> impl IntoElement {
-    crate::part::stack().child(body).child(note(format!(
+/// 音楽鑑賞の設定の上部のタブ。題名の代わりに置く。
+pub fn tabs(
+    lang: Lang,
+    current: Section,
+    on_pick: impl Fn(Section, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    segment(
+        "settings-tabs",
+        lang,
+        &Section::MUSIC_TABS.map(|section| (section, label(section))),
+        Some(current),
+        on_pick,
+    )
+}
+
+/// 版。
+pub fn version(lang: Lang) -> impl IntoElement {
+    note(format!(
         "{} {}",
         core(lang, keys::VERSION).trim(),
         env!("CARGO_PKG_VERSION")
-    )))
+    ))
 }
 
 pub fn language(
@@ -1010,39 +981,72 @@ static GLOSSARY: LazyLock<[Vec<Term>; 2]> = LazyLock::new(|| {
 });
 
 /// 言葉の意味：各用語の短い説明と、ドキュメントの該当箇所へのリンク。
-pub fn glossary(lang: Lang) -> impl IntoElement {
+/// `fold` が `Some`（音楽鑑賞）のときは音楽に関係する用語だけにし、普段は畳む。
+pub fn glossary(lang: Lang, fold: Option<&Fold>) -> impl IntoElement {
     let english = lang == Lang::En;
+    let music = fold.is_some();
+    let terms = GLOSSARY[usize::from(english)]
+        .iter()
+        .filter(move |term| term.applies(music));
     card(
         core(lang, keys::HELP_TERMS),
         div(),
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .children(GLOSSARY[usize::from(english)].iter().map(|term| {
-                let target = format!("glossary#{}", term.anchor);
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(term.title.clone()),
-                    )
-                    .child(note(term.summary.clone()))
-                    .child(
-                        div().flex().child(
-                            Button::new(SharedString::from(term.anchor.clone()))
-                                .label(core(lang, keys::HELP_MORE))
-                                .link()
-                                .on_click(move |_, _, cx| {
-                                    cx.open_url(&docs::url(&target, english))
-                                }),
-                        ),
-                    )
-            })),
+        div().flex().flex_col().gap_3().children(terms.map(|term| {
+            let target = format!("glossary#{}", term.anchor);
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(term.title.clone()),
+                )
+                .child(note(term.summary.clone()))
+                .child(
+                    div().flex().child(
+                        Button::new(SharedString::from(term.anchor.clone()))
+                            .label(core(lang, keys::HELP_MORE))
+                            .link()
+                            .on_click(move |_, _, cx| cx.open_url(&docs::url(&target, english))),
+                    ),
+                )
+        })),
     )
     .icon(IconName::BookOpen)
+    .when_some(fold, |card, fold| card.fold(fold, false))
+}
+
+#[cfg(test)]
+mod tests {
+    // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
+    use super::label;
+    use crate::i18n::{core, Lang};
+    use crate::{part, shell, typeface, view, MIN_WINDOW_WIDTH};
+    use auralyn_ui_model::settings::Section;
+    use gpui_kit::{px, FontWeight};
+
+    /// タブの字の大きさ（`Button` の Medium の `text_sm`、rem は 16px）と、左右の余白（`px_2p5`）・枠線。
+    const TAB_TEXT: f32 = 14.;
+    const TAB_EDGES: f32 = 2. * (10. + 1.);
+
+    /// タブは折り返さないので、最小の窓のページの幅に1行で収まらないと切れる。
+    #[test]
+    fn listening_settings_tabs_fit_one_row_at_the_min_window() {
+        let page = px(MIN_WINDOW_WIDTH - shell::RAIL_WIDTH - view::SAFETY_COLUMN_WIDTH);
+        let row = (page - part::page_inset(page) * 2.).as_f32();
+        for lang in [Lang::Ja, Lang::En] {
+            let needed: f32 = Section::MUSIC_TABS
+                .map(|tab| {
+                    typeface::width(core(lang, label(tab)), TAB_TEXT, FontWeight::BOLD) + TAB_EDGES
+                })
+                .iter()
+                .sum();
+            assert!(
+                needed <= row,
+                "{lang:?} の設定のタブは {needed:.1}px 要り、最小の窓の {row:.1}px に収まりません"
+            );
+        }
+    }
 }

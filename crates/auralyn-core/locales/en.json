@@ -493,6 +493,7 @@
   "recovery.deviceDescription": "Audio stopped while opening the device or just after starting. The cause is not confirmed. We recommend keeping audio stopped without opening the device and choosing another device.",
   "recovery.chooseDevice": "Choose another device",
   "settings.obs": "OBS",
+  "settings.general": "General",
   "settings.appearance": "Appearance",
   "settings.system": "System",
   "settings.shortcuts": "Hotkeys",

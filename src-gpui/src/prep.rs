@@ -10,6 +10,7 @@ use auralyn_ui_model::preparation::{
     self, normalize_receiver, Availability, Context as PrepContext, Keys, Location, Next, Records,
     Signal, Stage, State, Usage,
 };
+use auralyn_ui_model::settings::Section;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -21,7 +22,6 @@ use gpui_kit::*;
 use crate::engine::{Command, Observation};
 use crate::i18n::{core, keys, Lang};
 use crate::part::{choices, note, Card, Fold};
-use crate::settings::Section;
 use crate::sound::Part;
 
 /// 見ている間の読み直しの間隔。

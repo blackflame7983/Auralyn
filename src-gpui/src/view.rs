@@ -50,7 +50,7 @@ use crate::prep::{Goto, PrepPanel};
 use crate::presets::PresetsPanel;
 use crate::recovery;
 use crate::scenes::ScenePanel;
-use crate::settings::{self, Section};
+use crate::settings;
 use crate::setup::SetupPanel;
 use crate::shell::{self, Page};
 use crate::sound::{EffectPart, Part, SoundPage};
@@ -77,6 +77,7 @@ use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Exit};
 use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
+use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
 
@@ -260,6 +261,8 @@ pub struct MainView {
     diag_fold: crate::part::Fold,
     /// 配信ミックスの診断の開閉（普段は畳む）。
     mix_diag_fold: crate::part::Fold,
+    /// 音楽鑑賞の「言葉の意味」の開閉（普段は畳む）。
+    terms_fold: crate::part::Fold,
     /// 読み込みを止めた VST のリセットの直前の結果（失敗なら理由。スキャン中は断られる）。
     cleared: Option<Result<(), String>>,
     sound: SoundPage,
@@ -688,6 +691,7 @@ impl MainView {
             mix_stats: diagnostics::Mix::default(),
             diag_fold: Default::default(),
             mix_diag_fold: Default::default(),
+            terms_fold: Default::default(),
             cleared: None,
             sound,
             obs,
@@ -1783,7 +1787,8 @@ impl MainView {
                     self.send(Command::ScanPlugins);
                 }
             }
-            Section::Appearance
+            Section::General
+            | Section::Appearance
             | Section::Obs
             | Section::Shortcuts
             | Section::System
@@ -1811,7 +1816,7 @@ impl MainView {
         }
     }
 
-    /// レールの子を開く（今の行き先が音づくりか設定のとき）。音づくりの子を離れるときは、
+    /// 子の列の子を開く（今の行き先が音づくりか設定のとき）。音づくりの子を離れるときは、
     /// 見えなくなる測定・録音・試聴を止める（見ていない間に測り終えて置き去りにしない）。
     fn open_child(&mut self, index: usize) {
         match self.page {
@@ -1830,7 +1835,7 @@ impl MainView {
                 }
             }
             Page::Settings => {
-                if let Some(&section) = Section::list(self.music).get(index) {
+                if let Some(&section) = Section::VOICE.get(index) {
                     self.open_section(section);
                 }
             }
@@ -2453,7 +2458,7 @@ impl MainView {
                     .child(settings::plugins(lang, self.cleared.as_ref(), send)),
             )
             .into_any_element(),
-            Section::Appearance => {
+            Section::General | Section::Appearance => {
                 let language = settings::language(lang, {
                     let entity = entity.clone();
                     move |lang, window, cx| {
@@ -2472,23 +2477,35 @@ impl MainView {
                         })
                     }
                 });
-                // オーロラは音楽鑑賞のホームにしか出ないので、切り替えも音楽鑑賞だけに置く。
-                if self.music {
-                    let visuals =
-                        settings::visuals(lang, self.visuals_enabled, move |enabled, _, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.set_visuals(enabled);
-                                cx.notify();
-                            })
-                        });
-                    crate::part::columns(
-                        crate::part::stack().child(language).child(visuals),
-                        appearance,
-                    )
-                    .into_any_element()
-                } else {
-                    crate::part::columns(language, appearance).into_any_element()
+                if self.settings_section == Section::Appearance {
+                    return crate::part::columns(language, appearance).into_any_element();
                 }
+                let visuals = settings::visuals(lang, self.visuals_enabled, {
+                    let entity = entity.clone();
+                    move |enabled, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_visuals(enabled);
+                            cx.notify();
+                        })
+                    }
+                });
+                let startup =
+                    settings::startup_music(lang, self.auto_start_music, move |enabled, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_auto_start_music(enabled);
+                            cx.notify();
+                        })
+                    });
+                crate::part::columns(
+                    crate::part::stack()
+                        .child(language)
+                        .child(appearance)
+                        .child(visuals),
+                    crate::part::stack()
+                        .child(startup)
+                        .child(self.render_desktop(lang)),
+                )
+                .into_any_element()
             }
             // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
             Section::Obs | Section::Shortcuts if self.music => {
@@ -2539,7 +2556,6 @@ impl MainView {
                     .into_any_element()
             }
             Section::System => {
-                let desktop = settings::desktop(lang, self.desktop.borrow().tray_error.as_deref());
                 let diagnostics = settings::diagnostics(
                     lang,
                     self.stats.as_ref(),
@@ -2549,29 +2565,22 @@ impl MainView {
                 let mix_diagnostics =
                     || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
                 if self.music {
-                    // 音楽鑑賞は起動時の自動開始とキーの一覧も置く。配信ミックスの診断は、使っているときだけ出す。
-                    let startup = settings::startup_music(lang, self.auto_start_music, {
-                        let entity = entity.clone();
-                        move |enabled, _, cx| {
-                            entity.update(cx, |this, cx| {
-                                this.set_auto_start_music(enabled);
-                                cx.notify();
-                            })
-                        }
-                    });
+                    // 配信ミックスの診断は、使っているときだけ出す。
                     crate::part::stack()
                         .child(crate::part::columns(
-                            crate::part::stack().child(desktop).child(startup),
                             crate::part::stack()
                                 .child(diagnostics)
-                                .child(settings::app_keys(lang, self.music))
                                 .when(self.mix.in_use(), |this| this.child(mix_diagnostics())),
+                            settings::app_keys(lang, self.music),
                         ))
                         .child(self.render_change_purpose(lang, cx))
+                        .child(settings::version(lang))
                         .into_any_element()
                 } else {
                     crate::part::columns(
-                        crate::part::stack().child(desktop).child(diagnostics),
+                        crate::part::stack()
+                            .child(self.render_desktop(lang))
+                            .child(diagnostics),
                         crate::part::stack()
                             .child(mix_diagnostics())
                             .child(settings::plugins(lang, self.cleared.as_ref(), send)),
@@ -2581,10 +2590,15 @@ impl MainView {
             }
             Section::Help => crate::part::columns(
                 settings::trouble(lang, self.music, self.desktop.borrow().tray_error.is_none()),
-                settings::glossary(lang),
+                settings::glossary(lang, self.music.then_some(&self.terms_fold)),
             )
             .into_any_element(),
         }
+    }
+
+    /// Windows との連携（声は設定のシステム、音楽鑑賞は設定の一般）。
+    fn render_desktop(&self, lang: Lang) -> impl IntoElement {
+        settings::desktop(lang, self.desktop.borrow().tray_error.as_deref())
     }
 
     /// 音づくりの区切りを、ほかの行き先からでも開く。音づくりの中で移るときは、離れる区切りの測定・録音を止める。
@@ -2647,7 +2661,7 @@ impl MainView {
         self.page_scroll.set_offset(Point::default());
     }
 
-    /// 設定の区切りを移るとき。システムと音楽鑑賞の接続（音切れの改善）は、開いた時点の統計を読み直す。
+    /// 開いている設定の中で、声の子の列などから区切りを移る。システムは、開いた時点の統計を読み直す。
     fn open_section(&mut self, section: Section) {
         if section != self.settings_section {
             self.turn_page();
@@ -2655,11 +2669,8 @@ impl MainView {
         self.settings_section = section;
         if section == Section::System {
             self.cleared = None;
-        }
-        if matches!(section, Section::System | Section::Connect) {
             self.engine.send(Command::ReadStats);
         }
-        self.read_section();
     }
 
     /// 音づくりの画面を離れるとき。この画面で始めた測定は中止する（見ていない間に測り終えて置き去りにしない）。
@@ -3608,19 +3619,18 @@ impl Render for MainView {
                 }
             },
         );
-        // 音楽鑑賞のエフェクトは上部の「音の通り道＋プリセット」1本に統合し、左サブ一覧との二重ナビを無くす。
+        // 音楽鑑賞は子の列を出さない。エフェクトは上部の「音の通り道＋プリセット」、設定は上部のタブで選ぶ。
         let children = match self.page {
-            Page::Sound if self.music => None,
+            Page::Sound | Page::Settings if self.music => None,
             Page::Sound => Some(shell::Children {
                 labels: Part::ALL.map(|p| core(lang, p.label())).to_vec(),
                 selected: index_of(&Part::ALL, self.sound_part),
             }),
             Page::Settings => Some(shell::Children {
-                labels: Section::list(self.music)
-                    .iter()
-                    .map(|s| core(lang, s.label()))
-                    .collect(),
-                selected: index_of(Section::list(self.music), self.settings_section),
+                labels: Section::VOICE
+                    .map(|s| core(lang, settings::label(s)))
+                    .to_vec(),
+                selected: index_of(&Section::VOICE, self.settings_section),
             }),
             Page::Home | Page::Vst | Page::Connect => None,
         };
@@ -3753,6 +3763,27 @@ impl Render for MainView {
                 .into_any_element()
             }
         };
+        let music_settings = self.music && self.page == Page::Settings;
+        // タブは中身と一緒に出し直さない（`fade` の中に置くと、選ぶたびに Tab のフォーカスが消える）。
+        let tabs = (music_settings && self.settings_section.is_music_tab()).then(|| {
+            let entity = entity.clone();
+            settings::tabs(lang, self.settings_section, move |section, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.open_settings(section);
+                    cx.notify();
+                })
+            })
+        });
+        let (page_label, page_title) = if music_settings && help {
+            let help = core(lang, keys::RAIL_HELP);
+            (help, Some(help))
+        } else {
+            (
+                self.page.label(lang, self.music),
+                (self.page != Page::Home && tabs.is_none())
+                    .then(|| self.page.name(lang, self.music)),
+            )
+        };
         let root = div()
             .size_full()
             .flex()
@@ -3769,11 +3800,9 @@ impl Render for MainView {
                     .child(band)
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::page(&self.page_scroll, self.page.label(lang, self.music), crate::part::fade(
+                            crate::part::page(&self.page_scroll, page_label, crate::part::stack().children(tabs).child(crate::part::fade(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
-                                    crate::part::stack().when(self.page != Page::Home, |this| {
-                                        this.child(crate::part::page_title(self.page.name(lang, self.music)))
-                                    }).map(|this| {
+                                    crate::part::stack().children(page_title.map(crate::part::page_title)).map(|this| {
                                         match self.page {
                                 Page::Home => this
                                     .when_some(self.recovery.as_ref(), |this, exit| {
@@ -3986,10 +4015,10 @@ impl Render for MainView {
                                                 )
                                             }),
                                     ))),
-                                Page::Settings => this.child(settings::render(
-                                    self.render_section(lang, send, on_order, cx),
-                                    lang,
-                                )),
+                                // 音楽鑑賞の版は、システムのタブの末尾にだけ出す。
+                                Page::Settings => this
+                                    .child(self.render_section(lang, send, on_order, cx))
+                                    .when(!self.music, |this| this.child(settings::version(lang))),
                                 Page::Vst => this.child(self.render_rack(lang, true, send, cx)),
                                 // 音楽鑑賞のエフェクト：音の通り道の下に、選んだ子を1つ出す。
                                 Page::Sound if self.music => this
@@ -4014,7 +4043,7 @@ impl Render for MainView {
                                     )),
                             }
                                     }),
-                                ),
+                                )),
                                 // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
                                 banner,
                             ),
