@@ -1,4 +1,4 @@
-//! VST の画面の「探すフォルダー」。標準の2つに足すフォルダーを選び、変えたら探し直す。
+//! 「探すフォルダー」（声は VST の画面、音楽鑑賞は設定のプラグイン管理）。標準の2つに足すフォルダーを選び、変えたら探し直す。
 //! 規則は `auralyn-ui-model` の `scan_folders`、保存は `scan_file`。使えなかったフォルダーはスキャンの結果で届く。
 
 use std::cell::RefCell;
@@ -67,6 +67,21 @@ impl Store {
         added
     }
 
+    /// Windows の選択画面で選んだフォルダーを足す。
+    fn choose(&self, chosen: anyhow::Result<PathBuf>) -> bool {
+        match chosen {
+            Ok(path) => {
+                let next = scan_folders::add(&self.folders.borrow().list, &path.to_string_lossy());
+                self.commit(next)
+            }
+            Err(error) => {
+                log::warn!("探すフォルダーを選べません: {error}");
+                self.folders.borrow_mut().error = Some(keys::SCAN_FOLDER_CHOOSE_FAILED);
+                false
+            }
+        }
+    }
+
     fn remove(&self, path: &str) -> bool {
         let next = scan_folders::remove(&self.folders.borrow().list, path);
         self.commit(Ok(next))
@@ -77,7 +92,7 @@ pub struct ScanFolders {
     store: Store,
     /// 前のスキャンで探さなかった追加のフォルダー。
     skipped: Vec<SkippedScanRoot>,
-    /// 開閉。利用者が選ぶまでは、追加したフォルダーが使えなかったときだけ開く。
+    /// 声での開閉。利用者が選ぶまでは、追加したフォルダーが使えなかったときだけ開く。
     fold: Fold,
 }
 
@@ -110,6 +125,11 @@ impl ScanFolders {
         self.skipped = skipped;
     }
 
+    /// 前のスキャンで探さなかった追加のフォルダーの数。
+    pub fn skipped(&self) -> usize {
+        self.skipped.len()
+    }
+
     fn issue(&self, path: &str) -> Option<&'static str> {
         let key = scan_folders::key(path);
         self.skipped
@@ -122,14 +142,14 @@ impl ScanFolders {
             })
     }
 
-    /// `busy` はスキャン中（変えられない）。
-    pub fn render(&self, lang: Lang, busy: bool, send: OnCommand) -> impl IntoElement {
+    /// `busy` はスキャン中（変えられない）。音楽鑑賞では畳まずに開いておき、Windows の選択画面からも足せる。
+    pub fn render(&self, lang: Lang, music: bool, busy: bool, send: OnCommand) -> impl IntoElement {
         let folders = self.store.folders.borrow();
         let has_issue = folders.list.iter().any(|path| self.issue(path).is_some());
         let count = STANDARD.len() + folders.list.len();
         Card::new(
             core(lang, keys::SCAN_FOLDERS),
-            self.render_body(lang, busy, &folders, send),
+            self.render_body(lang, music, busy, &folders, send),
         )
         .icon(IconName::FolderSearch)
         .hint(lang, core(lang, keys::SCAN_FOLDERS_HINT))
@@ -138,13 +158,15 @@ impl ScanFolders {
             keys::SCAN_FOLDER_COUNT,
             &[("count", &count)],
         ))
-        .fold(&self.fold, false)
-        .open_by_default(has_issue)
+        .when(!music, |card| {
+            card.fold(&self.fold, false).open_by_default(has_issue)
+        })
     }
 
     fn render_body(
         &self,
         lang: Lang,
+        music: bool,
         busy: bool,
         folders: &Folders,
         send: OnCommand,
@@ -156,6 +178,20 @@ impl ScanFolders {
                 if store.add(window, cx) {
                     send(Command::ScanPlugins, cx);
                 }
+            }
+        };
+        let choose = {
+            let store = self.store.clone();
+            let send = send.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                let (store, send) = (store.clone(), send.clone());
+                crate::part::open_folder(cx, move |chosen, cx| {
+                    if store.choose(chosen) {
+                        send(Command::ScanPlugins, cx);
+                    } else {
+                        cx.refresh_windows();
+                    }
+                });
             }
         };
         let path_label = core(lang, keys::SCAN_FOLDER_PATH);
@@ -216,6 +252,18 @@ impl ScanFolders {
                             .on_click(remove),
                     )
             }))
+            .when(music, |this| {
+                this.child(
+                    div().flex().child(
+                        Button::new("scan-folder-choose")
+                            .label(core(lang, keys::SCAN_FOLDER_CHOOSE))
+                            .icon(IconName::FolderOpen)
+                            .outline()
+                            .disabled(busy)
+                            .on_click(choose),
+                    ),
+                )
+            })
             .child(
                 div()
                     .flex()

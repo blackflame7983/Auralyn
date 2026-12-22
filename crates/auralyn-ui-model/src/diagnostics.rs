@@ -1,8 +1,7 @@
 //! 設定の画面の診断：音声処理の稼働統計（読み込み済みの VST の数・最大ジッター・グリッチ回数・直近の遅着と音切れの可能性）。
 
-/// 直近の遅着がこの回数以上なら多いと知らせる（`processing_watch.rs` と同じ境界）。
-pub const RECENT_LATE_WARN: u64 = 10;
-pub const RECENT_UNDERFLOW_WARN: u64 = 3;
+/// 直近の遅着がこの回数以上なら多いと知らせる（`auralyn-core::stability` / `processing_watch.rs` と単一の正本を共有）。
+pub use auralyn_core::stability::{RECENT_LATE_WARN, RECENT_UNDERFLOW_WARN};
 
 /// 直近の遅着と、音切れの可能性（キューが空だった回数）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

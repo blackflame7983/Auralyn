@@ -10,9 +10,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use auralyn_core::event::{EmitError, Event, EventSink};
+use auralyn_ui_model::buffer_trial::{TrialFailure, TrialStartOutcome};
 use auralyn_ui_model::connect::{self, AppSource, Device, Input, Output, Purpose, Routing, Saved};
 use auralyn_ui_model::diagnostics::{self, Health, Stats};
 use auralyn_ui_model::measurement::{self, Measurement, Quality, Take};
+use auralyn_ui_model::music::cable_loops;
 use auralyn_ui_model::peak::{Limit, Lookahead, Peak};
 use auralyn_ui_model::profile::{import_name, Entry as ProfileEntry, ImportIssue};
 use auralyn_ui_model::rack::{self, Candidate};
@@ -45,7 +47,9 @@ mod post_mix;
 mod preparation;
 pub use auralyn_ui_model::connect::StartWith;
 pub use preparation::Observation;
+mod output;
 mod profile;
+pub use output::Levels;
 mod slots;
 mod sound;
 mod voice;
@@ -57,20 +61,45 @@ pub use post_mix::{PostAction, Witness};
 
 #[derive(Debug, Clone)]
 pub enum Command {
+    Leave(Purpose),
     /// 保存した入出力の設定で開始する。
     Start,
     /// 選んだ機器で開始する。開始できると、その設定が保存される（`last_audio_config.json`）。
     StartWith(StartWith),
+    /// 読めていない VST を除いて開始する（`None` は保存した入出力）。読めていない枠と保存してある設定は、並びに残す。
+    StartAllowMissing(Option<StartWith>),
     /// 音声エンジンが落ちたあと、保存した入出力で始め直す。`Some` の VST は読まずに並びへ残す。
     Recover(Option<Hold>),
-    /// 機器の一覧と保存した設定を読む。
+    /// 機器の一覧と保存した設定を読む（キャッシュがあれば再利用）。
     ListDevices,
+    /// キャッシュを破棄して機器の一覧を再走査する（接続マップの「再確認」など）。
+    RefreshDevices,
     /// ASIO の入力チャンネルごとの信号を送らせるか。届いたピークは `Notice::ChannelLevels`。
     ChannelScan(bool),
+    /// 通過確認テスト（エンジン側独立 −24 dB 一時減衰）を開始する。
+    StartPassThroughTest {
+        test_id: u64,
+        duration_secs: u32,
+    },
+    /// 通過確認テストの一時減衰を解除する（`muted` や `output_gain` は変えない）。
+    CancelPassThroughTest,
     /// 動いている接続のまま、入力のペアだけを替えて始め直す（替えた割り当ては保存される）。
     UseInputPair([usize; 2]),
     /// 動いている接続を、選び直した機器で始め直す。始まらなければ元の接続へ戻す（`UseInputPair` と同じ）。
     Restart(StartWith),
+    /// 音切れ改善のための非永続バッファ段階試行を開始する（`last_audio_config.json`・履歴は書き換えない）。
+    StartBufferTrial {
+        trial_id: u64,
+        buffer_size: u32,
+    },
+    /// 非永続バッファ試行中の現在設定を初めて永続化する（「このまま使う」）。
+    CommitBufferTrial {
+        trial_id: u64,
+    },
+    /// 非永続バッファ試行を中止し、元の完全構成へ戻す（「元に戻す」）。
+    RollbackBufferTrial {
+        trial_id: u64,
+    },
     Stop,
     SetMute(bool),
     SetBypass(bool),
@@ -78,6 +107,8 @@ pub enum Command {
     SetOutputGain(f32),
     /// 追加の候補を探す（スキャン）。命令のスレッドとは別のスレッドで行う。
     ScanPlugins,
+    /// 読み込めなかった VST の1つを、もう一度調べる（パス）。結果は `Notice::Catalog`。
+    RetryPluginScan(String),
     /// 並びの末尾に足す。
     AddPlugin(Candidate),
     RemovePlugin(String),
@@ -129,6 +160,8 @@ pub enum Command {
     },
     /// プリセットを今の設定で上書きする。VST を含めるかは、そのプリセットのまま。結果は `Notice::ProfileFile`。
     OverwriteProfile(String),
+    /// プリセットを別の名前で複製する。結果は `Notice::ProfileFile`。
+    DuplicateProfile(String),
     /// プリセットの名前を変える（並びと歌・雑談の役目も）。
     RenameProfile {
         from: String,
@@ -329,6 +362,11 @@ pub enum ProfileFile {
     },
     /// 今の設定で上書きした。
     Overwritten(String),
+    /// `from` を `to` の名前で複製した。
+    Duplicated {
+        from: String,
+        to: String,
+    },
     Exported(String),
     Imported(String),
     NotImported(ImportIssue),
@@ -336,6 +374,12 @@ pub enum ProfileFile {
 
 #[derive(Debug, Clone)]
 pub enum Notice {
+    Changed(Workspace),
+    /// 使い道の切り替えや、使い道の違う開始を受けられなかった。
+    ChangeFailed(SwitchFailure),
+    /// 読めていない VST があるので開始しなかった。中身は断った開始の指定（`None` は保存した入出力）。
+    MissingPlugins(Option<Box<StartWith>>),
+    Ready,
     /// 「接続の確認」の状態。`None` は読めなかった（読む間に条件が変わったときも）。
     Preparation {
         observation: Option<Observation>,
@@ -344,12 +388,44 @@ pub enum Notice {
     Started {
         input: Option<String>,
         output: Option<String>,
+        /// 動き始めた接続（始めるのに失敗して戻したときは、元の接続）。
+        connection: Option<Saved>,
         /// 動いている接続が ASIO の機器なら、その入力のペア（`connect::running_asio_pair`）。
         asio_pair: Option<[usize; 2]>,
+        /// 実際に開始されたバッファサイズ（ASIO 固定バッファ照合・段階試行の基準値）。
+        buffer_size: Option<u32>,
+        /// 実際に開始されたサンプルレート（予想遅延差の算出に使う）。
+        sample_rate: Option<u32>,
+    },
+    /// 非永続バッファ試行の開始応答（要求一致・ドライバー固定復元済み・失敗）。
+    BufferTrialStarted {
+        trial_id: u64,
+        result: Result<TrialStartOutcome, TrialFailure>,
+    },
+    /// バッファ試行の確定保存（「このまま使う」）の結果。
+    BufferTrialCommitted {
+        trial_id: u64,
+        result: Result<(), String>,
+    },
+    /// バッファ試行のロールバック（「元に戻す」）の結果。
+    BufferTrialRolledBack {
+        trial_id: u64,
+        result: Result<(), TrialFailure>,
     },
     Stopped,
     /// 入力チャンネルごとのピーク（`Command::ChannelScan` の間だけ）。
     ChannelLevels(Vec<f32>),
+    /// 世代・連番付きのチャンネル探索サンプル（全ゼロ抑止なし）。
+    ChannelScanSample {
+        generation: u64,
+        seq: u64,
+        peaks: Vec<f32>,
+    },
+    /// 通過確認テスト開始要求へのエンジン応答。
+    PassThroughStarted {
+        test_id: u64,
+        result: Result<(), String>,
+    },
     /// 子の異常・ストリームの異常。音声は止まっている。
     StreamError(String),
     Muted(bool),
@@ -403,8 +479,14 @@ pub enum Notice {
     MixApps(Result<Vec<auralyn_ui_model::mix::App>, String>),
     /// 構成の書き出し・読み込みが終わった（失敗は `Failed`）。
     ProfileFile(ProfileFile),
-    /// 追加の候補と、探さなかった追加のフォルダー。失敗したときは理由。
-    Catalog(Result<(Vec<Candidate>, Vec<scanner::SkippedScanRoot>), String>),
+    /// スキャンの結果。失敗したときは理由。
+    Catalog(Result<CatalogSnapshot, String>),
+    /// VST の画面を開けなかった。並びは変えていないので、画面はその VST を切るなどの手当てを出せる。
+    EditorFailed {
+        id: String,
+        name: String,
+        message: String,
+    },
     /// プリセットの名前を変えた（ショートカットと OBS の割り当ても付け替える）。
     PresetRenamed {
         from: String,
@@ -419,6 +501,8 @@ pub enum Notice {
     },
     /// 開始に失敗した。
     NotStarted(String),
+    /// 音楽の再生元と出力先が同じ仮想ケーブルなので、開始も始め直しもしなかった（`loops`）。
+    CableLoop,
     /// 音声エンジンが落ちた。音は止まっている。
     EngineExited(auralyn_ui_model::recovery::Exit),
     /// 保存した入力がアプリの音声なので、自動では開始しなかった（アプリの名前）。
@@ -427,12 +511,56 @@ pub enum Notice {
     Unconfigured,
     /// 停止に失敗した。音声は流れたまま。
     StopFailed(String),
+    /// 機器の一覧を読めなかった（理由は `Failed` で届く）。
+    DevicesFailed,
     Devices {
         devices: Vec<Device>,
         saved: Option<Saved>,
         /// 使い道ごとに、最後に始めた接続。
         remembered: Vec<Saved>,
     },
+}
+
+/// スキャンで分かったこと。
+#[derive(Debug, Clone)]
+pub struct CatalogSnapshot {
+    /// 追加の候補。
+    pub candidates: Vec<Candidate>,
+    /// 探さなかった追加のフォルダー。
+    pub skipped_roots: Vec<scanner::SkippedScanRoot>,
+    /// 読み込めなかった VST。
+    pub failures: Vec<rack::ScanFailure>,
+}
+
+/// 使い道を切り替えられなかった理由。画面がその言語の文にする。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SwitchFailure {
+    /// VST の切り替えが進んでいる。
+    Busy,
+    /// 音声を停止できなかった。
+    StopFailed,
+    /// 開始の指定の使い道が、開いている設定と違う。
+    PurposeMismatch,
+    /// そのほかの失敗（技術的な原文）。
+    Detail(String),
+}
+
+impl From<anyhow::Error> for SwitchFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Detail(format!("{error:#}"))
+    }
+}
+
+impl From<std::io::Error> for SwitchFailure {
+    fn from(error: std::io::Error) -> Self {
+        Self::Detail(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for SwitchFailure {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Detail(error.to_string())
+    }
 }
 
 /// 並びの1つの VST。
@@ -454,6 +582,11 @@ pub struct Slot {
 }
 
 impl Slot {
+    /// VST のファイルの場所（画面に出す）。
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     /// 音を消している（読めていて、通していて、ミュートしている）。
     pub fn silenced(&self) -> bool {
         rack::silences(self.loaded, self.enabled, self.muted)
@@ -475,6 +608,8 @@ impl Slot {
 const RACK_FILE: &str = "gpui_rack.json";
 /// 音づくりの保存先。
 const SOUND_FILE: &str = "gpui_sound.json";
+/// 最後に始めた接続の保存先。
+const CONNECTION_FILE: &str = "last_audio_config.json";
 
 /// メーターの値。`seq` が進んだときだけ画面が読む（`take`）。レベルは最新の値、下げた量と発声は
 /// 画面が前に読んでから届いたぶんを重ねる（読む前に次の通知が来ても、短いピークと発声を落とさない）。
@@ -521,15 +656,144 @@ impl LevelSlot {
 }
 
 pub struct Engine {
+    pub workspace: Workspace,
     commands: flume::Sender<Command>,
     pub notices: flume::Receiver<Notice>,
     pub levels: Arc<Mutex<LevelSlot>>,
     /// OBS の同期調整で、対象を読んだときの音声の条件を確かめる手がかり。
     pub timing: vst_host_lib::obs_timing::Conditions,
+    /// まだ効かせていない緊急ミュート。制御のスレッドが長い命令の途中でも見る。
+    urgent_mute: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    pub purpose: Purpose,
+    pub dir: PathBuf,
+    pub levels: Levels,
+}
+
+impl Workspace {
+    pub(crate) fn load(root: &Path, purpose: Purpose) -> anyhow::Result<Self> {
+        let dir = crate::workspace::prepare(root, purpose)?;
+        let levels = Levels::load(&dir)?;
+        // 破損した保存を既定値で置き換えない。ホストを作る前に検査する。
+        for file in checked_files(purpose) {
+            if dir.join(file).try_exists()? {
+                check_saved(&dir, file, purpose)?;
+            }
+        }
+        Ok(Self {
+            purpose,
+            dir,
+            levels,
+        })
+    }
+
+    /// 開けない原因になる壊れた保存だけを `.bad` へ退けて、退けた先を返す。中身は消さない。
+    /// 対象は全体の記録と、`purpose` があればその使い道の保存。読めないファイルは動かさず `Err`。
+    pub fn quarantine_broken(
+        root: &Path,
+        purpose: Option<Purpose>,
+    ) -> anyhow::Result<Vec<PathBuf>> {
+        let mut moved = crate::workspace::quarantine_records(root)?;
+        let Some(purpose) = purpose else {
+            return Ok(moved);
+        };
+        let dir = crate::workspace::dir(root, purpose);
+        for file in checked_files(purpose) {
+            let path = dir.join(file);
+            if !path.try_exists()? {
+                continue;
+            }
+            // 権限などで読めないものは、壊れているとは限らないので退けない。
+            std::fs::read(&path)?;
+            if check_saved(&dir, file, purpose).is_err() {
+                moved.push(crate::workspace::move_to_bad(&path)?);
+            }
+        }
+        Ok(moved)
+    }
+
+    /// 壊れた音量ファイル（`gpui_levels.json`）を退避した直後に、安全のためミュート状態で初期化する。
+    /// 既定値の 100%・ミュート解除のまま意図せず音が鳴るのを防ぐ。
+    pub fn mute_after_levels_quarantine(
+        root: &Path,
+        purpose: Option<Purpose>,
+        moved: &[PathBuf],
+    ) -> anyhow::Result<()> {
+        let Some(purpose) = purpose else {
+            return Ok(());
+        };
+        let levels_prefix = format!("{}.bad", output::LEVELS_FILE);
+        let levels_moved = moved.iter().any(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&levels_prefix))
+        });
+        if !levels_moved {
+            return Ok(());
+        }
+        let dir = crate::workspace::dir(root, purpose);
+        let safe = Levels {
+            muted: true,
+            ..Levels::default()
+        };
+        safe.save(&dir)
+    }
+}
+
+/// 開く前に中身を確かめる保存。音づくりは音楽では読まないので確かめない。
+fn checked_files(purpose: Purpose) -> impl Iterator<Item = &'static str> {
+    [
+        output::LEVELS_FILE,
+        RACK_FILE,
+        SOUND_FILE,
+        CONNECTION_FILE,
+        crate::preset_file::FILE,
+    ]
+    .into_iter()
+    .filter(move |&file| purpose == Purpose::Voice || file != SOUND_FILE)
+}
+
+/// 使い道のフォルダにある保存の1つが、壊れていないかを確かめる。
+fn check_saved(dir: &Path, file: &str, purpose: Purpose) -> anyhow::Result<()> {
+    let read = || std::fs::read(dir.join(file));
+    match file {
+        output::LEVELS_FILE => {
+            Levels::load(dir)?;
+        }
+        RACK_FILE => {
+            serde_json::from_slice::<Vec<RestorePluginRequest>>(&read()?)?;
+        }
+        SOUND_FILE => anyhow::ensure!(
+            sound::sound_from_json(&serde_json::from_slice(&read()?)?).is_some(),
+            "{file}"
+        ),
+        CONNECTION_FILE => {
+            let config: ActiveAudioConfig = serde_json::from_slice(&read()?)?;
+            anyhow::ensure!(
+                !config.host.trim().is_empty()
+                    && config.input_source.is_some()
+                    && ui_purpose(crate::usage_file::purpose_of(&config)) == purpose,
+                "{file}"
+            );
+        }
+        _ => {
+            crate::preset_file::load_strict(dir)?;
+        }
+    }
+    Ok(())
 }
 
 impl Engine {
-    pub fn start(config_dir: PathBuf) -> Self {
+    pub fn start(root: PathBuf, purpose: Purpose) -> anyhow::Result<Self> {
+        let workspace = Workspace::load(&root, purpose)?;
+        crate::workspace::remember(&root, purpose)?;
+        Ok(Self::open(root, workspace))
+    }
+
+    pub fn open(root: PathBuf, workspace: Workspace) -> Self {
         let (commands, command_rx) = flume::unbounded();
         let listener_commands = commands.downgrade();
         let (notice_tx, notices) = flume::unbounded();
@@ -538,7 +802,10 @@ impl Engine {
         let listener_notices = notice_tx.clone();
         let exited = Arc::new(AtomicBool::new(false));
         let listener_exited = exited.clone();
-        let mut host = AudioHost::new(config_dir.clone());
+        let urgent_mute = Arc::new(AtomicBool::new(false));
+        let control_urgent_mute = urgent_mute.clone();
+        let saved = workspace.clone();
+        let mut host = AudioHost::new(saved.dir.clone());
         let timing = vst_host_lib::obs_timing::conditions(&host);
         std::thread::Builder::new()
             .name("gpui-control".into())
@@ -549,43 +816,32 @@ impl Engine {
                     exited: listener_exited,
                     commands: listener_commands,
                 }));
-                Control {
-                    host,
-                    notices: notice_tx,
-                    config_dir,
-                    rack: Vec::new(),
-                    renamed: Vec::new(),
-                    listen: voice::Session::default(),
-                    mixed: None,
-                    modes_sequence: 0,
-                    applying: None,
-                    order: Default::default(),
-                    posted: None,
-                    trail: Default::default(),
-                    scan: None,
-                    devices_wanted: false,
-                    sound: None,
-                    read_only: false,
-                    exited,
-                    hold: None,
-                    placeholders: 0,
-                    input_gain: None,
-                    output_gain: None,
-                    channel_scan: false,
-                }
-                .run(command_rx);
+                Control::new(host, root, &saved, notice_tx, exited, control_urgent_mute)
+                    .run(command_rx);
             })
             .expect("制御のスレッドを起動できません");
         Self {
+            workspace,
             commands,
             notices,
             levels,
             timing,
+            urgent_mute,
         }
     }
 
     pub fn send(&self, command: Command) {
+        // 利用者があとから解除を頼んだら、まだ効かせていない緊急ミュートは取り下げる。
+        if matches!(command, Command::SetMute(false)) {
+            self.urgent_mute.store(false, Ordering::SeqCst);
+        }
         let _ = self.commands.send(command);
+    }
+
+    /// 緊急ミュート。順番待ちの命令（使い道の切り替えなど）の途中でも効くように、印を立ててから命令も送る。
+    pub fn request_urgent_mute(&self) {
+        self.urgent_mute.store(true, Ordering::SeqCst);
+        self.send(Command::SetMute(true));
     }
 
     /// 別のスレッドから命令を送る口（OBS の到達確認のテスト音）。弱い口なので、画面が閉じればエンジンは終わる。
@@ -646,9 +902,13 @@ struct Control {
     hold: Option<Hold>,
     /// 「読めていない」枠に付けた仮の ID の数。仮の ID が本物や前の仮の ID と重ならないよう、数え続ける。
     placeholders: u64,
-    /// 画面のスライダーが最後に頼んだ音量。開始のたびに送り直す。
-    input_gain: Option<f32>,
-    output_gain: Option<f32>,
+    root: PathBuf,
+    purpose: Purpose,
+    levels: Levels,
+    /// 現在の全体バイパス（比較モード）状態。ASIO 子プロセス再生成時に復元する。
+    bypassed: bool,
+    protected: bool,
+    levels_dirty: bool,
     /// 画面がチャンネルの信号を見ている。開始のたびに送り直す。
     channel_scan: bool,
     /// 試聴のセッション（`voice.rs`）。
@@ -659,6 +919,8 @@ struct Control {
     modes_sequence: u64,
     /// 動いている間に VST ごと入れ替えている構成の名前と、退避から戻すときか（終われば `settle_profile` が知らせる）。
     applying: Option<(String, bool)>,
+    /// 最後にかけた構成の名前（手で並び・音づくりを変えるまで）。同じ構成をかけ直すときは退避を上書きしない。
+    applied_preset: Option<String>,
     /// プリセットの並びと、歌・雑談の役目（`gpui_presets.json`）。
     order: auralyn_ui_model::profile::Order,
     /// 最後に読んだミックス後の VST の状態（世代）。
@@ -669,6 +931,31 @@ struct Control {
     scan: Option<Scan>,
     /// 画面が一覧を待っている。子が替わって走査が途切れたら、次に始まったときに頼み直す。
     devices_wanted: bool,
+    /// 次の機器一覧取得でキャッシュを使わず再走査する（ASIO 再生成後・明示再検出用）。
+    devices_force_refresh: bool,
+    /// 現在の `audio_engine` 子プロセスで ASIO 開始を一度でも行ったか（初回起動の未接続機器等で不要な再生成をしないため）。
+    asio_used_in_child: bool,
+    /// まだ効かせていない緊急ミュート（`Engine` と共有する）。
+    urgent_mute: Arc<AtomicBool>,
+    /// 最後の開始が成功し、その後に止めていない。
+    playing: bool,
+    /// 非永続のバッファ試行セッション。確定保存または元構成への復元成功まで保持し、
+    /// `Stop` や `leave`・手動再接続・入力ペア変更で未確定設定が永続化されるのを防ぐ。
+    active_trial: Option<ActiveTrial>,
+}
+
+/// エンジン側で保持する未確定バッファ試行の復元情報。
+struct ActiveTrial {
+    trial_id: u64,
+    /// 試行開始前の完全な動作構成（バッファ・周波数・ルーティングすべて復元する）。
+    original: ActiveAudioConfig,
+}
+
+impl ActiveTrial {
+    /// `leave` で `last_audio_config.json` を上書きしてよいか（未確定試行があれば禁止）。
+    fn blocks_leave_persist(trial: &Option<Self>) -> bool {
+        trial.is_some()
+    }
 }
 
 struct Scan {
@@ -699,18 +986,73 @@ fn order(pending: &[Command]) -> Vec<&Command> {
 }
 
 impl Control {
+    fn new(
+        host: AudioHost,
+        root: PathBuf,
+        workspace: &Workspace,
+        notices: flume::Sender<Notice>,
+        exited: Arc<AtomicBool>,
+        urgent_mute: Arc<AtomicBool>,
+    ) -> Self {
+        Self {
+            host,
+            notices,
+            config_dir: workspace.dir.clone(),
+            rack: Vec::new(),
+            renamed: Vec::new(),
+            listen: voice::Session::default(),
+            mixed: None,
+            modes_sequence: 0,
+            applying: None,
+            applied_preset: None,
+            order: Default::default(),
+            posted: None,
+            trail: Default::default(),
+            scan: None,
+            devices_wanted: false,
+            devices_force_refresh: false,
+            asio_used_in_child: false,
+            sound: None,
+            read_only: false,
+            exited,
+            hold: None,
+            placeholders: 0,
+            root,
+            purpose: workspace.purpose,
+            levels: workspace.levels,
+            bypassed: false,
+            protected: false,
+            levels_dirty: false,
+            channel_scan: false,
+            urgent_mute,
+            playing: false,
+            active_trial: None,
+        }
+    }
+
     fn run(mut self, commands: flume::Receiver<Command>) {
         // 並びを先に読む。開始の前に VST を入れておけば、加工されない声が流れない。
         self.restore_saved();
-        self.restore_sound();
+        if self.purpose == Purpose::Voice {
+            self.restore_sound();
+        }
         self.load_order();
-        self.start_saved();
+        if let Err(error) = self.protect() {
+            self.fail("load_levels", error);
+        }
+        let ready = match self.host.read_saved_audio_config() {
+            Ok(Some(_)) => Notice::Ready,
+            Ok(None) => Notice::Unconfigured,
+            Err(e) => Notice::NotStarted(e.to_string()),
+        };
+        let _ = self.notices.send(ready);
+        let mut flush = Instant::now();
         loop {
             // モードの VST の切替は、ホストが 10ms ごとの呼び出しで進める。
             let poll = if self.host.mode_vst_pending() {
                 Some(MODE_POLL)
             } else {
-                self.scan.as_ref().map(|_| SCAN_POLL)
+                (self.scan.is_some() || self.levels_dirty).then_some(SCAN_POLL)
             };
             let first = if let Some(poll) = poll {
                 match commands.recv_timeout(poll) {
@@ -728,13 +1070,184 @@ impl Control {
                 let mut pending = vec![first];
                 pending.extend(commands.try_iter());
                 for command in order(&pending) {
-                    self.execute(command);
+                    if let Command::Leave(target) = command {
+                        match self.leave(*target) {
+                            Ok(next) => {
+                                let notices = self.notices.clone();
+                                drop(self);
+                                let _ = notices.send(Notice::Changed(next));
+                                return;
+                            }
+                            Err(failure) => {
+                                // 切り替えの途中で押した緊急ミュートは、今の側に残す。
+                                self.apply_urgent_mute();
+                                self.flush_levels();
+                                let _ = self.notices.send(Notice::ChangeFailed(failure));
+                            }
+                        }
+                    } else {
+                        self.execute(command);
+                    }
                 }
+            }
+            if self.levels_dirty && flush.elapsed() >= Duration::from_millis(300) {
+                self.flush_levels();
+                flush = Instant::now();
             }
             self.host.poll_mode_vst();
             self.settle_profile();
             self.poll_scan();
         }
+    }
+
+    fn flush_levels(&mut self) {
+        match self.save_levels() {
+            Ok(()) => self.levels_dirty = false,
+            Err(e) => {
+                self.fail("save_levels", e);
+                // 次の操作・切替・終了で再試行する。書き込めない間に警告を連発しない。
+                self.levels_dirty = false;
+            }
+        }
+    }
+
+    /// 今の設定を保存して音声を止め、`target` の設定を返す。失敗したら今の側に留まる。
+    fn leave(&mut self, target: Purpose) -> Result<Workspace, SwitchFailure> {
+        if self.host.mode_vst_pending() {
+            return Err(SwitchFailure::Busy);
+        }
+        self.host.preflight_live_changes()?;
+        let mut next = Workspace::load(&self.root, target)?;
+        // 読めなかった並びは上書きしない。保存できないことを、切り替えられない理由にもしない。
+        if !self.read_only {
+            self.save_for_switch()?;
+        }
+        self.apply_urgent_mute();
+        let saved = self.levels;
+        self.save_levels()?;
+        if let (Purpose::Voice, Some(sound)) = (self.purpose, self.sound) {
+            store::write_atomic(
+                &self.config_dir.join(SOUND_FILE),
+                &serde_json::to_vec(&sound::sound_to_json(sound))?,
+            )?;
+        }
+        if let Some(active) = self.running_config() {
+            // 非永続バッファ試行が未確定のまま（停止後を含む）なら用途切替でも上書きしない。
+            if !ActiveTrial::blocks_leave_persist(&self.active_trial) {
+                store::write_atomic(
+                    &self.config_dir.join(CONNECTION_FILE),
+                    &serde_json::to_vec(&active)?,
+                )?;
+            }
+            if let Err(e) = self.host.stop() {
+                log::warn!("使い道の切り替えで停止できません: {e}");
+                return Err(SwitchFailure::StopFailed);
+            }
+            if self.host.get_state().is_running {
+                return Err(SwitchFailure::StopFailed);
+            }
+            let _ = self.notices.send(Notice::Stopped);
+        }
+        // 保存のあと（停止を待つ間）に押した緊急ミュートも、今の側に残す。
+        self.apply_urgent_mute();
+        if self.levels != saved {
+            self.save_levels()?;
+        }
+        // 一方で緊急ミュートしたまま他方を開いても解除しない。停止できてから他方を書き換える。
+        if self.levels.muted && !next.levels.muted {
+            next.levels.muted = true;
+            next.levels.save(&next.dir)?;
+        }
+        crate::workspace::remember(&self.root, target)?;
+        Ok(next)
+    }
+
+    /// ASIO の開始失敗時、音楽鑑賞モードかつ既存子プロセスで ASIO を使用済みで、
+    /// 操作ロック・プリセット切替・子クラッシュのいずれにも該当しないエンジン側開始失敗のときだけ
+    /// 1 回だけ子プロセスを作り直して再試行する。
+    fn start_with_asio_recycle(
+        &mut self,
+        config: ActiveAudioConfig,
+        candidate_id: Option<String>,
+        persist: bool,
+        allow_recycle: bool,
+    ) -> (anyhow::Result<vst_host_lib::audio::AudioConfig>, bool) {
+        let had_existing_engine =
+            self.host.get_state().is_running && !self.exited.load(Ordering::SeqCst);
+        let armed = self
+            .host
+            .live_modes(vst_host_lib::audio_engine::live_modes::Request::Snapshot)
+            .is_ok_and(|s| s.armed);
+        let pre_eligible = allow_recycle
+            && should_recycle_asio_engine(AsioRecycleContext {
+                purpose: self.purpose,
+                host: &config.host,
+                had_existing_engine,
+                asio_used_in_child: self.asio_used_in_child,
+                armed,
+                mode_vst_pending: self.host.mode_vst_pending(),
+                child_exited: false,
+            });
+        let mut recycled = false;
+        let outcome = run_with_single_asio_recycle(
+            self,
+            |control, first_err| {
+                // 1 回目の開始中に子がクラッシュした場合は既存のクラッシュ復旧導線へ譲る。
+                let child_exited = control.exited.load(Ordering::SeqCst);
+                pre_eligible && !child_exited && is_asio_driver_start_error(first_err)
+            },
+            |control| {
+                if persist {
+                    input::start(&mut control.host, config.clone(), candidate_id.clone())
+                } else {
+                    input::start_trial(&mut control.host, config.clone(), candidate_id.clone())
+                }
+            },
+            |control, first_err| {
+                log::warn!(
+                    "ASIO の開始に失敗したため音声エンジンを再生成して 1 回再試行します: {first_err}"
+                );
+                // 旧子プロセスが生存している間に、読み済み VST の最新状態を可能な範囲で退避する。
+                let _ = control.capture_states(false);
+                // ホスト側の安全ミュートや直前の緊急ミュートは必ず引き継ぐ（解除方向には変えない）。
+                control.adopt_host_mute();
+                control.apply_urgent_mute();
+                // 意図的な再生成として終了するため、クラッシュ通知は出ない。
+                control.host.kill_engine();
+                control.asio_used_in_child = false;
+                control.exited.store(true, Ordering::SeqCst);
+                control.protected = false;
+                // 音声開始前に新しい子プロセスへ音量・ミュート・ピーク保護・VST・音づくりを復元する。
+                control.protect()?;
+                if control.bypassed {
+                    if let Err(e) = control.host.set_global_bypass(true) {
+                        log::warn!(
+                            "再生成後のバイパス復元に失敗したため比較モードを解除します: {e}"
+                        );
+                        control.bypassed = false;
+                        let _ = control.notices.send(Notice::Bypassed(false));
+                    }
+                }
+                control.recover();
+                if control.exited.load(Ordering::SeqCst) {
+                    anyhow::bail!(
+                        "Failed to restore VST plugins after engine recycle (original: {first_err})"
+                    );
+                }
+                control.apply_urgent_mute();
+                recycled = true;
+                Ok(())
+            },
+        );
+        if outcome.is_ok() && config.host.eq_ignore_ascii_case("asio") {
+            self.asio_used_in_child = true;
+        }
+        if recycled && outcome.is_ok() {
+            // ドライバー側の新しいバッファ範囲をキャッシュ抜きで再取得して画面の選択肢へ反映する。
+            self.devices_wanted = true;
+            self.devices_force_refresh = true;
+        }
+        (outcome, recycled)
     }
 
     fn start_saved(&mut self) {
@@ -749,9 +1262,21 @@ impl Control {
                 return;
             }
         };
+        // 保存した設定は消さず、接続の画面で出力先を選び直してもらう。
+        if config.input_source.is_none()
+            || ui_purpose(crate::usage_file::purpose_of(&config)) != self.purpose
+        {
+            let _ = self.notices.send(Notice::Unconfigured);
+            return;
+        }
+        if loops(&config) {
+            let _ = self.notices.send(Notice::CableLoop);
+            return;
+        }
         let app = app_name(&config);
         let (input, output) = names(&config);
-        let result = input::start(&mut self.host, config, None);
+        let (result, _) = self.start_with_asio_recycle(config, None, true, true);
+        let result = result.map(|_| ());
         // アプリの音声は、この起動の中で選んだアプリならホストが覚えている同じアプリで再開する。
         // 起動し直したあとは候補が無いので、選び直してもらう（既定のマイクにも替えない）。
         if let (Some(name), Err(e)) = (app, &result) {
@@ -759,22 +1284,53 @@ impl Control {
             let _ = self.notices.send(Notice::AppNotResumed(name));
             return;
         }
+        // 保存済み構成からの通常開始が成功したときだけ未確定試行保護を解除する。
+        if result.is_ok() {
+            self.active_trial = None;
+        }
         self.started(result, input, output);
     }
 
     /// 選んだ入力・出力・周波数・バッファ・チャンネルの割り当てで開始する。
     fn start_with(&mut self, start: StartWith) {
         let (config, candidate_id, input, output) = prepare(start);
-        let result = input::start(&mut self.host, config, candidate_id);
+        if loops(&config) {
+            let _ = self.notices.send(Notice::CableLoop);
+            return;
+        }
+        let (result, _) = self.start_with_asio_recycle(config, candidate_id, true, true);
+        let result = result.map(|_| ());
+        if result.is_ok() {
+            self.active_trial = None;
+        }
         self.started(result, Some(input), Some(output));
     }
 
     /// 動いている接続を、選び直した機器・周波数・バッファで始め直す。始まらなければ元の接続へ戻す。
     fn restart_with(&mut self, start: StartWith) {
+        if self.active_trial.is_some() {
+            self.fail(
+                "restart",
+                anyhow::anyhow!(
+                    "バッファ試行中は接続を変更できません。先に確定するか元に戻してください"
+                ),
+            );
+            if let Some(current) = self.running_config() {
+                let (input, output) = names(&current);
+                self.started_with_persistence(Ok(()), input, output, false);
+            }
+            return;
+        }
         let Some(original) = self.running_config() else {
             return self.not_running();
         };
         let (config, candidate_id, input, output) = prepare(start);
+        if loops(&config) {
+            // 元の接続は止めずに、画面の始め直し中だけを戻す。
+            let _ = self.notices.send(Notice::CableLoop);
+            let (input, output) = names(&original);
+            return self.started(Ok(()), input, output);
+        }
         self.switch(
             original,
             (config, candidate_id),
@@ -810,12 +1366,17 @@ impl Control {
             return self.started(Ok(()), input, output);
         }
         let _ = self.notices.send(Notice::Stopped);
-        let (result, (input, output)) = match input::start(&mut self.host, config, candidate_id) {
-            Ok(()) => (Ok(()), names),
+        let (new_res, recycled_once) =
+            self.start_with_asio_recycle(config, candidate_id, true, true);
+        let (result, (input, output)) = match new_res {
+            Ok(_) => (Ok(()), names),
             Err(e) => {
                 let names = self::names(&original);
-                match input::start(&mut self.host, original, None) {
-                    Ok(()) => {
+                // 同じ命令内で既に再生成済みなら、元設定への復帰では再生成を重ねない。
+                let (back_res, _) =
+                    self.start_with_asio_recycle(original, None, true, !recycled_once);
+                match back_res {
+                    Ok(_) => {
                         self.fail(command, e);
                         (Ok(()), names)
                     }
@@ -826,7 +1387,204 @@ impl Control {
                 }
             }
         };
+        self.active_trial = None;
         self.started(result, input, output);
+    }
+
+    /// 音切れ改善のための非永続バッファ試行開始（`last_audio_config.json`・履歴を書き換えない）。
+    fn start_buffer_trial(&mut self, trial_id: u64, requested_buffer: u32) {
+        let result = self
+            .try_buffer(trial_id, requested_buffer)
+            .map_err(|message| self.trial_failure(trial_id, message));
+        let _ = self
+            .notices
+            .send(Notice::BufferTrialStarted { trial_id, result });
+    }
+
+    /// 失敗の応答に、今も動いているか・もう一度戻せるかを添える。
+    fn trial_failure(&self, trial_id: u64, message: String) -> TrialFailure {
+        TrialFailure {
+            message,
+            running: self.playing && !self.exited.load(Ordering::SeqCst),
+            restorable: self
+                .active_trial
+                .as_ref()
+                .is_some_and(|trial| trial.trial_id == trial_id),
+        }
+    }
+
+    fn try_buffer(
+        &mut self,
+        trial_id: u64,
+        requested_buffer: u32,
+    ) -> Result<TrialStartOutcome, String> {
+        if self.purpose != Purpose::Music {
+            return Err("音楽鑑賞モードでのみ利用できます".to_string());
+        }
+        if self.active_trial.is_some() || self.host.mode_vst_pending() {
+            return Err("別の切替または試行が進行中です".to_string());
+        }
+        let Some(original) = self.running_config() else {
+            return Err("音声が動いていません".to_string());
+        };
+        // 止められなければ元のまま動いているので、応答だけを返す。
+        self.halt()?;
+        let _ = self.notices.send(Notice::Stopped);
+
+        // 停止中に押された緊急ミュートを再開直前に必ず反映する（H6）。
+        self.apply_urgent_mute();
+
+        let is_asio = original.host.eq_ignore_ascii_case("asio");
+        let mut trial_cfg = original.clone();
+        trial_cfg.buffer_size = Some(requested_buffer);
+        let (input, output) = self::names(&trial_cfg);
+
+        let (trial_res, recycled_once) = self.start_with_asio_recycle(trial_cfg, None, false, true);
+        match trial_res {
+            Ok(started) if started.buffer_size != requested_buffer => {
+                // 要求値が反映されなかった（ASIO 固定バッファ / WASAPI 代替設定）。
+                // 直ちに元構成を非永続で復元し、UI とエンジンの試行状態を一致させる（H3）。
+                let actual = started.buffer_size;
+                if let Err(stop_err) = self.halt() {
+                    self.active_trial = Some(ActiveTrial { trial_id, original });
+                    self.started_with_persistence(Ok(()), input, output, false);
+                    return Err(stop_err);
+                }
+                let _ = self.notices.send(Notice::Stopped);
+                self.restore_original(trial_id, original, !recycled_once)?;
+                Ok(TrialStartOutcome::DriverFixed {
+                    requested: requested_buffer,
+                    actual,
+                    is_asio,
+                })
+            }
+            Ok(started) => {
+                self.active_trial = Some(ActiveTrial { trial_id, original });
+                self.started_with_persistence(Ok(()), input, output, false);
+                Ok(TrialStartOutcome::Started {
+                    actual_buffer: started.buffer_size,
+                })
+            }
+            Err(err) => {
+                let err = vst_host_lib::audio::localize_audio_error(err.to_string());
+                log::warn!("バッファ試行を開始できません: {err}");
+                self.restore_original(trial_id, original, !recycled_once)?;
+                Err(err)
+            }
+        }
+    }
+
+    /// 止まっている状態から、試行前の完全な構成へ非永続で戻す（保存設定を汚さない）。
+    /// 戻せなければ試行を持ったままにして、停止したことと理由を知らせる（C1/H4）。
+    fn restore_original(
+        &mut self,
+        trial_id: u64,
+        original: ActiveAudioConfig,
+        allow_recycle: bool,
+    ) -> Result<(), String> {
+        // 再開直前にも緊急ミュートを必ず反映する（H6）。
+        self.apply_urgent_mute();
+        let (input, output) = self::names(&original);
+        let (restored, _) =
+            self.start_with_asio_recycle(original.clone(), None, false, allow_recycle);
+        match restored {
+            Ok(_) => {
+                self.active_trial = None;
+                self.started_with_persistence(Ok(()), input, output, false);
+                Ok(())
+            }
+            Err(e) => {
+                let message = vst_host_lib::audio::localize_audio_error(e.to_string());
+                self.active_trial = Some(ActiveTrial { trial_id, original });
+                let _ = self.notices.send(Notice::NotStarted(message.clone()));
+                Err(message)
+            }
+        }
+    }
+
+    /// 非永続バッファ試行中の現在設定を初めて永続化する（「このまま使う」）。
+    fn commit_buffer_trial(&mut self, trial_id: u64) {
+        if self.purpose != Purpose::Music {
+            let _ = self.notices.send(Notice::BufferTrialCommitted {
+                trial_id,
+                result: Err("音楽鑑賞モードでのみ確定保存できます".to_string()),
+            });
+            return;
+        }
+        if !self
+            .active_trial
+            .as_ref()
+            .is_some_and(|t| t.trial_id == trial_id)
+        {
+            let _ = self.notices.send(Notice::BufferTrialCommitted {
+                trial_id,
+                result: Err("対象のバッファ試行が見つかりません".to_string()),
+            });
+            return;
+        }
+        if self.host.mode_vst_pending() {
+            let _ = self.notices.send(Notice::BufferTrialCommitted {
+                trial_id,
+                result: Err("プリセット切替中は保存できません".to_string()),
+            });
+            return;
+        }
+        let Some(active) = self.running_config() else {
+            let _ = self.notices.send(Notice::BufferTrialCommitted {
+                trial_id,
+                result: Err("音声が動いていません".to_string()),
+            });
+            return;
+        };
+        if let Err(e) = input::commit_active_config(&self.host) {
+            let _ = self.notices.send(Notice::BufferTrialCommitted {
+                trial_id,
+                result: Err(e.to_string()),
+            });
+            return;
+        }
+        if let Err(e) = crate::usage_file::remember(&self.root, &active) {
+            let _ = self.notices.send(Notice::BufferTrialCommitted {
+                trial_id,
+                result: Err(format!(
+                    "接続設定は保存しましたが履歴の更新に失敗しました: {e}"
+                )),
+            });
+            return;
+        }
+        self.active_trial = None;
+        let _ = self.notices.send(Notice::BufferTrialCommitted {
+            trial_id,
+            result: Ok(()),
+        });
+        self.list_devices();
+    }
+
+    /// 非永続バッファ試行を中止して元の完全構成へ戻す（保存設定は触らない）。
+    fn rollback_buffer_trial(&mut self, trial_id: u64) {
+        let result = self
+            .roll_back(trial_id)
+            .map_err(|message| self.trial_failure(trial_id, message));
+        let _ = self
+            .notices
+            .send(Notice::BufferTrialRolledBack { trial_id, result });
+    }
+
+    fn roll_back(&mut self, trial_id: u64) -> Result<(), String> {
+        let Some(original) = self
+            .active_trial
+            .as_ref()
+            .filter(|t| t.trial_id == trial_id)
+            .map(|t| t.original.clone())
+        else {
+            return Err("対象のバッファ試行が見つかりません".to_string());
+        };
+        if self.running_config().is_some() {
+            // 停止失敗時は `active_trial` を保持して再ロールバック可能にし、未確定保存も防ぐ。
+            self.halt()?;
+            let _ = self.notices.send(Notice::Stopped);
+        }
+        self.restore_original(trial_id, original, true)
     }
 
     /// 開始の結果を画面へ送り、始まったら子に並びと音量を送り直す。
@@ -836,9 +1594,20 @@ impl Control {
         input: Option<String>,
         output: Option<String>,
     ) {
+        self.started_with_persistence(result, input, output, true);
+    }
+
+    fn started_with_persistence(
+        &mut self,
+        result: anyhow::Result<()>,
+        input: Option<String>,
+        output: Option<String>,
+        remember_usage: bool,
+    ) {
         // 開始で子が替わると走査の受付票は失効するので、捨てて（成功したら）頼み直す。
         // 同じ子なら、頼み直しても同じ走査を待ち続ける。
         self.scan = None;
+        self.playing = result.is_ok();
         if let Err(e) = result {
             let _ = self.notices.send(Notice::NotStarted(
                 vst_host_lib::audio::localize_audio_error(e.to_string()),
@@ -851,32 +1620,27 @@ impl Control {
             let pair = c.routing.and_then(|r| r.input_channels);
             connect::running_asio_pair(&c.host, from_app, pair)
         });
+        let buffer_size = config.as_ref().and_then(|c| c.buffer_size);
+        let sample_rate = config.as_ref().and_then(|c| c.sample_rate);
         let _ = self.notices.send(Notice::Started {
             input,
             output,
+            connection: config.clone().map(saved_of),
             asio_pair,
+            buffer_size,
+            sample_rate,
         });
         if self.devices_wanted {
             self.list_devices();
         }
-        if let Some(config) = config {
-            if let Err(e) = crate::usage_file::remember(&self.config_dir, &config) {
-                log::warn!("使い道の接続を残せません: {e}");
+        if remember_usage {
+            if let Some(config) = config {
+                if let Err(e) = crate::usage_file::remember(&self.root, &config) {
+                    log::warn!("使い道の接続を残せません: {e}");
+                }
             }
         }
         self.recover();
-        // 子が替わっていると音量は 100% に戻っているので、画面のスライダーの値を送り直す（同じ子なら同じ値を送るだけ）。
-        // 出力音量は反映を待つので、始めた直後は確かめきれずに失敗を返すことがある。音は始まっているので、帯の警告にせずログに残す。
-        if let Some(value) = self.input_gain {
-            if let Err(e) = self.host.set_input_gain(value) {
-                log::warn!("開始のあとに入力音量を送り直せません: {e}");
-            }
-        }
-        if let Some(value) = self.output_gain {
-            if let Err(e) = self.host.set_output_gain(value) {
-                log::warn!("開始のあとに出力音量を送り直せません: {e}");
-            }
-        }
         if self.channel_scan {
             if let Err(e) = self.host.set_channel_scan(true) {
                 log::warn!("開始のあとにチャンネルの信号の監視を頼み直せません: {e}");
@@ -886,6 +1650,19 @@ impl Control {
 
     /// 動いている接続の入力のペアだけを替えて、止めてから始め直す。始められなければ、元の割り当てで始め直す。
     fn use_input_pair(&mut self, pair: [usize; 2]) {
+        if self.active_trial.is_some() {
+            self.fail(
+                "set_input_channels",
+                anyhow::anyhow!(
+                    "バッファ試行中は入力チャンネルを変更できません。先に確定するか元に戻してください"
+                ),
+            );
+            if let Some(current) = self.running_config() {
+                let (input, output) = names(&current);
+                self.started_with_persistence(Ok(()), input, output, false);
+            }
+            return;
+        }
         let Some(original) = self.running_config() else {
             return self.not_running();
         };
@@ -901,8 +1678,42 @@ impl Control {
     }
 
     fn execute(&mut self, command: &Command) {
+        if let Command::StartWith(start)
+        | Command::StartAllowMissing(Some(start))
+        | Command::Restart(start) = command
+        {
+            if start.purpose != self.purpose {
+                let _ = self
+                    .notices
+                    .send(Notice::ChangeFailed(SwitchFailure::PurposeMismatch));
+                return;
+            }
+        }
+        if matches!(command, Command::Start | Command::StartWith(_))
+            && self.rack.iter().any(|slot| !slot.loaded)
+        {
+            let start = match command {
+                Command::StartWith(start) => Some(Box::new(start.clone())),
+                _ => None,
+            };
+            let _ = self.notices.send(Notice::MissingPlugins(start));
+            return;
+        }
+        if matches!(
+            command,
+            Command::Start
+                | Command::StartWith(_)
+                | Command::StartAllowMissing(_)
+                | Command::Recover(_)
+        ) && !self.protected
+        {
+            if let Err(e) = self.protect() {
+                return self.started(Err(e), None, None);
+            }
+        }
         let (name, result) = match *command {
-            Command::Start => return self.start_saved(),
+            Command::Leave(_) => unreachable!(),
+            Command::Start | Command::StartAllowMissing(None) => return self.start_saved(),
             Command::Recover(ref hold) => {
                 // 落ちたあとの並びをもう読み直していたら（選ぶ前に別の操作で子が起きた）、先に外す。
                 match hold {
@@ -913,7 +1724,9 @@ impl Control {
                 self.hold = None;
                 return;
             }
-            Command::StartWith(ref start) => return self.start_with(start.clone()),
+            Command::StartWith(ref start) | Command::StartAllowMissing(Some(ref start)) => {
+                return self.start_with(start.clone())
+            }
             Command::ReachTone(ref step, ref reply) => {
                 let result = match step {
                     ToneStep::Play(ms) => obs::begin_reach_tone(&mut self.host, *ms),
@@ -923,6 +1736,10 @@ impl Control {
                 return;
             }
             Command::ListDevices => return self.list_devices(),
+            Command::RefreshDevices => {
+                self.devices_force_refresh = true;
+                return self.list_devices();
+            }
             Command::ChannelScan(active) => {
                 // 表示の手がかりなので、断られても帯の警告にしない（止まっている間は開始のときに頼み直す）。
                 // 子がいない・落ちたあとは送らない（送ると子を起こしてしまう。新しい子は監視なしで始まる）。
@@ -935,22 +1752,57 @@ impl Control {
                 }
                 return;
             }
+            Command::StartPassThroughTest {
+                test_id,
+                duration_secs,
+            } => {
+                let result =
+                    if !self.host.get_state().is_running || self.exited.load(Ordering::SeqCst) {
+                        Err("not_running".to_string())
+                    } else {
+                        self.host
+                            .start_pass_through_test(test_id, duration_secs)
+                            .map_err(|e| e.to_string())
+                    };
+                let _ = self
+                    .notices
+                    .send(Notice::PassThroughStarted { test_id, result });
+                return;
+            }
+            Command::CancelPassThroughTest => {
+                if self.host.get_state().is_running && !self.exited.load(Ordering::SeqCst) {
+                    if let Err(e) = self.host.cancel_pass_through_test() {
+                        log::warn!("通過確認テストを解除できません: {e}");
+                    }
+                }
+                return;
+            }
             Command::UseInputPair(pair) => return self.use_input_pair(pair),
             Command::Restart(ref start) => return self.restart_with(start.clone()),
-            Command::Stop => return self.stop(),
-            Command::SetMute(active) => ("set_global_mute", self.host.set_global_mute(active)),
+            Command::StartBufferTrial {
+                trial_id,
+                buffer_size,
+            } => return self.start_buffer_trial(trial_id, buffer_size),
+            Command::CommitBufferTrial { trial_id } => return self.commit_buffer_trial(trial_id),
+            Command::RollbackBufferTrial { trial_id } => {
+                return self.rollback_buffer_trial(trial_id)
+            }
+            Command::Stop => {
+                // `Stop` しても `active_trial` は解除しない（直後の `leave` で未確定構成を保存しないため）。
+                return self.stop();
+            }
+            Command::SetMute(active) => ("set_global_mute", self.change_mute(active)),
             Command::SetBypass(active) => {
-                ("set_global_bypass", self.host.set_global_bypass(active))
+                let result = self.host.set_global_bypass(active);
+                if result.is_ok() {
+                    self.bypassed = active;
+                }
+                ("set_global_bypass", result)
             }
-            Command::SetInputGain(value) => {
-                self.input_gain = Some(value);
-                ("set_input_gain", self.host.set_input_gain(value))
-            }
-            Command::SetOutputGain(value) => {
-                self.output_gain = Some(value);
-                ("set_output_gain", self.host.set_output_gain(value))
-            }
+            Command::SetInputGain(value) => ("set_input_gain", self.change_input(value)),
+            Command::SetOutputGain(value) => ("set_output_gain", self.change_output(value)),
             Command::ScanPlugins => return self.scan(),
+            Command::RetryPluginScan(ref path) => return self.retry_scan(path),
             Command::AddPlugin(ref candidate) => {
                 return self.add(&candidate.path, candidate.class_id.as_deref())
             }
@@ -990,10 +1842,7 @@ impl Control {
                 }
                 return;
             }
-            Command::OpenEditor(ref id) => match self.live(id) {
-                Some((_, id)) => ("open_editor", self.host.open_editor(&id)),
-                None => return,
-            },
+            Command::OpenEditor(ref id) => return self.open_editor(id),
             Command::ReadSound => return self.read_sound(),
             Command::ReadPeak(limit) => return self.peak(limit, None),
             Command::Measure(ref action) => return self.measure(action),
@@ -1002,6 +1851,7 @@ impl Control {
                 return self.save_profile(name, with_vst)
             }
             Command::OverwriteProfile(ref name) => return self.overwrite_profile(name),
+            Command::DuplicateProfile(ref name) => return self.duplicate_profile(name),
             Command::RenameProfile { ref from, ref to } => return self.rename_profile(from, to),
             Command::MoveProfile { ref name, up } => return self.move_profile(name, up),
             Command::ApplyProfile { ref name, restore } => {
@@ -1046,7 +1896,7 @@ impl Control {
                 return;
             }
             Command::ClearExclusions => {
-                let cleared = scanner::clear_scan_exclusions(&self.config_dir);
+                let cleared = scanner::clear_scan_exclusions(&self.root);
                 let _ = self.notices.send(Notice::ExclusionsCleared(cleared));
                 return;
             }
@@ -1078,7 +1928,13 @@ impl Control {
             Command::PreviewSound(change) => return self.preview_sound(change),
             Command::ToggleNoise => return self.toggle_noise(),
             Command::SaveRack(ref done) => {
+                // VST の設定の取得は長くなりうるので、音量とミュートを先に残す（終了の待ちは数秒で切れる）。
+                self.flush_levels();
                 self.save(true);
+                // 取得の合間に緊急ミュートが効いていたら、それも残す。
+                if self.levels_dirty {
+                    self.flush_levels();
+                }
                 if let Some(done) = done {
                     let _ = done.send(());
                 }
@@ -1091,12 +1947,19 @@ impl Control {
     }
 
     /// 一覧が手元に無ければ子に走査を頼み、結果は `poll_scan` で受け取る（走査中に重ねて頼まない）。
+    /// `devices_force_refresh` が立っているときはキャッシュを破棄して強制再走査する。
     fn list_devices(&mut self) {
         self.devices_wanted = true;
         if self.scan.is_some() {
             return;
         }
-        match devices::begin(&mut self.host) {
+        let force = std::mem::take(&mut self.devices_force_refresh);
+        let started = if force {
+            devices::begin_refresh(&mut self.host)
+        } else {
+            devices::begin(&mut self.host)
+        };
+        match started {
             Ok(devices::Start::Ready(list)) => self.send_devices(list),
             Ok(devices::Start::Pending(ticket)) => {
                 let now = Instant::now();
@@ -1106,11 +1969,15 @@ impl Control {
                     next_poll: now + SCAN_POLL,
                 });
             }
-            Err(e) => {
-                self.devices_wanted = false;
-                self.fail("enumerate_devices", e);
-            }
+            Err(e) => self.devices_failed(e),
         }
+    }
+
+    /// 一覧を読めなかった。画面が確認中のまま待たないように知らせる。
+    fn devices_failed(&mut self, error: anyhow::Error) {
+        self.devices_wanted = false;
+        self.fail("enumerate_devices", error);
+        let _ = self.notices.send(Notice::DevicesFailed);
     }
 
     fn poll_scan(&mut self) {
@@ -1134,12 +2001,13 @@ impl Control {
             log::warn!("機器の走査を取り消せません: {cancel}");
         }
         // 子が落ちて途切れたなら、復旧の案内に任せ、次に始まったときに頼み直す。
+        // 画面が「確認しています」のまま止まらないよう、未取得の通知だけは送る。
         if self.exited.load(Ordering::SeqCst) {
             log::warn!("子が落ちて機器の走査が途切れました: {error}");
+            let _ = self.notices.send(Notice::DevicesFailed);
             return;
         }
-        self.devices_wanted = false;
-        self.fail("enumerate_devices", error);
+        self.devices_failed(error);
     }
 
     fn send_devices(&mut self, list: vst_host_lib::audio::AudioDeviceList) {
@@ -1166,7 +2034,7 @@ impl Control {
             .ok()
             .flatten()
             .map(saved_of);
-        let remembered = crate::usage_file::load(&self.config_dir)
+        let remembered = crate::usage_file::load(&self.root)
             .into_iter()
             .map(saved_of)
             .collect();
@@ -1191,6 +2059,7 @@ impl Control {
         // VST の窓を開いたまま止めても、それまでの調整を残す。
         self.save(true);
         let result = self.host.stop().map_err(|e| e.to_string());
+        self.playing &= result.is_err();
         // 止めるときに子を終わらせていれば、走査は失効している。同じ子なら同じ走査を待ち続ける。
         if self.scan.take().is_some() {
             self.list_devices();
@@ -1206,7 +2075,89 @@ impl Control {
     }
 }
 
+/// ASIO 再生成の可否判定に必要な状態。
+#[derive(Clone, Copy, Debug)]
+struct AsioRecycleContext<'a> {
+    purpose: Purpose,
+    host: &'a str,
+    had_existing_engine: bool,
+    asio_used_in_child: bool,
+    armed: bool,
+    mode_vst_pending: bool,
+    child_exited: bool,
+}
+
+/// ASIO の開始が既存の子プロセスで失敗したときに、子プロセスを作り直して 1 回だけ再試行してよいか判定する。
+/// 操作ロック中（`armed`）・配信通話モード・初回子プロセス（ASIO 未使用）・切替中・子クラッシュ時は対象外。
+fn should_recycle_asio_engine(ctx: AsioRecycleContext<'_>) -> bool {
+    ctx.purpose == Purpose::Music
+        && ctx.host.eq_ignore_ascii_case("asio")
+        && ctx.had_existing_engine
+        && ctx.asio_used_in_child
+        && !ctx.armed
+        && !ctx.mode_vst_pending
+        && !ctx.child_exited
+}
+
+/// エンジン側の ASIO ドライバー／ストリーム構築・開始エラーかどうかを判別する。
+/// ホスト側の操作ロック・機器 ID 照合・アプリ入力・循環拒否などの意図的な拒否では再生成しない。
+fn is_asio_driver_start_error(err: &anyhow::Error) -> bool {
+    let text = format!("{err:#}");
+    let host_rejection_markers = [
+        "操作ロック",
+        "本番保護",
+        "IDを確認できません",
+        "識別情報が不正",
+        "接続設定の確認に対応していません",
+        "アプリ入力",
+        "原音用と本人用の出力先を分けてください",
+        "別の切替または試行が進行中",
+        "音声が動いていません",
+    ];
+    if host_rejection_markers.iter().any(|m| text.contains(m)) {
+        return false;
+    }
+    let engine_start_markers = [
+        "Stream Build Failed",
+        "Input Stream Build Failed",
+        "play() failed",
+        "ASIO",
+        "DeviceNotAvailable",
+        "StreamConfigNotSupported",
+        "InvalidArgument",
+        "BackendSpecific",
+        "デバイスが見つかりません",
+        "指定された設定",
+        "バックエンドエラー",
+        "Input device not found",
+        "Output device not found",
+        "Failed to init host",
+    ];
+    engine_start_markers.iter().any(|m| text.contains(m))
+}
+
+/// 開始を試し、失敗時に `can_recycle` が真のときだけ 1 回再生成してから再試行する。
+fn run_with_single_asio_recycle<S, T>(
+    state: &mut S,
+    can_recycle: impl FnOnce(&S, &anyhow::Error) -> bool,
+    mut attempt: impl FnMut(&mut S) -> anyhow::Result<T>,
+    recycle: impl FnOnce(&mut S, &anyhow::Error) -> anyhow::Result<()>,
+) -> anyhow::Result<T> {
+    match attempt(state) {
+        Ok(value) => Ok(value),
+        Err(first_err) if can_recycle(state, &first_err) => {
+            recycle(state, &first_err)?;
+            attempt(state)
+        }
+        Err(first_err) => Err(first_err),
+    }
+}
+
 /// 選んだ機器から、開始する設定・アプリの候補・画面に出す入力と出力の名前を作る。
+pub fn draft(start: StartWith) -> Saved {
+    saved_of(prepare(start).0)
+}
+
 fn prepare(start: StartWith) -> (ActiveAudioConfig, Option<String>, String, String) {
     let (input, input_name, source, candidate_id) = match start.input {
         Input::Device(device) => {
@@ -1249,6 +2200,21 @@ fn prepare(start: StartWith) -> (ActiveAudioConfig, Option<String>, String, Stri
 /// 画面に出す機器の名前（正式な名前があればそれ）。
 fn shown(device: &Device) -> String {
     device.label.clone().unwrap_or_else(|| device.name.clone())
+}
+
+/// 音楽の WASAPI の機器入力で、再生元と出力先が同じ仮想ケーブルか（始めると音が回り続ける）。
+fn loops(config: &ActiveAudioConfig) -> bool {
+    matches!(
+        config.input_source,
+        Some(input::Config::Device {
+            purpose: input::Purpose::Music
+        })
+    ) && config.host.eq_ignore_ascii_case("WASAPI")
+        && config
+            .input
+            .as_deref()
+            .zip(config.output.as_deref())
+            .is_some_and(|(input, output)| cable_loops(input, output))
 }
 
 /// アプリの音声で動く設定なら、そのアプリの名前。
@@ -1391,6 +2357,26 @@ mod tests {
     }
 
     #[test]
+    fn only_music_on_a_wasapi_device_input_is_refused_as_a_cable_loop() {
+        let config = |host: &str, purpose, output: &str| ActiveAudioConfig {
+            host: host.into(),
+            input_source: Some(input::Config::Device { purpose }),
+            input: Some("CABLE Output".into()),
+            output: Some(output.into()),
+            ..ActiveAudioConfig::default()
+        };
+        let music = input::Purpose::Music;
+        assert!(loops(&config("WASAPI", music, "CABLE Input")));
+        assert!(!loops(&config("WASAPI", music, "Speakers")));
+        assert!(!loops(&config(
+            "WASAPI",
+            input::Purpose::Voice,
+            "CABLE Input"
+        )));
+        assert!(!loops(&config("ASIO", music, "CABLE Input")));
+    }
+
+    #[test]
     fn names_use_the_app_name_for_app_audio() {
         let mut config = ActiveAudioConfig {
             input_source: None,
@@ -1508,5 +2494,589 @@ mod tests {
         let request = slot.request();
         assert!(request.muted);
         assert_eq!(request.gain, 0.5);
+    }
+
+    /// 試験ごとの設定のフォルダ。
+    struct Root(PathBuf);
+
+    impl Root {
+        fn new(name: &str) -> Self {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "auralyn-engine-{}-{stamp}-{name}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn text(&self, name: &str) -> Option<String> {
+            std::fs::read_to_string(self.0.join(name)).ok()
+        }
+    }
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// 子を起こさない制御。`blocked` は前回の VST の切り替えが途中の状態で、ホストは安全のためにミュートし、子を起こさない。
+    fn control(root: &Root, blocked: bool) -> (Control, flume::Receiver<Notice>) {
+        let workspace = Workspace::load(&root.0, Purpose::Voice).unwrap();
+        crate::workspace::remember(&root.0, Purpose::Voice).unwrap();
+        if blocked {
+            std::fs::write(workspace.dir.join("live-mode-vst-journal.json"), "{}").unwrap();
+        }
+        let (notices, received) = flume::unbounded();
+        let host = AudioHost::new(workspace.dir.clone());
+        let control = Control::new(
+            host,
+            root.0.clone(),
+            &workspace,
+            notices,
+            Arc::default(),
+            Arc::default(),
+        );
+        (control, received)
+    }
+
+    fn plugin(state: &str) -> Slot {
+        Slot {
+            id: "a".into(),
+            name: "Comp".into(),
+            enabled: true,
+            muted: false,
+            gain: 1.0,
+            loaded: true,
+            path: "C:/VST3/Comp.vst3".into(),
+            class_id: None,
+            state: Some(state.into()),
+        }
+    }
+
+    fn muted_notice(received: &flume::Receiver<Notice>) -> bool {
+        received
+            .try_iter()
+            .any(|notice| matches!(notice, Notice::Muted(true)))
+    }
+
+    const POINTER: &str = "gpui_workspace.json";
+    const MIGRATION: &str = "gpui_workspace_migration.json";
+    const VOICE: &str = "workspaces/voice";
+    const MUSIC: &str = "workspaces/music";
+
+    fn pointer_is(root: &Root, purpose: Purpose) -> bool {
+        crate::workspace::initial(&root.0).unwrap() == Some(purpose)
+    }
+
+    #[test]
+    fn a_broken_preset_order_stops_loading_and_is_kept() {
+        let root = Root::new("presets");
+        let name = format!("{VOICE}/gpui_presets.json");
+        for broken in ["{", r#"{"version":2,"order":[]}"#] {
+            root.write(&name, broken);
+            assert!(
+                Workspace::load(&root.0, Purpose::Voice).is_err(),
+                "{broken}"
+            );
+            assert_eq!(root.text(&name).as_deref(), Some(broken));
+        }
+    }
+
+    #[test]
+    fn quarantine_moves_only_broken_files_and_lets_the_workspace_open() {
+        let root = Root::new("quarantine");
+        assert!(Workspace::quarantine_broken(&root.0, Some(Purpose::Voice))
+            .unwrap()
+            .is_empty());
+        let broken = [
+            POINTER.to_owned(),
+            MIGRATION.to_owned(),
+            format!("{VOICE}/gpui_levels.json"),
+            format!("{VOICE}/gpui_rack.json"),
+            format!("{VOICE}/gpui_sound.json"),
+            format!("{VOICE}/last_audio_config.json"),
+            format!("{VOICE}/gpui_presets.json"),
+        ];
+        for name in &broken {
+            root.write(name, "{");
+        }
+        // ほかの使い道の保存は、壊れていても触らない。
+        let other = format!("{MUSIC}/gpui_rack.json");
+        root.write(&other, "{");
+        let kept = format!("{VOICE}/mixing.json");
+        root.write(&kept, "mix");
+
+        let moved = Workspace::quarantine_broken(&root.0, Some(Purpose::Voice)).unwrap();
+        assert_eq!(moved.len(), broken.len());
+        for name in &broken {
+            assert_eq!(root.text(name), None, "{name}");
+            assert_eq!(root.text(&format!("{name}.bad")).as_deref(), Some("{"));
+        }
+        assert_eq!(root.text(&other).as_deref(), Some("{"));
+        assert_eq!(root.text(&kept).as_deref(), Some("mix"));
+        Workspace::load(&root.0, Purpose::Voice).unwrap();
+        crate::workspace::remember(&root.0, Purpose::Voice).unwrap();
+        assert!(Workspace::quarantine_broken(&root.0, Some(Purpose::Voice))
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn quarantine_keeps_valid_files_and_skips_the_voice_sound_for_music() {
+        let root = Root::new("valid");
+        let workspace = Workspace::load(&root.0, Purpose::Music).unwrap();
+        workspace.levels.save(&workspace.dir).unwrap();
+        root.write(&format!("{MUSIC}/gpui_rack.json"), "[]");
+        root.write(
+            &format!("{MUSIC}/gpui_presets.json"),
+            r#"{"version":1,"order":[]}"#,
+        );
+        root.write(&format!("{MUSIC}/gpui_sound.json"), "{");
+        assert!(Workspace::quarantine_broken(&root.0, Some(Purpose::Music))
+            .unwrap()
+            .is_empty());
+        Workspace::load(&root.0, Purpose::Music).unwrap();
+    }
+
+    /// 保存に失敗したら切り替えず、最後に使った使い道も相手のミュートも変えない。
+    #[test]
+    fn a_failed_save_keeps_the_current_side() {
+        for blocker in ["gpui_rack.json.tmp", "gpui_levels.json.tmp"] {
+            let root = Root::new(blocker);
+            let (mut control, _received) = control(&root, false);
+            control.levels.muted = true;
+            std::fs::create_dir(control.config_dir.join(blocker)).unwrap();
+            assert!(
+                matches!(control.leave(Purpose::Music), Err(SwitchFailure::Detail(_))),
+                "{blocker}"
+            );
+            assert!(pointer_is(&root, Purpose::Voice), "{blocker}");
+            assert_eq!(root.text(&format!("{MUSIC}/gpui_levels.json")), None);
+        }
+    }
+
+    #[test]
+    fn a_broken_target_keeps_the_current_side() {
+        for file in ["gpui_presets.json", "gpui_rack.json"] {
+            let root = Root::new(file);
+            let target = format!("{MUSIC}/{file}");
+            root.write(&target, "{");
+            let (mut control, _received) = control(&root, false);
+            assert!(control.leave(Purpose::Music).is_err(), "{file}");
+            assert!(pointer_is(&root, Purpose::Voice), "{file}");
+            assert_eq!(root.text(&target).as_deref(), Some("{"));
+            assert_eq!(root.text(&format!("{VOICE}/gpui_levels.json")), None);
+        }
+    }
+
+    /// 子が落ちていれば聞かずに、最後に保存した VST の中の設定のまま切り替える。
+    #[test]
+    fn switching_after_the_engine_died_keeps_the_saved_plugin_state() {
+        let root = Root::new("exited");
+        let (mut control, _received) = control(&root, false);
+        control.rack = vec![plugin("kept")];
+        // 子がいれば聞くので、答えが無ければ切り替えない。
+        assert!(control.leave(Purpose::Music).is_err());
+        control.exited.store(true, Ordering::SeqCst);
+        assert_eq!(
+            control.leave(Purpose::Music).unwrap().purpose,
+            Purpose::Music
+        );
+        assert!(pointer_is(&root, Purpose::Music));
+        let saved: Vec<RestorePluginRequest> =
+            serde_json::from_str(&root.text(&format!("{VOICE}/gpui_rack.json")).unwrap()).unwrap();
+        assert_eq!(saved[0].state.as_deref(), Some("kept"));
+    }
+
+    /// 読めなかった並びは上書きせず、切り替えは妨げない。
+    #[test]
+    fn an_unreadable_rack_neither_blocks_switching_nor_is_overwritten() {
+        let root = Root::new("read-only");
+        let (mut control, _received) = control(&root, false);
+        let name = format!("{VOICE}/gpui_rack.json");
+        root.write(&name, "{");
+        control.read_only = true;
+        control.leave(Purpose::Music).unwrap();
+        assert_eq!(root.text(&name).as_deref(), Some("{"));
+        assert!(pointer_is(&root, Purpose::Music));
+    }
+
+    #[test]
+    fn an_urgent_mute_during_a_switch_mutes_both_sides() {
+        let root = Root::new("urgent");
+        let (mut control, received) = control(&root, false);
+        // 子を起こさないように、落ちた扱いにする。
+        control.exited.store(true, Ordering::SeqCst);
+        control.urgent_mute.store(true, Ordering::SeqCst);
+        let next = control.leave(Purpose::Music).unwrap();
+        assert!(control.levels.muted && next.levels.muted);
+        assert!(Levels::load(&control.config_dir).unwrap().muted);
+        assert!(Levels::load(&next.dir).unwrap().muted);
+        assert!(muted_notice(&received));
+    }
+
+    #[test]
+    fn a_later_unmute_withdraws_a_pending_urgent_mute() {
+        let (commands, received) = flume::unbounded();
+        let (_, notices) = flume::unbounded();
+        let engine = Engine {
+            workspace: Workspace {
+                purpose: Purpose::Voice,
+                dir: PathBuf::new(),
+                levels: Levels::default(),
+            },
+            commands,
+            notices,
+            levels: Arc::default(),
+            timing: vst_host_lib::obs_timing::conditions(&AudioHost::new(
+                std::env::temp_dir().join("auralyn-engine-unused"),
+            )),
+            urgent_mute: Arc::default(),
+        };
+        engine.request_urgent_mute();
+        assert!(engine.urgent_mute.load(Ordering::SeqCst));
+        assert!(matches!(received.try_recv(), Ok(Command::SetMute(true))));
+        engine.send(Command::SetMute(false));
+        assert!(!engine.urgent_mute.load(Ordering::SeqCst));
+    }
+
+    /// エンジン側が安全のためにミュートしていたら、保存した解除の値を送り直さない。
+    #[test]
+    fn protecting_never_releases_a_host_side_mute() {
+        let root = Root::new("protect");
+        let (mut control, received) = control(&root, true);
+        assert!(control.host.global_muted() && !control.levels.muted);
+        // 途中の切り替えがある間は、ミュートのほかは断られる。
+        assert!(control.protect().is_err());
+        assert!(control.levels.muted && control.levels_dirty);
+        assert!(control.host.global_muted());
+        assert!(muted_notice(&received));
+    }
+
+    #[test]
+    fn unsupported_plugin_state_keeps_the_saved_one_and_urgent_mute_applies_between_queries() {
+        let root = Root::new("state");
+        let (mut control, received) = control(&root, true);
+        control.rack = vec![plugin("kept"), plugin("old")];
+        let urgent = control.urgent_mute.clone();
+        let mut seen = Vec::new();
+        control
+            .capture_states_with(true, |_, _| {
+                seen.push(muted_notice(&received));
+                urgent.store(true, Ordering::SeqCst);
+                if seen.len() == 1 {
+                    anyhow::bail!(
+                        "{}: Failed to get state from component: 1",
+                        vst_host_lib::vst_host::STATE_NOT_IMPLEMENTED_TAG
+                    );
+                }
+                Ok("new".into())
+            })
+            .unwrap();
+        assert_eq!(seen, [false, true]);
+        assert_eq!(control.rack[0].state.as_deref(), Some("kept"));
+        assert_eq!(control.rack[1].state.as_deref(), Some("new"));
+        // ほかの失敗は、切り替えの前の保存では止める。
+        assert!(control
+            .capture_states_with(true, |_, _| anyhow::bail!("timeout"))
+            .is_err());
+    }
+
+    #[test]
+    fn a_failed_editor_names_the_slot_and_leaves_the_saved_rack() {
+        let root = Root::new("editor");
+        // 途中の切り替えがある状態にして、子を起こさずに失敗させる。
+        let (mut control, received) = control(&root, true);
+        control.rack = vec![plugin("kept")];
+        control.execute(&Command::OpenEditor("a".into()));
+        let failed: Vec<Notice> = received
+            .try_iter()
+            .filter(|notice| matches!(notice, Notice::EditorFailed { .. }))
+            .collect();
+        assert!(matches!(
+            &failed[..],
+            [Notice::EditorFailed { id, name, message }]
+                if id == "a" && name == "Comp" && !message.is_empty()
+        ));
+        assert_eq!(control.rack.len(), 1);
+        assert_eq!(root.text(&format!("{VOICE}/gpui_rack.json")), None);
+    }
+
+    #[test]
+    fn quarantining_broken_levels_reopens_safely_muted() {
+        let root = Root::new("levels-muted");
+        let target = format!("{MUSIC}/gpui_levels.json");
+        root.write(&target, "{");
+        let moved = Workspace::quarantine_broken(&root.0, Some(Purpose::Music)).unwrap();
+        Workspace::mute_after_levels_quarantine(&root.0, Some(Purpose::Music), &moved).unwrap();
+        let workspace = Workspace::load(&root.0, Purpose::Music).unwrap();
+        assert!(workspace.levels.muted);
+        assert_eq!(root.text(&format!("{target}.bad")).as_deref(), Some("{"));
+    }
+
+    /// バッファ試行中は Stop・入力ペア変更・ID 不一致の確定/復元で元設定と履歴が書き換わらない（C1/C2/M1）。
+    #[test]
+    fn active_trial_blocks_leave_persist_input_pair_and_mismatched_commit_or_rollback() {
+        let root = Root::new("trial-guard");
+        let saved_conn = r#"{"host":"WASAPI","input":"CABLE Output","output":"DAC","buffer_size":128,"sample_rate":48000}"#;
+        let saved_usage = r#"[{"host":"WASAPI","input":"CABLE Output","output":"DAC","buffer_size":128,"sample_rate":48000}]"#;
+        root.write(&format!("{MUSIC}/last_audio_config.json"), saved_conn);
+        root.write("gpui_usage_devices.json", saved_usage);
+
+        let (mut control, received) = control(&root, false);
+        control.purpose = Purpose::Music;
+        control.config_dir = root.0.join(MUSIC);
+        control.active_trial = Some(ActiveTrial {
+            trial_id: 7,
+            original: ActiveAudioConfig {
+                host: "WASAPI".into(),
+                input: Some("CABLE Output".into()),
+                output: Some("DAC".into()),
+                buffer_size: Some(128),
+                sample_rate: Some(48_000),
+                ..ActiveAudioConfig::default()
+            },
+        });
+
+        // C1: Stop しても active_trial は残るため、直後の leave で未確定設定を保存しない。
+        control.execute(&Command::Stop);
+        assert!(ActiveTrial::blocks_leave_persist(&control.active_trial));
+
+        // C2: 試行中の入力ペア変更は拒否される。
+        control.execute(&Command::UseInputPair([0, 1]));
+        let rejected = received.try_iter().any(|n| {
+            matches!(
+                n,
+                Notice::Failed {
+                    command: "set_input_channels",
+                    ..
+                }
+            )
+        });
+        assert!(rejected);
+
+        // M1: trial_id 不一致の確定・復元は拒否される。
+        control.execute(&Command::CommitBufferTrial { trial_id: 999 });
+        control.execute(&Command::RollbackBufferTrial { trial_id: 999 });
+        let notices: Vec<_> = received.try_iter().collect();
+        assert!(notices.iter().any(|n| matches!(
+            n,
+            Notice::BufferTrialCommitted {
+                trial_id: 999,
+                result: Err(_)
+            }
+        )));
+        assert!(notices.iter().any(|n| matches!(
+            n,
+            Notice::BufferTrialRolledBack {
+                trial_id: 999,
+                result: Err(_)
+            }
+        )));
+
+        // 保存ファイルと履歴ファイルは 1 バイトも書き換わっていない。
+        assert_eq!(
+            root.text(&format!("{MUSIC}/last_audio_config.json"))
+                .as_deref(),
+            Some(saved_conn)
+        );
+        assert_eq!(
+            root.text("gpui_usage_devices.json").as_deref(),
+            Some(saved_usage)
+        );
+    }
+
+    fn trial_control(root: &Root) -> (Control, flume::Receiver<Notice>) {
+        // 途中の切り替えがある状態にして、子を起こさずに断らせる・開始を失敗させる。
+        let (mut control, received) = control(root, true);
+        control.purpose = Purpose::Music;
+        (control, received)
+    }
+
+    #[test]
+    fn a_refused_trial_says_the_audio_is_still_running() {
+        let root = Root::new("trial-refused");
+        let (mut control, received) = trial_control(&root);
+        control.playing = true;
+        control.execute(&Command::StartBufferTrial {
+            trial_id: 1,
+            buffer_size: 256,
+        });
+        control.execute(&Command::RollbackBufferTrial { trial_id: 2 });
+        let notices: Vec<Notice> = received.try_iter().collect();
+        assert!(notices.iter().any(|n| matches!(
+            n,
+            Notice::BufferTrialStarted {
+                trial_id: 1,
+                result: Err(failure)
+            } if failure.running && !failure.restorable
+        )));
+        assert!(notices.iter().any(|n| matches!(
+            n,
+            Notice::BufferTrialRolledBack {
+                trial_id: 2,
+                result: Err(failure)
+            } if failure.running && !failure.restorable
+        )));
+    }
+
+    #[test]
+    fn a_trial_that_cannot_be_restored_stops_and_can_be_retried() {
+        let root = Root::new("trial-restore");
+        let (mut control, received) = trial_control(&root);
+        control.active_trial = Some(ActiveTrial {
+            trial_id: 7,
+            original: ActiveAudioConfig {
+                host: "WASAPI".into(),
+                output: Some("DAC".into()),
+                ..ActiveAudioConfig::default()
+            },
+        });
+        for _ in 0..2 {
+            control.execute(&Command::RollbackBufferTrial { trial_id: 7 });
+            let notices: Vec<Notice> = received.try_iter().collect();
+            let stopped = notices
+                .iter()
+                .position(|n| matches!(n, Notice::NotStarted(_)));
+            let answered = notices.iter().position(|n| {
+                matches!(
+                    n,
+                    Notice::BufferTrialRolledBack {
+                        trial_id: 7,
+                        result: Err(failure)
+                    } if !failure.running && failure.restorable
+                )
+            });
+            assert!(stopped.is_some() && stopped < answered);
+        }
+    }
+
+    #[test]
+    fn asio_recycle_triggers_once_only_for_existing_asio_engine_and_recovers_on_retry() {
+        let base = AsioRecycleContext {
+            purpose: Purpose::Music,
+            host: "ASIO",
+            had_existing_engine: true,
+            asio_used_in_child: true,
+            armed: false,
+            mode_vst_pending: false,
+            child_exited: false,
+        };
+        assert!(should_recycle_asio_engine(base));
+        assert!(should_recycle_asio_engine(AsioRecycleContext {
+            host: "asio",
+            ..base
+        }));
+        // 配信・通話モード、WASAPI、初回子プロセス、ASIO 未使用、操作ロック中、VST 切替中、クラッシュ時は対象外。
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            purpose: Purpose::Voice,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            host: "WASAPI",
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            had_existing_engine: false,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            asio_used_in_child: false,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            armed: true,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            mode_vst_pending: true,
+            ..base
+        }));
+        assert!(!should_recycle_asio_engine(AsioRecycleContext {
+            child_exited: true,
+            ..base
+        }));
+
+        // エラー判別：ホスト側拒否（操作ロック・機器 ID 照合など）では再生成せず、ASIO 開始失敗のみ対象。
+        assert!(!is_asio_driver_start_error(&anyhow::anyhow!(
+            "操作ロック中のため接続を変更できません"
+        )));
+        assert!(!is_asio_driver_start_error(&anyhow::anyhow!(
+            "開始した機器のIDを確認できません。機器を選び直してください"
+        )));
+        assert!(is_asio_driver_start_error(&anyhow::anyhow!(
+            "Stream Build Failed (Fallback exhausted): 指定された設定（サンプルレート/バッファ）はこのデバイスでサポートされていません。"
+        )));
+        assert!(is_asio_driver_start_error(&anyhow::anyhow!(
+            "Input Stream Build Failed: DeviceNotAvailable"
+        )));
+
+        // 初回失敗 → 1 回だけ再生成 → 2 回目で成功（ドライバー側バッファ変更後の復帰経路）
+        let mut state = (0usize, 0usize);
+        let ok = run_with_single_asio_recycle(
+            &mut state,
+            |_, err| is_asio_driver_start_error(err),
+            |(attempts, recycled)| {
+                *attempts += 1;
+                if *recycled == 0 {
+                    anyhow::bail!("Stream Build Failed: StreamConfigNotSupported")
+                }
+                Ok(256u32)
+            },
+            |(_, recycled), _| {
+                *recycled += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(ok, 256);
+        assert_eq!(state, (2, 1));
+
+        // ホスト側の操作ロック拒否では再生成せず 1 回で戻る（armed が壊れない）
+        let mut locked = (0usize, 0usize);
+        let err = run_with_single_asio_recycle::<_, ()>(
+            &mut locked,
+            |_, err| is_asio_driver_start_error(err),
+            |(attempts, _)| {
+                *attempts += 1;
+                anyhow::bail!("操作ロック中のため変更できません")
+            },
+            |(_, recycled), _| {
+                *recycled += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(locked, (1, 0));
+        assert!(err.to_string().contains("操作ロック"));
+
+        // 再試行も失敗した場合は 1 回で打ち切り、無限ループしない
+        let mut fail_state = (0usize, 0usize);
+        let err = run_with_single_asio_recycle::<_, ()>(
+            &mut fail_state,
+            |_, err| is_asio_driver_start_error(err),
+            |(attempts, _)| {
+                *attempts += 1;
+                anyhow::bail!("Stream Build Failed attempt {}", *attempts)
+            },
+            |(_, recycled), _| {
+                *recycled += 1;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(fail_state, (2, 1));
+        assert!(err.to_string().contains("attempt 2"));
     }
 }

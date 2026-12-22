@@ -683,6 +683,9 @@ dependencies = [
 [[package]]
 name = "auralyn-ui-model"
 version = "0.1.0"
+dependencies = [
+ "auralyn-core",
+]
 
 [[package]]
 name = "autocfg"

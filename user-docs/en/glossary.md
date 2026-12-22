@@ -41,7 +41,7 @@ The choices are Standard, Warm, and Bright. Warm keeps more low end and does not
 
 An external plug-in that processes audio.
 
-Manage the order in the VST area on Home and adjust values in each editor.
+Manage the order on the VST page and adjust values in each editor.
 
 Search includes the two standard folders and any folders you add. Only VST3 plugins are supported.
 
@@ -51,7 +51,7 @@ The settings you have changed in Sound right now. Some values return when the ap
 
 ### Presets {#term-modes}
 
-A named set of the VST chain, noise reduction and voice shaping. You can keep up to 10.
+A named set of the VST chain, noise reduction and voice shaping for voice, or of the VST chain and each VST’s settings for listening to music. You can keep up to 10.
 
 Switching to a preset with VSTs while audio runs is silent while the VSTs swap. See [Presets](./sound.md#modes).
 
@@ -63,7 +63,7 @@ Adjustments saved for singing in an earlier version. They now live in a preset n
 
 Adjustments saved for talking in an earlier version. They now live in a preset named 雑談.
 
-### Performance lock {#term-lock}
+### Control lock {#term-lock}
 
 A feature that protects against accidental setting changes during a performance.
 

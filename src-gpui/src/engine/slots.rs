@@ -1,6 +1,7 @@
 //! VST の並び：保存からの復元・子が落ちたあとの読み直し・追加・削除・入れ替え・1つずつの設定・保存・候補の検索。
 
 use super::*;
+use vst_host_lib::vst_host::is_state_not_implemented;
 
 impl Control {
     /// 保存した並びを、同じ順・同じ ON/OFF・同じ VST の中の設定で読む。保存が無ければ何もしない。
@@ -10,7 +11,8 @@ impl Control {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
             Err(e) => {
                 self.fail("read_rack", e.into());
-                return self.set_aside();
+                self.set_aside();
+                return;
             }
         };
         match serde_json::from_str::<Vec<RestorePluginRequest>>(&text) {
@@ -23,13 +25,13 @@ impl Control {
         self.send_rack();
     }
 
-    /// 読めなかった保存を、次の保存で上書きしないよう `.bad` へ移す。移せなければ、この起動の間は保存しない。
+    /// 読めなかった保存を `.bad` へ移す。移せなくても、この起動の間は保存せず、空で上書きしない。
     pub(super) fn set_aside(&mut self) {
         let path = self.config_dir.join(RACK_FILE);
         if let Err(e) = std::fs::rename(&path, path.with_extension("json.bad")) {
             self.fail("read_rack", e.into());
-            self.read_only = true;
         }
+        self.read_only = true;
     }
 
     /// 子が落ちていたら、次の子（空で始まる）に並びを、最後に保存した VST の中の設定で読み直す。
@@ -39,6 +41,8 @@ impl Control {
         if !self.exited.swap(false, Ordering::SeqCst) {
             return;
         }
+        // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
+        self.applied_preset = None;
         let old = std::mem::take(&mut self.rack);
         self.renamed = old.iter().map(|slot| slot.id.clone()).collect();
         let hold = self.hold.take();
@@ -194,30 +198,108 @@ impl Control {
         self.changed();
     }
 
-    /// 並びを保存する。`fresh` なら各 VST の中の設定も取り直す（取れなかった VST は前の設定のまま）。
-    pub(super) fn save(&mut self, fresh: bool) {
-        if self.read_only {
+    /// VST の画面を開く。開けないときは、どの枠かを添えて知らせる（並びは変えない）。
+    pub(super) fn open_editor(&mut self, id: &str) {
+        let Some((index, id)) = self.live(id) else {
             return;
-        }
-        for slot in self.rack.iter_mut().filter(|slot| fresh && slot.loaded) {
-            match self.host.get_plugin_state(&slot.id) {
-                Ok(state) => slot.state = Some(state),
-                Err(e) => log::warn!("{} の設定を取れません: {e}", slot.name),
+        };
+        match self.host.open_editor(&id) {
+            // VST の窓の中の調整は見えないので、開いたら次の適用で退避し直す。
+            Ok(()) => self.applied_preset = None,
+            Err(e) => {
+                let _ = self.notices.send(Notice::EditorFailed {
+                    name: self.rack[index].name.clone(),
+                    id,
+                    message: e.to_string(),
+                });
             }
         }
-        let requests: Vec<RestorePluginRequest> = self.rack.iter().map(Slot::request).collect();
-        let path = self.config_dir.join(RACK_FILE);
-        let result = serde_json::to_vec(&requests)
-            .map_err(anyhow::Error::from)
-            .and_then(|bytes| Ok(store::write_atomic(&path, &bytes)?));
-        if let Err(e) = result {
+    }
+
+    /// 並びを保存する。`fresh` なら各 VST の中の設定も取り直す（取れなかった VST は前の設定のまま）。
+    /// 読めない保存は、通常の終了でも空で上書きしない。
+    pub(super) fn save(&mut self, fresh: bool) {
+        if let Err(e) = self.persist(fresh, false) {
+            if self.read_only {
+                return;
+            }
             self.fail("save_rack", e);
         }
     }
 
+    /// 用途を切り替える前に、読めた VST の今の設定を取り、並びを保存する。
+    /// 取れない・書けないときは Err。「読めていない」枠と一時除外は、保存してある設定のまま残す。
+    pub(super) fn save_for_switch(&mut self) -> anyhow::Result<()> {
+        self.persist(true, true)
+    }
+
+    /// `strict` なら、読めた VST の設定が1つでも取れない・保存できないときに Err。
+    fn persist(&mut self, fresh: bool, strict: bool) -> anyhow::Result<()> {
+        if self.read_only {
+            anyhow::bail!("並びの保存を読めなかったので、上書きしません");
+        }
+        if fresh {
+            self.capture_states(strict)?;
+        }
+        self.write_rack()
+    }
+
+    /// 読めた VST だけ今の設定を取る。「読めていない」枠と一時除外は元の設定を残す。
+    pub(super) fn capture_states(&mut self, strict: bool) -> anyhow::Result<()> {
+        self.capture_states_with(strict, AudioHost::get_plugin_state)
+    }
+
+    /// [`Self::capture_states`] の本体。試験では、子への問い合わせの代わりを `query` に渡す。
+    pub(super) fn capture_states_with(
+        &mut self,
+        strict: bool,
+        mut query: impl FnMut(&mut AudioHost, &str) -> anyhow::Result<String>,
+    ) -> anyhow::Result<()> {
+        // 子が落ちていたら聞かない（聞いても失敗する）。各枠は最後に保存した設定のまま残す。
+        if self.exited.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let mut taken = Vec::new();
+        for index in 0..self.rack.len() {
+            // 問い合わせは VST ごとに待つので、合間に緊急ミュートを効かせる。
+            self.apply_urgent_mute();
+            let slot = &self.rack[index];
+            if keeps_saved_state(slot.loaded) {
+                continue;
+            }
+            match query(&mut self.host, &slot.id) {
+                Ok(state) => taken.push((index, state)),
+                // 設定の取得に対応しない VST は、何度聞いても取れない。保存してある設定を残し、切り替えは止めない。
+                Err(e) if is_state_not_implemented(&e.to_string()) => {
+                    log::warn!("{} は設定の取得に対応していません: {e}", slot.name);
+                }
+                Err(e) if strict => {
+                    return Err(anyhow::anyhow!("{} の設定を取れません: {e}", slot.name));
+                }
+                Err(e) => log::warn!("{} の設定を取れません: {e}", slot.name),
+            }
+        }
+        for (index, state) in taken {
+            self.rack[index].state = Some(state);
+        }
+        Ok(())
+    }
+
+    fn write_rack(&self) -> anyhow::Result<()> {
+        let path = self.config_dir.join(RACK_FILE);
+        if self.rack.is_empty() && rack_unreadable(&path) {
+            anyhow::bail!("読めない並びを空で上書きしません");
+        }
+        let bytes = rack_bytes(&self.rack)?;
+        store::write_atomic(&path, &bytes)?;
+        Ok(())
+    }
+
     /// 並びを変えようとしたあと（成功でも失敗でも）。画面へ並び全体を送ってから保存する。
     /// 中の設定は取り直さない（変わるのは VST の窓の中だけで、窓を閉じたときと止めたときに取る）。
+    /// 並びが変わると、次の適用で退避し直す（構成の適用で通るときは、適用の終わりに名前を付け直す）。
     pub(super) fn changed(&mut self) {
+        self.applied_preset = None;
         self.send_rack();
         self.save(false);
     }
@@ -334,39 +416,193 @@ impl Control {
 
     /// スキャンは VST ごとに別のプロセスで調べるので時間がかかる。命令のスレッドを塞がないよう、別のスレッドで行う。
     pub(super) fn scan(&self) {
-        let config_dir = self.config_dir.clone();
+        self.catalog_in_background("gpui-scan", |root, extra| {
+            scanner::scan_plugin_catalog(
+                root,
+                vst_host_lib::vst_host::catalog::ScanMode::Incremental,
+                extra,
+            )
+        });
+    }
+
+    /// 読み込めなかった VST の1つだけを調べ直す。結果はスキャンと同じく一覧の全体で届く。
+    pub(super) fn retry_scan(&self, path: &str) {
+        log::info!("VST を調べ直します: {path}");
+        let path = path.to_owned();
+        self.catalog_in_background("gpui-scan-retry", move |root, extra| {
+            scanner::retry_plugin_scan(root, &path, extra)
+        });
+    }
+
+    fn catalog_in_background(
+        &self,
+        thread: &str,
+        run: impl FnOnce(&Path, &[String]) -> Result<scanner::PluginCatalogView, String>
+            + Send
+            + 'static,
+    ) {
+        let root = self.root.clone();
         let notices = self.notices.clone();
         let spawned = std::thread::Builder::new()
-            .name("gpui-scan".into())
+            .name(thread.into())
             .spawn(move || {
-                let result = std::fs::create_dir_all(&config_dir)
+                let result = std::fs::create_dir_all(&root)
                     .map_err(|e| e.to_string())
-                    .and_then(|()| {
-                        let extra = crate::scan_file::load(&config_dir);
-                        scanner::scan_plugin_catalog(
-                            &config_dir,
-                            vst_host_lib::vst_host::catalog::ScanMode::Incremental,
-                            &extra,
-                        )
-                    })
-                    .map(|catalog| {
-                        let candidates = catalog
-                            .plugins
-                            .into_iter()
-                            .map(|p| Candidate {
-                                name: p.name,
-                                vendor: p.vendor,
-                                category: p.sub_categories,
-                                path: p.path,
-                                class_id: p.class_id,
-                            })
-                            .collect();
-                        (candidates, catalog.skipped_roots)
-                    });
+                    .and_then(|()| run(&root, &crate::scan_file::load(&root)))
+                    .map(snapshot);
+                if let Err(e) = &result {
+                    log::warn!("VST のスキャンに失敗しました: {e}");
+                }
                 let _ = notices.send(Notice::Catalog(result));
             });
         if let Err(e) = spawned {
             let _ = self.notices.send(Notice::Catalog(Err(e.to_string())));
         }
+    }
+}
+
+/// スキャンの結果を画面の形にする。
+fn snapshot(catalog: scanner::PluginCatalogView) -> CatalogSnapshot {
+    let candidates = catalog
+        .plugins
+        .into_iter()
+        .map(|p| Candidate {
+            name: p.name,
+            vendor: p.vendor,
+            category: p.sub_categories,
+            path: p.path,
+            class_id: p.class_id,
+            version: p.version.unwrap_or_default(),
+        })
+        .collect();
+    let failures = catalog.failures.into_iter().map(scan_failure).collect();
+    CatalogSnapshot {
+        candidates,
+        skipped_roots: catalog.skipped_roots,
+        failures,
+    }
+}
+
+/// 理由は「分類: 詳しい内容」。詳しい内容が無ければ分類だけ。
+fn scan_failure(failure: scanner::PluginScanFailure) -> rack::ScanFailure {
+    let kind = serde_json::to_value(failure.kind)
+        .ok()
+        .and_then(|kind| kind.as_str().map(str::to_owned))
+        .unwrap_or_default();
+    rack::ScanFailure {
+        name: rack::failure_name(&failure.path),
+        path: failure.path,
+        reason: match failure.detail {
+            Some(detail) => format!("{kind}: {detail}"),
+            None => kind,
+        },
+    }
+}
+
+/// 読めていない枠と一時除外は、子から設定を取らず保存済みの値を残す。
+fn keeps_saved_state(loaded: bool) -> bool {
+    !loaded
+}
+
+fn rack_bytes(rack: &[Slot]) -> anyhow::Result<Vec<u8>> {
+    let requests: Vec<RestorePluginRequest> = rack.iter().map(Slot::request).collect();
+    Ok(serde_json::to_vec(&requests)?)
+}
+
+/// ファイルがあるのに並びに読めない。空の並びで上書きしない。
+fn rack_unreadable(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice::<Vec<RestorePluginRequest>>(&bytes).is_err(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "auralyn-slots-{}-{stamp}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn placeholders_and_held_slots_keep_the_saved_state() {
+        assert!(keeps_saved_state(false));
+        assert!(!keeps_saved_state(true));
+    }
+
+    #[test]
+    fn a_scan_keeps_versions_and_names_failures() {
+        use vst_host_lib::vst_host::catalog::FailureKind;
+        let failure = |detail: Option<&str>| scanner::PluginScanFailure {
+            path: "C:/VST3/Broken.vst3".into(),
+            name: "Broken.vst3".into(),
+            kind: FailureKind::TimedOut,
+            detail: detail.map(str::to_owned),
+            scanned_at: String::new(),
+            attempts: 1,
+        };
+        let plugin = |version: Option<&str>| scanner::VstPlugin {
+            name: "Comp".into(),
+            path: "C:/VST3/Comp.vst3".into(),
+            vendor: String::new(),
+            version: version.map(str::to_owned),
+            class_id: None,
+            sub_categories: None,
+            name_source: None,
+        };
+        let view = snapshot(scanner::PluginCatalogView {
+            plugins: vec![plugin(Some("1.2")), plugin(None)],
+            failures: vec![failure(Some("30s")), failure(None)],
+            stats: Default::default(),
+            generation: 1,
+            recovered_from_corrupt: false,
+            save_error: None,
+            skipped_roots: Vec::new(),
+        });
+        let versions: Vec<&str> = view.candidates.iter().map(|c| c.version.as_str()).collect();
+        assert_eq!(versions, ["1.2", ""]);
+        assert_eq!(view.failures[0].name, "Broken");
+        assert_eq!(view.failures[0].reason, "timed_out: 30s");
+        assert_eq!(view.failures[1].reason, "timed_out");
+    }
+
+    #[test]
+    fn unreadable_rack_is_not_treated_as_empty() {
+        let dir = temp("unreadable");
+        let path = dir.join(RACK_FILE);
+        assert!(!rack_unreadable(&path));
+
+        std::fs::write(&path, b"[]").unwrap();
+        assert!(!rack_unreadable(&path));
+
+        std::fs::write(&path, b"{").unwrap();
+        assert!(rack_unreadable(&path));
+
+        let slot = Slot {
+            id: "a".into(),
+            name: "Comp".into(),
+            enabled: true,
+            muted: false,
+            gain: 1.0,
+            loaded: false,
+            path: "C:/VST3/Comp.vst3".into(),
+            class_id: None,
+            state: Some("kept".into()),
+        };
+        let bytes = rack_bytes(&[slot]).unwrap();
+        let saved: Vec<RestorePluginRequest> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(saved[0].state.as_deref(), Some("kept"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

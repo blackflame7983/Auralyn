@@ -2,10 +2,10 @@
 title: "Home overview"
 description: "Understand live status, volume and entry points for checks."
 order: 5
-uiLabels: ["Input purpose", "Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Muted / 0%", "Sound flow", "Playback source", "Choose a preset", "Switch", "Source volume"]
+uiLabels: ["Connection", "Setup", "Running", "Audio stopped", "Start audio", "Stop", "Stop Auralyn’s audio", "Quit", "Voice Check", "Locked", "VST muted", "Voice path", "Noise reduction", "Shape voice", "VST", "Reduce loud peaks", "Microphone", "Waiting for level updates", "Silent", "Output", "Peak", "A bit low", "In range", "Too loud", "Voice flow", "Before", "After", "Sound", "Presets", "Open VST page", "No VSTs yet", "Broadcast mix", "Finish broadcast audio with VST", "Check the connection", "Change devices", "Set up microphone and output", "Refresh status", "What will you use it for?", "Stream with OBS", "Calls (Discord, etc.)", "Other apps", "Hear my own voice", "Check at the destination", "Check the listening output", "OBS", "Settings", "Troubleshooting", "Location", "Game audio and microphone input", "Destination input or source name", "Target OBS source name", "Settings changed", "Check again", "Emergency mute", "Mic volume", "Output volume", "Bypass VST", "Lock controls", "Unmute", "At 0%: reset to 100%", "Sound flow", "Playback source", "Source volume", "Switch to music listening", "Switch to streaming & calls", "Save & manage", "Restore previous", "VST bypassed (peak protection unchanged)", "Home", "Effects", "Connection settings", "General", "No playback source or output chosen yet", "Comparing with original", "Visuals", "Aurora and waveform visuals", "Open Effects", "Sound path", "Start audio on launch", "System"]
 ---
 
-This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see is decided when you choose “Input purpose” on the “Connection” page and start audio (or apply changes).
+This page separates the home overview for streaming and calls from the overview for listening to music. Which overview you see follows the use that is open. When Auralyn starts, it opens the last use. Audio stays stopped unless “Start audio on launch” is on for listening to music. Streaming and calls never start audio on launch. For voice, the left rail is “Home”, “Sound”, “VST”, “Connection” and “Settings”. For listening to music, it is “Home”, “Effects” and “Settings”. To change uses, press “Switch to music listening” in “Connection” on the left for voice, or “Switch to streaming & calls” in “System” under “Settings” for music.
 
 When you start Auralyn for the first time (no saved connection yet), Home shows only “Setup”. See [First setup](./setup.md#first-steps).
 
@@ -17,7 +17,7 @@ Check the current status on the band at the top of the screen. From the left, th
 
 The audio path shows the microphone and output names joined by an arrow (microphone name → output name). When it does not fit, the end is left off. The full path appears when you hover. While audio is stopped, the band shows the path that the next start will use, dimmed.
 
-While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. Hovering over “Stop” shows “Stop Auralyn’s audio”. Stopping does not quit the app. When the notification area icon is available, closing the window with × hides Auralyn there, and the audio keeps running. To quit, choose “Quit” from the notification area icon.
+Audio is stopped right after launch and after you switch uses. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. Hovering over “Stop” shows “Stop Auralyn’s audio”. Stopping does not quit the app. When the notification area icon is available, closing the window with × hides Auralyn there, and the audio keeps running. To quit, choose “Quit” from the notification area icon.
 
 The headphones button opens “Voice Check”. The preset chip shows the current preset's name, and pressing it opens the list to switch. The chip keeps the same width whatever the name. While controls are locked, the band shows a “Locked” chip. When a VST is muted, the band shows a “VST muted” chip. Press it to open that VST.
 
@@ -69,9 +69,9 @@ The column on the right of the screen appears on every page. From the top, it sh
 
 Use “Output volume” to adjust the level. To stop the sound immediately, use “Emergency mute” in the same column. Press a volume value to type a number. Double-click to reset it to 100%.
 
-When the output is muted or the volume is zero, “Muted / 0%” appears next to “Output”. Press it to unmute and, if the volume is 0, to reset it to 100%.
+While muted, “Unmute” appears next to “Output”. Press it to unmute without changing the volume. If the volume is 0%, the output stays silent. Raise “Output volume” gradually to start quietly. Choose “At 0%: reset to 100%” only if you want full volume. Switching uses does not unmute.
 
-“Bypass VST” bypasses only external VSTs; noise reduction and voice shaping continue. It cannot be pressed while audio is stopped or while controls are locked.
+“Bypass VST” bypasses only external VSTs. Noise reduction and voice shaping continue. You can turn bypass off at any time, but you cannot turn it on while audio is stopped or controls are locked.
 
 Press “Lock controls” to stop device and VST setup changes; the button then says “Locked”. While locked, Stop and “Emergency mute” stay available. Press it again to unlock. You cannot lock while audio is stopped.
 
@@ -79,11 +79,15 @@ Press “Lock controls” to stop device and VST setup changes; the button then 
 
 ### Current status (see whether sound is playing) {#music-stage}
 
-Read the top band the same way as for streaming and calls. The audio path shows the playback source and output names joined by an arrow. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. The band has no Voice Check button, and “Voice path” does not appear.
+Read the top band the same way as for streaming and calls. The audio path shows the playback source and output names joined by an arrow. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. The band omits the elapsed timer and Voice Check button, and “Voice path” does not appear. The left rail is “Home”, “Effects” and “Settings”. Ctrl+1–3 open those pages in the same order.
 
-The middle of Home has two columns: “Sound flow” and, only when you have presets, “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
+At the top of Home is the “Sound flow” stage. Normal status and path stay in the top band; the stage header shows only alerts such as “Comparing with original”, “Silent”, or “No playback source or output chosen yet”. The icon buttons on the right are “Connection settings” (opens “Connection” under “Settings”) and “Visuals” (toggles the aurora on the spot). The same toggle is also in “Aurora and waveform visuals” under “General” in “Settings”.
 
-When no sound reaches the playback source for a while, a line under “Sound flow” tells you where to send your player's output (for example: Set your player's output to CABLE Input and sound will arrive.). The device name follows the playback source. It does not appear while sound is arriving, while audio is stopped, or when the playback source is application audio.
+While audio is stopped, and until the first values arrive after start, the stage shows only a calm aurora horizon. When sound is arriving, translucent aurora curtains overlap and move with the relative dynamics of the music, so even loudly mastered tracks still move expressively. After pause, stop, or mute, the curtains fade over about 1.8 seconds. When animation effects are off in Windows, the curtains do not scroll and show only the current level. If you turn “Visuals” off, or turn off “Aurora and waveform visuals” in “General” under “Settings”, the aurora canvas folds away to a single header row. Every control still works.
+
+The middle of Home has two columns: “Presets” on the left, and the “VST” card on the right. In a narrow window they stack in one column. When you use the broadcast mix, the right column also shows “Broadcast mix” and “Finish broadcast audio with VST”.
+
+After a few seconds of silence, a hint appears under the stage. If Auralyn recognizes the virtual cable pair, the hint names the output to select in your player. The hint stays hidden while sound is arriving, while processing is stopped, or when you capture application audio directly.
 
 ### Playback source and output meters (check the level) {#music-meters}
 
@@ -93,25 +97,25 @@ The bar's scale and colors, what appears while stopped, and “A bit low”, “
 
 ### Sound flow {#music-flow}
 
-“Sound flow” overlays the level before and after processing on a single band. The legend reads “Before” and “After”. There is no shaded speech-level range. Do not use it to read your listening level. When it appears and disappears is the same as for [Voice flow](#flow).
+The music stage shows aurora curtains that move with the relative dynamics of the music instead of the voice “Before” and “After” waveform and legend. Do not use it to read your listening level. When visuals are off, the aurora is not shown.
 
 ### Shape the sound (process with a VST) {#music-sound}
 
-Read the “VST” card the same way as [for streaming and calls](#sound). The noise reduction and voice shaping guidance for streaming and calls is not shown.
+Read the “VST” card the same way as [for streaming and calls](#sound). The noise reduction and voice shaping guidance for streaming and calls is not shown. To add or reorder VSTs, open “VST” under “Effects” with “Open Effects”.
 
-“Presets” is a switch-only card: choose with “Choose a preset” and press “Switch”. When there are no presets, the card does not appear. Save, rename and delete presets in “Presets” under “Sound” while using streaming and calls. For listening to music, “Sound” has only “Reduce loud peaks”.
+“Presets” shows preset buttons that switch in one click (the active button is highlighted with a check), “Restore previous”, and “Save & manage”. The card appears even when there are no presets yet. In that case, save the current sound from “Save & manage”. “Save & manage” opens “Presets” under “Effects”, where you can save, rename, duplicate and delete presets. For listening to music, “Effects” lets you switch directly between “VST”, “Reduce loud peaks” and “Presets” from the “Sound path” bar at the top. Music and voice keep separate presets, and switching uses does not mix them.
 
 ### Check the connection (see whether it is connected) {#music-audio-check}
 
-Home for listening to music does not show “Check the connection”. Check the audio path on the top band and the incoming sound on “Playback source” in the right column. To change devices, open “Connection” on the left.
+Home for listening to music does not show “Check the connection”. Check the audio path on the top band, and the incoming sound on “Playback source” in the right column. To change devices, open “Connection” under “Settings”.
 
 ### Controls on the right of the screen (stop or compare the sound) {#music-output}
 
-From the top, the column on the right of the screen shows “Emergency mute”, “Playback source” with “Source volume”, “Output” with “Output volume”, “Bypass VST” and “Lock controls”.
+From the top, the column on the right of the screen shows “Emergency mute”, “Playback source” with “Source volume” (folded while at 100%; press to open), “Output” with “Output volume”, and “Bypass VST”. “Lock controls” for streaming and calls is not shown for listening to music.
 
-“Bypass VST” cannot be pressed while audio is stopped or while controls are locked.
+You can turn bypass off at any time, but you cannot turn it on while audio is stopped.
 
-“Bypass VST” bypasses only VSTs.
+“Bypass VST” bypasses only VSTs. While comparing, the note reads “VST bypassed (peak protection unchanged)”.
 
 ## Related pages {#related}
 

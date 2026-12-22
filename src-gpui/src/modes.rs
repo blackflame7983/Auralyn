@@ -93,7 +93,7 @@ impl ModesPanel {
             modes
                 .preset
                 .as_ref()
-                .map(|name| core_with(lang, keys::MODES_SWITCHING, &[("mode", name)]))
+                .map(|name| switching_label(lang, name))
         } else if modes.phase == "partial" {
             Some(core(lang, keys::MODES_PARTIAL).to_owned())
         } else {
@@ -142,6 +142,14 @@ impl ModesPanel {
     pub fn render_lock(&self, lang: Lang, send: OnCommand) -> Option<impl IntoElement> {
         self.state.as_ref().map(|modes| protect(modes, lang, send))
     }
+}
+
+/// 切り替え中の文言。「直前に戻す」の退避は内部の名前なので、名前の代わりに戻していることを伝える。
+pub fn switching_label(lang: Lang, name: &str) -> String {
+    if name == auralyn_ui_model::profile::BACKUP_NAME {
+        return core(lang, keys::MUSIC_PRESET_RESTORING).to_owned();
+    }
+    core_with(lang, keys::MODES_SWITCHING, &[("mode", &name)])
 }
 
 /// 操作ロック。ロック中は機器や VST の構成を変えられない（停止・緊急ミュートは使える）。説明はツールチップに出す。

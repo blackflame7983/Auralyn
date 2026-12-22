@@ -178,3 +178,72 @@ fn only_part_sets_max_widths_in_px() {
         "color::width の名前か part::columns を使ってください: {offenders:?}"
     );
 }
+
+/// GPUI のプリセット保存は接続設定（`audio_config`）を含めないため、接続込み検査を行う
+/// `capture_current_profile` を直接呼ばない（音楽用途の保存が拒否される再発を防ぐ）。
+#[test]
+fn gpui_does_not_call_capture_current_profile() {
+    let offenders = outside_part(|text| text.contains("capture_current_profile("));
+    assert!(
+        offenders.is_empty(),
+        "src-gpui から capture_current_profile を呼ばないでください: {offenders:?}"
+    );
+}
+
+/// `Level::new` の第3引数は既定位置（目印・ダブルクリック・↶ で戻る先）であり、保存済みの現在値ではない。
+/// 保存済みの音量（`levels.`）を渡すと再起動のたびに 100% に戻らなくなるため、`.set` / `.sync` で反映する。
+#[test]
+fn level_default_is_not_saved_levels() {
+    let offenders = outside_part(|text| {
+        text.lines()
+            .any(|line| line.contains("Level::new(") && line.contains("levels."))
+    });
+    assert!(
+        offenders.is_empty(),
+        "Level::new には既定値（100.0 等）を渡し、保存済みの値は .set() で反映してください: {offenders:?}"
+    );
+}
+
+/// エンジン開始経路は `start_with_asio_recycle` 経由に統一し、ASIO ドライバー側のバッファ変更後に
+/// 古い子プロセスのまま開始失敗する再発を防ぐ。
+#[test]
+fn engine_start_paths_go_through_asio_recycle() {
+    let text =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine/mod.rs"))
+            .expect("src/engine/mod.rs を読めません");
+    let direct_calls: Vec<_> = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| {
+            let trimmed = line.trim();
+            !trimmed.starts_with("//")
+                && (trimmed.contains("input::start(") || trimmed.contains("input::start_trial("))
+        })
+        .map(|(idx, line)| (idx + 1, line.trim().to_string()))
+        .collect();
+    assert_eq!(
+        direct_calls.len(),
+        2,
+        "input::start / input::start_trial は start_with_asio_recycle 内の 2 箇所だけにしてください: {direct_calls:?}"
+    );
+}
+
+/// 接続マップのノードに丸バッジ（`rounded_full`）を増やさないこと、およびホームで正常時非表示
+/// （`HomeMapMode::Hidden => None`）を保つことを静的に検証する。
+#[test]
+fn connection_map_stays_slim_and_hides_healthy_home_banner() {
+    let map_rs =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/connect_map.rs"))
+            .expect("src/connect_map.rs を読めません");
+    assert!(
+        !map_rs.contains("rounded_full"),
+        "接続マップに丸バッジ（rounded_full）を並べないでください"
+    );
+    let view_rs =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view.rs"))
+            .expect("src/view.rs を読めません");
+    assert!(
+        view_rs.contains("HomeMapMode::Hidden => None"),
+        "ホーム画面では HomeMapMode::Hidden のときに None を返して非表示を維持してください"
+    );
+}

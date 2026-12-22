@@ -1,12 +1,17 @@
 //! 画面の振る舞い。描画から独立させ、時刻や入力を引数で受けて `cargo test` だけで確かめる。
 //!
 //! このクレートは GPUI・音声エンジンのどちらにも依存しない。部品（GPUI）はここの結果を描くだけにする。
+pub mod buffer_trial;
 pub mod chain;
+pub mod channel_probe;
 pub mod channel_signal;
 pub mod connect;
+pub mod connect_map;
 pub mod diagnostics;
 pub mod docs;
 pub mod flow;
+pub mod guided_connect;
+pub mod known_good;
 pub mod live_modes;
 pub mod live_output;
 pub mod measurement;
@@ -26,6 +31,7 @@ pub mod scan_folders;
 pub mod scene_routing;
 pub mod scroll;
 pub mod session;
+pub mod settings;
 pub mod setup;
 pub mod shortcuts;
 pub mod slider;

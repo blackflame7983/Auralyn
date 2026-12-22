@@ -188,6 +188,26 @@ pub fn output_tag(muted: bool, volume_zero: bool, output: &Meter) -> Option<Outp
     }
 }
 
+/// 出力の札を1回押して行う操作。ミュートと音量の片方だけを変える（両方を戻すと、意図しない音量が出る）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputRestore {
+    Unmute,
+    /// ミュートを解除しても、出力音量は 0 のまま。
+    UnmuteKeepingZero,
+    /// ミュートしていないときに、出力音量を 0 から 100% に戻す。
+    ResetVolume,
+}
+
+/// 出力の札の操作を決める。ミュートも音量 0 でもなければ、札は押せない（`None`）。
+pub fn output_restore(muted: bool, volume_zero: bool) -> Option<OutputRestore> {
+    match (muted, volume_zero) {
+        (true, false) => Some(OutputRestore::Unmute),
+        (true, true) => Some(OutputRestore::UnmuteKeepingZero),
+        (false, true) => Some(OutputRestore::ResetVolume),
+        (false, false) => None,
+    }
+}
+
 /// 保持が切れたピークを `elapsed` 秒ぶん下げる。目盛りの下端より下は 0 にする。
 fn release(peak: f32, elapsed: f32) -> f32 {
     let db = to_dbfs(peak) - PEAK_RELEASE_DB_PER_SEC * elapsed;
@@ -461,5 +481,22 @@ mod tests {
             Some(OutputTag::Verdict(Verdict::High))
         );
         assert_eq!(output_tag(false, false, &Meter::stopped(now)), None);
+    }
+
+    #[test]
+    fn output_restore_changes_only_one_of_mute_and_volume() {
+        use OutputRestore::{ResetVolume, Unmute, UnmuteKeepingZero};
+        for (muted, volume_zero, expected) in [
+            (false, false, None),
+            (false, true, Some(ResetVolume)),
+            (true, false, Some(Unmute)),
+            (true, true, Some(UnmuteKeepingZero)),
+        ] {
+            assert_eq!(
+                output_restore(muted, volume_zero),
+                expected,
+                "muted={muted} volume_zero={volume_zero}"
+            );
+        }
     }
 }

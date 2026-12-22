@@ -18,6 +18,7 @@ use crate::part::{card, note};
 pub fn render(
     exit: &Exit,
     lang: Lang,
+    music: bool,
     stopped: bool,
     on_choice: impl Fn(Choice, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -79,7 +80,14 @@ pub fn render(
                         )
                     }),
             )
-            .child(note(core(lang, keys::RECOVERY_SAFETY))),
+            .child(note(core(
+                lang,
+                if music {
+                    keys::RECOVERY_SAFETY_MUSIC
+                } else {
+                    keys::RECOVERY_SAFETY
+                },
+            ))),
     )
     .icon(IconName::TriangleAlert)
 }

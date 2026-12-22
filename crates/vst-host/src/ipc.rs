@@ -644,6 +644,13 @@ pub enum Command {
     SetChannelScan {
         active: bool,
     },
+    /// 通過確認テスト（エンジン側独立 −24 dB 一時減衰・TTL エンジン管理）を開始する。
+    StartPassThroughTest {
+        test_id: u64,
+        duration_secs: u32,
+    },
+    /// 通過確認テストを解除する（`muted` や `output_gain` には一切触れない）。
+    CancelPassThroughTest,
     GetRuntimeStats,
     GetFrameTimingTrace {
         #[serde(rename = "expectedEpoch")]
@@ -950,6 +957,12 @@ pub enum EngineEvent {
     },
     // Channel Activity Scan (Up to 32 chans)
     ChannelLevels(Vec<f32>),
+    /// 世代・連番付きのチャンネル探索サンプル（探索有効中は全ゼロ抑止をしない）。
+    ChannelScanSample {
+        generation: u64,
+        seq: u64,
+        peaks: Vec<f32>,
+    },
     /// 同じ試行では、子はこの通知をその試行の最初のレベルより先に送る。
     Started {
         sample_rate: u32,

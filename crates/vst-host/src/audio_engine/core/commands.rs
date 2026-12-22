@@ -37,27 +37,8 @@ impl Engine {
             .input_source
             .as_ref()
             .is_some_and(|s| s.source.purpose() == crate::input_source::Purpose::Music);
-        if music
-            && matches!(
-                &cmd,
-                Command::StartNoiseLearning { .. }
-                    | Command::StartVoiceCheckRecording { .. }
-                    | Command::PlayVoiceCheck { .. }
-                    | Command::NoiseMeasurement {
-                        request: noise_learning::Request::Start { .. }
-                    }
-                    | Command::AutoGain {
-                        request: auto_gain::Request::Begin { .. }
-                    }
-                    | Command::AutoGain {
-                        request: auto_gain::Request::Apply { .. }
-                    }
-                    | Command::SetChannelScan { active: true }
-            )
-        {
-            self.send_error(
-                "音楽の入力では声向けの測定を使用できません。入力の用途を確認してください".into(),
-            );
+        if let Err(error) = self.validate_command_for_input_purpose(&cmd) {
+            self.send_error(error.to_string());
             return;
         }
         if self
@@ -71,7 +52,9 @@ impl Engine {
                         .as_ref()
                         .is_some_and(|s| !s.source.supports_bundle_capture()))
                 || matches!(&cmd, Command::LiveMode { request } if !matches!(request,
-                    crate::audio_engine::live_modes::Request::Snapshot | crate::audio_engine::live_modes::Request::Disarm { .. })))
+                    crate::audio_engine::live_modes::Request::Snapshot
+                    | crate::audio_engine::live_modes::Request::Disarm { .. }
+                    | crate::audio_engine::live_modes::Request::Select { .. })))
         {
             self.send_error("この入力は歌・雑談モードや配信状態の保存に未対応です。音声設定で入力を確認してください".into());
             return;
@@ -521,7 +504,15 @@ impl Engine {
                         self.select_live_mode(crate::audio_engine::live_modes::Mode::Talk)
                     }
                     crate::audio_engine::live_modes::Request::Select { name, config, .. } => {
-                        self.select_live_preset(name, config)
+                        if music {
+                            // 音楽入力では声向け内蔵処理を通さないため、プリセット適用の完了だけを即時反映する。
+                            let running = self.processing_running();
+                            self.live_modes
+                                .select_preset(name, config)
+                                .map(|_| self.live_modes.settle_immediately(running))
+                        } else {
+                            self.select_live_preset(name, config)
+                        }
                     }
                     crate::audio_engine::live_modes::Request::Save { .. }
                     | crate::audio_engine::live_modes::Request::BindProfile { .. }
@@ -607,6 +598,12 @@ impl Engine {
                             .as_ref()
                             .and_then(|d| d.id.clone());
                         self.live_modes.bound = Some(bound);
+                        if self.input_source.as_ref().is_some_and(|s| {
+                            s.source.purpose() == crate::input_source::Purpose::Music
+                        }) {
+                            self.live_modes
+                                .settle_immediately(self.processing_running());
+                        }
                         self.send_response(Response::Started {
                             sample_rate: self.current_sample_rate as u32,
                             buffer_size: self.current_block_size as u32,
@@ -957,10 +954,13 @@ impl Engine {
                     self.send_response(Response::Success);
                 }
             }
-            Command::SetOutputGain { value } => match self.request_output_gain(value) {
-                Ok(()) => self.send_response(Response::Success),
-                Err(e) => self.send_error(e.to_string()),
-            },
+            Command::SetOutputGain { value } => {
+                self.invalidate_pass_through_test();
+                match self.request_output_gain(value) {
+                    Ok(()) => self.send_response(Response::Success),
+                    Err(e) => self.send_error(e.to_string()),
+                }
+            }
             Command::SetInputChannels { left, right } => {
                 let Some([left, right]) = requested_channels(
                     self.current_host_is_asio,
@@ -987,7 +987,20 @@ impl Engine {
                 self.send_response(Response::Success);
             }
             Command::SetChannelScan { active } => {
+                // 音楽用途では入力音量 0% でも到達信号を正しく観測できるよう前段ピークを使う。
+                self.scan_control.set_pre_gain(music);
                 self.set_channel_scan(active);
+                self.send_response(Response::Success);
+            }
+            Command::StartPassThroughTest {
+                test_id,
+                duration_secs,
+            } => match self.start_pass_through_test_internal(test_id, duration_secs) {
+                Ok(()) => self.send_response(Response::Success),
+                Err(e) => self.send_error(e.to_string()),
+            },
+            Command::CancelPassThroughTest => {
+                self.invalidate_pass_through_test();
                 self.send_response(Response::Success);
             }
             Command::StartVoiceCheckRecording { max_ms } => {
@@ -1368,4 +1381,38 @@ impl Engine {
             level_db,
         }
     }
+    /// 入力用途に応じたコマンド実行可否を検証する。
+    /// `Command::SetChannelScan` は音楽鑑賞のチャンネル探索でも使用するため許可する。
+    pub(super) fn validate_command_for_input_purpose(&self, cmd: &Command) -> Result<()> {
+        let music = self
+            .input_source
+            .as_ref()
+            .is_some_and(|s| s.source.purpose() == crate::input_source::Purpose::Music);
+        if music && is_voice_only_measurement_command(cmd) {
+            anyhow::bail!(
+                "音楽の入力では声向けの測定を使用できません。入力の用途を確認してください"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// 音楽用途（`Purpose::Music`）では使用を禁止する声専用の測定・自動調整コマンドかを判定する。
+/// `Command::SetChannelScan` は音楽鑑賞のチャンネル探索にも使うため対象外。
+pub(super) fn is_voice_only_measurement_command(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::StartNoiseLearning { .. }
+            | Command::StartVoiceCheckRecording { .. }
+            | Command::PlayVoiceCheck { .. }
+            | Command::NoiseMeasurement {
+                request: noise_learning::Request::Start { .. }
+            }
+            | Command::AutoGain {
+                request: auto_gain::Request::Begin { .. }
+            }
+            | Command::AutoGain {
+                request: auto_gain::Request::Apply { .. }
+            }
+    )
 }

@@ -1,14 +1,17 @@
 //! 右の列：緊急ミュート・入力・出力・聴き比べのメーターと操作。
 
 use super::*;
+use auralyn_ui_model::meter::OutputRestore;
 use auralyn_ui_model::session::CompareBlocker;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Selectable as _};
+use gpui_kit::component::Selectable as _;
 
 impl MainView {
-    fn render_mute(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_mute(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let muted = self.muted;
+        // 使い道の切り替え中は解除できない。
+        let held = muted && matches!(self.change, Switch::Waiting(_));
         div()
             .id("emergency-mute")
             .role(Role::Button)
@@ -32,7 +35,7 @@ impl MainView {
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(color::foreground())
-            .cursor_pointer()
+            .when(!held, |this| this.cursor_pointer())
             .map(|this| {
                 if muted {
                     this.bg(color::destructive_soft()).shadow(vec![BoxShadow {
@@ -48,7 +51,10 @@ impl MainView {
                 }
             })
             .focus_visible(|style| style.border_color(color::primary()))
-            .on_click(cx.listener(|this, _, _, _| this.toggle_mute()))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.press_emergency();
+                cx.notify();
+            }))
             .child(core(lang, keys::EMERGENCY))
             .when(muted, |this| {
                 this.child(
@@ -62,12 +68,28 @@ impl MainView {
             })
     }
 
-    fn render_input(&self) -> impl IntoElement {
+    fn render_input(&self, cx: &App) -> impl IntoElement {
         let lang = self.lang;
+        // 初回はまだ動いている接続がないので、今選んでいる用途に見出しを合わせる。
+        let music = if !self.first_run {
+            self.music
+        } else if self.showing_connect() {
+            self.connect.chosen_purpose(cx) == Purpose::Music
+        } else {
+            self.setup.goal().purpose() == Purpose::Music
+        };
+        let gain_label = core(
+            lang,
+            if music {
+                keys::SOURCE_VOLUME
+            } else {
+                keys::MIC_VOLUME
+            },
+        );
         section()
             .child(heading(core(
                 lang,
-                if self.music {
+                if music {
                     keys::SOURCE_HEADING
                 } else {
                     keys::MIC
@@ -77,18 +99,42 @@ impl MainView {
                 this.child(device(name))
             })
             .child(meter_bar("input-meter", &self.input, lang))
-            .child(volume(
-                &self.input_gain,
-                core(
-                    lang,
-                    if self.music {
-                        keys::SOURCE_VOLUME
-                    } else {
-                        keys::MIC_VOLUME
-                    },
-                ),
-                lang,
-            ))
+            .map(|this| {
+                if !music {
+                    return this.child(volume(&self.input_gain, gain_label, lang));
+                }
+                // 音楽鑑賞では主に「出力音量」を操作するため、VST 前の入力音量は 100% のあいだ畳み、
+                // 100% 以外の値または利用者が開いたときだけスライダーを出す。
+                let open = self.input_gain_fold.is_open() || self.input_gain.value(cx) != 100.0;
+                this.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(crate::part::disclosure(
+                            "source-gain-fold",
+                            &self.input_gain_fold,
+                            open,
+                            gain_label,
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(color::muted())
+                                .child(gain_label)
+                                .child(crate::part::percent(self.input_gain.value(cx))),
+                            cx,
+                        ))
+                        .child(crate::part::Unfold::new(
+                            "source-gain-body",
+                            &self.input_gain_fold,
+                            open,
+                            rems(0.25),
+                            volume(&self.input_gain, gain_label, lang),
+                        )),
+                )
+            })
     }
 
     fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -96,14 +142,15 @@ impl MainView {
         let stopped = self.output.state() == MeterState::Stopped;
         let volume_zero = self.output_gain.value(cx) == 0.0;
         let tag = meter::output_tag(self.muted, volume_zero, &self.output);
-        let hint = core(
-            lang,
-            if self.muted {
-                keys::UNMUTE
-            } else {
-                keys::RESET_TO_100
-            },
-        );
+        // 札の字と、ツールチップ・読み上げの文。札の字は読み上げの文に含める。
+        let restore = meter::output_restore(self.muted, volume_zero).map(|restore| {
+            let (label, hint) = match restore {
+                OutputRestore::Unmute => (keys::UNMUTE, keys::UNMUTE),
+                OutputRestore::UnmuteKeepingZero => (keys::UNMUTE, keys::UNMUTE_KEEPS_ZERO),
+                OutputRestore::ResetVolume => (keys::RESET_FROM_ZERO, keys::RESET_FROM_ZERO),
+            };
+            (restore, core(lang, label), core(lang, hint))
+        });
         section()
             .child(
                 div()
@@ -114,22 +161,42 @@ impl MainView {
                     .min_h(px(22.))
                     .child(heading(core(lang, keys::OUTPUT_HEADING)))
                     .map(|this| match tag {
-                        Some(OutputTag::Muted) => this.child(
-                            // 押すと音を戻す入口：ミュート中なら解除し、音量 0 なら 100% に戻す（両方なら両方）。
-                            crate::part::alert_pill("output-muted", core(lang, keys::OUTPUT_MUTED))
-                                .aria_label(hint)
-                                .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if this.muted {
-                                        this.toggle_mute();
-                                    }
-                                    if volume_zero {
-                                        this.output_gain.reset(window, cx);
-                                    }
-                                    cx.notify();
-                                }))
-                                .ml_auto(),
-                        ),
+                        // 押すと音を戻す入口。1回で変えるのはミュートか音量の片方だけ。
+                        Some(OutputTag::Muted) => {
+                            this.when_some(restore, |this, (restore, label, hint)| {
+                                this.child(
+                                    crate::part::alert_pill(
+                                        if restore == OutputRestore::ResetVolume {
+                                            "output-reset-volume"
+                                        } else {
+                                            "output-muted"
+                                        },
+                                        label,
+                                    )
+                                    .aria_label(hint)
+                                    .tooltip(move |window, cx| Tooltip::new(hint).build(window, cx))
+                                    .on_click(cx.listener(
+                                        move |this, event: &ClickEvent, window, cx| {
+                                            // 解除の直後に同じ場所の札が音量の操作へ替わるので、2回目以降の連打は受けない。
+                                            if event.click_count() > 1 {
+                                                return;
+                                            }
+                                            match restore {
+                                                OutputRestore::Unmute
+                                                | OutputRestore::UnmuteKeepingZero => {
+                                                    this.engine.send(Command::SetMute(false))
+                                                }
+                                                OutputRestore::ResetVolume => {
+                                                    this.output_gain.reset(window, cx)
+                                                }
+                                            }
+                                            cx.notify();
+                                        },
+                                    ))
+                                    .ml_auto(),
+                                )
+                            })
+                        }
                         Some(OutputTag::Verdict(verdict)) => {
                             let (text, dot) = match verdict {
                                 Verdict::High => (core(lang, keys::LEVEL_HIGH), color::warning()),
@@ -195,6 +262,8 @@ impl MainView {
                 CompareBlocker::Stopped => keys::REASON_START_AUDIO,
                 CompareBlocker::Locked => keys::REASON_LOCKED,
             });
+        // 音楽を聴くときは、比較中の下の文を音楽向けにする（ボタン名は DESIGN 2.5 に従い固定）。
+        let original = self.music && bypassed;
         div()
             .flex()
             .flex_col()
@@ -202,17 +271,21 @@ impl MainView {
             .child(
                 Button::new("compare")
                     .label(core(lang, keys::COMPARE))
+                    .icon(IconName::Headphones)
                     .outline()
                     .selected(bypassed)
                     .toggled(bypassed)
                     .disabled(blocker.is_some())
                     .w_full()
+                    .when(bypassed, |this| this.border_color(color::warning()))
                     .on_click(cx.listener(move |this, _, _, _| {
                         this.engine.send(Command::SetBypass(!bypassed));
                     })),
             )
             .map(|this| {
-                let text = if bypassed {
+                let text = if original {
+                    Some(keys::MUSIC_COMPARE_ON)
+                } else if bypassed {
                     Some(keys::COMPARE_ON)
                 } else {
                     blocker
@@ -222,7 +295,8 @@ impl MainView {
                     div()
                         .min_h(px(COMPARE_NOTE_HEIGHT))
                         .line_height(px(COMPARE_NOTE_HEIGHT))
-                        .truncate()
+                        // 音楽向けの文は、全文が読めるよう折り返す。
+                        .when(!original, |this| this.truncate())
                         .text_xs()
                         .text_color(color::muted())
                         .children(text.map(|key| core(lang, key))),
@@ -238,18 +312,21 @@ impl MainView {
             .gap_3()
             .p_3()
             .child(self.render_mute(cx))
-            .child(self.render_input())
+            .child(self.render_input(cx))
             .child(self.render_output(cx))
             .child(self.render_compare(cx))
-            .children(self.modes.render_lock(lang, {
-                let entity = cx.entity();
-                Rc::new(move |command, cx| {
-                    entity.update(cx, |this, cx| {
-                        this.send(command);
-                        cx.notify();
+            // 「操作をロック」（本番保護）は配信・通話向けのため、音楽鑑賞ではロック中でない限り出さない。
+            .when(!self.music || self.modes.armed(), |this| {
+                this.children(self.modes.render_lock(lang, {
+                    let entity = cx.entity();
+                    Rc::new(move |command, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.send(command);
+                            cx.notify();
+                        })
                     })
-                })
-            }));
+                }))
+            });
         crate::part::scroll_y(
             &self.safety_scroll,
             div()

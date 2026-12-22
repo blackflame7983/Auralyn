@@ -1,9 +1,10 @@
 //! 窓の中身。左にレール（行き先）、中央に先頭の帯と行き先の画面、右に本番中の操作の列（DESIGN.md 10.3）。
+//! 声は5画面（ホーム・音づくり・VST・接続・設定）、音楽鑑賞は3画面（ホーム・エフェクト・設定）。
 //! 右の列は DESIGN.md 10.3・10.6 の並びと規則に合わせる。
 //! 上から、緊急ミュート、入力（見出し・機器名・横メーター・マイク音量）、出力（一言・ミュートの札・機器名・ピーク・出力音量）、
 //! VSTを外して比較。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -14,17 +15,27 @@ use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::select::{SearchableVec, SelectEvent};
 use gpui_kit::component::slider::SliderEvent;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use auralyn_core::design::Theme;
+use auralyn_core::route_eval::{
+    evaluate_active_route, ActiveRouteInput, DiagnosticCode, InputSignalState,
+};
+use auralyn_core::routing::{EndpointDirection, EndpointId, EndpointState, EnvironmentSnapshot};
+use auralyn_core::stability::{diagnose_stability, next_buffer_step, StabilitySnapshot};
 
 use crate::color;
-use crate::connect::ConnectPage;
+use crate::connect::{ConnectPage, RestartNote};
+use crate::connect_assist::{
+    AssistAction, AssistTick, ConnectAssist, RouteKey, StartContext, VerifyContext,
+};
+use crate::connect_map;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
-    Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, StartWith,
+    Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, ProfileFile, StartWith,
+    SwitchFailure,
 };
 use crate::frame_stats::FrameStats;
 use crate::home;
@@ -41,25 +52,36 @@ use crate::prep::{Goto, PrepPanel};
 use crate::presets::PresetsPanel;
 use crate::recovery;
 use crate::scenes::ScenePanel;
-use crate::settings::{self, Section};
+use crate::settings;
 use crate::setup::SetupPanel;
 use crate::shell::{self, Page};
-use crate::sound::{Part, SoundPage};
+use crate::sound::{EffectPart, Part, SoundPage};
 use crate::theme_file;
 use crate::voice::VoicePanel;
 use crate::vst::VstPage;
+use auralyn_ui_model::buffer_trial::{
+    trial_start, BufferTrialSession, TrialFailure, TrialPhase, TrialTickInput,
+};
 use auralyn_ui_model::chain::{self, Reductions};
 use auralyn_ui_model::channel_signal::Signal;
-use auralyn_ui_model::connect::{Input, Purpose, SYSTEM_ROUTING};
+use auralyn_ui_model::connect::{
+    band_action, switch_allows, BandAction, Input, PrimaryStart, Purpose, Switch, SYSTEM_ROUTING,
+};
+use auralyn_ui_model::connect_map::{
+    build_connection_map, ConnectionMapModel, HomeMapMode, MapContext, MapNodeAction,
+};
 use auralyn_ui_model::diagnostics::{self, Stats};
 use auralyn_ui_model::flow::Flow;
+use auralyn_ui_model::guided_connect::{CandidateStart, ConnectSide, ManualStart, SidePick};
 use auralyn_ui_model::measurement;
 use auralyn_ui_model::meter::{self, Meter, OutputTag, State as MeterState, Verdict};
+use auralyn_ui_model::music::{home_focus, should_auto_start, AuroraState, AutoStart, HomeFocus};
 use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Exit};
 use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
+use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
 
@@ -73,26 +95,56 @@ const PEAK_POLL: Duration = Duration::from_millis(500);
 const LIVE_POLL: Duration = Duration::from_secs(1);
 /// Windows の「アニメーション効果」を読み直す間隔。gpui-base は Windows では変更を知らせない。
 const MOTION_POLL: Duration = Duration::from_secs(1);
+/// 音楽鑑賞の「設定 ＞ 接続」を開いている間、接続マップの環境スナップショットを更新する間隔。
+const ENV_DIAG_POLL: Duration = Duration::from_secs(3);
+/// バッファ段階試行の計測中に稼働統計を読み直す間隔。
+const TRIAL_STATS_POLL: Duration = Duration::from_secs(2);
+/// 音楽鑑賞の通常稼働中に音切れ警告を監視する間隔（M5）。
+const STABILITY_WATCH_POLL: Duration = Duration::from_secs(30);
 /// 右の列の幅（`src/index.css` の `--safety-column-width`）。
 pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
-/// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか。
+/// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか、
+/// `allow_missing` は「VSTの画面へ」と、読めていないVSTを除いた開始を添えるか、`recovery` は立て直しの操作。
 #[derive(Clone)]
 struct Message {
     text: String,
     detail: Option<String>,
     connect: bool,
+    allow_missing: bool,
+    recovery: Option<Recovery>,
+}
+
+/// お知らせに添える立て直しの操作。
+#[derive(Clone)]
+enum Recovery {
+    /// VST の画面を開けなかった。「VSTの画面へ」と、通している VST ならその ID を切る操作を添える。
+    Editor(Option<String>),
+    /// 音声が途切れた。止まっている間は、同じ設定で再開する操作を添える。
+    Resume,
+    /// 直近の遅着・音切れ警告が出た。「改善案を見る」で、設定の接続の「音切れの改善」へ移る。
+    Stability,
 }
 
 pub struct MainView {
     engine: Engine,
-    desktop: Desktop,
+    desktop: Rc<RefCell<Desktop>>,
+    change: Switch,
+    /// 初回セットアップで使い道（音楽・声）を切り替えたときに、切替先へ引き継ぐ選択。
+    setup_goal: Option<auralyn_ui_model::setup::Goal>,
+    next_draft: Option<auralyn_ui_model::connect::Saved>,
+    /// 読めていない VST があって断られた開始（内側の `None` は保存した入出力）。除いて始めるときに送り直す。
+    missing_start: Option<Option<StartWith>>,
     lang: Lang,
     page: Page,
     /// 画面を開いた回数。変わるたびに中身を不透明度だけで短く出し（`part::fade`）、送り位置を先頭へ戻す（`turn_page`）。
     page_epoch: u64,
     /// 中央の列と右の列の送り位置（続きの印に使う）。
     page_scroll: ScrollHandle,
+    /// 音楽鑑賞の接続の「かんたん｜詳細設定」の切り替え。詳細設定で続けるときに、ここまで送る。
+    manual_anchor: ScrollAnchor,
+    /// 音楽鑑賞の接続の「音切れの改善」。お知らせの「改善案を見る」で、ここまで送る。
+    trial_anchor: ScrollAnchor,
     safety_scroll: ScrollHandle,
     /// 行き先（レール）を替えた回数。子の列を出し直すのに使う。
     page_opened: u64,
@@ -100,6 +152,10 @@ pub struct MainView {
     settings_section: Section,
     /// 音づくりの中で開いている行き先。窓を閉じるまで覚え、保存しない。
     sound_part: Part,
+    /// 音楽鑑賞の「エフェクト」の中で開いている行き先。同じく保存しない。
+    effect_part: EffectPart,
+    /// オーロラと波形の演出を出す（`visuals_file`）。音楽鑑賞のホームだけに効く。
+    visuals_enabled: bool,
     phase: Phase,
     muted: bool,
     bypassed: bool,
@@ -111,6 +167,18 @@ pub struct MainView {
     /// 加工後（出力音量・ピーク保護・ミュートの前）。音の流れの帯だけが使う。
     processed: Meter,
     flow: Flow,
+    /// 音楽鑑賞のホームの多層オーロラと余韻。
+    aurora: AuroraState,
+    /// オーロラを最後に進めた時刻。
+    aurora_at: Instant,
+    /// 音楽鑑賞で起動したときに音声を自動で始める（`autostart_file`）。
+    auto_start_music: bool,
+    /// この画面を開いた時点の自動開始の設定。開いたあとに入れても、効くのは次に起動したとき。
+    auto_start_at_launch: bool,
+    /// 自動開始の判断を済ませた。手で始めた・止めたあとや、使い道の切り替えのあとは始めない。
+    auto_start_attempted: bool,
+    /// プリセットの適用を頼んで、結果を待っている。待つ間は切り替えを重ねて押させない。
+    applying_preset: bool,
     /// 声の通り道の各段が下げた量。
     reductions: Reductions,
     level_seq: u64,
@@ -129,6 +197,16 @@ pub struct MainView {
     channel_heard: Vec<usize>,
     /// 動いている接続が ASIO の機器なら、その入力のペア（開始の知らせで受ける）。
     asio_pair: Option<[usize; 2]>,
+    /// 実際に開始されたバッファサイズ・サンプルレート（ASIO 固定バッファ照合・段階試行に使う）。
+    actual_buffer_size: Option<u32>,
+    actual_sample_rate: Option<u32>,
+    /// 音楽鑑賞の非永続バッファ段階試行セッション。
+    buffer_trial: BufferTrialSession,
+    /// 「音切れの改善」の開閉（普段は畳む）。
+    trial_fold: crate::part::Fold,
+    trial_stats_polled: Instant,
+    stability_watch_polled: Instant,
+    stability_warned: bool,
     /// 入力のペアを替えて始め直している。途中の止まった知らせでは止まった表示にしない。
     restarting: bool,
     /// 音声が始まった時刻（帯の経過時間）。入力のペアを替えて始め直しても続ける。
@@ -138,15 +216,27 @@ pub struct MainView {
     /// 窓をトレイへ隠している。隠れている間はメーターを計算しない（DESIGN.md 10.6）。
     hidden: Rc<Cell<bool>>,
     input_gain: crate::part::Level,
+    /// 音楽鑑賞で「再生元の音量」（VST 前の入力音量）を畳んでおく開閉状態。
+    input_gain_fold: crate::part::Fold,
     output_gain: crate::part::Level,
     /// 表示言語を保存するフォルダ。
     config_dir: PathBuf,
+    /// 音楽鑑賞の非同期環境観測ワーカー（UI スレッドをブロックしない）。
+    env_diag: vst_host_lib::environment_diag::EnvironmentDiagWorker,
+    env_diag_pending: bool,
+    env_diag_polled: Instant,
+    /// 音楽鑑賞の 3 ステップ接続案内・通過確認・チャンネル探索・LKG 差分復旧。
+    connect_assist: ConnectAssist,
+    /// 音楽鑑賞の接続で出している側（かんたん・詳細設定）。アプリを閉じるまで覚え、保存しない。
+    connect_side: SidePick,
     /// スキャンで見つかった VST（届いた順）。追加の候補は、最近足したものを先頭にして入れる。
     candidates: Vec<Candidate>,
     /// 最近足した VST の場所（新しい順、`recent_file`）。
     recent: Vec<String>,
     /// 足したので、次に並びが届いたら候補を並べ直す（送るときは窓に触れないため）。
     resort: bool,
+    /// お気に入りの VST の場所（`favorite_file`）。使い道で分けない。
+    favorites: Vec<String>,
     connect: ConnectPage,
     vst: VstPage,
     scan_folders: crate::vst_folders::ScanFolders,
@@ -155,7 +245,7 @@ pub struct MainView {
     /// 保存した接続の入力がアプリの音声（再生元の案内を出さない）。
     from_app: bool,
     source_hint: auralyn_ui_model::music::SourceHint,
-    /// 音楽の再生元から音が届かない状態が続いている。
+    /// ホームに再生元の案内を出す。
     show_source_hint: bool,
     presets: PresetsPanel,
     voice: VoicePanel,
@@ -171,8 +261,12 @@ pub struct MainView {
     /// 設定の画面の稼働統計。`None` は読めていない・読めなかった。
     stats: Option<Stats>,
     mix_stats: diagnostics::Mix,
+    /// 音楽鑑賞の稼働統計の開閉（普段は畳む）。
+    diag_fold: crate::part::Fold,
     /// 配信ミックスの診断の開閉（普段は畳む）。
     mix_diag_fold: crate::part::Fold,
+    /// 音楽鑑賞の「言葉の意味」の開閉（普段は畳む）。
+    terms_fold: crate::part::Fold,
     /// 読み込みを止めた VST のリセットの直前の結果（失敗なら理由。スキャン中は断られる）。
     cleared: Option<Result<(), String>>,
     sound: SoundPage,
@@ -198,9 +292,48 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let desktop = Rc::new(RefCell::new(Desktop::new(lang, &config_dir)));
+        let hidden = Rc::new(Cell::new(false));
+        if desktop.borrow().tray_error.is_none() {
+            let hidden = hidden.clone();
+            window.on_window_should_close(cx, move |window, cx| {
+                crate::part::finish_moving(window, cx);
+                desktop::set_shown(window, false);
+                hidden.set(true);
+                false
+            });
+        }
+        cx.observe_window_appearance(window, |_, window, _| {
+            window.on_next_frame(|window, _| {
+                desktop::set_dark_title(window, color::theme() != Theme::Light)
+            });
+        })
+        .detach();
+        Self::session(engine, lang, config_dir, desktop, hidden, window, cx)
+    }
+
+    fn session(
+        engine: Engine,
+        lang: Lang,
+        config_dir: PathBuf,
+        shared: Rc<RefCell<Desktop>>,
+        hidden: Rc<Cell<bool>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let auto_start_music = crate::autostart_file::load(&config_dir);
+        let music = engine.workspace.purpose == Purpose::Music;
+        let levels = engine.workspace.levels;
         desktop::set_dark_title(window, color::theme() != Theme::Light);
         let input_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        let input_gain_fold = crate::part::Fold::default();
+        if (levels.input - 1.0).abs() > f32::EPSILON {
+            input_gain_fold.set(true);
+        }
         let output_gain = crate::part::Level::new(cx, (0.0, 200.0, 1.0), 100.0);
+        // 既定位置（目印・ダブルクリック・↶ で戻る先）は常に 100% に保ち、保存済みの値だけを初期位置に反映する。
+        input_gain.set(levels.input * 100.0, window, cx);
+        output_gain.set(levels.output * 100.0, window, cx);
         cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             this.engine.send(Command::SetInputGain(value.end() / 100.0));
@@ -208,12 +341,18 @@ impl MainView {
         .detach();
         cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+            this.interrupt_pass_through_now();
             this.engine
                 .send(Command::SetOutputGain(value.end() / 100.0));
         })
         .detach();
-        let connect = ConnectPage::new(lang, window, cx);
-        let setup = SetupPanel::new(window, cx);
+        let mut connect = ConnectPage::new(lang, window, cx);
+        let mut setup = SetupPanel::new(window, cx);
+        if music {
+            setup.set_goal(auralyn_ui_model::setup::Goal::Music, window, cx);
+            connect.handoff.pick(Purpose::Music);
+            connect.handoff.follow_link();
+        }
         for state in [&setup.input, &setup.output] {
             cx.subscribe(
                 state,
@@ -221,11 +360,13 @@ impl MainView {
             )
             .detach();
         }
-        cx.subscribe(
-            &connect.output_mode,
-            |_, _, _: &SelectEvent<Vec<SharedString>>, cx| cx.notify(),
-        )
-        .detach();
+        for state in connect.detail_choices() {
+            cx.subscribe(state, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
+                this.connect.edited();
+                cx.notify();
+            })
+            .detach();
+        }
         let vst = VstPage::new(window, cx);
         let scan_folders = crate::vst_folders::ScanFolders::new(&config_dir, window, cx);
         cx.subscribe_in(
@@ -241,7 +382,7 @@ impl MainView {
             },
         )
         .detach();
-        let presets = PresetsPanel::new(window, cx);
+        let presets = PresetsPanel::new(music, window, cx);
         cx.subscribe(&presets.name, |this, _, event: &InputEvent, cx| {
             if let InputEvent::PressEnter { .. } = event {
                 if let Some(command) = this.presets.save(cx) {
@@ -295,7 +436,18 @@ impl MainView {
             &connect.host,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.app_edited();
                 this.connect.fill(window, cx);
+                cx.notify();
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &connect.purpose,
+            window,
+            |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.handoff.clear();
+                this.connect.purpose_changed(window, cx);
                 cx.notify();
             },
         )
@@ -304,6 +456,7 @@ impl MainView {
             &connect.source,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.app_edited();
                 this.connect.devices_changed(window, cx);
                 // アプリの音声を選んだら、一覧をすぐ読む。
                 if this.connect.uses_app(cx) {
@@ -317,16 +470,29 @@ impl MainView {
             &connect.app,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
+                this.connect.app_edited();
                 this.connect.app_changed(window, cx);
                 cx.notify();
             },
         )
         .detach();
-        for state in [&connect.input, &connect.output] {
+        cx.subscribe(
+            &connect.route,
+            |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
+                this.connect.app_edited();
+                cx.notify();
+            },
+        )
+        .detach();
+        for (state, is_input) in [(&connect.input, true), (&connect.output, false)] {
             cx.subscribe_in(
                 state,
                 window,
-                |this, _, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                move |this, _, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                    this.connect.edited();
+                    if is_input {
+                        this.connect.picks.input_picked();
+                    }
                     this.connect.devices_changed(window, cx);
                     cx.notify();
                 },
@@ -344,16 +510,10 @@ impl MainView {
             },
         )
         .detach();
-        // Windows の明暗が変わると、GPUI は外観の知らせのあとでタイトルバーを OS の明暗に塗り直すので、次の描画でテーマの明暗に戻す。
-        cx.observe_window_appearance(window, |_, window, _| {
-            window.on_next_frame(|window, _| {
-                desktop::set_dark_title(window, color::theme() != Theme::Light)
-            });
-        })
-        .detach();
         // 最初はホームを出すので、配信ミックスに要るもの（機器・配信用の出力・ミックスとミックス後の VST の状態）を読んでおく。
         for command in [
             Command::ListDevices,
+            Command::ListProfiles,
             Command::LiveOutput(None),
             Command::Mix(MixAction::Read),
             Command::PostMix(PostAction::Read, None),
@@ -372,27 +532,20 @@ impl MainView {
             }
         });
         let now = Instant::now();
-        let desktop = Desktop::new(lang, &config_dir);
+        let desktop = shared.borrow();
         let obs = ObsPanel::new(
-            &config_dir,
+            if music {
+                &engine.workspace.dir
+            } else {
+                &config_dir
+            },
             engine.sender(),
             engine.timing.clone(),
             window,
             cx,
         );
-        let scenes = ScenePanel::new(&config_dir, window, cx);
-        let prep = PrepPanel::new(&config_dir, window, cx);
-        // 窓の × ではトレイへ隠し、音は止めない。トレイが無ければ戻す手段が無いので、閉じて終わる。
-        let hidden = Rc::new(Cell::new(false));
-        if desktop.tray_error.is_none() {
-            let hidden = hidden.clone();
-            window.on_window_should_close(cx, move |window, cx| {
-                crate::part::finish_moving(window, cx);
-                desktop::set_shown(window, false);
-                hidden.set(true);
-                false
-            });
-        }
+        let scenes = ScenePanel::new(&engine.workspace.dir, window, cx);
+        let prep = PrepPanel::new(&engine.workspace.dir, window, cx);
         if let Some(error) = &desktop.tray_error {
             log::warn!("トレイを作れません: {error}");
         }
@@ -409,54 +562,79 @@ impl MainView {
                 "{}: {error}",
                 core(lang, keys::SHORTCUTS_UNREADABLE)
             )),
-            None => desktop
-                .shortcut_failed()
-                .then(|| core(lang, keys::HOTKEY_FAILED).to_owned()),
+            None => desktop.shortcut_failed().then(|| {
+                core(
+                    lang,
+                    if music {
+                        keys::HOTKEY_FAILED_MUSIC
+                    } else {
+                        keys::HOTKEY_FAILED
+                    },
+                )
+                .to_owned()
+            }),
         }
         .map(|text| Message {
             text,
             detail: None,
             connect: false,
+            allow_missing: false,
+            recovery: None,
         });
+        drop(desktop);
         let hotkeys = Hotkeys::new(lang, window, cx);
         let hotkeys_blur = cx.on_blur(&hotkeys.focus, window, |this, _, cx| {
-            this.hotkeys.cancel(&mut this.desktop);
+            this.hotkeys.cancel(&mut this.desktop.borrow_mut());
             cx.notify();
         });
         // 取得中に窓が隠れた・ほかへ移ったら取り消す（登録を外したままにしない）。
         let hotkeys_away = cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
-                this.hotkeys.cancel(&mut this.desktop);
+                this.hotkeys.cancel(&mut this.desktop.borrow_mut());
                 cx.notify();
             }
         });
-        // 上のお知らせを Esc で閉じる。部品（選ぶ欄・小窓・値の欄・キーの取得）が受けた Esc は、伝わらないのでここへ来ない。
+        // 使い道の切り替えの確認を Esc で取り消す。上のお知らせも Esc で閉じる。部品（選ぶ欄・小窓・値の欄・キーの取得）が受けた Esc は、伝わらないのでここへ来ない。
         // 根の要素の key_down では、何にもフォーカスが無いとき届かないので、キーの観察で拾う。
         let notice_esc = cx.observe_keystrokes(|this, event, window, cx| {
             let key = &event.keystroke;
             if event.action.is_none()
                 && key.key == "escape"
                 && !key.modifiers.modified()
-                && this.message.is_some()
                 && !window.has_active_dialog(cx)
             {
-                this.message = None;
+                if matches!(this.change, Switch::Confirm(_)) {
+                    this.change.cancel();
+                } else if this.message.is_some() {
+                    this.close_message();
+                } else {
+                    return;
+                }
                 cx.notify();
             }
         });
-        Self {
+        let page_scroll = ScrollHandle::default();
+        let mut view = Self {
             engine,
-            desktop,
+            desktop: shared,
+            change: Switch::Idle,
+            setup_goal: None,
+            next_draft: None,
+            missing_start: None,
             lang,
             page: Page::Home,
             page_epoch: 0,
-            page_scroll: ScrollHandle::default(),
+            manual_anchor: ScrollAnchor::for_handle(page_scroll.clone()),
+            trial_anchor: ScrollAnchor::for_handle(page_scroll.clone()),
+            page_scroll,
             safety_scroll: ScrollHandle::default(),
             page_opened: 0,
-            settings_section: Section::default(),
+            settings_section: Section::first(music),
             sound_part: Part::default(),
+            effect_part: EffectPart::default(),
+            visuals_enabled: crate::visuals_file::load(&config_dir),
             phase: Phase::LAUNCH,
-            muted: false,
+            muted: levels.muted,
             bypassed: false,
             input_name: None,
             output_name: None,
@@ -465,6 +643,12 @@ impl MainView {
             output: Meter::stopped(now),
             processed: Meter::stopped(now),
             flow: Flow::default(),
+            aurora: AuroraState::new(),
+            aurora_at: now,
+            auto_start_music,
+            auto_start_at_launch: auto_start_music,
+            auto_start_attempted: false,
+            applying_preset: false,
             reductions: Reductions::default(),
             level_seq: 0,
             peak_polled: now,
@@ -475,20 +659,34 @@ impl MainView {
             channel_signal: Signal::default(),
             channel_heard: Vec::new(),
             asio_pair: None,
+            actual_buffer_size: None,
+            actual_sample_rate: None,
+            buffer_trial: BufferTrialSession::default(),
+            trial_fold: Default::default(),
+            trial_stats_polled: now,
+            stability_watch_polled: now,
+            stability_warned: false,
             restarting: false,
             running_since: None,
             elapsed_shown: None,
             hidden,
             input_gain,
+            input_gain_fold,
             output_gain,
             candidates: Vec::new(),
             recent: crate::recent_file::load(&config_dir),
             resort: false,
+            favorites: crate::favorite_file::load(&config_dir),
+            connect_assist: ConnectAssist::new(&config_dir, music),
+            connect_side: SidePick::default(),
+            env_diag: vst_host_lib::environment_diag::EnvironmentDiagWorker::new(),
+            env_diag_pending: false,
+            env_diag_polled: now,
             config_dir,
             connect,
             vst,
             scan_folders,
-            music: false,
+            music,
             from_app: false,
             source_hint: Default::default(),
             show_source_hint: false,
@@ -503,7 +701,9 @@ impl MainView {
             recovery: None,
             stats: None,
             mix_stats: diagnostics::Mix::default(),
+            diag_fold: Default::default(),
             mix_diag_fold: Default::default(),
+            terms_fold: Default::default(),
             cleared: None,
             sound,
             obs,
@@ -515,7 +715,11 @@ impl MainView {
             _notice_esc: notice_esc,
             _ticker: ticker,
             frame_stats: FrameStats::from_env(now),
+        };
+        if music {
+            view.refresh_environment(false);
         }
+        view
     }
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -531,12 +735,12 @@ impl MainView {
             self.elapsed_shown = elapsed;
             changed = true;
         }
-        if let Some(scene) = self.obs.take_scene() {
+        if let Some(scene) = self.obs.take_scene().filter(|_| !self.music) {
             if let Some(name) = self.scenes.action(&scene) {
                 self.engine.send(Command::Modes(ModeAction::Scene(name)));
             }
         }
-        if self.page == Page::Settings && !self.hidden.get() {
+        if !self.music && self.page == Page::Settings && !self.hidden.get() {
             self.obs.recheck();
         }
         // 接続の確認は音楽を聴くときは出さないので、読みにも行かない。
@@ -545,8 +749,8 @@ impl MainView {
                 self.engine.send(command);
             }
         }
-        // 接続の画面で ASIO が動いている間だけ、入力チャンネルごとの信号を送らせる。
-        let scan = self.page == Page::Connect
+        // 接続の画面（またはチャンネル探索中）で ASIO が動いている間だけ、入力チャンネルごとの信号を送らせる。
+        let scan = (self.showing_connect() || self.connect_assist.probe_active())
             && !self.hidden.get()
             && self.phase == Phase::Running
             && self.asio_pair.is_some();
@@ -554,6 +758,22 @@ impl MainView {
             self.channel_scan = scan;
             self.channel_signal.clear();
             self.engine.send(Command::ChannelScan(scan));
+        }
+        // 非同期環境観測ワーカーの完了をノンブロッキングで取り込む。
+        if self.env_diag_pending {
+            if let vst_host_lib::environment_diag::DiagPoll::Ready(snapshot) = self.env_diag.poll()
+            {
+                self.env_diag_pending = false;
+                self.connect_assist.set_snapshot(snapshot);
+                changed = true;
+            }
+        } else if self.music
+            && !self.hidden.get()
+            && self.showing_connect()
+            && self.env_diag_polled.elapsed() >= ENV_DIAG_POLL
+        {
+            // 設定＞接続の接続マップ表示中だけ数秒おきに最新化する（TTL 2 秒・非同期）。
+            self.refresh_environment(false);
         }
         // 保持の時間が切れて「来ていない」に変わったときも描き直す。
         let heard = self.channel_signal.heard(Instant::now());
@@ -581,15 +801,15 @@ impl MainView {
         // 反映待ちのあいだと ON の true-peak 制限は 500ms ごとに読み直す（`peak::polls`）。
         if self.page == Page::Sound && self.peak_polled.elapsed() >= PEAK_POLL {
             for limit in Limit::ALL {
-                if !self.hidden.get()
-                    && self.shown_part() == Part::Peak
-                    && self.sound.limiter(limit).polls()
-                {
+                // 音楽鑑賞の通り道はどの子にも出すので、大きな音を抑えるの反映待ちは子によらず読み直す。
+                let shown =
+                    self.shown_part() == Some(Part::Peak) || (self.music && limit == Limit::Sample);
+                if !self.hidden.get() && shown && self.sound.limiter(limit).polls() {
                     self.peak_polled = Instant::now();
                     self.engine.send(Command::ReadPeak(limit));
                 }
             }
-            let checking = self.shown_part() == Part::Check;
+            let checking = self.shown_part() == Some(Part::Check);
             let open = self
                 .voice
                 .open(checking && self.phase == Phase::Running && !self.hidden.get());
@@ -600,13 +820,14 @@ impl MainView {
                 self.peak_polled = Instant::now();
                 self.engine.send(Command::Listen(Listen::Status));
             }
-            if self.shown_part() == Part::Noise && self.sound.shows_measurement() {
+            if self.shown_part() == Some(Part::Noise) && self.sound.shows_measurement() {
                 self.peak_polled = Instant::now();
                 self.engine
                     .send(Command::Measure(measurement::Action::Read));
             }
         }
-        for action in self.desktop.poll() {
+        let actions = self.desktop.borrow_mut().poll();
+        for action in actions {
             match action {
                 Action::Shortcut(action) => self.shortcut(action, window, cx),
                 Action::Show => {
@@ -634,7 +855,7 @@ impl MainView {
             .unwrap_or_else(|e| e.into_inner())
             .take();
         if !self.hidden.get() {
-            if slot.seq != self.level_seq {
+            let fresh_peaks = if slot.seq != self.level_seq {
                 self.level_seq = slot.seq;
                 let at = slot.received_at.unwrap_or_else(Instant::now);
                 self.input.receive(slot.input, at);
@@ -649,28 +870,110 @@ impl MainView {
                     self.sound.guards_voice(),
                     at,
                 );
-            }
+                Some((
+                    slot.input[0].abs().max(slot.input[1].abs()),
+                    slot.output[0].abs().max(slot.output[1].abs()),
+                ))
+            } else {
+                None
+            };
             let now = Instant::now();
             changed |= self.input.tick(now);
             changed |= self.output.tick(now);
             changed |= self.processed.tick(now);
             changed |= self.reductions.tick(now);
+            if self.music {
+                changed |= self.tick_aurora(now, cx.reduce_motion());
+                let should_save_flowing = self.connect_assist.tick(AssistTick {
+                    now,
+                    running: self.phase == Phase::Running,
+                    muted: self.muted,
+                    output_gain_positive: self.output_gain.value(cx) > 0.0,
+                    fresh_peaks,
+                    window_hidden: false,
+                    external_freeze: self.buffer_trial.is_freezing_lkg(),
+                });
+                if should_save_flowing {
+                    self.connect_assist.record_flowing(
+                        &self.config_dir,
+                        self.connect.running.as_ref(),
+                        self.asio_pair,
+                    );
+                }
+                if self.connect_assist.is_freezing_lkg() {
+                    changed = true;
+                }
+                if self.buffer_trial.needs_stats_poll() {
+                    let completed = self.buffer_trial.tick(
+                        TrialTickInput {
+                            running: self.phase == Phase::Running,
+                            muted: self.muted,
+                            output_gain_positive: self.output_gain.value(cx) > 0.0,
+                            window_hidden: false,
+                            fresh_peaks,
+                        },
+                        now,
+                    );
+                    if completed || self.trial_stats_polled.elapsed() >= TRIAL_STATS_POLL {
+                        self.trial_stats_polled = now;
+                        self.engine.send(Command::ReadStats);
+                    }
+                    changed = true;
+                } else if self.phase == Phase::Running
+                    && self.stability_watch_polled.elapsed() >= STABILITY_WATCH_POLL
+                {
+                    // 通常稼働中の音切れ警告監視（30 秒間隔で軽量な統計読み取り）。
+                    self.stability_watch_polled = now;
+                    self.engine.send(Command::ReadStats);
+                }
+            }
+        } else if self.music {
+            self.connect_assist.tick(AssistTick {
+                now: Instant::now(),
+                running: self.phase == Phase::Running,
+                muted: self.muted,
+                output_gain_positive: self.output_gain.value(cx) > 0.0,
+                fresh_peaks: None,
+                window_hidden: true,
+                external_freeze: self.buffer_trial.is_freezing_lkg(),
+            });
+            if self.buffer_trial.needs_stats_poll() {
+                self.buffer_trial.tick(
+                    TrialTickInput {
+                        running: self.phase == Phase::Running,
+                        muted: self.muted,
+                        output_gain_positive: self.output_gain.value(cx) > 0.0,
+                        window_hidden: true,
+                        fresh_peaks: None,
+                    },
+                    Instant::now(),
+                );
+            }
         }
+        let was = self.input_signal();
         let quiet = self.source_hint.update(
             self.phase.running(),
             self.from_app,
             self.input.state(),
             Instant::now(),
         );
-        let shown = self.music && quiet;
-        changed |= std::mem::replace(&mut self.show_source_hint, shown) != shown;
+        self.show_source_hint = self.music && quiet;
+        let signal = self.input_signal();
+        if signal == InputSignalState::Silent && signal != was {
+            // 5 秒無音が成立したタイミングで環境スナップショットを更新し、LKG 差分を最新化する。
+            self.refresh_environment(true);
+        }
+        changed |= was != signal;
         if changed {
-            self.flow.update(
-                self.phase.running(),
-                &self.input,
-                &self.processed,
-                cx.reduce_motion(),
-            );
+            // 音の流れの帯は声だけ。音楽鑑賞はオーロラ（`tick_aurora`）が受け持つ。
+            if !self.music {
+                self.flow.update(
+                    self.phase.running(),
+                    &self.input,
+                    &self.processed,
+                    cx.reduce_motion(),
+                );
+            }
             // shortcut: メーターのために窓全体（レール・帯・画面）を 16ms ごとに組み直す。重くなったらメーターの部分を別の Entity に分け、そこだけ notify する。
             cx.notify();
             if let Some(stats) = &mut self.frame_stats {
@@ -686,8 +989,133 @@ impl MainView {
         }
     }
 
+    /// オーロラを1周期進め、描き直すかを返す。余韻は音の値が変わらなくても進むので、毎周期呼ぶ。
+    fn tick_aurora(&mut self, now: Instant, reduce_motion: bool) -> bool {
+        let dt = now.saturating_duration_since(self.aurora_at).as_secs_f32();
+        self.aurora_at = now;
+        let (was_animating, had_wave) = (self.aurora.is_animating(), self.aurora.has_wave());
+        self.aurora.update(
+            self.visuals_enabled,
+            self.phase.running(),
+            self.muted || self.processed.state() != MeterState::Live,
+            self.processed.smoothed(),
+            dt,
+            reduce_motion,
+        );
+        // 静まったあとは描き直さない。
+        was_animating || self.aurora.is_animating() || had_wave != self.aurora.has_wave()
+    }
+
+    /// 起動して最初に機器の一覧が届いたときに、音声を自動で始めるかを1回だけ決める。
+    /// あとから機器をつないだ・設定を入れただけでは、勝手に始めない。
+    fn try_auto_start(&mut self) {
+        let start = should_auto_start(AutoStart {
+            music: self.music,
+            opt_in_enabled: self.auto_start_at_launch,
+            already_attempted: self.auto_start_attempted,
+            phase: self.phase,
+            devices: self.connect.devices_state(),
+            can_resume: self.connect.can_resume(),
+            has_next_draft: self.next_draft.is_some(),
+            has_recovery: self.recovery.is_some(),
+            first_run: self.first_run,
+            from_app: self.connect.saved_uses_app(),
+            switch_idle: matches!(self.change, Switch::Idle),
+        });
+        self.auto_start_attempted = true;
+        if start {
+            // 帯の開始と同じ、保存した入出力での開始。ケーブルの折り返しはエンジンが断る。
+            // 起動時のお知らせ（ショートカットを登録できないなど）は消さない。
+            self.advance(SessionEvent::StartRequested);
+            self.engine.send(Command::Start);
+        }
+    }
+
     fn apply(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {
         match notice {
+            Notice::MissingPlugins(start) => {
+                self.advance(SessionEvent::StartFailed);
+                let key = if self.music {
+                    keys::WORKSPACE_MISSING_MUSIC
+                } else {
+                    keys::WORKSPACE_MISSING
+                };
+                self.say(core(self.lang, key).to_owned());
+                self.missing_start = Some(start.map(|start| *start));
+                if let Some(message) = &mut self.message {
+                    message.allow_missing = true;
+                }
+            }
+            Notice::Ready => self.advance(SessionEvent::Stopped),
+            Notice::ChangeFailed(failure) => {
+                self.setup_goal = None;
+                self.change.finish();
+                // 開始を断られたときは、結果を待つ表示に残さない。始め直しを断られたときは、元の接続が流れたまま。
+                if matches!(self.phase, Phase::Starting) {
+                    self.advance(if self.restarting {
+                        SessionEvent::Started
+                    } else {
+                        SessionEvent::StartFailed
+                    });
+                }
+                let failed =
+                    |reason: &str| format!("{} {reason}", core(self.lang, keys::WORKSPACE_FAILED));
+                let text = match failure {
+                    SwitchFailure::Busy => failed(core(self.lang, keys::WORKSPACE_FAILED_BUSY)),
+                    SwitchFailure::StopFailed => {
+                        core(self.lang, keys::WORKSPACE_FAILED_STOP).to_owned()
+                    }
+                    SwitchFailure::PurposeMismatch => {
+                        core(self.lang, keys::WORKSPACE_PURPOSE_MISMATCH).to_owned()
+                    }
+                    SwitchFailure::Detail(detail) => failed(&detail),
+                };
+                self.say(text);
+            }
+            Notice::Changed(workspace) => {
+                // 切り替えの終わり際に押した緊急ミュートは、古いエンジンが受け取る前に閉じることがある。
+                let muted = self.muted;
+                let setup_goal = self.setup_goal.take();
+                let engine = Engine::open(self.config_dir.clone(), workspace);
+                let draft = self.change.finish();
+                let mut connect_side = self.connect_side;
+                *self = Self::session(
+                    engine,
+                    self.lang,
+                    self.config_dir.clone(),
+                    self.desktop.clone(),
+                    self.hidden.clone(),
+                    window,
+                    cx,
+                );
+                self.next_draft = draft;
+                // かんたんの選択は作り直して消えたので、引き継ぐものは無い。
+                connect_side.settle();
+                self.connect_side = connect_side;
+                // 選んで始めようとした接続は、詳細設定の欄に入る。
+                if self.next_draft.is_some() {
+                    self.show_manual_side();
+                }
+                // 使い道を切り替えたあとは、自動では始めない。
+                self.auto_start_attempted = true;
+                if muted {
+                    self.urgent_mute();
+                }
+                if let Some(goal) = setup_goal {
+                    // 初回セットアップからの切替は、ホームのまま選んだ使い道の画面を出す。
+                    self.first_run = !self
+                        .engine
+                        .workspace
+                        .dir
+                        .join("last_audio_config.json")
+                        .exists();
+                    self.setup.set_goal(goal, window, cx);
+                    self.connect.handoff.pick(goal.purpose());
+                } else {
+                    self.open(Page::Connect);
+                    self.say(core(self.lang, keys::WORKSPACE_CHECK).to_owned());
+                }
+            }
             Notice::Preparation {
                 observation,
                 confirm,
@@ -698,20 +1126,73 @@ impl MainView {
             Notice::Started {
                 input,
                 output,
+                connection,
                 asio_pair,
+                buffer_size,
+                sample_rate,
             } => {
+                self.next_draft = None;
+                self.missing_start = None;
+                if self.message.as_ref().is_some_and(|m| m.allow_missing) {
+                    self.message = None;
+                }
                 self.asio_pair = asio_pair;
+                self.actual_buffer_size = buffer_size;
+                self.actual_sample_rate = sample_rate;
                 self.restarting = false;
                 self.input_name = input;
                 self.output_name = output;
                 self.first_run = false;
                 self.recovery = None;
                 self.prep.audio_changed();
+                // 流れ始めたので、途切れたお知らせは古い。
+                if matches!(
+                    self.message.as_ref().and_then(|m| m.recovery.as_ref()),
+                    Some(Recovery::Resume)
+                ) {
+                    self.message = None;
+                }
                 self.advance(SessionEvent::Started);
+                if self.connect_assist.choice_started(connection.as_ref()) {
+                    self.connect_side.settle();
+                }
+                self.connect_assist.on_route_changed();
+                if !matches!(
+                    self.buffer_trial.phase(),
+                    TrialPhase::StartingTrial { .. } | TrialPhase::RollingBack { .. }
+                ) {
+                    self.buffer_trial.reset();
+                }
+                if self.music {
+                    self.refresh_environment(false);
+                }
                 // 始めた接続を保存したので読み直す（接続の画面の切り替え先と、音楽を聴くかで変わるホーム・音づくり）。
                 self.send(Command::ListDevices);
                 self.reread_peak();
                 self.reread_mix();
+            }
+            Notice::BufferTrialStarted { trial_id, result } => {
+                self.trial_answered(trial_id, result.as_ref().err());
+                let started = result.is_ok();
+                self.buffer_trial
+                    .on_trial_started(trial_id, result, Instant::now());
+                if started && self.phase == Phase::Stopped {
+                    // 試行の音声は、応答が届く前に途切れている。
+                    self.buffer_trial.on_audio_stopped();
+                }
+                if self.buffer_trial.needs_stats_poll() {
+                    self.trial_stats_polled = Instant::now();
+                    self.engine.send(Command::ReadStats);
+                }
+            }
+            Notice::BufferTrialCommitted { trial_id, result } => {
+                self.buffer_trial.on_committed(trial_id, result);
+                self.engine.send(Command::ReadStats);
+            }
+            Notice::BufferTrialRolledBack { trial_id, result } => {
+                self.trial_answered(trial_id, result.as_ref().err());
+                self.buffer_trial.on_rolled_back(trial_id, result);
+                self.engine.send(Command::ReadStats);
             }
             Notice::Stopped if self.restarting => {}
             Notice::Stopped => {
@@ -720,11 +1201,30 @@ impl MainView {
             Notice::ChannelLevels(levels) => {
                 self.channel_signal.record(&levels, Instant::now());
             }
+            Notice::ChannelScanSample {
+                generation,
+                seq,
+                peaks,
+            } => {
+                self.connect_assist
+                    .ingest_channel_sample(generation, seq, &peaks, Instant::now());
+            }
+            Notice::PassThroughStarted { test_id, result } => {
+                self.connect_assist
+                    .on_pass_through_started(test_id, result, Instant::now());
+            }
             Notice::StreamError(message) => {
                 self.audio_stopped();
-                self.say(message);
+                self.message = Some(Message {
+                    text: core(self.lang, keys::WORKSPACE_STREAM_ERROR).to_owned(),
+                    detail: Some(message),
+                    connect: true,
+                    allow_missing: false,
+                    recovery: Some(Recovery::Resume),
+                });
             }
             Notice::EngineExited(exit) => {
+                self.applying_preset = false;
                 self.audio_stopped();
                 self.recovery = Some(exit);
                 self.open(Page::Home);
@@ -739,8 +1239,22 @@ impl MainView {
             }
             // 開始・停止に失敗したときも、ホストがミックス後の VST を止めて捨てていることがあるので読み直す。
             Notice::NotStarted(message) => {
+                self.restarting = false;
                 self.fail(SessionEvent::StartFailed, keys::START_FAILED, message);
                 self.reread_mix();
+                if self.music {
+                    self.refresh_environment(false);
+                }
+            }
+            Notice::CableLoop => {
+                let reason = core(self.lang, keys::REASON_CABLE_LOOP).to_owned();
+                // 始め直しを断ったときは、元の接続が動いたまま（このあと `Started` が届く）。
+                if self.restarting {
+                    self.say(reason);
+                } else {
+                    self.fail(SessionEvent::StartFailed, keys::CABLE_LOOP_STOPPED, reason);
+                    self.reread_mix();
+                }
             }
             Notice::StopFailed(message) => {
                 self.fail(SessionEvent::StopFailed, keys::STOP_FAILED, message);
@@ -750,10 +1264,28 @@ impl MainView {
                 self.first_run = true;
                 self.advance(SessionEvent::NoSavedConfig);
             }
-            Notice::Muted(muted) => self.muted = muted,
-            Notice::Bypassed(bypassed) => self.bypassed = bypassed,
+            Notice::Muted(muted) => {
+                self.muted = muted;
+                if muted {
+                    self.connect_assist.interrupt_pass_through();
+                }
+            }
+            Notice::Bypassed(bypassed) => {
+                if self.music && self.bypassed != bypassed {
+                    self.buffer_trial.on_conditions_changed();
+                }
+                self.bypassed = bypassed;
+            }
             Notice::Rack(rack) => {
                 self.vst.set_rack(rack, window, cx, Self::send);
+                // 切った・消えた VST には、切る操作を出し続けない。
+                if let Some(Recovery::Editor(id)) =
+                    self.message.as_mut().and_then(|m| m.recovery.as_mut())
+                {
+                    if id.as_ref().is_some_and(|id| !self.vst.passing(id)) {
+                        *id = None;
+                    }
+                }
                 self.resort_catalog(window, cx);
             }
             Notice::Sound(sound) => self.sound.set(sound, window, cx),
@@ -763,11 +1295,22 @@ impl MainView {
                 answered,
             } => self.sound.limiter(limit).set(peak, answered, window, cx),
             Notice::Measurement(reading) => self.sound.measure.set(reading),
-            Notice::Catalog(Ok((candidates, skipped))) => {
-                self.candidates = candidates;
+            Notice::Catalog(_) if self.vst.restart_scan() => {
+                self.engine.send(Command::ScanPlugins);
+            }
+            Notice::Catalog(Ok(catalog)) => {
+                for failure in &catalog.failures {
+                    log::info!(
+                        "読み込めなかった VST: {}（{}）",
+                        failure.name,
+                        failure.reason
+                    );
+                }
+                self.candidates = catalog.candidates;
+                self.vst.set_failures(catalog.failures);
                 self.vst.scan_done();
                 self.fill_catalogs(window, cx);
-                self.scan_folders.set_skipped(skipped);
+                self.scan_folders.set_skipped(catalog.skipped_roots);
             }
             Notice::Profiles(entries) => {
                 self.presets.set(entries, window, cx);
@@ -781,18 +1324,29 @@ impl MainView {
                 self.scenes.set_presets(names);
             }
             Notice::PresetRenamed { from, to } => {
+                if self.music {
+                    return;
+                }
+                let bindings = self.desktop.borrow().bindings();
                 self.scenes.rename_preset(&from, &to);
-                self.follow_presets(shortcuts::rename_preset(
-                    &self.desktop.bindings(),
-                    &from,
-                    &to,
-                ));
+                self.follow_presets(shortcuts::rename_preset(&bindings, &from, &to));
             }
             Notice::PresetDeleted(name) => {
+                if self.music {
+                    return;
+                }
+                let bindings = self.desktop.borrow().bindings();
                 self.scenes.drop_preset(&name);
-                self.follow_presets(shortcuts::drop_preset(&self.desktop.bindings(), &name));
+                self.follow_presets(shortcuts::drop_preset(&bindings, &name));
             }
-            Notice::ProfileFile(done) => self.presets.set_done(done),
+            Notice::ProfileFile(done) => {
+                // かかっているプリセットの名前は読み直すまで分からないので、適用の結果が届いたら読む。
+                if matches!(done, ProfileFile::Applied { .. }) {
+                    self.applying_preset = false;
+                    self.engine.send(Command::Modes(ModeAction::Read));
+                }
+                self.presets.set_done(done);
+            }
             Notice::Recording(recording) => self.voice.set(recording),
             Notice::Envelope(envelope) => self.voice.set_envelope(envelope),
             Notice::Listening(result) => {
@@ -806,6 +1360,30 @@ impl MainView {
             }
             Notice::RecordingSaved => self.voice.saved(),
             Notice::Stats { stats, mix } => {
+                if self.music {
+                    self.buffer_trial.ingest_stats(stats.as_ref());
+                    let warns = stats
+                        .as_ref()
+                        .and_then(|s| s.health)
+                        .is_some_and(|h| h.warns());
+                    let prev_warned = std::mem::replace(&mut self.stability_warned, warns);
+                    // 接続のページでは「音切れの改善」が開くので、お知らせは重ねない。
+                    if warns
+                        && !prev_warned
+                        && !self.showing_connect()
+                        && self.phase == Phase::Running
+                        && !self.buffer_trial.is_freezing_lkg()
+                        && self.message.is_none()
+                    {
+                        self.message = Some(Message {
+                            text: core(self.lang, keys::MUSIC_TRIAL_WARNING_BANNER).to_owned(),
+                            detail: None,
+                            connect: false,
+                            allow_missing: false,
+                            recovery: Some(Recovery::Stability),
+                        });
+                    }
+                }
                 self.stats = stats;
                 self.mix_stats = mix;
             }
@@ -817,7 +1395,6 @@ impl MainView {
             }
             Notice::Catalog(Err(message)) => {
                 self.vst.scan_failed();
-                self.scan_folders.set_skipped(Vec::new());
                 log::warn!("scan_plugins: {message}");
                 self.say(format!("{} {message}", core(self.lang, keys::SCAN_FAILED)));
             }
@@ -830,13 +1407,31 @@ impl MainView {
                 self.live.set_devices(&devices, self.lang, window, cx);
                 self.connect.remembered = remembered;
                 self.connect.running = saved.clone();
-                self.music = saved.as_ref().is_some_and(|s| s.purpose == Purpose::Music);
+                let saved = self
+                    .next_draft
+                    .clone()
+                    .filter(|draft| draft.purpose == self.engine.workspace.purpose)
+                    .or(saved);
                 self.from_app = saved.as_ref().is_some_and(|s| s.app.is_some());
                 self.connect
                     .set_devices(devices.clone(), saved, self.lang, window, cx);
                 let voice = self.connect.chosen(cx).and_then(|(input, _)| input.id);
                 self.mix
                     .set_devices(&devices, voice.as_deref(), self.lang, window, cx);
+                // 一覧が届いたら「確認しています」は古いので消す。
+                if self
+                    .message
+                    .as_ref()
+                    .is_some_and(|m| m.text == core(self.lang, keys::WORKSPACE_CHECKING_DEVICES))
+                {
+                    self.message = None;
+                }
+                self.try_auto_start();
+            }
+            Notice::DevicesFailed => {
+                self.connect.devices_failed();
+                // 起動時に読めなければ、あとで読めても自動では始めない。
+                self.auto_start_attempted = true;
             }
             Notice::Mix(result) => self.mix.set(result, self.lang, window, cx),
             Notice::MixDone(result) => self.mix.done(result),
@@ -858,11 +1453,27 @@ impl MainView {
             }
             Notice::Live(result) => self.live.set(result, self.lang, window, cx),
             Notice::LiveSaved(result) => self.live.saved(result),
+            Notice::EditorFailed { id, name, message } => {
+                log::warn!("open_editor {id}（{name}）: {message}");
+                self.presets.forget_done();
+                let passing = self.vst.passing(&id);
+                self.message = Some(Message {
+                    text: core_with(self.lang, keys::VST_EDITOR_FAILED, &[("name", &name)]),
+                    detail: Some(message),
+                    connect: false,
+                    allow_missing: false,
+                    recovery: Some(Recovery::Editor(passing.then_some(id))),
+                });
+            }
             Notice::Failed { command, message } => {
                 // 並び・音づくり・ピーク保護は、エンジンが送り直す状態で表示が戻る。入出力の音量のスライダーは戻さない
                 // （出力は反映を確かめきれなかっただけで、子には新しい値が入っていることが多い）。
                 // 内部の命令の名前は画面に出さず、記録に残す。
                 log::warn!("{command}: {message}");
+                // 適用の失敗はこの名前で届く。途中の VST の読み込みの失敗などでは、待ちを解かない。
+                if command == "apply_profile" {
+                    self.applying_preset = false;
+                }
                 self.presets.forget_done();
                 self.say(if self.modes.armed() {
                     core(self.lang, keys::MODES_LOCKED).to_owned()
@@ -880,6 +1491,19 @@ impl MainView {
             SessionEvent::Started | SessionEvent::StartFailed | SessionEvent::NoSavedConfig
         ) {
             self.restarting = false;
+        }
+        if event == SessionEvent::StartFailed {
+            self.connect.handoff.start_failed();
+            self.connect_assist.start_failed();
+        }
+        // 手で始めた・止めた・はじめての設定のあとは、自動では始めない。
+        if matches!(
+            event,
+            SessionEvent::StartRequested
+                | SessionEvent::StopRequested
+                | SessionEvent::NoSavedConfig
+        ) {
+            self.auto_start_attempted = true;
         }
         let was_running = self.phase.running();
         self.phase = self.phase.next(event);
@@ -918,6 +1542,8 @@ impl MainView {
             text: core(self.lang, key).to_owned(),
             detail: Some(detail),
             connect: event == SessionEvent::StartFailed,
+            allow_missing: false,
+            recovery: None,
         });
     }
 
@@ -927,15 +1553,24 @@ impl MainView {
             text: text.into(),
             detail: None,
             connect: false,
+            allow_missing: false,
+            recovery: None,
         });
+    }
+
+    /// お知らせを利用者が閉じた。そのお知らせから始める操作も取り下げる。
+    fn close_message(&mut self) {
+        self.message = None;
+        self.missing_start = None;
     }
 
     /// プリセットの名前を変えた・消したら、そのショートカットも付け替える・外す（変わらなければ保存しない）。
     fn follow_presets(&mut self, bindings: Vec<shortcuts::Binding>) {
-        if bindings == self.desktop.bindings() {
+        if bindings == self.desktop.borrow().bindings() {
             return;
         }
-        if let Err(e) = self.desktop.apply(bindings) {
+        let result = self.desktop.borrow_mut().apply(bindings);
+        if let Err(e) = result {
             self.say(format!(
                 "{}: {e}",
                 core(self.lang, keys::HOTKEY_SAVE_FAILED)
@@ -964,6 +1599,15 @@ impl MainView {
     fn audio_stopped(&mut self) {
         self.restarting = false;
         self.asio_pair = None;
+        self.actual_buffer_size = None;
+        self.actual_sample_rate = None;
+        self.stability_warned = false;
+        self.buffer_trial.on_audio_stopped();
+        self.connect_assist.on_audio_stopped();
+        if self.music {
+            // 再生中の USB 抜去や StreamError 後もすぐ最新の機器状態を反映する。
+            self.refresh_environment(true);
+        }
         self.prep.audio_changed();
         self.advance(SessionEvent::Stopped);
         self.voice.audio_stopped();
@@ -971,11 +1615,22 @@ impl MainView {
         self.reread_mix();
     }
 
+    /// バッファ試行の応答が届いた。失敗なら、音声の状態を応答に合わせる。
+    fn trial_answered(&mut self, trial_id: u64, failure: Option<&TrialFailure>) {
+        if !self.buffer_trial.awaits(trial_id) {
+            return;
+        }
+        self.restarting = false;
+        if let Some(event) = failure.and_then(|failure| failure.settles(self.phase)) {
+            self.advance(event);
+        }
+    }
+
     /// 復旧のカードで選んだ方法。始め直す方法は、止まっているときだけ受ける。
     fn recover(&mut self, choice: Choice) {
         match choice.restart() {
             Some(hold) => {
-                if !self.phase.can_start() {
+                if !self.start_phase().can_start() {
                     return;
                 }
                 self.advance(SessionEvent::StartRequested);
@@ -1003,11 +1658,12 @@ impl MainView {
                         .update(cx, |_, window, cx| window.has_active_dialog(cx))
                         .unwrap_or(false)
                 });
-                // キーの取得中は、押したキーをそのまま取得の欄へ渡す。
-                let capturing = view
-                    .upgrade()
-                    .is_some_and(|view| view.read(cx).hotkeys.capturing());
-                if dialog || capturing {
+                // キーの取得中や用途の切り替え確認・待機中は、裏の画面を替えない。
+                let blocked = view.upgrade().is_some_and(|view| {
+                    let view = view.read(cx);
+                    view.hotkeys.capturing() || !matches!(view.change, Switch::Idle)
+                });
+                if dialog || blocked {
                     cx.propagate();
                     return;
                 }
@@ -1022,16 +1678,29 @@ impl MainView {
         cx.on_action(move |_: &shell::GoHome, cx| go(cx));
         let go = on(view, |this| this.select(Page::Sound));
         cx.on_action(move |_: &shell::GoSound, cx| go(cx));
-        let go = on(view, |this| this.select(Page::Vst));
-        cx.on_action(move |_: &shell::GoVst, cx| go(cx));
-        let go = on(view, |this| this.select(Page::Connect));
-        cx.on_action(move |_: &shell::GoConnect, cx| go(cx));
-        let go = on(view, |this| this.select(Page::Settings));
-        cx.on_action(move |_: &shell::GoSettings, cx| go(cx));
-        let help = on(view, |this| {
-            this.open(Page::Settings);
-            this.open_section(Section::Help);
+        // 音楽鑑賞のレールは 3 画面（Ctrl+1〜3）と F1。Ctrl+4・5 は声の 5 画面でのみ使う。
+        let go = on(view, |this| {
+            this.select(if this.music {
+                Page::Settings
+            } else {
+                Page::Vst
+            })
         });
+        cx.on_action(move |_: &shell::GoVst, cx| go(cx));
+        let go = on(view, |this| {
+            if !this.music {
+                this.select(Page::Connect);
+            }
+        });
+        cx.on_action(move |_: &shell::GoConnect, cx| go(cx));
+        let go = on(view, |this| {
+            if !this.music {
+                this.select(Page::Settings);
+            }
+        });
+        cx.on_action(move |_: &shell::GoSettings, cx| go(cx));
+        // F1 でヘルプを開くときは、先に区切りをヘルプへ替えてから設定を開く（前のプラグイン管理でスキャンを走らせない）。
+        let help = on(view, |this| this.open_settings(Section::Help));
         cx.on_action(move |_: &shell::OpenHelp, cx| help(cx));
     }
 
@@ -1039,11 +1708,22 @@ impl MainView {
     fn select(&mut self, page: Page) {
         self.open(page);
         if page == Page::Settings && self.settings_section == Section::Help {
-            self.open_section(Section::default());
+            self.open_section(Section::first(self.music));
         }
     }
 
     fn open(&mut self, page: Page) {
+        // 音楽鑑賞は3画面。接続と VST の行き先は、設定の接続とエフェクトの VST へ送る。
+        if self.music {
+            match page {
+                Page::Connect => return self.open_settings(Section::Connect),
+                Page::Vst => return self.open_effect_part(EffectPart::Vst),
+                Page::Home | Page::Sound | Page::Settings => {}
+            }
+        }
+        if self.showing_connect() && page != Page::Settings && page != Page::Connect {
+            self.interrupt_pass_through_now();
+        }
         if self.page == Page::Sound && page != Page::Sound {
             self.leave_sound();
         }
@@ -1065,49 +1745,123 @@ impl MainView {
             self.engine.send(Command::PostMix(PostAction::Read, None));
             self.engine.send(Command::ReadSound);
             self.engine.send(Command::ReadPeak(Limit::Sample));
+            if self.music {
+                self.refresh_environment(false);
+            }
         }
         if page == Page::Sound {
             self.engine.send(Command::ReadSound);
+            // 音楽鑑賞の通り道の「大きな音を抑える」も、ここで読む。
             self.reread_peak();
+            if self.music {
+                self.read_effect_part();
+            }
         }
         if matches!(page, Page::Sound | Page::Home | Page::Settings) {
             self.engine.send(Command::ListProfiles);
         }
         if page == Page::Settings {
             self.cleared = None;
-            self.obs.open();
+            if !self.music {
+                self.obs.open();
+            }
             self.engine.send(Command::ReadStats);
+            self.read_section();
         }
         if page == Page::Vst && self.vst.needs_scan() {
             self.send(Command::ScanPlugins);
         }
     }
 
-    /// 音づくりの区切り。音楽を聴くときは声向けの区切り（ノイズ・声を整える・モード・ボイスチェック）を出さない。
-    fn sound_parts(&self) -> &'static [Part] {
-        if self.music {
-            &[Part::Peak]
+    /// 設定の区切りを決めて、設定の画面を開く。
+    fn open_settings(&mut self, section: Section) {
+        if self.showing_connect() && section != Section::Connect {
+            self.interrupt_pass_through_now();
+        }
+        if section != self.settings_section {
+            self.turn_page();
+            self.settings_section = section;
+        }
+        self.open(Page::Settings);
+    }
+
+    /// 音楽鑑賞の「エフェクト」の子を開く。ほかの行き先からでも使う。
+    fn open_effect_part(&mut self, part: EffectPart) {
+        if part != self.effect_part {
+            self.turn_page();
+            self.effect_part = part;
+        }
+        if self.page == Page::Sound {
+            self.read_effect_part();
         } else {
-            &Part::ALL
+            self.open(Page::Sound);
         }
     }
 
-    /// 開いている音づくりの区切り。音楽に切り替えたあとは、声向けの区切りを開いていても出力の安全を出す。
-    fn shown_part(&self) -> Part {
-        if self.sound_parts().contains(&self.sound_part) {
-            self.sound_part
-        } else {
-            Part::Peak
+    /// VST の子を出すとき、まだ候補を探していなければ探す。
+    fn read_effect_part(&mut self) {
+        if self.effect_part == EffectPart::Vst && self.vst.needs_scan() {
+            self.send(Command::ScanPlugins);
         }
     }
 
-    /// レールの子を開く（今の行き先が音づくりか設定のとき）。音づくりの子を離れるときは、
+    /// 音楽鑑賞の設定の区切り（接続・プラグイン管理）を出すときに要る読み直し。
+    fn read_section(&mut self) {
+        match self.settings_section {
+            Section::Connect => {
+                self.engine.send(Command::ListDevices);
+                if self.music {
+                    self.connect_assist.rearrange_sources();
+                    self.refresh_environment(false);
+                }
+            }
+            Section::Plugins => {
+                self.cleared = None;
+                if self.vst.needs_scan() {
+                    self.send(Command::ScanPlugins);
+                }
+            }
+            Section::General
+            | Section::Appearance
+            | Section::Obs
+            | Section::Shortcuts
+            | Section::System
+            | Section::Help => {}
+        }
+    }
+
+    /// 接続の操作を出している（声は接続の画面、音楽鑑賞は設定の接続）。
+    fn showing_connect(&self) -> bool {
+        self.page == Page::Connect
+            || (self.music
+                && self.page == Page::Settings
+                && self.settings_section == Section::Connect)
+    }
+
+    /// 出している音づくりの区切り。音楽鑑賞の VST の子は、音づくりの区切りではないので `None`。
+    fn shown_part(&self) -> Option<Part> {
+        if !self.music {
+            return Some(self.sound_part);
+        }
+        match self.effect_part {
+            EffectPart::Vst => None,
+            EffectPart::Presets => Some(Part::Modes),
+            EffectPart::Peak => Some(Part::Peak),
+        }
+    }
+
+    /// 子の列の子を開く（今の行き先が音づくりか設定のとき）。音づくりの子を離れるときは、
     /// 見えなくなる測定・録音・試聴を止める（見ていない間に測り終えて置き去りにしない）。
     fn open_child(&mut self, index: usize) {
         match self.page {
+            Page::Sound if self.music => {
+                if let Some(&part) = EffectPart::ALL.get(index) {
+                    self.open_effect_part(part);
+                }
+            }
             Page::Sound => {
-                if let Some(&part) = self.sound_parts().get(index) {
-                    if part != self.shown_part() {
+                if let Some(&part) = Part::ALL.get(index) {
+                    if part != self.sound_part {
                         self.turn_page();
                         self.leave_sound();
                     }
@@ -1115,7 +1869,7 @@ impl MainView {
                 }
             }
             Page::Settings => {
-                if let Some(&section) = Section::ALL.get(index) {
+                if let Some(&section) = Section::VOICE.get(index) {
                     self.open_section(section);
                 }
             }
@@ -1187,6 +1941,717 @@ impl MainView {
         })
     }
 
+    /// 音楽鑑賞の音の通り道（エフェクトの画面の先頭）。比較中は、VST を一時オフにしていると示す。
+    fn render_music_path(&self, lang: Lang, entity: Entity<Self>) -> impl IntoElement {
+        let running = self.phase.running();
+        let bypassed = self.bypassed && running;
+        let (passing, total) = self.vst.counts();
+        let [_, _, peak_on] = self.sound.stages_on();
+        let reading = self.reductions.peak;
+        let held = reading.held(Instant::now()).filter(|_| running);
+        let [vst, peak] = home::MUSIC_STAGE_KEYS;
+        let stages = vec![
+            home::MusicStageItem {
+                id: "path-vst",
+                icon: IconName::Puzzle,
+                name: core(lang, vst),
+                on: passing > 0 && !bypassed,
+                value: Some(if bypassed {
+                    core(lang, keys::MUSIC_PATH_BYPASSED).into()
+                } else {
+                    format!("{passing}/{total}").into()
+                }),
+                gauge: None,
+                goto: home::MusicGoto::Vst,
+            },
+            home::MusicStageItem {
+                id: "path-peak",
+                icon: IconName::Shield,
+                name: core(lang, peak),
+                on: peak_on.unwrap_or(false),
+                value: peak_on.map(|on| home::value(chain::shown(on, held), lang)),
+                gauge: (running && peak_on == Some(true)).then(|| reading.gauge()),
+                goto: home::MusicGoto::Peak,
+            },
+        ];
+        let active = match self.effect_part {
+            EffectPart::Vst => home::MusicGoto::Vst,
+            EffectPart::Presets => home::MusicGoto::Presets,
+            EffectPart::Peak => home::MusicGoto::Peak,
+        };
+        let presets = home::MusicPresetsTab {
+            label: core(lang, EffectPart::Presets.label()),
+            count: self.presets.listed().len(),
+            active: self.effect_part == EffectPart::Presets,
+        };
+        home::music_path(
+            stages,
+            active,
+            presets,
+            lang,
+            core(lang, keys::MUSIC_PATH),
+            move |goto, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.open_effect_part(match goto {
+                        home::MusicGoto::Vst => EffectPart::Vst,
+                        home::MusicGoto::Peak => EffectPart::Peak,
+                        home::MusicGoto::Presets => EffectPart::Presets,
+                    });
+                    cx.notify();
+                })
+            },
+        )
+    }
+
+    /// 音楽鑑賞のホームの主役の区画。通常の状態と経路は上の帯と重複させず、
+    /// 比較中・無音・経路の未取得や未選択など、上の帯とは別に伝えたい注意だけを札で出す。
+    fn render_music_stage(&self, lang: Lang, entity: Entity<Self>, cx: &App) -> impl IntoElement {
+        let running = self.phase.running();
+        let bypassed = self.bypassed && running;
+        let silent =
+            self.input.state() == MeterState::Silent && self.processed.state() != MeterState::Live;
+        let focus = home_focus(self.first_run, self.recovery.is_some(), running, silent);
+        let route_alert: Option<SharedString> = match auralyn_ui_model::music::stage_route(
+            running,
+            self.input_name.as_deref(),
+            self.output_name.as_deref(),
+            self.connect.running.as_ref(),
+            self.connect.devices_state(),
+        ) {
+            auralyn_ui_model::music::StageRoute::Known { .. } => None,
+            auralyn_ui_model::music::StageRoute::Loading => {
+                Some(core(lang, keys::MUSIC_ROUTE_LOADING).into())
+            }
+            auralyn_ui_model::music::StageRoute::Failed => {
+                Some(core(lang, keys::MUSIC_ROUTE_FAILED).into())
+            }
+            auralyn_ui_model::music::StageRoute::Unselected => {
+                Some(core(lang, keys::MUSIC_NO_ROUTE).into())
+            }
+        };
+        let notice = if bypassed {
+            Some(core(lang, keys::MUSIC_COMPARING).into())
+        } else if self.phase == Phase::Running && focus == HomeFocus::Silent {
+            Some(core(lang, keys::STATE_SILENT).into())
+        } else {
+            route_alert
+        };
+        let connect = entity.clone();
+        home::music_stage(
+            home::MusicStage {
+                visuals_enabled: self.visuals_enabled,
+                reduce_motion: cx.reduce_motion(),
+                aurora: self.aurora.clone(),
+                notice,
+                bypassed,
+                connect_label: core(lang, keys::MUSIC_CONNECT_SETTINGS).into(),
+                visuals_label: core(lang, keys::MUSIC_VISUALS_TOGGLE).into(),
+                lang,
+            },
+            move |_, cx| {
+                connect.update(cx, |this, cx| {
+                    this.open(Page::Connect);
+                    cx.notify();
+                })
+            },
+            move |_, cx| {
+                entity.update(cx, |this, cx| {
+                    this.set_visuals(!this.visuals_enabled);
+                    cx.notify();
+                })
+            },
+        )
+    }
+
+    /// 並びの画面へ移るボタンの名前。音楽鑑賞の行き先はエフェクトの中。
+    fn vst_open_label(&self) -> &'static str {
+        core(
+            self.lang,
+            if self.music {
+                keys::EFFECTS_OPEN
+            } else {
+                keys::VST_OPEN_PAGE
+            },
+        )
+    }
+
+    /// VST の並びと追加。`folders` が真（声）は右列にスキャン・フォルダ管理を並べる。
+    /// `folders` が偽（音楽鑑賞）は重複する右列を省いてラックを全幅にし、検索欄横に再スキャンのアイコンを置く。
+    fn render_rack(
+        &self,
+        lang: Lang,
+        folders: bool,
+        send: OnCommand,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = cx.entity();
+        if !folders {
+            let plugins = entity.clone();
+            return crate::part::across(self.vst.render(
+                lang,
+                &self.favorites,
+                cx,
+                send,
+                move |path, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.toggle_favorite(path, window, cx);
+                        cx.notify();
+                    })
+                },
+                Some(Rc::new(move |_, cx| {
+                    plugins.update(cx, |this, cx| {
+                        this.open_settings(Section::Plugins);
+                        cx.notify();
+                    })
+                })),
+            ))
+            .into_any_element();
+        }
+        crate::part::columns(
+            self.vst.render(
+                lang,
+                &self.favorites,
+                cx,
+                send.clone(),
+                move |path, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.toggle_favorite(path, window, cx);
+                        cx.notify();
+                    })
+                },
+                None,
+            ),
+            crate::part::stack()
+                .child(self.vst.render_scan(lang, send.clone()))
+                .child(
+                    self.scan_folders
+                        .render(lang, false, self.vst.scanning(), send.clone()),
+                )
+                .children(self.vst.render_failures(lang, send)),
+        )
+        .into_any_element()
+    }
+
+    /// 音づくりの区切り1つの中身。
+    fn render_sound_part(&self, part: Part, lang: Lang, send: OnCommand, cx: &App) -> AnyElement {
+        match part {
+            // 1つの区画の子も、広い窓では2列と同じ幅まで広げる（中央の半分以上を空けない、DESIGN 10.8）。
+            Part::Modes => crate::part::across(self.presets.render(
+                lang,
+                self.modes.current(),
+                self.applying_preset,
+                self.modes.render_status(lang, send.clone()),
+                cx,
+                send,
+            ))
+            .into_any_element(),
+            Part::Check => {
+                crate::part::across(
+                    self.voice
+                        .render(lang, self.phase == Phase::Running, cx, send),
+                )
+                .into_any_element()
+            }
+            // 音楽鑑賞の「大きな音を抑える」は独立の「いまの効き」カードを置かず、
+            // 同じカード内へ抑制量ゲージを統合して3重表示を無くす。
+            Part::Peak if self.music => {
+                let running = self.phase.running();
+                let reduction = peak::reduction(self.sound.true_peak.reading(), running);
+                crate::part::across(self.sound.render_music_peak(
+                    lang,
+                    crate::sound::MusicPeakView {
+                        locked: self.modes.armed(),
+                        running,
+                        reduction,
+                        reductions: &self.reductions,
+                        now: Instant::now(),
+                    },
+                    send,
+                ))
+                .into_any_element()
+            }
+            // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。補足は2列の上。
+            // 「いま抑えている量」を出す所はここで1回だけ決め、カードと「いまの効き」の両方へ渡す（DESIGN 6）。
+            part => {
+                let running = self.phase.running();
+                let reduction = peak::reduction(self.sound.true_peak.reading(), running);
+                crate::part::stack()
+                    .children(self.sound.render_lead(lang, part))
+                    .child(crate::part::beside(
+                        self.sound.render(
+                            lang,
+                            part,
+                            self.music,
+                            self.modes.armed(),
+                            reduction,
+                            send,
+                        ),
+                        self.sound.render_effect(
+                            lang,
+                            crate::sound::EffectScreen {
+                                part,
+                                music: self.music,
+                                running,
+                            },
+                            reduction,
+                            &self.reductions,
+                            Instant::now(),
+                        ),
+                    ))
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// 使い道を切り替えるボタン（声は接続の画面の先頭、音楽鑑賞は設定のシステムの一番下）。
+    fn render_change_purpose(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                Button::new("change-purpose")
+                    .label(core(
+                        lang,
+                        if self.music {
+                            keys::WORKSPACE_TO_VOICE
+                        } else {
+                            keys::WORKSPACE_TO_MUSIC
+                        },
+                    ))
+                    .outline()
+                    .disabled(self.start_phase().busy() || self.modes.armed())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.start_phase().busy() && !this.refuse_locked() {
+                            this.change.ask(None);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(self.modes.armed(), |this| {
+                this.child(note(core(lang, keys::REASON_LOCKED)))
+            })
+            .into_any_element()
+    }
+
+    /// 接続の入力・出力先の欄と開始。
+    fn render_connect_form(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        self.connect
+            .render(
+                crate::connect::Screen {
+                    phase: self.start_phase(),
+                    locked: self.modes.armed(),
+                    lang,
+                    music: self.music,
+                    trial_active: self.buffer_trial.is_freezing_lkg(),
+                },
+                self.asio_pair.filter(|_| self.channel_scan).map(|current| {
+                    crate::connect::InputSignal {
+                        current,
+                        heard: (!self.channel_signal.is_empty())
+                            .then_some(self.channel_heard.as_slice()),
+                    }
+                }),
+                cx,
+                crate::connect::Actions {
+                    on_start: Box::new({
+                        let entity = entity.clone();
+                        move |_, cx| {
+                            entity.update(cx, |this, cx| {
+                                if this.phase == Phase::Running {
+                                    this.restart_chosen(cx);
+                                } else {
+                                    this.start_chosen(cx);
+                                }
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_apps: Box::new({
+                        let entity = entity.clone();
+                        move |_, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.send(Command::Mix(MixAction::Apps));
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_switch: Box::new({
+                        let entity = entity.clone();
+                        move |window, cx| {
+                            entity.update(cx, |this, cx| {
+                                this.connect.switch_purpose(window, cx);
+                                // 選択を替えても選んだ通知は出ないので、アプリの一覧はここで読む。
+                                if this.connect.uses_app(cx) {
+                                    this.send(Command::Mix(MixAction::Apps));
+                                }
+                                cx.notify();
+                            })
+                        }
+                    }),
+                    on_use_pair: Rc::new(move |pair, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.use_input_pair(pair);
+                            cx.notify();
+                        })
+                    }),
+                },
+            )
+            .into_any_element()
+    }
+
+    /// 音楽鑑賞の設定の接続。上から、接続マップ、必要なときだけの確認、切り替えと選んだ側、動いている間の音切れの改善。
+    fn render_music_connect(&self, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        let side = self.shown_connect_side();
+        let locked = self.modes.armed();
+        let trial_active = self.buffer_trial.is_freezing_lkg();
+        let on_assist = {
+            let entity = entity.clone();
+            move |action, window: &mut Window, cx: &mut App| {
+                entity.update(cx, |this, cx| {
+                    this.handle_assist_action(action, window, cx);
+                });
+            }
+        };
+        let map = self.connection_map_model(cx);
+        let status = self.connect_assist.render_status(
+            lang,
+            self.verify_context(cx),
+            self.connect
+                .running
+                .as_ref()
+                .and_then(|saved| saved.app.as_ref())
+                .map(|app| app.key.as_str()),
+            map.summary.next_step.action == Some(MapNodeAction::RunPassThroughTest),
+            RestartNote::new(lang, self.start_phase(), locked, trial_active),
+            on_assist.clone(),
+        );
+        let form = match side {
+            ConnectSide::Guided => self
+                .connect_assist
+                .render_guided(
+                    lang,
+                    StartContext {
+                        phase: self.start_phase(),
+                        locked,
+                        trial_active,
+                        saved: self.connect.running.as_ref(),
+                        primary: self.connect.primary_start(self.start_phase())
+                            == Some(PrimaryStart::Page),
+                        devices: self.connect.devices_slice(),
+                        devices_state: self.connect.devices_state(),
+                    },
+                    on_assist,
+                )
+                .into_any_element(),
+            ConnectSide::Manual => self.render_connect_form(lang, cx),
+        };
+        let sides = crate::part::segment(
+            "connect-side",
+            lang,
+            &[
+                (ConnectSide::Guided, keys::MUSIC_CONNECT_GUIDED),
+                (ConnectSide::Manual, keys::MUSIC_CONNECT_MANUAL),
+            ],
+            Some(side),
+            move |side, window, cx| {
+                entity.update(cx, |this, cx| {
+                    this.pick_connect_side(side, window, cx);
+                    cx.notify();
+                })
+            },
+        );
+        crate::part::stack()
+            .child(crate::part::across(
+                self.render_connection_map_full(&map, lang, cx),
+            ))
+            .children(status.map(crate::part::across))
+            .child(
+                crate::part::across(div().flex().flex_col().gap_3().child(sides).child(form))
+                    .id("connect-side-form")
+                    .anchor_scroll(Some(self.manual_anchor.clone())),
+            )
+            .when(self.shows_trial(), |this| {
+                this.child(
+                    crate::part::across(self.render_buffer_trial(lang, cx))
+                        .id("connect-trial")
+                        .anchor_scroll(Some(self.trial_anchor.clone())),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// 音楽鑑賞の接続で、いま出す側。
+    fn shown_connect_side(&self) -> ConnectSide {
+        self.connect_side.side(
+            self.connect
+                .running
+                .as_ref()
+                .map(|saved| saved.host.as_str()),
+        )
+    }
+
+    /// 「かんたん｜詳細設定」を押した。かんたんで選び直していれば、その内容を詳細設定の欄へ入れる。
+    fn pick_connect_side(
+        &mut self,
+        side: ConnectSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.connect_side.switch(side) {
+            return;
+        }
+        let start = self
+            .connect_assist
+            .hand_over(self.connect.devices_slice(), self.connect.devices_state());
+        if let Some(start) = start {
+            self.fill_manual(&start, window, cx);
+        }
+    }
+
+    /// 詳細設定の欄へ引き継ぐ。次に選んでもらう欄を返す。
+    fn fill_manual(
+        &mut self,
+        start: &ManualStart,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        let undecided = self.connect.continue_manually(start, window, cx);
+        if matches!(start, ManualStart::App { .. }) {
+            self.send(Command::Mix(MixAction::Apps));
+        }
+        undecided
+    }
+
+    /// 音楽鑑賞の「音切れの改善」を出すか。試すには音声が要るので、止まっている間は、途中の試行があるときだけ出す。
+    fn shows_trial(&self) -> bool {
+        self.phase.running()
+            || self.restarting
+            || !matches!(self.buffer_trial.phase(), TrialPhase::Idle)
+    }
+
+    fn render_buffer_trial(&self, lang: Lang, cx: &mut Context<Self>) -> impl IntoElement {
+        let entity = cx.entity();
+        let snapshot = self.stability_snapshot();
+        let step = next_buffer_step(&snapshot);
+        settings::buffer_trial(
+            lang,
+            settings::BufferTrialPanel {
+                report: &diagnose_stability(&snapshot),
+                start: trial_start(&step, self.phase, self.modes.armed(), self.verifying()),
+                step: &step,
+                phase: self.buffer_trial.phase(),
+                can_isolate_vst: self.phase == Phase::Running
+                    && !self.bypassed
+                    && self.vst.counts().0 > 0,
+                locked: self.modes.armed(),
+            },
+            &self.trial_fold,
+            Rc::new(move |action, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.handle_trial_action(action);
+                    cx.notify();
+                });
+            }),
+        )
+    }
+
+    /// お知らせの「改善案を見る」：設定の接続の「音切れの改善」を開いて、そこまで送る。
+    fn open_trial(&mut self, window: &mut Window) {
+        self.open_settings(Section::Connect);
+        if !self.shows_trial() {
+            return;
+        }
+        self.trial_fold.set(true);
+        // 送り先の位置は1枚描くまで決まらないので、描いた次の枚で送り、送ってから描き直す。
+        let anchor = self.trial_anchor.clone();
+        window.on_next_frame(move |window, cx| {
+            anchor.scroll_to(window, cx);
+            window.on_next_frame(|window, _| window.refresh());
+        });
+    }
+
+    /// 設定の区切りの中身。
+    fn render_section(
+        &self,
+        lang: Lang,
+        send: OnCommand,
+        on_order: crate::obs::OnOrder,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let entity = cx.entity();
+        match self.settings_section {
+            // 音楽鑑賞だけの区切り（声の接続はレールの画面）。
+            Section::Connect => self.render_music_connect(lang, cx),
+            // 探す操作と読み込めなかった VST は左、探すフォルダーと読み込みを止めた VST のリセットは右。
+            Section::Plugins => crate::part::columns(
+                crate::part::stack()
+                    .child(self.vst.render_scan(lang, send.clone()).children(
+                        self.vst.render_scan_result(
+                            lang,
+                            self.candidates.len(),
+                            self.scan_folders.skipped(),
+                            move |_, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.open_effect_part(EffectPart::Vst);
+                                    cx.notify();
+                                })
+                            },
+                        ),
+                    ))
+                    .children(self.vst.render_failures(lang, send.clone())),
+                crate::part::stack()
+                    .child(
+                        self.scan_folders
+                            .render(lang, true, self.vst.scanning(), send.clone()),
+                    )
+                    .child(settings::plugins(lang, true, self.cleared.as_ref(), send)),
+            )
+            .into_any_element(),
+            Section::General | Section::Appearance => {
+                let language = settings::language(lang, {
+                    let entity = entity.clone();
+                    move |lang, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_lang(lang, window, cx);
+                            cx.notify();
+                        })
+                    }
+                });
+                let appearance = settings::appearance(lang, color::theme(), self.music, {
+                    let entity = entity.clone();
+                    move |theme, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_theme(theme, window, cx);
+                            cx.notify();
+                        })
+                    }
+                });
+                if self.settings_section == Section::Appearance {
+                    return crate::part::columns(language, appearance).into_any_element();
+                }
+                let visuals = settings::visuals(lang, self.visuals_enabled, {
+                    let entity = entity.clone();
+                    move |enabled, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_visuals(enabled);
+                            cx.notify();
+                        })
+                    }
+                });
+                let startup =
+                    settings::startup_music(lang, self.auto_start_music, move |enabled, _, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.set_auto_start_music(enabled);
+                            cx.notify();
+                        })
+                    });
+                crate::part::columns(
+                    crate::part::stack()
+                        .child(language)
+                        .child(appearance)
+                        .child(visuals),
+                    crate::part::stack()
+                        .child(startup)
+                        .child(self.render_desktop(lang)),
+                )
+                .into_any_element()
+            }
+            // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
+            Section::Obs | Section::Shortcuts if self.music => {
+                note(core(lang, keys::WORKSPACE_VOICE_ONLY)).into_any_element()
+            }
+            Section::Obs => {
+                let (connection, timing) = self.obs.render(lang, cx, on_order);
+                crate::part::columns(
+                    connection,
+                    crate::part::stack()
+                        .child(timing)
+                        .child(self.scenes.render(lang, {
+                            Rc::new(move |edit, window, cx| {
+                                entity.update(cx, |this, cx| {
+                                    this.scenes.edit(edit, window, cx);
+                                    cx.notify();
+                                })
+                            })
+                        })),
+                )
+                .into_any_element()
+            }
+            Section::Shortcuts => {
+                let on: hotkeys::OnEdit = Rc::new(move |edit, window, cx| {
+                    entity.update(cx, |this, cx| {
+                        this.hotkeys.edit(
+                            edit,
+                            &mut this.desktop.borrow_mut(),
+                            this.lang,
+                            window,
+                            cx,
+                        );
+                        cx.notify();
+                    })
+                });
+                // ホットキーの行は名前のほかに約 334px を使うので、2列の1列には収まらない。
+                // 一覧は2列の上に全幅で置き、一覧から選ぶ・アプリのキーをその下の2列に振り分ける。
+                crate::part::stack()
+                    .child(crate::part::across(self.hotkeys.render(
+                        lang,
+                        &self.desktop.borrow(),
+                        on.clone(),
+                    )))
+                    .child(crate::part::columns(
+                        self.hotkeys.render_list(lang, on),
+                        settings::app_keys(lang, self.music),
+                    ))
+                    .into_any_element()
+            }
+            Section::System => {
+                let diagnostics = settings::diagnostics(
+                    lang,
+                    self.stats.as_ref(),
+                    self.music.then_some(&self.diag_fold),
+                    send.clone(),
+                );
+                let mix_diagnostics =
+                    || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
+                if self.music {
+                    crate::part::stack()
+                        .child(crate::part::columns(
+                            crate::part::stack()
+                                .child(diagnostics)
+                                .when(self.mix.in_use(), |this| this.child(mix_diagnostics())),
+                            settings::app_keys(lang, self.music),
+                        ))
+                        .child(self.render_change_purpose(lang, cx))
+                        .child(settings::version(lang))
+                        .into_any_element()
+                } else {
+                    crate::part::columns(
+                        crate::part::stack()
+                            .child(self.render_desktop(lang))
+                            .child(diagnostics),
+                        crate::part::stack()
+                            .child(mix_diagnostics())
+                            .child(settings::plugins(lang, false, self.cleared.as_ref(), send)),
+                    )
+                    .into_any_element()
+                }
+            }
+            Section::Help => crate::part::columns(
+                settings::trouble(lang, self.music, self.desktop.borrow().tray_error.is_none()),
+                settings::glossary(lang, self.music.then_some(&self.terms_fold)),
+            )
+            .into_any_element(),
+        }
+    }
+
+    /// Windows との連携（声は設定のシステム、音楽鑑賞は設定の一般）。
+    fn render_desktop(&self, lang: Lang) -> impl IntoElement {
+        settings::desktop(lang, self.desktop.borrow().tray_error.as_deref())
+    }
+
     /// 音づくりの区切りを、ほかの行き先からでも開く。音づくりの中で移るときは、離れる区切りの測定・録音を止める。
     /// 上の帯のプリセットの札。操作ロック中は、VST を含むプリセットを選ばせない（VST を外せないので）。
     fn preset_chip(&self, entity: &Entity<Self>) -> shell::PresetChip {
@@ -1199,7 +2664,7 @@ impl MainView {
                 .map(|(name, vst)| shell::PresetItem {
                     name,
                     vst,
-                    enabled: !(armed && vst),
+                    enabled: !(armed && vst) && !self.applying_preset,
                 })
                 .collect(),
             on_pick: {
@@ -1227,11 +2692,16 @@ impl MainView {
     }
 
     fn open_sound_part(&mut self, part: Part) {
-        if self.page != Page::Sound {
+        if self.music {
+            match EffectPart::of(part) {
+                Some(part) => self.open_effect_part(part),
+                None => self.open(Page::Sound),
+            }
+        } else if self.page != Page::Sound {
             self.sound_part = part;
             self.open(Page::Sound);
-        } else if let Some(index) = self.sound_parts().iter().position(|&p| p == part) {
-            self.open_child(index);
+        } else {
+            self.open_child(index_of(&Part::ALL, part));
         }
     }
 
@@ -1242,7 +2712,7 @@ impl MainView {
         self.page_scroll.set_offset(Point::default());
     }
 
-    /// 設定の区切りを移るとき。システムは、開いた時点の統計と VST のリセットの結果を読み直す。
+    /// 開いている設定の中で、声の子の列などから区切りを移る。システムは、開いた時点の統計を読み直す。
     fn open_section(&mut self, section: Section) {
         if section != self.settings_section {
             self.turn_page();
@@ -1275,10 +2745,515 @@ impl MainView {
         }
     }
 
+    fn refresh_environment(&mut self, force: bool) {
+        self.env_diag_polled = Instant::now();
+        match self.env_diag.begin(force) {
+            vst_host_lib::environment_diag::DiagPoll::Ready(snapshot) => {
+                self.env_diag_pending = false;
+                self.connect_assist.set_snapshot(snapshot);
+            }
+            vst_host_lib::environment_diag::DiagPoll::Pending => {
+                self.env_diag_pending = true;
+            }
+        }
+    }
+
+    fn interrupt_pass_through_now(&mut self) {
+        if self.connect_assist.pass_through_active() {
+            self.connect_assist.interrupt_pass_through();
+            if self.phase == Phase::Running {
+                self.engine.send(Command::CancelPassThroughTest);
+            }
+        }
+    }
+
+    /// 音楽の再生元からの信号の様子（アプリの音声でも測る）。
+    fn input_signal(&self) -> InputSignalState {
+        if self.music {
+            self.source_hint.signal()
+        } else {
+            InputSignalState::Present
+        }
+    }
+
+    /// 開始の操作に使う状態（[`BufferTrialSession::start_phase`]）。
+    fn start_phase(&self) -> Phase {
+        self.buffer_trial.start_phase(self.phase)
+    }
+
+    fn verify_context(&self, cx: &App) -> VerifyContext {
+        VerifyContext {
+            running: self.phase == Phase::Running,
+            muted: self.muted,
+            output_gain_positive: self.output_gain.value(cx) > 0.0,
+            input: self.input_signal(),
+            can_probe_asio: self.phase == Phase::Running && self.asio_pair.is_some(),
+            trial_active: self.buffer_trial.is_freezing_lkg(),
+        }
+    }
+
+    fn handle_assist_action(
+        &mut self,
+        action: AssistAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        match action {
+            AssistAction::RefreshEnvironment => {
+                self.connect_assist.rearrange_sources();
+                self.refresh_environment(true);
+                self.engine.send(Command::RefreshDevices);
+            }
+            AssistAction::SelectSource(source) => {
+                self.connect_side.guided_used();
+                self.connect_assist.set_source(source);
+            }
+            AssistAction::SelectOutput(output) => {
+                self.connect_side.guided_used();
+                self.connect_assist.set_output(output);
+            }
+            AssistAction::Start(start) => {
+                // 描いてから押すまでに状態が変わっていることがあるので、ボタンと同じ規則でもう一度確かめる。
+                let CandidateStart::Ready(start) = CandidateStart::Ready(start).guard(
+                    self.phase,
+                    self.connect.running.as_ref(),
+                    self.modes.armed(),
+                    self.buffer_trial.is_freezing_lkg(),
+                ) else {
+                    return;
+                };
+                self.connect_side.guided_used();
+                self.connect.discard_draft();
+                self.connect_assist.starting(&start);
+                self.connect_assist.on_route_changed();
+                if self.phase == Phase::Running {
+                    self.restarting = true;
+                    self.advance(SessionEvent::RestartRequested);
+                    self.send(Command::Restart(start));
+                } else {
+                    self.advance(SessionEvent::StartRequested);
+                    self.message = None;
+                    self.send(Command::StartWith(start));
+                }
+            }
+            AssistAction::ContinueManually(start) => {
+                self.connect_side.switch(ConnectSide::Manual);
+                if let Some(undecided) = self.fill_manual(&start, window, cx) {
+                    window.focus(&undecided, cx);
+                }
+                self.manual_anchor.scroll_to(window, cx);
+            }
+            AssistAction::StartPassThrough => {
+                if self.buffer_trial.is_freezing_lkg() {
+                    return;
+                }
+                let vctx = self.verify_context(cx);
+                if vctx.can_start_pass_through(
+                    self.connect_assist.probe_active() || self.connect_assist.pass_through_active(),
+                ) {
+                    let route_key =
+                        RouteKey::from_saved(self.connect.running.as_ref(), self.asio_pair);
+                    let (test_id, duration_secs) =
+                        self.connect_assist.begin_pass_through(route_key);
+                    self.send(Command::StartPassThroughTest {
+                        test_id,
+                        duration_secs,
+                    });
+                }
+            }
+            AssistAction::CancelPassThrough => {
+                self.connect_assist.reset_pass_through();
+                self.send(Command::CancelPassThroughTest);
+            }
+            AssistAction::AnswerPassThrough(answer) => {
+                let current_route =
+                    RouteKey::from_saved(self.connect.running.as_ref(), self.asio_pair);
+                let (accepted, should_record) = self
+                    .connect_assist
+                    .answer_pass_through(answer, &current_route);
+                if accepted {
+                    self.send(Command::CancelPassThroughTest);
+                    if should_record {
+                        self.connect_assist.record_verified(
+                            &self.config_dir,
+                            self.connect.running.as_ref(),
+                            self.asio_pair,
+                            self.buffer_trial.is_freezing_lkg(),
+                        );
+                    }
+                }
+            }
+            AssistAction::StartProbe => {
+                if self.buffer_trial.is_freezing_lkg() {
+                    return;
+                }
+                let vctx = self.verify_context(cx);
+                if vctx.can_start_probe(
+                    self.connect_assist.pass_through_active() || self.connect_assist.probe_active(),
+                ) {
+                    self.connect_assist.start_probe(now);
+                    self.channel_scan = true;
+                    self.engine.send(Command::ChannelScan(true));
+                }
+            }
+            AssistAction::VerifySingleWithPause => {
+                self.connect_assist.verify_single_with_pause(now);
+            }
+            AssistAction::MarkProbePaused => {
+                self.connect_assist.mark_probe_paused(now);
+            }
+            AssistAction::MarkProbeResumed => {
+                self.connect_assist.mark_probe_resumed(now);
+            }
+            AssistAction::CancelProbe => {
+                self.connect_assist.cancel_probe();
+            }
+            AssistAction::UseProbePair(pair) => self.use_input_pair(pair),
+            AssistAction::RescanDevices => {
+                self.connect_assist.reload_known_good(&self.config_dir);
+                self.connect_assist.rearrange_sources();
+                self.refresh_environment(true);
+                self.engine.send(Command::RefreshDevices);
+            }
+        }
+        cx.notify();
+    }
+
+    fn verifying(&self) -> bool {
+        self.connect_assist.pass_through_active() || self.connect_assist.probe_active()
+    }
+
+    /// 音切れの診断と、試せるバッファを決めるための今の状態。
+    fn stability_snapshot(&self) -> StabilitySnapshot {
+        let running = self.phase == Phase::Running;
+        let saved = self.connect.running.as_ref();
+        let host = saved.map(|s| s.host.clone()).unwrap_or_default();
+        let current_buffer_size = self
+            .actual_buffer_size
+            .or_else(|| saved.and_then(|s| s.buffer_size));
+        let sample_rate_hz = self
+            .actual_sample_rate
+            .or_else(|| saved.and_then(|s| s.sample_rate));
+        let buffer_size_range = saved.and_then(|s| {
+            let out_name = s.output.as_deref()?;
+            self.connect
+                .devices_slice()
+                .iter()
+                .find(|d| {
+                    !d.is_input
+                        && d.host.eq_ignore_ascii_case(&s.host)
+                        && (s
+                            .output_id
+                            .as_deref()
+                            .is_some_and(|id| d.id.as_deref() == Some(id))
+                            || d.name.eq_ignore_ascii_case(out_name))
+                })
+                .and_then(|d| d.buffers)
+        });
+        let stats = self.stats.unwrap_or_default();
+        let health = stats.health;
+        StabilitySnapshot {
+            running,
+            host,
+            sample_rate_hz,
+            current_buffer_size,
+            buffer_size_range,
+            active_vst_count: self.vst.counts().0,
+            compare_bypassed: self.bypassed && running,
+            max_jitter_us: stats.max_jitter_us,
+            total_glitches: stats.glitches,
+            recent_late: health.map(|h| h.recent_late),
+            recent_underflow: health.map(|h| h.recent_underflow),
+            window_secs: health.map(|h| h.window_secs),
+        }
+    }
+
+    fn handle_trial_action(&mut self, action: settings::TrialAction) {
+        match action {
+            settings::TrialAction::Start(next_buffer) => {
+                let start = trial_start(
+                    &next_buffer_step(&self.stability_snapshot()),
+                    self.phase,
+                    self.modes.armed(),
+                    self.verifying(),
+                );
+                if start != Ok(next_buffer) || self.buffer_trial.is_freezing_lkg() {
+                    return;
+                }
+                let original_saved = self.connect.running.as_ref().and_then(|s| s.buffer_size);
+                let original_actual = self.actual_buffer_size.or(original_saved).unwrap_or(128);
+                let stats = self.stats.unwrap_or_default();
+                let trial_id = self
+                    .buffer_trial
+                    .begin(original_actual, next_buffer, &stats);
+                self.restarting = true;
+                self.advance(SessionEvent::RestartRequested);
+                self.interrupt_pass_through_now();
+                self.engine.send(Command::StartBufferTrial {
+                    trial_id,
+                    buffer_size: next_buffer,
+                });
+            }
+            settings::TrialAction::Keep => {
+                if let Some(trial_id) = self.buffer_trial.begin_commit() {
+                    self.engine.send(Command::CommitBufferTrial { trial_id });
+                }
+            }
+            settings::TrialAction::Rollback => {
+                if let Some(trial_id) = self.buffer_trial.begin_rollback() {
+                    self.restarting = true;
+                    if self.phase == Phase::Running {
+                        self.advance(SessionEvent::RestartRequested);
+                    } else if self.phase.can_start() {
+                        self.advance(SessionEvent::StartRequested);
+                    }
+                    self.interrupt_pass_through_now();
+                    self.engine.send(Command::RollbackBufferTrial { trial_id });
+                }
+            }
+            settings::TrialAction::RetryStats => {
+                if self.buffer_trial.retry_final_stats() {
+                    self.engine.send(Command::ReadStats);
+                }
+            }
+            settings::TrialAction::Remeasure => {
+                if self.buffer_trial.restart_measuring(Instant::now()) {
+                    self.trial_stats_polled = Instant::now();
+                    self.engine.send(Command::ReadStats);
+                }
+            }
+            settings::TrialAction::IsolateVst => {
+                if self.phase == Phase::Running && !self.bypassed && !self.modes.armed() {
+                    self.send(Command::SetBypass(true));
+                }
+            }
+            settings::TrialAction::Dismiss => {
+                self.buffer_trial.reset();
+            }
+        }
+    }
+
+    fn connection_map_model(&self, cx: &App) -> ConnectionMapModel {
+        let running = self.phase == Phase::Running;
+        let saved = self.connect.running.as_ref();
+        let host = saved.map(|s| s.host.clone()).unwrap_or_default();
+        let input_name = if running {
+            self.input_name.clone().or_else(|| {
+                saved.and_then(|s| auralyn_ui_model::music::saved_input_name(s).map(str::to_string))
+            })
+        } else {
+            saved.and_then(|s| auralyn_ui_model::music::saved_input_name(s).map(str::to_string))
+        };
+        let output_name = if running {
+            self.output_name
+                .clone()
+                .or_else(|| saved.and_then(|s| s.output.clone()))
+        } else {
+            saved.and_then(|s| s.output.clone())
+        };
+        let input_id = saved
+            .and_then(|s| s.input_id.as_deref())
+            .map(|id| EndpointId::from_device_id(id, Some(&host)));
+        let output_id = saved
+            .and_then(|s| s.output_id.as_deref())
+            .map(|id| EndpointId::from_device_id(id, Some(&host)));
+        let output_gain_zero = self.output_gain.value(cx) <= 0.0;
+        let compare_bypassed = self.bypassed && running;
+        let (active_vst_count, _) = self.vst.counts();
+        let pass_through_answer = self.connect_assist.pass_through_answer();
+
+        let active_input = ActiveRouteInput {
+            host,
+            input_id: input_id.clone(),
+            input_name: input_name.clone(),
+            app_input_name: saved
+                .and_then(|s| s.app.as_ref())
+                .map(|app| app.name.clone()),
+            app_input_key: saved
+                .and_then(|s| s.app.as_ref())
+                .map(|app| app.key.clone()),
+            output_id: output_id.clone(),
+            output_name: output_name.clone(),
+            running,
+            muted: self.muted,
+            output_gain_zero,
+            compare_bypassed,
+            active_vst_count,
+            // 5 秒以上の無音継続（SOURCE_HINT_AFTER）成立前は無音異常にしない。
+            input_signal: if running {
+                self.input_signal()
+            } else {
+                InputSignalState::Silent
+            },
+            sample_rate_hz: saved.and_then(|s| s.sample_rate),
+            pass_through_answer,
+        };
+        let empty_snap = EnvironmentSnapshot::default();
+        let snap = self.connect_assist.snapshot().unwrap_or(&empty_snap);
+        let eval = evaluate_active_route(snap, &active_input);
+        let input_device_issue = endpoint_issue_code(
+            snap,
+            input_id.as_ref(),
+            input_name.as_deref(),
+            EndpointDirection::Capture,
+        );
+        let output_device_issue = endpoint_issue_code(
+            snap,
+            output_id.as_ref(),
+            output_name.as_deref(),
+            EndpointDirection::Render,
+        );
+        let vctx = self.verify_context(cx);
+        let trial_busy = self.buffer_trial.is_freezing_lkg();
+        let pass_through_busy = self.connect_assist.pass_through_active();
+        let probe_busy = self.connect_assist.probe_active();
+        let map_ctx = MapContext {
+            running,
+            has_snapshot: self.connect_assist.snapshot().is_some(),
+            devices_state: self.connect.devices_state(),
+            input_selected: input_name.is_some(),
+            output_selected: output_name.is_some(),
+            input_device_issue,
+            output_device_issue,
+            live_input_meter: self.input.state() == MeterState::Live,
+            live_output_meter: self.processed.state() == MeterState::Live,
+            muted: self.muted,
+            output_gain_zero,
+            compare_bypassed,
+            active_vst_count,
+            can_probe_asio: vctx.can_probe_asio && !trial_busy,
+            can_start_pass_through: vctx
+                .can_start_pass_through(probe_busy || pass_through_busy || trial_busy),
+            pass_through_busy,
+            probe_busy,
+            pass_through_answer,
+        };
+        build_connection_map(&eval, &map_ctx)
+    }
+
+    fn handle_map_action(
+        &mut self,
+        action: MapNodeAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            MapNodeAction::RefreshEnvironment => {
+                self.handle_assist_action(AssistAction::RefreshEnvironment, window, cx);
+            }
+            MapNodeAction::OpenConnect => {
+                self.open(Page::Connect);
+                cx.notify();
+            }
+            MapNodeAction::RunChannelProbe => {
+                if !self.showing_connect() {
+                    self.open(Page::Connect);
+                }
+                self.handle_assist_action(AssistAction::StartProbe, window, cx);
+            }
+            MapNodeAction::CancelProbe => {
+                self.handle_assist_action(AssistAction::CancelProbe, window, cx);
+            }
+            MapNodeAction::RescanDevices => {
+                self.handle_assist_action(AssistAction::RescanDevices, window, cx);
+            }
+            MapNodeAction::DisableCompareBypass => {
+                // 比較モード解除（加工音へ戻す向き）は操作ロック中でも許可される（DESIGN 121）。
+                if self.phase == Phase::Running && self.bypassed {
+                    self.send(Command::SetBypass(false));
+                    cx.notify();
+                }
+            }
+            MapNodeAction::OpenEffects => {
+                self.open_effect_part(EffectPart::Vst);
+                cx.notify();
+            }
+            MapNodeAction::RunPassThroughTest => {
+                // 通過確認テストの告知・即時解除・4 択がすぐ見えるよう接続画面を開いてから開始する。
+                if !self.showing_connect() {
+                    self.open(Page::Connect);
+                }
+                self.handle_assist_action(AssistAction::StartPassThrough, window, cx);
+            }
+            MapNodeAction::CancelPassThrough => {
+                self.handle_assist_action(AssistAction::CancelPassThrough, window, cx);
+            }
+        }
+    }
+
+    fn render_connection_map_full(
+        &self,
+        model: &ConnectionMapModel,
+        lang: Lang,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let entity = cx.entity();
+        connect_map::render_full(model, lang, move |action, window, cx| {
+            entity.update(cx, |this, cx| {
+                this.handle_map_action(action, window, cx);
+            });
+        })
+    }
+
+    /// ホーム画面の接続マップ。正常時・停止中・ミュート・一時停止時は何も描画せず、
+    /// 実配線・機器異常検出時（`HomeMapMode::Alert`）だけ最小限の 1 行警告帯を出す。
+    fn render_home_connection_map(&self, lang: Lang, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let model = self.connection_map_model(cx);
+        let entity = cx.entity();
+        match model.summary.home_mode {
+            HomeMapMode::Hidden => None,
+            HomeMapMode::Alert => Some(
+                crate::part::across(connect_map::render_home_alert(
+                    &model,
+                    lang,
+                    move |action, window, cx| {
+                        entity.update(cx, |this, cx| {
+                            this.handle_map_action(action, window, cx);
+                        });
+                    },
+                ))
+                .into_any_element(),
+            ),
+        }
+    }
+
     /// 画面からの命令。候補を探し始めたら、終わるまで探し直しのボタンを止める。
     fn send(&mut self, command: Command) {
-        if matches!(command, Command::ScanPlugins) {
-            self.vst.scan_started();
+        if matches!(
+            command,
+            Command::SetOutputGain(_) | Command::SetMute(true) | Command::Stop
+        ) {
+            self.interrupt_pass_through_now();
+        }
+        if matches!(
+            command,
+            Command::Restart(_) | Command::UseInputPair(_) | Command::StartWith(_)
+        ) {
+            self.connect_assist.on_route_changed();
+        }
+        if matches!(command, Command::ScanPlugins | Command::RetryPluginScan(_))
+            && !self.vst.request_scan()
+        {
+            return;
+        }
+        if matches!(command, Command::ApplyProfile { .. }) {
+            self.applying_preset = true;
+        }
+        // バッファ試行計測中に VST 構成やバイパス・プリセットが変わったら比較を無効化する（M3）。
+        if self.music
+            && matches!(
+                command,
+                Command::AddPlugin(_)
+                    | Command::RemovePlugin(_)
+                    | Command::MovePlugin { .. }
+                    | Command::SetPluginEnabled { .. }
+                    | Command::SetPluginMuted { .. }
+                    | Command::SetBypass(_)
+                    | Command::ApplyProfile { .. }
+            )
+        {
+            self.buffer_trial.on_conditions_changed();
         }
         // 足した結果は待たずに覚える（読み込めなかった VST も、もう一度足そうとする候補として先頭に出す）。
         if let Command::AddPlugin(candidate) | Command::PostMix(PostAction::Add(candidate), _) =
@@ -1306,12 +3281,34 @@ impl MainView {
         self.engine.send(command);
     }
 
-    /// 声用とミックス後の VST の追加の候補を、最近足したものを先頭にして入れる。
+    /// 声用とミックス後の VST の追加の候補を、お気に入り・最近足したもの・ほかの順にして入れる。
     fn fill_catalogs(&mut self, window: &mut Window, cx: &mut App) {
         let mut candidates = self.candidates.clone();
-        rack::recent_first(&mut candidates, &self.recent);
-        self.vst.refill(&candidates, window, cx);
-        self.post.set_catalog(&candidates, window, cx);
+        rack::order_candidates(&mut candidates, &self.favorites, &self.recent);
+        self.vst.refill(&candidates, &self.favorites, window, cx);
+        self.post
+            .set_catalog(&candidates, &self.favorites, window, cx);
+    }
+
+    /// 選んだ候補のファイルをお気に入りに足す・外す。上限なら足さずに知らせる。
+    fn toggle_favorite(&mut self, path: &str, window: &mut Window, cx: &mut App) {
+        let full = |lang| core_with(lang, keys::VST_FAVORITE_FULL, &[("max", &rack::FAVORITES)]);
+        let was = rack::is_favorite(&self.favorites, path);
+        if !rack::toggle_favorite(&mut self.favorites, path) && !was {
+            self.say(full(self.lang));
+            return;
+        }
+        // 外して空きができたら、上限のお知らせは消す。
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| m.text == full(self.lang))
+        {
+            self.message = None;
+        }
+        let result = crate::favorite_file::save(&self.config_dir, &self.favorites);
+        self.report_save(keys::VST_FAVORITE_SAVE_FAILED, result);
+        self.fill_catalogs(window, cx);
     }
 
     /// 足したあとの並びが届いたら、候補を並べ直す。
@@ -1324,18 +3321,37 @@ impl MainView {
     /// 接続の画面で選んだ入力・出力先で開始する。
     fn start_chosen(&mut self, cx: &App) {
         if let Some(start) = self.connect.start_with(cx) {
+            self.show_manual_side();
+            if self.start_phase().can_start() {
+                self.connect.handoff = Default::default();
+            }
             self.start_with(start);
+        }
+    }
+
+    /// 音楽鑑賞の接続で詳細設定を出し、保存した接続の方式が変わっても出しておく。
+    fn show_manual_side(&mut self) {
+        if self.music {
+            self.connect_side.switch(ConnectSide::Manual);
         }
     }
 
     /// 動いている接続を、接続の画面で選び直した機器で始め直す。押せるのは動いているときだけ。
     fn restart_chosen(&mut self, cx: &App) {
-        if self.phase != Phase::Running || self.refuse_locked() {
+        if self.phase != Phase::Running
+            || self.refuse_locked()
+            || self.buffer_trial.is_freezing_lkg()
+        {
             return;
         }
         let Some(start) = self.connect.start_with(cx) else {
             return;
         };
+        if self.request_change(&start) {
+            return;
+        }
+        self.show_manual_side();
+        self.connect.handoff = Default::default();
         self.message = None;
         self.restarting = true;
         self.advance(SessionEvent::RestartRequested);
@@ -1344,13 +3360,16 @@ impl MainView {
 
     /// 動いている ASIO の入力のペアを替えて始め直す。押せるのは動いているときだけ。
     fn use_input_pair(&mut self, pair: [usize; 2]) {
-        if self.phase != Phase::Running || self.refuse_locked() {
+        if self.phase != Phase::Running
+            || self.refuse_locked()
+            || self.buffer_trial.is_freezing_lkg()
+        {
             return;
         }
         self.message = None;
         self.restarting = true;
         self.advance(SessionEvent::RestartRequested);
-        self.engine.send(Command::UseInputPair(pair));
+        self.send(Command::UseInputPair(pair));
     }
 
     /// 操作ロック中なら、始め直しを断ったことを上の帯に出す（本番中に音を途切れさせない）。
@@ -1363,8 +3382,21 @@ impl MainView {
     }
 
     /// 選んだ入力・出力先で開始する。押せるのは止まっているときだけ。
+    fn request_change(&mut self, start: &StartWith) -> bool {
+        if start.purpose == self.engine.workspace.purpose {
+            return false;
+        }
+        if !self.refuse_locked() {
+            self.change.ask(Some(crate::engine::draft(start.clone())));
+        }
+        true
+    }
+
     fn start_with(&mut self, start: StartWith) {
-        if !self.phase.can_start() {
+        if !self.start_phase().can_start() {
+            return;
+        }
+        if self.request_change(&start) {
             return;
         }
         self.advance(SessionEvent::StartRequested);
@@ -1374,14 +3406,51 @@ impl MainView {
 
     /// 帯のボタン。押せるのは結果を待っていないときだけ（`Phase::busy`）。
     fn press_band(&mut self) {
-        let (event, command) = match self.phase {
-            Phase::Unconfigured | Phase::Stopped => (SessionEvent::StartRequested, Command::Start),
-            Phase::Running => (SessionEvent::StopRequested, Command::Stop),
-            Phase::Starting | Phase::Stopping => return,
+        let action = band_action(
+            self.start_phase(),
+            self.connect.devices_state(),
+            self.connect.can_resume(),
+            self.next_draft.is_some(),
+        );
+        let (event, command) = match action {
+            BandAction::Busy => return,
+            BandAction::CheckingDevices => {
+                self.engine.send(Command::ListDevices);
+                self.say(core(self.lang, keys::WORKSPACE_CHECKING_DEVICES).to_owned());
+                return;
+            }
+            BandAction::NeedDevices => {
+                self.open(Page::Connect);
+                self.say(core(self.lang, keys::WORKSPACE_DEVICES).to_owned());
+                return;
+            }
+            BandAction::CheckSwitch => {
+                self.open(Page::Connect);
+                self.say(core(self.lang, keys::WORKSPACE_CHECK).to_owned());
+                return;
+            }
+            BandAction::StartSaved => (SessionEvent::StartRequested, Command::Start),
+            BandAction::Stop => {
+                self.interrupt_pass_through_now();
+                (SessionEvent::StopRequested, Command::Stop)
+            }
         };
         self.advance(event);
         self.message = None;
         self.engine.send(command);
+    }
+
+    /// 読めていない VST を除いて、断られた開始を送り直す。
+    fn start_without_missing(&mut self) {
+        if !self.start_phase().can_start() {
+            return;
+        }
+        let Some(start) = self.missing_start.take() else {
+            return;
+        };
+        self.advance(SessionEvent::StartRequested);
+        self.message = None;
+        self.engine.send(Command::StartAllowMissing(start));
     }
 
     /// 窓を閉じて終了する前に呼ぶ。
@@ -1390,15 +3459,56 @@ impl MainView {
     }
 
     fn toggle_mute(&mut self) {
-        self.engine.send(Command::SetMute(!self.muted));
+        let next = !self.muted;
+        if next {
+            self.interrupt_pass_through_now();
+        }
+        self.engine.send(Command::SetMute(next));
+    }
+
+    /// 長い命令の途中でも効く緊急ミュート。結果を待たずに表示を合わせる（続けて押しても解除にならない）。
+    fn urgent_mute(&mut self) {
+        self.interrupt_pass_through_now();
+        self.engine.request_urgent_mute();
+        self.muted = true;
+    }
+
+    /// 緊急ミュートのボタン。使い道の切り替えやバッファ試行の再起動中では入れる操作を急ぎで送る（H6）。
+    fn press_emergency(&mut self) {
+        if !self.muted && self.buffer_trial.is_transitioning() {
+            self.urgent_mute();
+            return;
+        }
+        match (self.muted, &self.change) {
+            (false, Switch::Confirm(_) | Switch::Waiting(_)) => self.urgent_mute(),
+            (true, Switch::Waiting(_)) => {}
+            _ => self.toggle_mute(),
+        }
     }
 
     /// グローバルショートカットの操作（動き）。比較は音声が動いているときだけ切り替え、ロック中は戻すことだけできる。
     fn shortcut(&mut self, action: shortcuts::Action, window: &mut Window, cx: &mut App) {
         use shortcuts::Action as A;
+        if !switch_allows(&self.change, &action, self.muted) {
+            return;
+        }
+        // 切り替え中に通るのはミュートを入れる操作だけ。
+        if matches!(self.change, Switch::Waiting(_)) {
+            self.urgent_mute();
+            return;
+        }
+        if self.music && matches!(action, A::NoiseToggle | A::Preset(_)) {
+            return;
+        }
         match action {
             A::MuteToggle => self.toggle_mute(),
-            A::MuteOn | A::MuteOff => self.engine.send(Command::SetMute(action == A::MuteOn)),
+            A::MuteOn | A::MuteOff => {
+                let on = action == A::MuteOn;
+                if on {
+                    self.interrupt_pass_through_now();
+                }
+                self.engine.send(Command::SetMute(on));
+            }
             A::BypassToggle | A::BypassOn | A::BypassOff => {
                 let bypass = match action {
                     A::BypassOn => true,
@@ -1413,6 +3523,7 @@ impl MainView {
             A::GainUp | A::GainDown => {
                 let current = self.output_gain.value(cx) / 100.0;
                 let next = shortcuts::gain_step(current, action == A::GainUp);
+                self.interrupt_pass_through_now();
                 // 押した操作なので、動かしている間でもつまみを動かす（次の押下はこの値から数える）。
                 self.output_gain.set(next * 100.0, window, cx);
                 self.engine.send(Command::SetOutputGain(next));
@@ -1432,6 +3543,22 @@ impl MainView {
         desktop::set_dark_title(window, theme != Theme::Light);
         let result = theme_file::save(&self.config_dir, theme);
         self.report_save(keys::THEME_SAVE_FAILED, result);
+    }
+
+    /// オーロラと波形の演出を切り替えて保存する。保存できなくても、この起動の間は替えたままにする。
+    fn set_visuals(&mut self, enabled: bool) {
+        self.visuals_enabled = enabled;
+        // 戻したときに、切る前の古い波形を出さない。
+        self.aurora = AuroraState::new();
+        let result = crate::visuals_file::save(&self.config_dir, enabled);
+        self.report_save(keys::VISUALS_SAVE_FAILED, result);
+    }
+
+    /// 音楽鑑賞の起動時の自動開始を切り替えて保存する。効くのは次に起動したとき。
+    fn set_auto_start_music(&mut self, enabled: bool) {
+        self.auto_start_music = enabled;
+        let result = crate::autostart_file::save(&self.config_dir, enabled);
+        self.report_save(keys::AUTOSTART_SAVE_FAILED, result);
     }
 
     /// 保存の結果を帯に出す。失敗は `failed` の文言で出し、成功したら同じ保存の前の警告だけを消す（ほかの警告は残す）。
@@ -1460,7 +3587,7 @@ impl MainView {
         }
         self.lang = lang;
         gpui_kit::component::set_locale(locale_file::code(lang));
-        self.desktop.set_lang(lang);
+        self.desktop.borrow_mut().set_lang(lang);
         self.hotkeys.set_lang(lang, window, cx);
         self.mix.relabel(lang, window, cx);
         self.live.relabel(lang, window, cx);
@@ -1477,10 +3604,75 @@ impl Render for MainView {
         crate::part::begin_pass(window, cx);
         let lang = self.lang;
         let entity = cx.entity();
+        let label = core(
+            lang,
+            if self.music {
+                keys::WORKSPACE_TO_VOICE
+            } else {
+                keys::WORKSPACE_TO_MUSIC
+            },
+        );
+        if !matches!(self.change, Switch::Idle) {
+            let waiting = matches!(self.change, Switch::Waiting(_));
+            return div()
+                .size_full()
+                .bg(color::background())
+                .text_color(color::foreground())
+                .flex()
+                .flex_col()
+                .justify_center()
+                .items_center()
+                .gap_4()
+                .p_8()
+                // 確認と切り替えの間も、緊急ミュートは押せる場所に残す。
+                .child(div().w(px(SAFETY_COLUMN_WIDTH)).child(self.render_mute(cx)))
+                .child(label)
+                .child(core(
+                    lang,
+                    if waiting {
+                        keys::WORKSPACE_WAIT
+                    } else {
+                        keys::WORKSPACE_CONFIRM
+                    },
+                ))
+                .when(!waiting, |this| {
+                    this.child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(
+                                Button::new("cancel-change")
+                                    .outline()
+                                    .label(core(lang, keys::CANCEL))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.change.cancel();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("confirm-change")
+                                    .primary()
+                                    .label(label)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.refuse_locked() {
+                                            this.change.cancel();
+                                        } else if this.change.confirm() {
+                                            this.engine.send(Command::Leave(
+                                                this.engine.workspace.purpose.other(),
+                                            ));
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                })
+                .into_any_element();
+        }
         let help = self.page == Page::Settings && self.settings_section == Section::Help;
         let rail = shell::rail(
             self.page,
             help,
+            self.music,
             lang,
             {
                 let entity = entity.clone();
@@ -1495,32 +3687,31 @@ impl Render for MainView {
                 let entity = entity.clone();
                 move |_, cx| {
                     entity.update(cx, |this, cx| {
-                        this.open(Page::Settings);
-                        this.open_section(Section::Help);
+                        this.open_settings(Section::Help);
                         cx.notify();
                     })
                 }
             },
         );
+        // 音楽鑑賞は子の列を出さない。エフェクトは上部の「音の通り道＋プリセット」、設定は上部のタブで選ぶ。
         let children = match self.page {
+            Page::Sound | Page::Settings if self.music => None,
             Page::Sound => Some(shell::Children {
-                labels: self
-                    .sound_parts()
-                    .iter()
-                    .map(|p| core(lang, p.label()))
-                    .collect(),
-                selected: index_of(self.sound_parts(), self.shown_part()),
+                labels: Part::ALL.map(|p| core(lang, p.label())).to_vec(),
+                selected: index_of(&Part::ALL, self.sound_part),
             }),
             Page::Settings => Some(shell::Children {
-                labels: Section::ALL.map(|s| core(lang, s.label())).to_vec(),
-                selected: index_of(&Section::ALL, self.settings_section),
+                labels: Section::VOICE
+                    .map(|s| core(lang, settings::label(s)))
+                    .to_vec(),
+                selected: index_of(&Section::VOICE, self.settings_section),
             }),
             Page::Home | Page::Vst | Page::Connect => None,
         };
         let subnav = children.map(|children| {
             let entity = entity.clone();
             shell::subnav(
-                self.page.label(lang),
+                self.page.label(lang, self.music),
                 children,
                 self.page_opened,
                 move |index, _, cx| {
@@ -1550,7 +3741,9 @@ impl Render for MainView {
             self.connect
                 .running
                 .as_ref()
-                .and_then(|saved| saved.input.as_deref().zip(saved.output.as_deref()))
+                .and_then(|saved| {
+                    auralyn_ui_model::music::saved_input_name(saved).zip(saved.output.as_deref())
+                })
                 .map(|(input, output)| shell::Route::Next(route_of(input, output)))
         };
         // 声の並びを先に開く（ミックス後の VST はホームにある）。
@@ -1582,7 +3775,13 @@ impl Render for MainView {
         });
         let band = shell::band(
             shell::Band {
-                phase: self.phase,
+                phase: self.start_phase(),
+                primary: if self.music {
+                    self.connect.primary_start(self.start_phase()) == Some(PrimaryStart::Band)
+                } else {
+                    self.phase == Phase::Stopped
+                },
+                show_elapsed: !self.music,
                 elapsed: self
                     .elapsed_shown
                     .map(|seconds| elapsed_label(seconds).into()),
@@ -1621,18 +3820,53 @@ impl Render for MainView {
                 })
             })
         };
+        let music_settings = self.music && self.page == Page::Settings;
         let banner = {
             let message = self.message.clone();
             let entity = entity.clone();
+            let can_start = self.start_phase().can_start();
+            let vst_open = self.vst_open_label();
+            let below_tabs = music_settings && self.settings_section.is_music_tab();
             move |inset| {
                 Banner {
                     message,
                     lang,
+                    vst_open,
+                    can_start,
                     entity,
                     inset,
+                    top: notice_top(inset, below_tabs),
                 }
                 .into_any_element()
             }
+        };
+        // 中身を選ぶ列（設定のタブ、エフェクトの音の通り道）は、中身と一緒に出し直さない
+        // （`fade` の中に置くと、選ぶたびに Tab のフォーカスが消える）。
+        let path = (self.music && self.page == Page::Sound).then(|| {
+            crate::part::stack()
+                .child(crate::part::page_title(self.page.name(lang, self.music)))
+                .child(crate::part::across(
+                    self.render_music_path(lang, entity.clone()),
+                ))
+        });
+        let tabs = (music_settings && self.settings_section.is_music_tab()).then(|| {
+            let entity = entity.clone();
+            settings::tabs(lang, self.settings_section, move |section, _, cx| {
+                entity.update(cx, |this, cx| {
+                    this.open_settings(section);
+                    cx.notify();
+                })
+            })
+        });
+        let (page_label, page_title) = if music_settings && help {
+            let help = core(lang, keys::RAIL_HELP);
+            (help, Some(help))
+        } else {
+            (
+                self.page.label(lang, self.music),
+                (self.page != Page::Home && tabs.is_none() && path.is_none())
+                    .then(|| self.page.name(lang, self.music)),
+            )
         };
         let root = div()
             .size_full()
@@ -1650,18 +3884,17 @@ impl Render for MainView {
                     .child(band)
                     .child(
                         div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::page(&self.page_scroll, self.page.label(lang), crate::part::fade(
+                            crate::part::page(&self.page_scroll, page_label, crate::part::stack().children(tabs).children(path).child(crate::part::fade(
                                     ElementId::NamedInteger("page".into(), self.page_epoch),
-                                    crate::part::stack().when(self.page != Page::Home, |this| {
-                                        this.child(crate::part::page_title(self.page.name(lang)))
-                                    }).map(|this| {
+                                    crate::part::stack().children(page_title.map(crate::part::page_title)).map(|this| {
                                         match self.page {
                                 Page::Home => this
                                     .when_some(self.recovery.as_ref(), |this, exit| {
                                         this.child(div().max_w(color::width("content")).child(recovery::render(
                                             exit,
                                             lang,
-                                            self.phase.can_start(),
+                                            self.music,
+                                            self.start_phase().can_start(),
                                             {
                                                 let entity = entity.clone();
                                                 move |choice, _, cx| {
@@ -1676,13 +3909,27 @@ impl Render for MainView {
                                     .when(self.first_run, |this| {
                                         this.child(div().max_w(color::width("content")).child(self.setup.render(
                                             lang,
-                                            self.phase.can_start(),
+                                            self.start_phase().can_start(),
                                             cx,
                                             {
                                                 let entity = entity.clone();
                                                 move |goal, window, cx| {
                                                     entity.update(cx, |this, cx| {
-                                                        this.setup.set_goal(goal, window, cx);
+                                                        if let Some(target) = auralyn_ui_model::setup::should_switch_workspace(
+                                                            this.first_run,
+                                                            this.engine.workspace.purpose,
+                                                            goal,
+                                                            this.start_phase().can_start(),
+                                                            matches!(this.change, Switch::Idle),
+                                                        ) {
+                                                            if this.change.start_immediately() {
+                                                                this.setup_goal = Some(goal);
+                                                                this.engine.send(Command::Leave(target));
+                                                            }
+                                                        } else {
+                                                            this.setup.set_goal(goal, window, cx);
+                                                            this.connect.handoff.pick(goal.purpose());
+                                                        }
                                                         cx.notify();
                                                     })
                                                 }
@@ -1704,6 +3951,9 @@ impl Render for MainView {
                                                             {
                                                                 this.engine.send(command);
                                                             }
+                                                            if this.start_phase().can_start() {
+                                                                this.connect.handoff.start_from_setup();
+                                                            }
                                                             this.start_with(StartWith {
                                                                 input: Input::Device(input),
                                                                 purpose: goal.purpose(),
@@ -1719,8 +3969,11 @@ impl Render for MainView {
                                             },
                                             {
                                                 let entity = entity.clone();
-                                                move |_, cx| {
+                                                move |window, cx| {
                                                     entity.update(cx, |this, cx| {
+                                                        this.connect.follow_setup_link(window, cx);
+                                                        // ASIO は詳細設定で選ぶ。
+                                                        this.show_manual_side();
                                                         this.open(Page::Connect);
                                                         cx.notify();
                                                     })
@@ -1735,9 +3988,23 @@ impl Render for MainView {
                                             self.render_voice_path(lang, entity.clone()),
                                         ))
                                     })
+                                    // 音楽鑑賞は、オーロラの舞台を2列の上に全幅で置く。
+                                    // 正常時・停止中はホームに接続マップを出さず、実配線異常時だけ最小限の警告帯を出す。
+                                    .when(!self.first_run && self.music, |this| {
+                                        this.child(crate::part::across(self.render_music_stage(
+                                            lang,
+                                            entity.clone(),
+                                            cx,
+                                        )))
+                                        .children(self.render_home_connection_map(lang, cx))
+                                    })
                                     .when(!self.first_run, |this| this.child(crate::part::columns(
                                         crate::part::stack()
-                                            .children(home::sound_flow(&self.flow, self.music, lang))
+                                            .children(
+                                                (!self.music)
+                                                    .then(|| home::sound_flow(&self.flow, lang))
+                                                    .flatten(),
+                                            )
                                             .when(self.music && self.show_source_hint, |this| {
                                                 let playback = self.input_name.as_deref().and_then(
                                                     auralyn_ui_model::music::cable_playback_name,
@@ -1760,7 +4027,19 @@ impl Render for MainView {
                                                 )
                                             })
                                             .when(self.music, |this| {
-                                                this.children(self.presets.render_music(lang, cx, send.clone()))
+                                                let entity = entity.clone();
+                                                this.child(self.presets.render_music(
+                                                    lang,
+                                                    self.modes.current(),
+                                                    self.applying_preset,
+                                                    send.clone(),
+                                                    move |_, cx| {
+                                                        entity.update(cx, |this, cx| {
+                                                            this.open_sound_part(Part::Modes);
+                                                            cx.notify();
+                                                        })
+                                                    },
+                                                ))
                                             })
                                             // 接続の確認は声の送り先（OBS・通話）を確かめるので、音楽を聴くときは出さない。
                                             .when(!self.music, |this| {
@@ -1786,12 +4065,17 @@ impl Render for MainView {
                                             // 右の列の先頭に VST の短い一覧（今どの VST を通しているかをホームで見て切り替える）。
                                             .child({
                                                 let entity = entity.clone();
-                                                self.vst.render_quick(lang, send.clone(), move |_, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.open(Page::Vst);
-                                                        cx.notify();
-                                                    })
-                                                })
+                                                self.vst.render_quick(
+                                                    lang,
+                                                    self.vst_open_label(),
+                                                    send.clone(),
+                                                    move |_, cx| {
+                                                        entity.update(cx, |this, cx| {
+                                                            this.open(Page::Vst);
+                                                            cx.notify();
+                                                        })
+                                                    },
+                                                )
                                             })
                                             .when(!self.music || self.mix.in_use(), |this| {
                                                 this.child(
@@ -1807,7 +4091,7 @@ impl Render for MainView {
                                                     self.post.render(
                                                         lang,
                                                         self.mix.active(),
-                                                        !self.phase.can_start(),
+                                                        !self.start_phase().can_start(),
                                                         self.vst.scanning(),
                                                         cx,
                                                         send,
@@ -1815,206 +4099,32 @@ impl Render for MainView {
                                                 )
                                             }),
                                     ))),
-                                Page::Settings => this.child(settings::render(
-                                    match self.settings_section {
-                                        Section::Appearance => crate::part::columns(
-                                            settings::language(lang, {
-                                                let entity = entity.clone();
-                                                move |lang, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.set_lang(lang, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            settings::appearance(lang, color::theme(), {
-                                                let entity = entity.clone();
-                                                move |theme, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.set_theme(theme, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                        )
-                                        .into_any_element(),
-                                        // 子ごとにカードを2列へ振り分ける。窓が狭ければ1列に折り返し、左の列から並ぶ。
-                                        Section::Obs => {
-                                            let (connection, timing) = self.obs.render(lang, cx, on_order);
-                                            crate::part::columns(
-                                                connection,
-                                                crate::part::stack().child(timing).child(self.scenes.render(lang, {
-                                                    let entity = entity.clone();
-                                                    Rc::new(move |edit, window, cx| {
-                                                        entity.update(cx, |this, cx| {
-                                                            this.scenes.edit(edit, window, cx);
-                                                            cx.notify();
-                                                        })
-                                                    })
-                                                })),
-                                            )
-                                            .into_any_element()
-                                        }
-                                        Section::Shortcuts => {
-                                            let on: hotkeys::OnEdit = {
-                                                let entity = entity.clone();
-                                                Rc::new(move |edit, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.hotkeys.edit(edit, &mut this.desktop, this.lang, window, cx);
-                                                        cx.notify();
-                                                    })
-                                                })
-                                            };
-                                            // ホットキーの行は名前のほかに約 334px を使うので、2列の1列には収まらない。
-                                            // 一覧は2列の上に全幅で置き、一覧から選ぶ・アプリのキーをその下の2列に振り分ける。
-                                            crate::part::stack()
-                                                .child(crate::part::across(
-                                                    self.hotkeys.render(lang, &self.desktop, on.clone()),
-                                                ))
-                                                .child(crate::part::columns(
-                                                    self.hotkeys.render_list(lang, on),
-                                                    settings::app_keys(lang),
-                                                ))
-                                                .into_any_element()
-                                        }
-                                        Section::System => crate::part::columns(
-                                            crate::part::stack()
-                                                .child(settings::desktop(
-                                                    lang,
-                                                    self.desktop.tray_error.as_deref(),
-                                                ))
-                                                .child(settings::diagnostics(
-                                                    lang,
-                                                    self.stats.as_ref(),
-                                                    send.clone(),
-                                                )),
-                                            crate::part::stack()
-                                                .child(settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold))
-                                                .child(settings::plugins(
-                                                    lang,
-                                                    self.cleared.as_ref(),
-                                                    send,
-                                                )),
-                                        )
-                                        .into_any_element(),
-                                        Section::Help => crate::part::columns(
-                                            settings::trouble(
-                                                lang,
-                                                self.desktop.tray_error.is_none(),
-                                            ),
-                                            settings::glossary(lang),
-                                        )
-                                        .into_any_element(),
-                                    },
+                                // 音楽鑑賞の版は、システムのタブの末尾にだけ出す。
+                                Page::Settings => this
+                                    .child(self.render_section(lang, send, on_order, cx))
+                                    .when(!self.music, |this| this.child(settings::version(lang))),
+                                Page::Vst => this.child(self.render_rack(lang, true, send, cx)),
+                                // 音楽鑑賞のエフェクト：音の通り道（`path`）の下に、選んだ子を1つ出す。
+                                Page::Sound if self.music => this
+                                    .child(match self.shown_part() {
+                                        Some(part) => self.render_sound_part(part, lang, send, cx),
+                                        None => self.render_rack(lang, false, send, cx),
+                                    }),
+                                Page::Sound => this.child(self.render_sound_part(
+                                    self.sound_part,
                                     lang,
+                                    send,
+                                    cx,
                                 )),
-                                Page::Vst => this.child(crate::part::columns(
-                                    self.vst.render(lang, cx, send.clone()),
-                                    crate::part::stack()
-                                        .child(self.vst.render_scan(lang, send.clone()))
-                                        .child(self.scan_folders.render(
-                                            lang,
-                                            self.vst.scanning(),
-                                            send,
-                                        )),
-                                )),
-                                Page::Sound => this.child(match self.shown_part() {
-                                    // 1つの区画の子も、広い窓では2列と同じ幅まで広げる（中央の半分以上を空けない、DESIGN 10.8）。
-                                    Part::Modes => {
-                                        crate::part::across(self.presets.render(
-                                            lang,
-                                            self.modes.current(),
-                                            self.modes.render_status(lang, send.clone()),
-                                            cx,
-                                            send,
-                                        ))
-                                    }
-                                    Part::Check => crate::part::across(self.voice.render(
-                                        lang,
-                                        self.phase == Phase::Running,
-                                        cx,
-                                        send,
+                                Page::Connect => this
+                                    .child(self.render_change_purpose(lang, cx))
+                                    .child(crate::part::columns(
+                                        self.render_connect_form(lang, cx),
+                                        div().child(self.live.render(lang, send)),
                                     )),
-                                    // 操作の隣に、その処理のいまの効きを出す（2列では右、1列に折り返すと上）。補足は2列の上。
-                                    // 「いま抑えている量」を出す所はここで1回だけ決め、カードと「いまの効き」の両方へ渡す（DESIGN 6）。
-                                    part => {
-                                        let running = self.phase.running();
-                                        let reduction = peak::reduction(self.sound.true_peak.reading(), running);
-                                        crate::part::stack().children(self.sound.render_lead(lang, part)).child(crate::part::beside(
-                                            self.sound.render(lang, part, self.modes.armed(), reduction, send),
-                                            self.sound.render_effect(
-                                                lang,
-                                                part,
-                                                running,
-                                                reduction,
-                                                &self.reductions,
-                                                Instant::now(),
-                                            ),
-                                        ))
-                                    }
-                                }),
-                                Page::Connect => this.child(crate::part::columns(
-                                    self.connect.render(
-                                        self.phase,
-                                        self.modes.armed(),
-                                        lang,
-                                        self.asio_pair
-                                            .filter(|_| self.channel_scan)
-                                            .map(|current| crate::connect::InputSignal {
-                                                current,
-                                                heard: (!self.channel_signal.is_empty())
-                                                    .then_some(self.channel_heard.as_slice()),
-                                            }),
-                                        cx,
-                                        crate::connect::Actions {
-                                            on_start: Box::new({
-                                                let entity = entity.clone();
-                                                move |_, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        if this.phase == Phase::Running {
-                                                            this.restart_chosen(cx);
-                                                        } else {
-                                                            this.start_chosen(cx);
-                                                        }
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            on_apps: Box::new({
-                                                let entity = entity.clone();
-                                                move |_, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.send(Command::Mix(MixAction::Apps));
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            on_switch: Box::new({
-                                                let entity = entity.clone();
-                                                move |window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.connect.switch_purpose(window, cx);
-                                                        // 選択を替えても選んだ通知は出ないので、アプリの一覧はここで読む。
-                                                        if this.connect.uses_app(cx) {
-                                                            this.send(Command::Mix(MixAction::Apps));
-                                                        }
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            }),
-                                            on_use_pair: Rc::new(move |pair, _, cx| {
-                                                entity.update(cx, |this, cx| {
-                                                    this.use_input_pair(pair);
-                                                    cx.notify();
-                                                })
-                                            }),
-                                        },
-                                    ),
-                                    self.live.render(lang, send),
-                                )),
                             }
                                     }),
-                                ),
+                                )),
                                 // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
                                 banner,
                             ),
@@ -2025,7 +4135,7 @@ impl Render for MainView {
         if let (Some(stats), Some(started)) = (&mut self.frame_stats, started) {
             stats.rendered(started.elapsed());
         }
-        root
+        root.into_any_element()
     }
 }
 
@@ -2035,8 +4145,23 @@ impl Render for MainView {
 struct Banner {
     message: Option<Message>,
     lang: Lang,
+    /// 並びの画面へ移るボタンの名前（使い道で行き先が違う）。
+    vst_open: &'static str,
+    /// 音声が止まっていて、始められる。
+    can_start: bool,
     entity: Entity<MainView>,
     inset: Pixels,
+    top: Pixels,
+}
+
+/// お知らせの上端。設定のタブがある画面ではタブの下に出す（重ねると、閉じるまでタブを押せない）。
+pub(crate) fn notice_top(inset: Pixels, below_tabs: bool) -> Pixels {
+    let gap = color::space("item");
+    if below_tabs {
+        inset + px(crate::part::SEGMENT_HEIGHT) + gap
+    } else {
+        gap
+    }
 }
 
 impl RenderOnce for Banner {
@@ -2047,10 +4172,12 @@ impl RenderOnce for Banner {
         }
         let live = self.message.is_some();
         let progress = crate::part::arrival("message", live, window, cx);
-        match (progress, self.message.or_else(|| last.read(cx).clone())) {
+        match (
+            progress,
+            self.message.clone().or_else(|| last.read(cx).clone()),
+        ) {
             (Some(progress), Some(message)) => {
-                message_banner(message, self.lang, &self.entity, self.inset, progress, live)
-                    .into_any_element()
+                message_banner(message, &self, progress, live).into_any_element()
             }
             _ => Empty.into_any_element(),
         }
@@ -2063,18 +4190,25 @@ impl RenderOnce for Banner {
 /// 閉じて消えていく間（`live` が偽）は見た目だけを残す：下を押させ、ⓘ・ボタンを描かず、Alert として読ませない。
 fn message_banner(
     message: Message,
-    lang: Lang,
-    entity: &Entity<MainView>,
-    inset: Pixels,
+    banner: &Banner,
     progress: f32,
     live: bool,
 ) -> impl IntoElement {
+    let Banner {
+        lang,
+        vst_open,
+        can_start,
+        ref entity,
+        inset,
+        top,
+        message: _,
+    } = *banner;
     let close = entity.clone();
     div()
         .absolute()
         .left(inset)
         .right(inset)
-        .map(|this| crate::part::arrive(this, color::space("item"), progress))
+        .map(|this| crate::part::arrive(this, top, progress))
         .child(
             div()
                 .id("message")
@@ -2107,9 +4241,107 @@ fn message_banner(
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(div().text_sm().child(message.text))
+                        .child(div().min_w_0().max_w_full().text_sm().child(message.text))
                         .when_some(message.detail.filter(|_| live), |this, detail| {
                             this.child(crate::part::hint("message-detail", lang, detail))
+                        })
+                        .when(message.allow_missing && live, |this| {
+                            let (open, start) = (entity.clone(), entity.clone());
+                            this.child(
+                                Button::new("message-open-vst")
+                                    .label(vst_open)
+                                    .icon(IconName::ChevronRight)
+                                    .outline()
+                                    .xsmall()
+                                    .on_click(move |_, _, cx| {
+                                        open.update(cx, |this, cx| {
+                                            this.open(Page::Vst);
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                            .child(
+                                Button::new("message-start-without-missing")
+                                    .label(core(lang, keys::WORKSPACE_START_WITHOUT_MISSING))
+                                    .icon(IconName::Play)
+                                    .outline()
+                                    .xsmall()
+                                    .on_click(move |_, _, cx| {
+                                        start.update(cx, |this, cx| {
+                                            this.start_without_missing();
+                                            cx.notify();
+                                        })
+                                    }),
+                            )
+                        })
+                        .when_some(message.recovery.filter(|_| live), |this, recovery| {
+                            match recovery {
+                                Recovery::Editor(id) => this
+                                    .when_some(id, |this, id| {
+                                        let entity = entity.clone();
+                                        this.child(
+                                            Button::new("message-disable-vst")
+                                                .label(core(lang, keys::VST_DISABLE_FAILED))
+                                                .outline()
+                                                .xsmall()
+                                                .on_click(move |_, _, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.message = None;
+                                                        this.send(Command::SetPluginEnabled {
+                                                            id: id.clone(),
+                                                            enabled: false,
+                                                        });
+                                                        cx.notify();
+                                                    })
+                                                }),
+                                        )
+                                    })
+                                    .child({
+                                        let entity = entity.clone();
+                                        Button::new("message-editor-open-vst")
+                                            .label(vst_open)
+                                            .icon(IconName::ChevronRight)
+                                            .outline()
+                                            .xsmall()
+                                            .on_click(move |_, _, cx| {
+                                                entity.update(cx, |this, cx| {
+                                                    this.open(Page::Vst);
+                                                    cx.notify();
+                                                })
+                                            })
+                                    }),
+                                Recovery::Resume => this.when(can_start, |this| {
+                                    let entity = entity.clone();
+                                    this.child(
+                                        Button::new("message-resume")
+                                            .label(core(lang, keys::WORKSPACE_RESUME))
+                                            .icon(IconName::Play)
+                                            .outline()
+                                            .xsmall()
+                                            .on_click(move |_, _, cx| {
+                                                entity.update(cx, |this, cx| {
+                                                    this.press_band();
+                                                    cx.notify();
+                                                })
+                                            }),
+                                    )
+                                }),
+                                Recovery::Stability => this.child({
+                                    let entity = entity.clone();
+                                    Button::new("message-open-stability")
+                                        .label(core(lang, keys::MUSIC_TRIAL_OPEN_SUGGESTIONS))
+                                        .icon(IconName::ChevronRight)
+                                        .outline()
+                                        .xsmall()
+                                        .on_click(move |_, window, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                this.message = None;
+                                                this.open_trial(window);
+                                                cx.notify();
+                                            })
+                                        })
+                                }),
+                            }
                         })
                         .when(message.connect && live, |this| {
                             let entity = entity.clone();
@@ -2139,7 +4371,7 @@ fn message_banner(
                             .accessibility_label(core(lang, keys::CLOSE))
                             .on_click(move |_, _, cx| {
                                 close.update(cx, |this, cx| {
-                                    this.message = None;
+                                    this.close_message();
                                     cx.notify();
                                 })
                             }),
@@ -2169,12 +4401,42 @@ fn goto(entity: &Entity<MainView>) -> crate::prep::OnGoto {
             match goto {
                 Goto::Connect => this.open(Page::Connect),
                 Goto::Sound(part) => this.open_sound_part(part),
-                Goto::Settings(section) => {
-                    this.settings_section = section;
-                    this.open(Page::Settings)
-                }
+                Goto::Settings(section) => this.open_settings(section),
             }
             cx.notify();
         })
     })
+}
+
+/// 入口・出口それぞれ個別の OS 端点状態から機器異常コードを特定する（片側の異常をもう片側へ流用しない）。
+fn endpoint_issue_code(
+    snap: &EnvironmentSnapshot,
+    id: Option<&EndpointId>,
+    name: Option<&str>,
+    direction: EndpointDirection,
+) -> Option<DiagnosticCode> {
+    let ep = id
+        .and_then(|target_id| {
+            snap.endpoints
+                .iter()
+                .find(|ep| ep.direction == direction && ep.id == *target_id)
+        })
+        .or_else(|| {
+            name.and_then(|target_name| {
+                let plain = auralyn_core::routing::without_rate(target_name);
+                snap.endpoints.iter().find(|ep| {
+                    ep.direction == direction
+                        && (ep.name.eq_ignore_ascii_case(target_name)
+                            || ep.name.eq_ignore_ascii_case(plain))
+                })
+            })
+        })?;
+    match ep.state {
+        EndpointState::Active => None,
+        EndpointState::NotPresent | EndpointState::Unknown => {
+            Some(DiagnosticCode::DeviceNotPresent)
+        }
+        EndpointState::Unplugged => Some(DiagnosticCode::DeviceUnplugged),
+        EndpointState::Disabled => Some(DiagnosticCode::DeviceDisabled),
+    }
 }

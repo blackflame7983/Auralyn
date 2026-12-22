@@ -1,6 +1,6 @@
 //! プリセット（`presets/` のファイル）：VST・ノイズ低減・声の処理をまとめて名前で保存し、切り替える。
-//! 音づくりの「プリセット」に出す。行を押すと切り替え、行の操作で上書き・名前の変更・並べ替え・書き出し・削除をする。
-//! 一覧に出すもの・並び・名前の規則は `auralyn-ui-model` の `profile`。音楽を聴くホームには選んで切り替える区画を出す。
+//! 音づくりの「プリセット」に出す。行を押すと切り替え、行の操作で上書き・名前の変更・複製・並べ替え・書き出し・削除をする。
+//! 一覧に出すもの・並び・名前の規則は `auralyn-ui-model` の `profile`。音楽を聴くホームには、切り替え・直前に戻す・保存と管理への入口の区画を出す。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,13 +21,18 @@ use crate::engine::{Command, ProfileFile};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note, open_file, save_as, OnCommand};
 
-type Names = SelectState<Vec<SharedString>>;
-
 /// 行の中で確かめている操作。窓は出さず、行の操作の場所に「はい／キャンセル」を出す。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ask {
     Overwrite,
     Delete,
+}
+
+/// 行の切り替えのボタンの状態：かかっているプリセットの行か、適用の結果を待っているか。
+#[derive(Clone, Copy)]
+struct RowApply {
+    current: bool,
+    applying: bool,
 }
 
 /// 行の中の、確かめている操作と名前を変えている行。
@@ -38,9 +43,8 @@ struct RowState {
 }
 
 pub struct PresetsPanel {
+    music: bool,
     entries: Vec<Entry>,
-    /// 音楽を聴くホームの区画で選んだプリセット。
-    chosen: Entity<Names>,
     /// 新しく保存する名前。書き換えるたびに描き直し、Enter で保存する（`MainView` が購読する）。
     pub name: Entity<InputState>,
     /// 名前を変えている行の新しい名前。Enter で変える（`MainView` が購読する）。
@@ -53,10 +57,10 @@ pub struct PresetsPanel {
 }
 
 impl PresetsPanel {
-    pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
+    pub fn new<V: 'static>(music: bool, window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
+            music,
             entries: Vec::new(),
-            chosen: cx.new(|cx| SelectState::new(Vec::new(), None, window, cx)),
             name: cx.new(|cx| InputState::new(window, cx)),
             rename: cx.new(|cx| InputState::new(window, cx)),
             with_vst: Rc::new(RefCell::new(true)),
@@ -69,13 +73,6 @@ impl PresetsPanel {
     /// 確かめていた行・名前を変えていた行が無くなったら、その状態も消す。
     pub fn set(&mut self, entries: Vec<Entry>, window: &mut Window, cx: &mut App) {
         self.done = None;
-        let names: Vec<SharedString> = profile::choices(&entries)
-            .into_iter()
-            .map(SharedString::from)
-            .collect();
-        // 選んでいたプリセットが一覧に残っていれば、`set_items` が選んだままにする。
-        self.chosen
-            .update(cx, |state, cx| state.set_items(names, window, cx));
         let typed = self.name.read(cx).value();
         if profile::save_name(&typed, &entries) == Err(NameIssue::Exists) {
             self.name
@@ -131,68 +128,110 @@ impl PresetsPanel {
         (to != from).then_some(Command::RenameProfile { from, to })
     }
 
-    /// 音楽を聴くホームに置く、プリセットの切り替えだけの区画。プリセットが無ければ出さない。
-    pub fn render_music(&self, lang: Lang, cx: &App, send: OnCommand) -> Option<impl IntoElement> {
-        if profile::choices(&self.entries).is_empty() {
-            return None;
-        }
-        let chosen = self.chosen.read(cx).selected_value().cloned();
-        Some(
-            card(
-                core(lang, keys::MUSIC_PLAYBACK),
-                div(),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div().flex_1().min_w(color::width("flex-min")).child(
-                                    Select::new(&self.chosen)
-                                        .placeholder(core(lang, keys::MUSIC_PRESET_CHOOSE))
-                                        .accessibility_label(core(lang, keys::MUSIC_PRESET_LABEL)),
-                                ),
-                            )
-                            .child(
-                                Button::new("music-setup-apply")
-                                    .label(core(lang, keys::SETUPS_APPLY))
-                                    .outline()
-                                    .disabled(chosen.is_none())
-                                    .on_click(move |_, _, cx| {
-                                        if let Some(name) = chosen.clone() {
-                                            send(
-                                                Command::ApplyProfile {
-                                                    name: name.to_string(),
-                                                    restore: false,
-                                                },
-                                                cx,
-                                            );
-                                        }
-                                    }),
-                            ),
+    /// 音楽を聴くホームに置くプリセットの区画：かかっている名前・押すとすぐ切り替わるボタン・直前に戻す。
+    /// 保存と管理は `on_manage`（音づくりのプリセット）へ。プリセットが無くても出す。
+    /// `applying` は適用の結果を待っている間（重ねて押させない）。
+    pub fn render_music(
+        &self,
+        lang: Lang,
+        current: Option<&str>,
+        applying: bool,
+        send: OnCommand,
+        on_manage: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let names = profile::choices(&self.entries);
+        // 「直前に戻す」のあとは退避の名前がかかるので、一覧にある名前だけを出す。
+        let current = current.filter(|name| names.iter().any(|known| known == name));
+        let backup = profile::backup_name(&self.entries).map(str::to_owned);
+        let has_presets = !names.is_empty();
+        let manage = Button::new("music-setup-manage")
+            .label(core(lang, keys::MUSIC_PRESET_MANAGE))
+            .icon(IconName::SlidersHorizontal)
+            .ghost()
+            .small()
+            .on_click(move |_, window, cx| on_manage(window, cx));
+        let restore = backup.map(|name| {
+            let send = send.clone();
+            Button::new("music-setup-restore")
+                .label(core(lang, keys::MUSIC_PRESET_RESTORE))
+                .icon(IconName::Undo)
+                .outline()
+                .disabled(applying)
+                .on_click(move |_, _, cx| {
+                    send(
+                        Command::ApplyProfile {
+                            name: name.clone(),
+                            restore: true,
+                        },
+                        cx,
                     )
-                    .when_some(
-                        self.done
-                            .as_ref()
-                            .filter(|done| matches!(done, ProfileFile::Applied { .. })),
-                        |this, done| this.child(note(done_text(done, lang))),
-                    ),
-            )
-            .icon(IconName::ListMusic)
-            .hint(lang, core(lang, keys::MUSIC_SOUND_HINT)),
+                })
+        });
+        card(
+            core(lang, keys::MUSIC_PLAYBACK),
+            manage,
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .when(!has_presets, |this| {
+                    this.child(note(core(lang, keys::MUSIC_PRESET_EMPTY)))
+                })
+                .child(
+                    div()
+                        .id("music-presets")
+                        .role(Role::Group)
+                        .aria_label(core(lang, keys::MUSIC_PRESET_LABEL))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        // 押すとすぐ切り替わる。かかっているプリセットは色と印で示す。
+                        .children(names.iter().map(|name| {
+                            let active = current == Some(name.as_str());
+                            let button =
+                                Button::new(SharedString::from(format!("music-preset-{name}")))
+                                    .label(SharedString::from(name.clone()))
+                                    .max_w_full()
+                                    .disabled(applying)
+                                    .toggled(active);
+                            let button = if active {
+                                button.primary().icon(IconName::Check)
+                            } else {
+                                button.outline()
+                            };
+                            let send = send.clone();
+                            let name = name.clone();
+                            button.on_click(move |_, _, cx| {
+                                send(
+                                    Command::ApplyProfile {
+                                        name: name.clone(),
+                                        restore: false,
+                                    },
+                                    cx,
+                                )
+                            })
+                        }))
+                        .children(restore),
+                )
+                .when_some(
+                    self.done
+                        .as_ref()
+                        .filter(|done| matches!(done, ProfileFile::Applied { .. })),
+                    |this, done| this.child(note(done_text(done, lang))),
+                ),
         )
+        .icon(IconName::ListMusic)
+        .hint(lang, core(lang, keys::MUSIC_SOUND_HINT))
     }
 
     /// 音づくりの「プリセット」。`current` はかかっているプリセット、`status` は切り替えの様子と復旧（`ModesPanel`）。
+    /// `applying` は適用の結果を待っている間（重ねて押させない）。
     pub fn render(
         &self,
         lang: Lang,
         current: Option<&str>,
+        applying: bool,
         status: impl IntoElement,
         cx: &App,
         send: OnCommand,
@@ -204,7 +243,10 @@ impl PresetsPanel {
                 entry,
                 index,
                 last,
-                current == Some(entry.name.as_str()),
+                RowApply {
+                    current: current == Some(entry.name.as_str()),
+                    applying,
+                },
                 lang,
                 send.clone(),
             )
@@ -255,7 +297,7 @@ impl PresetsPanel {
                                 .icon(IconName::Undo)
                                 .outline()
                                 .small()
-                                .disabled(backup.is_none())
+                                .disabled(applying || backup.is_none())
                                 .on_click(move |_, _, cx| {
                                     if let Some(name) = backup.clone() {
                                         send(
@@ -271,7 +313,17 @@ impl PresetsPanel {
                 ),
         )
         .icon(IconName::Layers)
-        .hint(lang, core(lang, keys::MODES_HINT))
+        .hint(
+            lang,
+            core(
+                lang,
+                if self.music {
+                    keys::MUSIC_SOUND_HINT
+                } else {
+                    keys::MODES_HINT
+                },
+            ),
+        )
         // 適用・保存・読み込みの結果は、行を空けておかず見出しの下に出す（断ったときは注意の色）。
         .when_some(self.done.as_ref(), |this, done| {
             this.result(
@@ -287,7 +339,7 @@ impl PresetsPanel {
         entry: &Entry,
         index: usize,
         last: usize,
-        current: bool,
+        RowApply { current, applying }: RowApply,
         lang: Lang,
         send: OnCommand,
     ) -> impl IntoElement {
@@ -307,6 +359,10 @@ impl PresetsPanel {
             let send = send.clone();
             let name = name.clone();
             move |cx: &mut App| {
+                // 行の名前を押す道もここを通るので、待つ間はここで止める。
+                if applying {
+                    return;
+                }
                 send(
                     Command::ApplyProfile {
                         name: name.clone(),
@@ -350,6 +406,9 @@ impl PresetsPanel {
             (false, Some(ask)) => self
                 .render_ask(&name, ask, index, lang, send)
                 .into_any_element(),
+            (false, None) if self.music => self
+                .render_actions_menu(entry, index, last, lang, send)
+                .into_any_element(),
             (false, None) => self
                 .render_actions(entry, index, last, lang, send)
                 .into_any_element(),
@@ -375,7 +434,7 @@ impl PresetsPanel {
                     })
                     .ghost()
                     .small()
-                    .disabled(current)
+                    .disabled(current || applying)
                     .tooltip(named(if current {
                         keys::PRESET_CURRENT_NAMED
                     } else {
@@ -402,11 +461,136 @@ impl PresetsPanel {
             .child(
                 div()
                     .flex_none()
-                    .w(px(ACTIONS_WIDTH))
+                    .when(!self.music || renaming || asking.is_some(), |this| {
+                        this.w(px(ACTIONS_WIDTH))
+                    })
                     .flex()
                     .justify_end()
                     .child(actions),
             )
+    }
+
+    /// 音楽鑑賞のプリセット行の操作：7つのアイコンを行に並べず、`⋯` メニューへ集約する。
+    fn render_actions_menu(
+        &self,
+        entry: &Entry,
+        index: usize,
+        last: usize,
+        lang: Lang,
+        send: OnCommand,
+    ) -> impl IntoElement {
+        let name = entry.name.clone();
+        let full = profile::choices(&self.entries).len() >= profile::MAX_PRESETS;
+        let named =
+            |key: &'static str| SharedString::from(core_with(lang, key, &[("name", &name)]));
+        let rows = self.rows.clone();
+        let rename_input = self.rename.clone();
+        let menu_label = SharedString::from(core(lang, keys::MUSIC_PRESET_MANAGE));
+        let overwrite_label = named(keys::PRESET_OVERWRITE_NAMED);
+        let rename_label = named(keys::PRESET_RENAME_NAMED);
+        let duplicate_label = named(keys::PRESET_DUPLICATE_NAMED);
+        let up_label = named(keys::PRESET_UP_NAMED);
+        let down_label = named(keys::PRESET_DOWN_NAMED);
+        let export_label = named(keys::PRESET_EXPORT_NAMED);
+        let delete_label = named(keys::PRESET_DELETE_NAMED);
+        Button::new(SharedString::from(format!("preset-menu-{index}")))
+            .icon(IconName::Ellipsis)
+            .ghost()
+            .small()
+            .tooltip(menu_label.clone())
+            .accessibility_label(menu_label)
+            .dropdown_menu(move |popup, _, _| {
+                let ask = |kind: Ask| {
+                    let rows = rows.clone();
+                    let name = name.clone();
+                    move |_: &ClickEvent, window: &mut Window, _: &mut App| {
+                        rows.borrow_mut().asking = Some((name.clone(), kind));
+                        window.refresh();
+                    }
+                };
+                let shift = |up: bool| {
+                    let send = send.clone();
+                    let name = name.clone();
+                    move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                        send(
+                            Command::MoveProfile {
+                                name: name.clone(),
+                                up,
+                            },
+                            cx,
+                        )
+                    }
+                };
+                popup
+                    .item(
+                        PopupMenuItem::new(overwrite_label.clone())
+                            .icon(IconName::Save)
+                            .on_click(ask(Ask::Overwrite)),
+                    )
+                    .item(
+                        PopupMenuItem::new(rename_label.clone())
+                            .icon(IconName::Pencil)
+                            .on_click({
+                                let rows = rows.clone();
+                                let input = rename_input.clone();
+                                let name = name.clone();
+                                move |_, window, cx| {
+                                    rows.borrow_mut().renaming = Some(name.clone());
+                                    rows.borrow_mut().asking = None;
+                                    input.update(cx, |state, cx| {
+                                        state.set_value(name.clone(), window, cx)
+                                    });
+                                    let focus = input.read(cx).focus_handle(cx);
+                                    window.focus(&focus, cx);
+                                }
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(duplicate_label.clone())
+                            .icon(IconName::Copy)
+                            .disabled(full)
+                            .on_click({
+                                let send = send.clone();
+                                let name = name.clone();
+                                move |_, _, cx| send(Command::DuplicateProfile(name.clone()), cx)
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(up_label.clone())
+                            .icon(IconName::ArrowUp)
+                            .disabled(index == 0)
+                            .on_click(shift(true)),
+                    )
+                    .item(
+                        PopupMenuItem::new(down_label.clone())
+                            .icon(IconName::ArrowDown)
+                            .disabled(index == last)
+                            .on_click(shift(false)),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(export_label.clone())
+                            .icon(IconName::Download)
+                            .on_click({
+                                let send = send.clone();
+                                let name = name.clone();
+                                move |_, _, cx| {
+                                    let name = name.clone();
+                                    let send = send.clone();
+                                    let file = format!("{name}.auralyn-preset.json");
+                                    save_as(file, cx, move |path, cx| {
+                                        send(Command::ExportProfile { name, path }, cx)
+                                    });
+                                }
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(delete_label.clone())
+                            .icon(IconName::Trash)
+                            .on_click(ask(Ask::Delete)),
+                    )
+            })
     }
 
     fn render_actions(
@@ -418,6 +602,8 @@ impl PresetsPanel {
         send: OnCommand,
     ) -> impl IntoElement {
         let name = entry.name.clone();
+        // 数の上限では複製できない。
+        let full = profile::choices(&self.entries).len() >= profile::MAX_PRESETS;
         let named =
             |key: &'static str| SharedString::from(core_with(lang, key, &[("name", &name)]));
         let icon = |suffix: &str, icon: IconName, label: SharedString| {
@@ -472,6 +658,19 @@ impl PresetsPanel {
                         let focus = input.read(cx).focus_handle(cx);
                         window.focus(&focus, cx);
                     }
+                }),
+            )
+            .child(
+                icon(
+                    "duplicate",
+                    IconName::Copy,
+                    named(keys::PRESET_DUPLICATE_NAMED),
+                )
+                .disabled(full)
+                .on_click({
+                    let send = send.clone();
+                    let name = name.clone();
+                    move |_, _, cx| send(Command::DuplicateProfile(name.clone()), cx)
                 }),
             )
             .child(
@@ -648,18 +847,20 @@ impl PresetsPanel {
                             .min_w(color::width("flex-min"))
                             .child(Input::new(&self.name)),
                     )
-                    .child(
-                        Checkbox::new("preset-with-vst")
-                            .checked(with_vst)
-                            .label(core(lang, keys::PRESET_WITH_VST))
-                            .on_click({
-                                let with_vst = self.with_vst.clone();
-                                move |checked, window, _| {
-                                    *with_vst.borrow_mut() = *checked;
-                                    window.refresh();
-                                }
-                            }),
-                    )
+                    .when(!self.music, |this| {
+                        this.child(
+                            Checkbox::new("preset-with-vst")
+                                .checked(with_vst)
+                                .label(core(lang, keys::PRESET_WITH_VST))
+                                .on_click({
+                                    let with_vst = self.with_vst.clone();
+                                    move |checked, window, _| {
+                                        *with_vst.borrow_mut() = *checked;
+                                        window.refresh();
+                                    }
+                                }),
+                        )
+                    })
                     .child(
                         Button::new("preset-save")
                             .label(core(lang, keys::SETUPS_SAVE))
@@ -675,7 +876,7 @@ impl PresetsPanel {
     }
 }
 
-/// 操作の場所の幅。アイコン6つ分（確かめ・名前の変更のボタンもこの中に収める）。
+/// 操作の場所の幅。アイコン7つ分（確かめ・名前の変更のボタンもこの中に収める）。
 const ACTIONS_WIDTH: f32 = 168.;
 
 fn cancel(rows: &Rc<RefCell<RowState>>, index: usize, lang: Lang) -> Button {
@@ -710,6 +911,9 @@ fn done_text(done: &ProfileFile, lang: Lang) -> String {
         }
         ProfileFile::Overwritten(name) => {
             core_with(lang, keys::PRESET_OVERWRITTEN, &[("name", name)])
+        }
+        ProfileFile::Duplicated { to, .. } => {
+            core_with(lang, keys::PRESET_DUPLICATED, &[("name", to)])
         }
         ProfileFile::Exported(name) => core_with(lang, keys::SETUPS_EXPORTED, &[("arg0", name)]),
         ProfileFile::Imported(name) => core_with(lang, keys::SETUPS_IMPORTED, &[("arg0", name)]),

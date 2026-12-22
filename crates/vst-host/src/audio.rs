@@ -179,6 +179,21 @@ pub struct AudioConditionWitness {
     pub epoch: String,
 }
 
+struct StartSpec {
+    host_name: Option<String>,
+    input_name: Option<String>,
+    output_name: Option<String>,
+    buffer_size: Option<u32>,
+    sample_rate: Option<u32>,
+    initial_controls: Option<crate::ipc::StartControls>,
+    expected_generation: Option<u64>,
+    input_id: Option<String>,
+    output_id: Option<String>,
+    channel_routing: Option<crate::ipc::ChannelRouting>,
+    input_source: Option<crate::input_source::Start>,
+    persist_config: bool,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineTuningConfig {
@@ -1392,6 +1407,68 @@ impl AudioHost {
         channel_routing: Option<crate::ipc::ChannelRouting>,
         input_source: Option<crate::input_source::Start>,
     ) -> Result<AudioConfig> {
+        self.start_internal_spec(StartSpec {
+            host_name,
+            input_name,
+            output_name,
+            buffer_size,
+            sample_rate,
+            initial_controls,
+            expected_generation,
+            input_id,
+            output_id,
+            channel_routing,
+            input_source,
+            persist_config: true,
+        })
+    }
+
+    /// 試行開始（`last_audio_config.json` を書き換えない）。クラッシュしても元設定を保護する。
+    pub(crate) fn start_trial_with_config(
+        &mut self,
+        config: ActiveAudioConfig,
+        input_source: Option<crate::input_source::Start>,
+    ) -> Result<AudioConfig> {
+        self.frontend_bootstrap.cancel();
+        self.start_internal_spec(StartSpec {
+            host_name: Some(config.host),
+            input_name: config.input,
+            output_name: config.output,
+            buffer_size: config.buffer_size,
+            sample_rate: config.sample_rate,
+            initial_controls: None,
+            expected_generation: None,
+            input_id: config.input_id,
+            output_id: config.output_id,
+            channel_routing: config.routing,
+            input_source,
+            persist_config: false,
+        })
+    }
+
+    /// 試行中で確定した現在の動作構成を `last_audio_config.json` へ原子的に保存する。
+    pub fn commit_active_audio_config(&self) -> Result<()> {
+        let Some(config) = self.active_config.as_ref() else {
+            return Err(anyhow!("保存する動作中の接続設定がありません"));
+        };
+        persist_audio_config(&self.last_config_path, config)
+    }
+
+    fn start_internal_spec(&mut self, spec: StartSpec) -> Result<AudioConfig> {
+        let StartSpec {
+            host_name,
+            input_name,
+            output_name,
+            buffer_size,
+            sample_rate,
+            initial_controls,
+            expected_generation,
+            input_id,
+            output_id,
+            channel_routing,
+            input_source,
+            persist_config,
+        } = spec;
         self.guard_mode_vst()?;
         self.validate_mixing_selection(input_source.as_ref())?;
         if let Some(controls) = initial_controls {
@@ -1573,9 +1650,11 @@ impl AudioHost {
                     routing,
                 };
 
-                // Persist for fast auto-start on next launch
-                if let Err(e) = persist_audio_config(&self.last_config_path, &config) {
-                    log::warn!("Failed to save last audio config: {}", e);
+                // Persist for fast auto-start on next launch (非永続試行時は書き換えない)
+                if persist_config {
+                    if let Err(e) = persist_audio_config(&self.last_config_path, &config) {
+                        log::warn!("Failed to save last audio config: {}", e);
+                    }
                 }
 
                 self.active_config = Some(config);
@@ -2230,6 +2309,27 @@ impl AudioHost {
 
     pub fn set_channel_scan(&mut self, active: bool) -> Result<()> {
         match self.execute_command(IpcCommand::SetChannelScan { active })? {
+            IpcResponse::Success => Ok(()),
+            IpcResponse::Error(e) => Err(anyhow!(e)),
+            _ => Err(anyhow!("Unexpected response type")),
+        }
+    }
+
+    /// 通過確認テスト（独立 −24 dB 一時減衰・エンジン側 TTL）を開始する。
+    pub fn start_pass_through_test(&mut self, test_id: u64, duration_secs: u32) -> Result<()> {
+        match self.execute_command(IpcCommand::StartPassThroughTest {
+            test_id,
+            duration_secs,
+        })? {
+            IpcResponse::Success => Ok(()),
+            IpcResponse::Error(e) => Err(anyhow!(e)),
+            _ => Err(anyhow!("Unexpected response type")),
+        }
+    }
+
+    /// 通過確認テストを解除する（`muted`・`output_gain` は一切変更しない）。
+    pub fn cancel_pass_through_test(&mut self) -> Result<()> {
+        match self.execute_command(IpcCommand::CancelPassThroughTest)? {
             IpcResponse::Success => Ok(()),
             IpcResponse::Error(e) => Err(anyhow!(e)),
             _ => Err(anyhow!("Unexpected response type")),

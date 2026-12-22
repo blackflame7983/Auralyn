@@ -4,7 +4,7 @@
     {
       "file": "crates/vst-host/src/audio.rs",
       "rule": "rust/suppression",
-      "hash": "609cb1069eea8aab3c178b280856c11bf821b75ab07e68b3cb5da25ddf752cab",
+      "hash": "ddd38ac2ec31740f7e54cc68f757a16095f0d8b512427841d918a5f23e62ef57",
       "count": 8,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },
@@ -25,14 +25,14 @@
     {
       "file": "crates/vst-host/src/audio_engine/core.rs",
       "rule": "rust/suppression",
-      "hash": "e73a3d87b853406c75f37258aacfe55b6c001a2f8d55659ed50ed30f6b5269b8",
+      "hash": "f3468745046d7af2c77a9814d470f14365c348a313bf0d3c3ccf402ea47135b3",
       "count": 6,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },
     {
       "file": "crates/vst-host/src/audio_engine/core/startup.rs",
       "rule": "rust/suppression",
-      "hash": "9aafa0c48fa695f9eb7c959eb2e6ff24e2b4f3571b41bbda850dc9c13e7849a1",
+      "hash": "9a15182ce27506a04fe721e517990143d89d63bd04d551b862d7f7cfceb32cee",
       "count": 4,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },
@@ -81,7 +81,7 @@
     {
       "file": "crates/vst-host/src/ipc.rs",
       "rule": "rust/suppression",
-      "hash": "c74dd9b6c2529e52e4b7dbcf36f09392aaa71ff3d70fef7df0fddbd351b00421",
+      "hash": "eb4c61ec4e3f25cb96ee25305a4222fc952878b9be857835c29bd215ceef5c4e",
       "count": 1,
       "reason": "導入前のRust例外をファイル指紋で固定する。新規allow/expectの追加や変更時の追認には使用しない。"
     },

@@ -11,6 +11,96 @@ pub struct Candidate {
     pub category: Option<String>,
     pub path: String,
     pub class_id: Option<String>,
+    /// 空はバージョン不明。
+    pub version: String,
+}
+
+/// スキャンで読み込めなかった VST。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanFailure {
+    pub path: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// VST を探した様子。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scan {
+    /// まだ一度も探していない。
+    #[default]
+    NotYet,
+    Scanning,
+    /// 探している間に、もう一度頼まれた（探すフォルダーを変えたなど）。
+    Queued,
+    Finished,
+    /// 最後まで探せなかった。
+    Failed,
+}
+
+impl Scan {
+    /// 探すよう頼む。今すぐ始めるなら `true`。
+    /// ホストは同時に1つしか探せないので、探している間に頼まれた分は、終わったあとの1回にまとめる。
+    pub fn request(&mut self) -> bool {
+        let start = !self.scanning();
+        *self = if start { Scan::Scanning } else { Scan::Queued };
+        start
+    }
+
+    /// 結果が届いた。頼まれていた探し直しを始めるなら `true`（届いたのは変える前の構成の結果なので、出さない）。
+    pub fn restart(&mut self) -> bool {
+        let queued = *self == Scan::Queued;
+        if queued {
+            *self = Scan::Scanning;
+        }
+        queued
+    }
+
+    pub fn scanning(self) -> bool {
+        matches!(self, Scan::Scanning | Scan::Queued)
+    }
+}
+
+/// 探し終えたあとに出す、次の1手。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanResult {
+    /// 見つかった件数。エフェクトで追加できる。
+    Found(usize),
+    /// 1件も無い。VST3 を入れるか、入れた場所を足す必要がある。
+    NoneInstalled,
+    /// 1件も無いが、探せなかったフォルダーがある。入っていないとは言えない。
+    CheckFolders,
+}
+
+/// 探し終えたあとに出すこと。探せなかったときは、前の一覧の件数を今の結果のように出さない。
+/// 見つかったものがすべて読み込めなかったときは、無いとは言わない（理由は「読み込めなかった VST」に出る）。
+/// `skipped` は、見つからない・使えないために探さなかったフォルダーの数。
+pub fn scan_result(
+    scan: Scan,
+    found: usize,
+    failures: usize,
+    skipped: usize,
+) -> Option<ScanResult> {
+    match (scan, found, failures) {
+        (Scan::Finished, 0, 0) if skipped > 0 => Some(ScanResult::CheckFolders),
+        (Scan::Finished, 0, 0) => Some(ScanResult::NoneInstalled),
+        (Scan::Finished, 1.., _) => Some(ScanResult::Found(found)),
+        _ => None,
+    }
+}
+
+/// 読み込めなかった VST の呼び名。パスのファイル名から拡張子を除き、取れなければパスのまま。
+pub fn failure_name(path: &str) -> String {
+    let file = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    if stem.is_empty() {
+        path.to_owned()
+    } else {
+        stem.to_owned()
+    }
 }
 
 /// 種類の表示から外す、VST3 の大きな区分と声の数。
@@ -113,6 +203,51 @@ pub fn recent_first(candidates: &mut [Candidate], recent: &[String]) {
     });
 }
 
+/// お気に入りにできる数。
+pub const FAVORITES: usize = 64;
+
+/// 同じファイルを指すか。Windows のパスなので、大文字・小文字は区別しない。
+pub fn same_path(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+pub fn is_favorite(favorites: &[String], path: &str) -> bool {
+    favorites.iter().any(|other| same_path(other, path))
+}
+
+/// お気に入りに足す・外す。返すのは切り替えたあとの状態。
+/// [`FAVORITES`] 個あるときは足さずに `false`（前に選んだものは押し出さない）。
+pub fn toggle_favorite(favorites: &mut Vec<String>, path: &str) -> bool {
+    if is_favorite(favorites, path) {
+        favorites.retain(|other| !same_path(other, path));
+        false
+    } else if favorites.len() >= FAVORITES {
+        false
+    } else {
+        favorites.push(path.to_owned());
+        true
+    }
+}
+
+/// お気に入り（お気に入りの順）、最近足したもの（新しい順）、ほか（元の順）に並べる。
+pub fn order_candidates(candidates: &mut [Candidate], favorites: &[String], recent: &[String]) {
+    let at = |list: &[String], path: &str| list.iter().position(|other| same_path(other, path));
+    candidates.sort_by_key(|c| match (at(favorites, &c.path), at(recent, &c.path)) {
+        (Some(index), _) => (0, index),
+        (None, Some(index)) => (1, index),
+        (None, None) => (2, 0),
+    });
+}
+
+/// 一覧に出す名前。お気に入りには印を付ける。
+pub fn candidate_title(candidate: &Candidate, favorite: bool) -> String {
+    if favorite {
+        format!("★ {}", candidate.title())
+    } else {
+        candidate.title()
+    }
+}
+
 /// VST ごとの音量の上限（200%）。
 pub const MAX_GAIN: f32 = 2.0;
 
@@ -150,7 +285,124 @@ mod tests {
             category: category.map(Into::into),
             path: format!("C:/VST3/{name}.vst3"),
             class_id: None,
+            version: String::new(),
         }
+    }
+
+    fn paths(candidates: &[Candidate]) -> Vec<&str> {
+        candidates.iter().map(|c| c.path.as_str()).collect()
+    }
+
+    #[test]
+    fn favorites_toggle_ignoring_case_and_stop_at_the_limit() {
+        let mut favorites = Vec::new();
+        assert!(toggle_favorite(&mut favorites, "C:/VST3/A.vst3"));
+        assert!(toggle_favorite(&mut favorites, "C:/VST3/B.vst3"));
+        assert_eq!(favorites, ["C:/VST3/A.vst3", "C:/VST3/B.vst3"]);
+        assert!(is_favorite(&favorites, "c:/vst3/a.VST3"));
+        assert!(!is_favorite(&favorites, "C:/VST3/C.vst3"));
+        assert!(!toggle_favorite(&mut favorites, "c:/vst3/a.vst3"));
+        assert_eq!(favorites, ["C:/VST3/B.vst3"]);
+        for i in 1..FAVORITES {
+            assert!(toggle_favorite(&mut favorites, &format!("p{i}")));
+        }
+        assert!(!toggle_favorite(&mut favorites, "over"));
+        assert_eq!(favorites.len(), FAVORITES);
+        assert!(!is_favorite(&favorites, "over"));
+        // いっぱいでも外せる。
+        assert!(!toggle_favorite(&mut favorites, "p1"));
+        assert_eq!(favorites.len(), FAVORITES - 1);
+    }
+
+    #[test]
+    fn favorites_come_first_then_recent_and_the_rest_keep_their_order() {
+        let mut candidates: Vec<Candidate> = ["x", "r2", "f2", "y", "r1", "f1"]
+            .map(|path| Candidate {
+                path: path.into(),
+                ..candidate(path, "", None)
+            })
+            .to_vec();
+        // お気に入りと最近の両方にあるものは、お気に入りの位置に出す。
+        order_candidates(
+            &mut candidates,
+            &["F1".into(), "f2".into()],
+            &["R1".into(), "f2".into(), "r2".into()],
+        );
+        assert_eq!(paths(&candidates), ["f1", "f2", "r1", "r2", "x", "y"]);
+        // 1つのファイルに複数の VST があるときは、元の順のまま並ぶ。
+        let mut shell: Vec<Candidate> = ["A", "B", "C"]
+            .map(|name| Candidate {
+                path: if name == "B" { "other" } else { "shell" }.into(),
+                ..candidate(name, "", None)
+            })
+            .to_vec();
+        order_candidates(&mut shell, &["shell".into()], &[]);
+        let names: Vec<&str> = shell.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["A", "C", "B"]);
+    }
+
+    #[test]
+    fn a_favorite_title_is_marked() {
+        let c = candidate("Comp", "Acme", None);
+        assert_eq!(candidate_title(&c, true), "★ Comp — Acme");
+        assert_eq!(candidate_title(&c, false), c.title());
+    }
+
+    #[test]
+    fn requests_during_a_scan_run_once_after_it_ends() {
+        let mut scan = Scan::default();
+        assert!(scan.request());
+        assert!(!scan.restart(), "頼まれていなければ、届いた結果を出す");
+        // 探している間に、探すフォルダーを2回変えた。
+        assert!(!scan.request());
+        assert!(!scan.request());
+        assert!(scan.scanning());
+        assert_eq!(scan_result(scan, 3, 0, 0), None);
+        assert!(scan.restart());
+        assert!(scan.scanning());
+        assert!(!scan.restart());
+        scan = Scan::Finished;
+        assert!(scan.request());
+    }
+
+    #[test]
+    fn an_unusable_folder_is_checked_before_installing_anything() {
+        assert_eq!(
+            scan_result(Scan::Finished, 0, 0, 1),
+            Some(ScanResult::CheckFolders)
+        );
+        assert_eq!(
+            scan_result(Scan::Finished, 3, 0, 1),
+            Some(ScanResult::Found(3))
+        );
+    }
+
+    #[test]
+    fn only_a_finished_scan_says_what_it_found() {
+        assert_eq!(
+            scan_result(Scan::Finished, 3, 1, 0),
+            Some(ScanResult::Found(3))
+        );
+        assert_eq!(
+            scan_result(Scan::Finished, 0, 0, 0),
+            Some(ScanResult::NoneInstalled)
+        );
+        // 見つかったが読み込めなかっただけなら、入れるようには勧めない。
+        assert_eq!(scan_result(Scan::Finished, 0, 2, 0), None);
+        for scan in [Scan::NotYet, Scan::Scanning, Scan::Failed] {
+            assert_eq!(scan_result(scan, 3, 0, 0), None, "{scan:?}");
+            assert_eq!(scan_result(scan, 0, 0, 0), None, "{scan:?}");
+        }
+    }
+
+    #[test]
+    fn a_failure_is_named_by_the_file_stem() {
+        assert_eq!(failure_name(r"C:\VST3\Broken Verb.vst3"), "Broken Verb");
+        assert_eq!(failure_name("C:/VST3/My.Comp.vst3"), "My.Comp");
+        assert_eq!(failure_name("C:/VST3/Bundle.vst3/"), "Bundle");
+        assert_eq!(failure_name("plain"), "plain");
+        assert_eq!(failure_name("C:/VST3/.vst3"), "C:/VST3/.vst3");
+        assert_eq!(failure_name(""), "");
     }
 
     #[test]

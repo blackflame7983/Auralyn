@@ -417,7 +417,10 @@ pub struct Engine {
     start_routing: Option<crate::ipc::ChannelRouting>,
     scan_enabled: bool,
     scan_generation: u64,
+    scan_seq: u64,
     scan_control: Arc<super::channel_scan::Control>,
+    pass_through_control: Arc<super::pass_through_test::PassThroughControl>,
+    pass_through_deadline: Option<Instant>,
     global_bypass: bool,
     global_mute: bool,
     noise_reduction_enabled: bool,
@@ -555,7 +558,10 @@ impl Engine {
             start_routing: None,
             scan_enabled: false,
             scan_generation: 0,
+            scan_seq: 0,
             scan_control: Arc::new(super::channel_scan::Control::new(false, 0, 1.0)),
+            pass_through_control: Arc::new(super::pass_through_test::PassThroughControl::new()),
+            pass_through_deadline: None,
             global_bypass: false,
             global_mute: false,
             noise_reduction_enabled: false,
@@ -821,12 +827,24 @@ impl Engine {
                         self.send_event(EngineEvent::Loudness(reading));
                     }
 
+                    // 通過確認テストの制御側壁時計期限・ストリーム異常を監視する。
+                    if self
+                        .pass_through_deadline
+                        .is_some_and(|deadline| Instant::now() >= deadline)
+                        || self.stream_failed.load(Ordering::Acquire)
+                    {
+                        self.invalidate_pass_through_test();
+                    }
+
                     // 排出したスナップショットの最大値を統合し、IPC 用に一度だけ変換する。
                     let mut channel_scan_to_send = None;
                     if let Some(chan_cons) = &mut self.channel_rx {
                         while let Some(snapshot) = chan_cons.try_pop() {
                             super::channel_scan::merge(
-                                &mut channel_scan_to_send, snapshot, self.scan_generation, self.scan_enabled,
+                                &mut channel_scan_to_send,
+                                snapshot,
+                                self.scan_generation,
+                                self.scan_enabled,
                             );
                         }
                     }
@@ -835,6 +853,12 @@ impl Engine {
                             last_channel_scan_generation = self.scan_generation;
                             last_channel_scan_was_zero = false;
                         }
+                        self.scan_seq = self.scan_seq.wrapping_add(1);
+                        self.send_event(EngineEvent::ChannelScanSample {
+                            generation: self.scan_generation,
+                            seq: self.scan_seq,
+                            peaks: scan_data.to_vec(),
+                        });
                         let is_zero = scan_data.iter().all(|v| *v == 0.0);
                         if !is_zero || !last_channel_scan_was_zero {
                             self.send_event(EngineEvent::ChannelLevels(scan_data.to_vec()));
@@ -1180,15 +1204,63 @@ impl Engine {
     fn set_channel_scan(&mut self, active: bool) {
         self.scan_enabled = active;
         self.scan_generation = self.scan_generation.wrapping_add(1) & (u64::MAX >> 1);
+        self.scan_seq = 0;
         self.scan_control.set_enabled(active, self.scan_generation);
     }
 
     fn prepare_channel_scan(&mut self, input_rate: u32) -> super::channel_scan::ChannelScan {
         self.scan_generation = self.scan_generation.wrapping_add(1) & (u64::MAX >> 1);
+        self.scan_seq = 0;
+        let music = self
+            .input_source
+            .as_ref()
+            .is_some_and(|s| s.source.purpose() == crate::input_source::Purpose::Music);
+        self.scan_control.set_pre_gain(music);
         self.scan_control
             .set_enabled(self.scan_enabled, self.scan_generation);
         self.scan_control.set_gain(self.voice_input_gain);
         super::channel_scan::ChannelScan::new(input_rate, self.scan_enabled, self.scan_generation)
+    }
+
+    /// 通過確認テスト（エンジン側独立 −24 dB 一時減衰）を開始する。
+    /// 既存の `global_mute`・`output_gain` には一切触れない。
+    pub(super) fn start_pass_through_test_internal(
+        &mut self,
+        test_id: u64,
+        duration_secs: u32,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            self.processing_running() && !self.stream_failed.load(Ordering::Acquire),
+            "音声が動作していないため通過確認テストを開始できません"
+        );
+        anyhow::ensure!(
+            !self.global_mute,
+            "ミュート中のため通過確認テストを開始できません。先にミュートを解除してください"
+        );
+        anyhow::ensure!(
+            self.output_gain > 0.0 && self.output_gain.is_finite(),
+            "出力音量が 0% のため通過確認テストを開始できません"
+        );
+        anyhow::ensure!(duration_secs > 0, "通過確認テストの時間が不正です");
+        let stream_gen = self
+            .current_stream_generation()
+            .ok_or_else(|| anyhow::anyhow!("動作中のストリーム世代を確認できません"))?;
+        let clamped_secs = duration_secs.min(super::pass_through_test::MAX_DURATION_SECS);
+        if !self
+            .pass_through_control
+            .start(test_id, stream_gen, clamped_secs)
+        {
+            anyhow::bail!("通過確認テストを開始できませんでした");
+        }
+        self.pass_through_deadline =
+            Some(Instant::now() + Duration::from_secs(u64::from(clamped_secs)));
+        Ok(())
+    }
+
+    /// 通過確認テストの独立減衰だけを安全に無効化する（`global_mute`・`output_gain` は一切変更しない）。
+    pub(super) fn invalidate_pass_through_test(&mut self) {
+        self.pass_through_control.invalidate_on_user_action();
+        self.pass_through_deadline = None;
     }
 
     fn queue_audio_msg(&mut self, msg: AudioThreadMessage) {
@@ -1472,6 +1544,10 @@ impl Engine {
     }
 
     fn set_global_mute_intent(&mut self, active: bool) {
+        if active {
+            // テスト中に緊急ミュートが入ったら即座にテストを無効化する（ミュート状態には干渉しない）。
+            self.invalidate_pass_through_test();
+        }
         self.global_mute = active;
         if let Some(sink) = &self.live_output {
             sink.mute(active);
@@ -2011,6 +2087,7 @@ impl Engine {
 
     // 開始失敗・通常停止・終了で同じ回収順を使う。stream終了後にVSTを解放する。
     fn clear_audio_resources(&mut self) {
+        self.invalidate_pass_through_test();
         self.mode_silence.invalidate();
         let reason = if self.stream_failed.load(Ordering::Acquire) {
             super::history::Reason::StreamFailed

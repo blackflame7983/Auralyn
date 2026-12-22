@@ -10,6 +10,8 @@ pub(super) struct Startup {
     pub(super) warmup_succeeded: bool,
     pub(super) input_gain: Option<f32>,
     pub(super) output_gain: Option<f32>,
+    /// GPUI は子が交替しても、最後に指定した音量を開始前に送る。
+    restore_output: bool,
     pub(super) session_claimed: bool,
     pub(super) warmup_error: Option<String>,
     pub(super) deferred_config: Option<ActiveAudioConfig>,
@@ -21,6 +23,47 @@ impl Startup {
     }
 }
 impl AudioHost {
+    /// 子を起こさず、以後の開始時の音量を指定する。変更時は note_command が同じ控えを更新する。
+    pub fn set_start_output_gain(&mut self, value: f32) -> Result<()> {
+        anyhow::ensure!(
+            (0.0..=2.0).contains(&value),
+            "出力ゲインは0〜200%で指定してください"
+        );
+        self.frontend_bootstrap.output_gain = Some(value);
+        self.frontend_bootstrap.restore_output = true;
+        Ok(())
+    }
+
+    /// 親が保持する全体ミュート。安全のためにエンジン側が掛けたミュートも含む。
+    pub fn global_muted(&self) -> bool {
+        self.global_mute_intent()
+    }
+
+    pub(super) fn prepare_output_gain(&mut self) -> Result<()> {
+        if !self.frontend_bootstrap.restore_output {
+            return Ok(());
+        }
+        if let Some(value) = self.frontend_bootstrap.input_gain {
+            match self.execute_running_command(IpcCommand::SetInputGain { value })? {
+                IpcResponse::Success => (),
+                IpcResponse::Error(error) => return Err(anyhow!(error)),
+                _ => return Err(anyhow!("開始前に入力音量を反映できません")),
+            }
+        }
+        let value = self
+            .frontend_bootstrap
+            .output_gain
+            .ok_or_else(|| anyhow!("開始時の音量が不明です"))?;
+        match self.execute_running_command(IpcCommand::SetOutputGain { value })? {
+            IpcResponse::Success => {
+                self.output_gain_initialized = true;
+                Ok(())
+            }
+            IpcResponse::Error(error) => Err(anyhow!(error)),
+            _ => Err(anyhow!("開始前に出力音量を反映できません")),
+        }
+    }
+
     pub(super) fn prepare_warmup(
         &mut self,
         ensure: impl FnOnce(&mut Self) -> Result<()>,

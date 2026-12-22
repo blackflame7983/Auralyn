@@ -70,6 +70,28 @@ pub(super) fn on_event(
                 })
                 .unwrap_or_default(),
         ),
+        "audio-channel-scan-sample" => {
+            let generation = payload
+                .get("generation")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let seq = payload.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
+            let peaks = payload
+                .get("peaks")
+                .and_then(|v| v.as_array())
+                .map(|levels| {
+                    levels
+                        .iter()
+                        .map(|level| level.as_f64().map_or(0.0, |v| v as f32))
+                        .collect()
+                })
+                .unwrap_or_default();
+            Notice::ChannelScanSample {
+                generation,
+                seq,
+                peaks,
+            }
+        }
         "audio-engine-exited" => Notice::EngineExited(exit(&payload)),
         // 落ちたことは上の詳しい出来事で伝えるので、あとに続く旧の通知は出さない。
         "audio-error" if payload.as_str() == Some(LEGACY_EXIT) => return,

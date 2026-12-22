@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use auralyn_ui_model::connect::Purpose;
 use auralyn_ui_model::shortcuts::{self, Binding};
 
 use crate::i18n::Lang;
@@ -45,7 +46,14 @@ fn load<K: PartialEq>(
         .collect::<Result<Vec<_>, _>>()?;
     // 以前の版の歌・雑談へのキーは、その役目のプリセットへのキーにして保存し直す。
     // 歌・雑談をまだプリセットへ移していなければ（初めての起動でエンジンが移す前）、移すときの名前で読み、保存はしない。
-    let order = crate::preset_file::load(config_dir);
+    // 役目のプリセットの名前は声の側にある。声の側をまだ用意していなければ、旧版の共通の記録を読む。
+    // 並びの記録が壊れているときは既定値で上書きせず、未変換の歌・雑談キーを消して保存しない。
+    let voice_dir = crate::workspace::dir(config_dir, Purpose::Voice);
+    let order = match crate::preset_file::load_strict(&voice_dir) {
+        Ok(Some(order)) => Some(order),
+        Ok(None) => crate::preset_file::load_strict(config_dir).ok().flatten(),
+        Err(_) => None,
+    };
     let (singing, talk) = match &order {
         Some(order) => (order.singing.as_deref(), order.talk.as_deref()),
         None => (Some("歌"), Some("雑談")),
@@ -452,5 +460,63 @@ mod tests {
         assert_eq!(name(r"C:\Users\A\AppData"), name(r"c:\users\a\appdata\"));
         assert_ne!(name(r"C:\Users\A\AppData"), name(r"C:\Users\A\Other"));
         assert!(name(r"C:\x").starts_with(r"Local\Auralyn-"));
+    }
+
+    #[test]
+    fn old_mode_shortcuts_become_the_renamed_voice_presets() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("auralyn-desktop-{}-{stamp}", std::process::id()));
+        let voice = crate::workspace::dir(&root, Purpose::Voice);
+        std::fs::create_dir_all(&voice).unwrap();
+        // 旧版の共通の記録には古い名前が残るので、声の側を先に読む。
+        for (dir, singing) in [(&root, "歌"), (&voice, "歌モード")] {
+            let order = auralyn_ui_model::profile::Order {
+                names: vec![singing.into()],
+                singing: Some(singing.into()),
+                talk: None,
+            };
+            crate::preset_file::save(dir, &order).unwrap();
+        }
+        std::fs::write(
+            root.join("shortcuts.json"),
+            r#"[{"action":"singingOn","shortcut":"Alt+KeyS"}]"#,
+        )
+        .unwrap();
+        let bindings = load(&root, |s| Some(s.to_owned())).unwrap();
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].action.name(), "preset:歌モード");
+        let saved = std::fs::read_to_string(root.join("shortcuts.json")).unwrap();
+        assert!(saved.contains("preset:歌モード"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_voice_preset_order_does_not_overwrite_legacy_mode_shortcuts() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "auralyn-desktop-corrupt-{}-{stamp}",
+            std::process::id()
+        ));
+        let voice = crate::workspace::dir(&root, Purpose::Voice);
+        std::fs::create_dir_all(&voice).unwrap();
+        std::fs::write(voice.join("gpui_presets.json"), "{").unwrap();
+        let raw = r#"[{"action":"singingOn","shortcut":"Alt+KeyS"}]"#;
+        std::fs::write(root.join("shortcuts.json"), raw).unwrap();
+        let bindings = load(&root, |s| Some(s.to_owned())).unwrap();
+        assert_eq!(bindings.len(), 1);
+        assert_eq!(bindings[0].action.name(), "preset:歌");
+        // 元のファイルは未変換のまま残る。
+        assert_eq!(
+            std::fs::read_to_string(root.join("shortcuts.json")).unwrap(),
+            raw
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

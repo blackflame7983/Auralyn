@@ -36,7 +36,7 @@ command_kinds! {
     SetNoiseReduction, StartNoiseLearning, CancelNoiseLearning, PeakProtection,
     BroadcastTruePeak, NoiseMeasurement, SetNoiseControlConfig, SetBuiltInEffects,
     BuiltinEffects, SetLoudnessMeasurement, SetOutputGain, SetGlobalBypass, SetInputChannels,
-    SetChannelScan, GetRuntimeStats, GetFrameTimingTrace, GetPluginState, CaptureBundleState,
+    SetChannelScan, StartPassThroughTest, CancelPassThroughTest, GetRuntimeStats, GetFrameTimingTrace, GetPluginState, CaptureBundleState,
     SetPluginState, StartVoiceCheckRecording, StopVoiceCheckRecording, PlayVoiceCheck,
     StopVoiceCheckPlayback, VoiceCheckPreview, ExportVoiceCheck, PlayTestTone, StopTestTone,
     ProbeLoopback, MeasureRoundTrip, CancelMeasurement, GetRoundTripMeasurement,

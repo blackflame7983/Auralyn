@@ -694,6 +694,22 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
+/// ボタンと、その横の1行（押せない理由、または押すと起きること）。狭い窓では下へ折り返す。
+pub fn noted(button: Button, text: Option<String>) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(button)
+        .children(text.map(|text| {
+            div()
+                .flex_1()
+                .min_w(color::width("flex-min"))
+                .child(note(text))
+        }))
+}
+
 /// 保存先を聞いてから `then` を呼ぶ。やめたときは何もしない。
 pub fn save_as(suggested: String, cx: &mut App, then: impl FnOnce(PathBuf, &mut App) + 'static) {
     let chosen = cx.prompt_for_new_path(Path::new(""), Some(&suggested));
@@ -717,6 +733,28 @@ pub fn open_file(cx: &mut App, then: impl FnOnce(PathBuf, &mut App) + 'static) {
         let path = picked(chosen.await).and_then(|paths| paths.into_iter().next());
         if let Some(path) = path {
             cx.update(|cx| then(path, cx));
+        }
+    })
+    .detach();
+}
+
+/// フォルダーを1つ聞いてから `then` を呼ぶ。やめたときは何もしない。
+/// 選べなかったときは、画面で伝えられるように `Err` を渡す。
+pub fn open_folder(cx: &mut App, then: impl FnOnce(anyhow::Result<PathBuf>, &mut App) + 'static) {
+    let chosen = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |cx| {
+        // 外側の `Err` は、答える前にアプリの窓が閉じたとき。
+        let Ok(answer) = chosen.await else { return };
+        let folder = answer
+            .map(|paths| paths.and_then(|paths| paths.into_iter().next()))
+            .transpose();
+        if let Some(folder) = folder {
+            cx.update(|cx| then(folder, cx));
         }
     })
     .detach();
@@ -813,6 +851,7 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
             Button::new(index)
                 .label(label)
                 .outline()
+                .h(px(SEGMENT_HEIGHT))
                 .selected(chosen)
                 .toggled(chosen)
                 .disabled(!enabled)
@@ -825,6 +864,9 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
         selected,
     }
 }
+
+/// つながった切り替えの高さ（部品の Medium のボタンと同じ）。お知らせを設定のタブの下に出す位置にも使う。
+pub const SEGMENT_HEIGHT: f32 = 32.;
 
 /// 選んだ印の下端の線の太さと、下の縁からの間（px）。
 const SEGMENT_BAR: f32 = 2.;

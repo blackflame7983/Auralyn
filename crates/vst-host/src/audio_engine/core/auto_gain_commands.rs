@@ -37,6 +37,8 @@ impl Engine {
                 | Command::SetOutputGain { .. }
                 | Command::SetLoudnessMeasurement { .. }
                 | Command::SetChannelScan { .. }
+                | Command::StartPassThroughTest { .. }
+                | Command::CancelPassThroughTest
                 | Command::StopVoiceCheckPlayback
                 | Command::StopVoiceCheckRecording
                 | Command::VoiceCheckPreview { .. }

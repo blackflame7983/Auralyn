@@ -10,6 +10,27 @@ pub enum Lang {
 
 /// `auralyn-core` の文言のキー。
 pub mod keys {
+    pub const WORKSPACE_DEVICES: &str = "workspace.devices";
+    pub const WORKSPACE_IMPORT: &str = "workspace.import";
+    pub const WORKSPACE_ERROR: &str = "workspace.error";
+    pub const WORKSPACE_TO_MUSIC: &str = "workspace.to_music";
+    pub const WORKSPACE_TO_VOICE: &str = "workspace.to_voice";
+    pub const WORKSPACE_CONFIRM: &str = "workspace.confirm";
+    pub const WORKSPACE_WAIT: &str = "workspace.wait";
+    pub const WORKSPACE_CHECK: &str = "workspace.check";
+    pub const WORKSPACE_VOICE_ONLY: &str = "workspace.voice_only";
+    pub const WORKSPACE_FAILED: &str = "workspace.failed";
+    pub const WORKSPACE_MISSING: &str = "workspace.missing";
+    pub const WORKSPACE_MISSING_MUSIC: &str = "workspace.missingMusic";
+    pub const WORKSPACE_QUARANTINE: &str = "workspace.quarantine";
+    pub const WORKSPACE_RETRY: &str = "workspace.retry";
+    pub const WORKSPACE_START_WITHOUT_MISSING: &str = "workspace.start_without_missing";
+    pub const WORKSPACE_CHECKING_DEVICES: &str = "workspace.checking_devices";
+    pub const WORKSPACE_FAILED_BUSY: &str = "workspace.failed_busy";
+    pub const WORKSPACE_FAILED_STOP: &str = "workspace.failed_stop";
+    pub const WORKSPACE_PURPOSE_MISMATCH: &str = "workspace.purpose_mismatch";
+    pub const WORKSPACE_RESUME: &str = "workspace.resume";
+    pub const WORKSPACE_STREAM_ERROR: &str = "workspace.streamError";
     pub const FLOW_VOICE: &str = "home.flowVoice";
     pub const FLOW_BEFORE: &str = "home.flowBefore";
     pub const FLOW_AFTER: &str = "home.flowAfter";
@@ -52,7 +73,6 @@ pub mod keys {
     pub const SAMPLES: &str = "settings.AudioSettingsModal.067";
     pub const AUTO: &str = "gpuiShell.auto";
     pub const SETUPS_EMPTY: &str = "presets.copy.070";
-    pub const SETUPS_APPLY: &str = "presets.copy.074";
     pub const SETUPS_RESTORE: &str = "presets.copy.052";
     pub const SETUPS_NAME: &str = "presets.copy.061";
     pub const SETUPS_SAVE: &str = "presets.copy.063";
@@ -75,6 +95,7 @@ pub mod keys {
     pub const PRESET_RENAME_NAMED: &str = "gpuiShell.presetRenameNamed";
     pub const PRESET_UP_NAMED: &str = "gpuiShell.presetUpNamed";
     pub const PRESET_DOWN_NAMED: &str = "gpuiShell.presetDownNamed";
+    pub const PRESET_DUPLICATE_NAMED: &str = "gpuiShell.presetDuplicateNamed";
     pub const PRESET_EXPORT_NAMED: &str = "gpuiShell.presetExportNamed";
     pub const PRESET_DELETE_NAMED: &str = "gpuiShell.presetDeleteNamed";
     pub const PRESET_ASK_OVERWRITE: &str = "gpuiShell.presetAskOverwrite";
@@ -83,6 +104,7 @@ pub mod keys {
     pub const PRESET_RENAME_OK: &str = "gpuiShell.presetRenameOk";
     pub const PRESET_WITH_VST: &str = "gpuiShell.presetWithVst";
     pub const PRESET_OVERWRITTEN: &str = "gpuiShell.presetOverwritten";
+    pub const PRESET_DUPLICATED: &str = "gpuiShell.presetDuplicated";
     pub const PRESET_BAND_NAMED: &str = "gpuiShell.presetBandNamed";
     pub const PRESET_BAND_ADD: &str = "gpuiShell.presetBandAdd";
     pub const PRESET_BAND_CHOOSE: &str = "gpuiShell.presetBandChoose";
@@ -144,6 +166,32 @@ pub mod keys {
     pub const VST_EMPTY: &str = "rack.empty.title";
     pub const VST_EMPTY_SCOPE: &str = "rack.empty.scope";
     pub const VST_OFF: &str = "vst.off";
+    pub const VST_EDITOR_FAILED: &str = "vst.editorFailed";
+    pub const VST_DISABLE_FAILED: &str = "vst.disableFailed";
+    pub const VST_FAVORITE_ADD: &str = "vst.favoriteAdd";
+    pub const VST_FAVORITE_REMOVE: &str = "vst.favoriteRemove";
+    pub const VST_FAVORITE_FULL: &str = "vst.favoriteFull";
+    pub const VST_FAVORITE_SAVE_FAILED: &str = "vst.favoriteSaveFailed";
+    pub const VST_FAVORITE_ADD_NAMED: &str = "vst.favoriteAddNamed";
+    pub const VST_FAVORITE_REMOVE_NAMED: &str = "vst.favoriteRemoveNamed";
+    pub const VST_DETAILS: &str = "vst.details";
+    pub const VST_DETAIL_VENDOR: &str = "vst.detailVendor";
+    pub const VST_DETAIL_VERSION: &str = "vst.detailVersion";
+    pub const VST_DETAIL_CATEGORY: &str = "vst.detailCategory";
+    pub const VST_DETAIL_PATH: &str = "vst.detailPath";
+    pub const VST_DETAIL_CLASS: &str = "vst.detailClass";
+    pub const VST_DETAIL_UNKNOWN: &str = "vst.detailUnknown";
+    pub const VST_FAILED_TITLE: &str = "vst.failedTitle";
+    pub const VST_FAILED_WHERE: &str = "vst.failedWhere";
+    pub const VST_FAILED_RETRY_NAMED: &str = "vst.failedRetryNamed";
+    pub const VST_FAILED_CRASHED: &str = "vst.failedCrashed";
+    pub const VST_FAILED_TIMED_OUT: &str = "vst.failedTimedOut";
+    pub const VST_FAILED_LOAD: &str = "vst.failedLoad";
+    pub const VST_FAILED_NO_FACTORY: &str = "vst.failedNoFactory";
+    pub const VST_FAILED_INVALID_OUTPUT: &str = "vst.failedInvalidOutput";
+    pub const VST_FAILED_SPAWN: &str = "vst.failedSpawn";
+    pub const VST_FAILED_LEGACY: &str = "vst.failedLegacy";
+    pub const VST_FAILED_UNKNOWN: &str = "vst.failedUnknown";
     pub const VST_ENABLE: &str = "rack.card.enable";
     pub const VST_MUTE: &str = "rack.card.mute";
     pub const VST_MUTE_NAMED: &str = "rack.card.muteAccessible";
@@ -162,6 +210,7 @@ pub mod keys {
     pub const VST_RELOAD_MISSING: &str = "gpuiShell.reloadMissing";
     pub const VST_RELOAD_MISSING_HINT: &str = "gpuiShell.reloadMissingHint";
     pub const SOUND_UNREAD: &str = "gpuiShell.soundUnread";
+    pub const SOUND_UNREAD_MUSIC: &str = "gpuiShell.soundUnreadMusic";
     pub const OFF_UNTIL_ON: &str = "gpuiShell.offUntilOn";
     pub const NOISE: &str = "settings.AudioSettingsModal.105";
     pub const NOISE_LEAD: &str = "settings.AudioSettingsModal.106";
@@ -221,7 +270,9 @@ pub mod keys {
     pub const QUIT_HELP: &str = "band.quitHelp";
     pub const PEAK_TITLE: &str = "peak.title";
     pub const PEAK_LEAD: &str = "peak.lead";
+    pub const PEAK_LEAD_MUSIC: &str = "peak.leadMusic";
     pub const PEAK_SCOPE: &str = "peak.scope";
+    pub const PEAK_SCOPE_MUSIC: &str = "peak.scopeMusic";
     pub const PEAK_RESETS: &str = "gpuiShell.peakResets";
     pub const PEAK_DETAILS: &str = "peak.details";
     pub const PEAK_CEILING: &str = "peak.ceiling";
@@ -279,7 +330,6 @@ pub mod keys {
     pub const LEVEL_HIGH: &str = "home.levelHigh";
     pub const LEVEL_LOW: &str = "home.levelLow";
     pub const LEVEL_OK: &str = "home.levelOk";
-    pub const OUTPUT_MUTED: &str = "prep.muted";
     pub const COMPARE: &str = "header.compare";
     pub const COMPARE_ON: &str = "shell.compareOn";
     pub const STATE_STOPPED: &str = "meter.state.stopped";
@@ -289,6 +339,7 @@ pub mod keys {
     pub const TRAY_SHOW: &str = "gpuiShell.trayShow";
     pub const TRAY_QUIT: &str = "gpuiShell.trayQuit";
     pub const HOTKEY_FAILED: &str = "gpuiShell.hotkeyFailed";
+    pub const HOTKEY_FAILED_MUSIC: &str = "gpuiShell.hotkeyFailedMusic";
     pub const LIVE_TITLE: &str = "liveOutput.title";
     pub const LIVE_SCOPE: &str = "liveOutput.scope";
     pub const LIVE_REFRESH: &str = "liveOutput.refresh";
@@ -406,6 +457,7 @@ pub mod keys {
     pub const HELP_RECEIVER_BODY: &str = "gpuiShell.helpReceiverBody";
     pub const HELP_DROPOUTS: &str = "help.trouble.dropouts";
     pub const HELP_DROPOUTS_BODY: &str = "gpuiShell.helpDropoutsBody";
+    pub const MUSIC_HELP_DROPOUTS_BODY: &str = "music.helpDropoutsBody";
     pub const HELP_KEEPS_RUNNING: &str = "help.trouble.keepsRunning";
     pub const HELP_KEEPS_RUNNING_BODY: &str = "gpuiShell.helpKeepsRunningBody";
     pub const ROUTING_INDEPENDENT: &str = "settings.routing.independent";
@@ -425,6 +477,8 @@ pub mod keys {
     pub const CLOSE: &str = "licenses.close";
     pub const RESET_TO_100: &str = "gpuiShell.resetTo100";
     pub const UNMUTE: &str = "gpuiShell.unmute";
+    pub const UNMUTE_KEEPS_ZERO: &str = "gpuiShell.unmuteKeepsZero";
+    pub const RESET_FROM_ZERO: &str = "gpuiShell.resetFromZero";
     pub const RESET_NAMED: &str = "gpuiShell.resetNamed";
     pub const TYPE_VALUE: &str = "gpuiShell.typeValue";
     pub const APP_KEYS: &str = "gpuiShell.appKeys";
@@ -499,6 +553,7 @@ pub mod keys {
     pub const RECOVERY_RELOAD: &str = "recovery.reload";
     pub const RECOVERY_EMPTY: &str = "gpuiShell.copyRecoveryEmpty";
     pub const RECOVERY_SAFETY: &str = "gpuiShell.recoverySafety";
+    pub const RECOVERY_SAFETY_MUSIC: &str = "gpuiShell.recoverySafetyMusic";
     pub const RECOVERY_STOP: &str = "recovery.stop";
     pub const RECOVERY_DEVICE_STOP: &str = "gpuiShell.copyRecoveryDeviceStop";
     pub const RECOVERY_CHOOSE_DEVICE: &str = "recovery.chooseDevice";
@@ -705,16 +760,27 @@ pub mod keys {
     pub const SCAN_FOLDER_EMPTY: &str = "pluginBrowser.scanFolderEmpty";
     pub const SCAN_FOLDER_SAVE_FAILED: &str = "pluginBrowser.scanFolderSaveFailed";
     pub const SCAN_FOLDER_FULL: &str = "pluginBrowser.scanFolderFull";
+    pub const SCAN_FOLDER_CHOOSE: &str = "pluginBrowser.scanFolderChoose";
+    pub const SCAN_FOLDER_CHOOSE_FAILED: &str = "pluginBrowser.scanFolderChooseFailed";
+    pub const SCAN_FOUND: &str = "pluginBrowser.found";
+    pub const SCAN_ADD_IN_EFFECTS: &str = "pluginBrowser.addInEffects";
+    pub const SCAN_NONE_INSTALLED: &str = "pluginBrowser.noneInstalled";
+    pub const SCAN_CHECK_FOLDERS: &str = "pluginBrowser.checkFolders";
     pub const USAGE_LOAD: &str = "gpuiShell.usageLoad";
     pub const USAGE_SWITCH_DEVICES: &str = "purpose.switchDevices";
     pub const MUSIC_PLAYBACK: &str = "music.playback";
     pub const MUSIC_PRESET_LABEL: &str = "music.presetLabel";
-    pub const MUSIC_PRESET_CHOOSE: &str = "music.presetChoose";
     pub const MUSIC_SOUND_HINT: &str = "music.soundHint";
+    pub const MUSIC_COMPARE_ON: &str = "music.compareOn";
+    pub const MUSIC_PRESET_RESTORE: &str = "music.presetRestore";
+    pub const MUSIC_PRESET_RESTORING: &str = "music.presetRestoring";
+    pub const MUSIC_PRESET_MANAGE: &str = "music.presetManage";
+    pub const MUSIC_PRESET_EMPTY: &str = "music.presetEmpty";
     pub const MUSIC_SOURCE_HINT: &str = "music.sourceHint";
     pub const MUSIC_SOURCE_HINT_GENERIC: &str = "music.sourceHintGeneric";
     pub const SETTINGS_OBS: &str = "settings.obs";
     pub const SETTINGS_SHORTCUTS: &str = "settings.shortcuts";
+    pub const SETTINGS_GENERAL: &str = "settings.general";
     pub const SETTINGS_SYSTEM: &str = "settings.system";
     pub const POST_ON: &str = "flow.enabled";
     pub const POST_OFF: &str = "flow.disabled";
@@ -746,6 +812,7 @@ pub mod keys {
     pub const REASON_START_AUDIO: &str = "gpuiShell.reasonStartAudio";
     pub const REASON_LISTEN_PICK: &str = "gpuiShell.reasonListenPick";
     pub const REASON_SETUP_PICK: &str = "gpuiShell.reasonSetupPick";
+    pub const REASON_SETUP_PICK_MUSIC: &str = "gpuiShell.reasonSetupPickMusic";
     pub const REASON_OBS_HOST: &str = "gpuiShell.reasonObsHost";
     pub const REASON_OBS_PORT: &str = "gpuiShell.reasonObsPort";
     pub const REASON_TIMING_DIRECTION: &str = "gpuiShell.reasonTimingDirection";
@@ -755,6 +822,10 @@ pub mod keys {
     pub const REASON_TIMING_NOTE: &str = "gpuiShell.reasonTimingNote";
     pub const REASON_TIMING_TARGET: &str = "gpuiShell.reasonTimingTarget";
     pub const REASON_LOCKED: &str = "gpuiShell.reasonLocked";
+    pub const REASON_CABLE_LOOP: &str = "gpuiShell.reasonCableLoop";
+    pub const CABLE_LOOP_STOPPED: &str = "gpuiShell.cableLoopStopped";
+    pub const MUSIC_ASIO: &str = "gpuiShell.musicAsio";
+    pub const MUSIC_VOICEMEETER_INSERT: &str = "gpuiShell.musicVoicemeeterInsert";
     pub const REASON_SCENE_STRATEGY: &str = "gpuiShell.reasonSceneStrategy";
     pub const REASON_RECOVERY_WAIT: &str = "gpuiShell.reasonRecoveryWait";
     pub const VST_MUTED_BAND: &str = "gpuiShell.vstMutedBand";
@@ -765,6 +836,12 @@ pub mod keys {
     pub const SETUP_GOAL_MUSIC: &str = "gpuiShell.setupGoalMusic";
     pub const SETUP_PLAYBACK: &str = "gpuiShell.setupPlayback";
     pub const SETUP_MUSIC_HINT: &str = "gpuiShell.setupMusicHint";
+    pub const SETUP_MUSIC_CABLE: &str = "gpuiShell.setupMusicCable";
+    pub const SETUP_MUSIC_UNVERIFIED: &str = "gpuiShell.setupMusicUnverified";
+    pub const SETUP_MUSIC_NO_SOURCE: &str = "gpuiShell.setupMusicNoSource";
+    pub const SETUP_MUSIC_LOST: &str = "gpuiShell.setupMusicLost";
+    pub const SETUP_MUSIC_OUTPUT_LOST: &str = "gpuiShell.setupMusicOutputLost";
+    pub const SETUP_MUSIC_BOTH_LOST: &str = "gpuiShell.setupMusicBothLost";
     pub const VST_OPEN_PAGE: &str = "gpuiShell.vstOpenPage";
     pub const OPEN_CONNECT: &str = "gpuiShell.openConnect";
     pub const CONNECT_ADVANCED: &str = "gpuiShell.connectAdvanced";
@@ -777,8 +854,222 @@ pub mod keys {
     pub const GUARD_ACTIVE: &str = "gpuiShell.guardActive";
     pub const GUARD_WAITING: &str = "gpuiShell.guardWaiting";
     pub const VOICE_WAVE: &str = "gpuiShell.voiceWave";
+    pub const RAIL_EFFECTS: &str = "rail.effects";
+    pub const MUSIC_PATH: &str = "music.path";
+    pub const MUSIC_PATH_BYPASSED: &str = "music.pathBypassed";
+    pub const MUSIC_COMPARING: &str = "music.comparing";
+    pub const MUSIC_CONNECT_SETTINGS: &str = "music.connectSettings";
+    pub const MUSIC_NO_ROUTE: &str = "music.noRoute";
+    pub const MUSIC_ROUTE_LOADING: &str = "music.routeLoading";
+    pub const MUSIC_ROUTE_FAILED: &str = "music.routeFailed";
+    pub const MUSIC_VISUALS_TOGGLE: &str = "music.visualsToggle";
+    pub const EFFECTS_OPEN: &str = "gpuiShell.effectsOpen";
+    pub const VISUALS_TITLE: &str = "gpuiShell.visualsTitle";
+    pub const VISUALS_NOTE: &str = "gpuiShell.visualsNote";
+    pub const VISUALS_SAVE_FAILED: &str = "gpuiShell.visualsSaveFailed";
+    pub const AUTOSTART_TITLE: &str = "gpuiShell.autostartTitle";
+    pub const AUTOSTART_NOTE: &str = "gpuiShell.autostartNote";
+    pub const AUTOSTART_SAVE_FAILED: &str = "gpuiShell.autostartSaveFailed";
+    pub const MUSIC_CONNECT_GUIDED: &str = "music.connectGuided";
+    pub const MUSIC_CONNECT_MANUAL: &str = "music.connectManual";
+    pub const MUSIC_CONNECT_START: &str = "music.connectStart";
+    pub const MUSIC_CONNECT_SWITCH: &str = "music.connectSwitch";
+    pub const MUSIC_CONNECT_MISSING_START: &str = "music.connectMissingStart";
+    pub const MUSIC_CONNECT_MISSING_SWITCH: &str = "music.connectMissingSwitch";
+    pub const MUSIC_CUTS_OUT: &str = "music.cutsOut";
+    pub const MUSIC_REASON_BUSY: &str = "music.reasonBusy";
+    pub const MUSIC_ASSIST_STEP1: &str = "music.assistStep1";
+    pub const MUSIC_ASSIST_STEP2: &str = "music.assistStep2";
+    pub const MUSIC_ASSIST_STEP3: &str = "music.assistStep3";
+    pub const MUSIC_ASSIST_SYSTEM_BUS: &str = "music.assistSystemBus";
+    pub const MUSIC_ASSIST_PLAYING_TAG: &str = "music.assistPlayingTag";
+    pub const MUSIC_ASSIST_CURRENT_OUTPUT: &str = "music.assistCurrentOutput";
+    pub const MUSIC_ASSIST_CONTINUE_MANUALLY: &str = "music.assistContinueManually";
+    pub const MUSIC_ASSIST_MANUAL_APP: &str = "music.assistManualApp";
+    pub const MUSIC_ASSIST_MANUAL_CHANNELS: &str = "music.assistManualChannels";
+    pub const MUSIC_ASSIST_DEVICES_LOADING: &str = "music.assistDevicesLoading";
+    pub const MUSIC_ASSIST_DEVICE_MISSING: &str = "music.assistDeviceMissing";
+    pub const MUSIC_ASSIST_OUTPUT_MISSING: &str = "music.assistOutputMissing";
+    pub const MUSIC_ASSIST_OUTPUT_UNPLUGGED: &str = "music.assistOutputUnplugged";
+    pub const MUSIC_ASSIST_OUTPUT_DISABLED: &str = "music.assistOutputDisabled";
+    pub const MUSIC_ASSIST_TRIAL_ACTIVE: &str = "music.assistTrialActive";
+    pub const MUSIC_ASSIST_BUS_WIDE: &str = "music.assistBusWide";
+    pub const MUSIC_ASSIST_CHECK_PATCH_INSERT: &str = "music.assistCheckPatchInsert";
+    pub const MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR: &str = "music.assistCheckPatchInsertPair";
+    pub const MUSIC_ASSIST_CHECK_A1: &str = "music.assistCheckA1";
+    pub const MUSIC_ASSIST_ROUTE_APP: &str = "music.assistRouteApp";
+    pub const MUSIC_ASSIST_RATE_MISMATCH: &str = "music.assistRateMismatch";
+    pub const MUSIC_ASSIST_VM_NOT_RUNNING: &str = "music.assistVmNotRunning";
+    pub const MUSIC_ASSIST_NO_VIRTUAL: &str = "music.assistNoVirtual";
+    pub const MUSIC_PASS_TITLE: &str = "music.passTitle";
+    pub const MUSIC_PASS_NOTE: &str = "music.passNote";
+    pub const MUSIC_PASS_STARTING: &str = "music.passStarting";
+    pub const MUSIC_PASS_ATTENUATING: &str = "music.passAttenuating";
+    pub const MUSIC_PASS_RESTORE_NOW: &str = "music.passRestoreNow";
+    pub const MUSIC_PASS_ASK: &str = "music.passAsk";
+    pub const MUSIC_PASS_CLEAR: &str = "music.passClear";
+    pub const MUSIC_PASS_SLIGHT: &str = "music.passSlight";
+    pub const MUSIC_PASS_NONE: &str = "music.passNone";
+    pub const MUSIC_PASS_UNSURE: &str = "music.passUnsure";
+    pub const MUSIC_PASS_RESULT_OK: &str = "music.passResultOk";
+    pub const MUSIC_PASS_RESULT_DOUBLE: &str = "music.passResultDouble";
+    pub const MUSIC_PASS_RESULT_NONE: &str = "music.passResultNone";
+    pub const MUSIC_PASS_RESULT_UNSURE: &str = "music.passResultUnsure";
+    pub const MUSIC_PROBE_TITLE: &str = "music.probeTitle";
+    pub const MUSIC_PROBE_PLAYING: &str = "music.probePlaying";
+    pub const MUSIC_PROBE_SINGLE_FOUND: &str = "music.probeSingleFound";
+    pub const MUSIC_PROBE_USE_PAIR: &str = "music.probeUsePair";
+    pub const MUSIC_PROBE_VERIFY_PAUSE: &str = "music.probeVerifyPause";
+    pub const MUSIC_PROBE_PAUSE_PROMPT: &str = "music.probePausePrompt";
+    pub const MUSIC_PROBE_MARKED_PAUSED: &str = "music.probeMarkedPaused";
+    pub const MUSIC_PROBE_MEASURING_PAUSE: &str = "music.probeMeasuringPause";
+    pub const MUSIC_PROBE_RESUME_PROMPT: &str = "music.probeResumePrompt";
+    pub const MUSIC_PROBE_MARKED_RESUMED: &str = "music.probeMarkedResumed";
+    pub const MUSIC_PROBE_MEASURING_RESUME: &str = "music.probeMeasuringResume";
+    pub const MUSIC_PROBE_CONFIRMED: &str = "music.probeConfirmed";
+    pub const MUSIC_PROBE_MULTIPLE: &str = "music.probeMultiple";
+    pub const MUSIC_PROBE_NO_SIGNAL: &str = "music.probeNoSignal";
+    pub const MUSIC_PROBE_NO_TELEMETRY: &str = "music.probeNoTelemetry";
+    pub const MUSIC_PROBE_NO_MATCH: &str = "music.probeNoMatch";
+    pub const MUSIC_PROBE_TIMEOUT: &str = "music.probeTimeout";
+    pub const MUSIC_PROBE_CANCEL: &str = "music.probeCancel";
+    pub const MUSIC_LKG_TITLE: &str = "music.lkgTitle";
+    pub const MUSIC_LKG_NOT_PRESENT: &str = "music.lkgNotPresent";
+    pub const MUSIC_LKG_UNPLUGGED: &str = "music.lkgUnplugged";
+    pub const MUSIC_LKG_DISABLED: &str = "music.lkgDisabled";
+    pub const MUSIC_LKG_DEFAULT_CHANGED: &str = "music.lkgDefaultChanged";
+    pub const MUSIC_LKG_APP_CHANGED: &str = "music.lkgAppChanged";
+    pub const MUSIC_LKG_SILENT: &str = "music.lkgSilent";
+    pub const MUSIC_LKG_QUARANTINED: &str = "music.lkgQuarantined";
+    pub const MUSIC_MAP_TITLE: &str = "music.mapTitle";
+    pub const MUSIC_MAP_STOPPED_HERE: &str = "music.mapStoppedHere";
+    pub const MUSIC_MAP_HEALTH_OK: &str = "music.mapHealthOk";
+    pub const MUSIC_MAP_HEALTH_CHECK: &str = "music.mapHealthCheck";
+    pub const MUSIC_MAP_HEALTH_PROBLEM: &str = "music.mapHealthProblem";
+    pub const MUSIC_MAP_HEALTH_AWAITING: &str = "music.mapHealthAwaiting";
+    pub const MUSIC_MAP_CONF_VERIFIED: &str = "music.mapConfVerified";
+    pub const MUSIC_MAP_CONF_INFERRED: &str = "music.mapConfInferred";
+    pub const MUSIC_MAP_CONF_UNVERIFIED: &str = "music.mapConfUnverified";
+    pub const MUSIC_MAP_NODE_SOURCE: &str = "music.mapNodeSource";
+    pub const MUSIC_MAP_NODE_BUS: &str = "music.mapNodeBus";
+    pub const MUSIC_MAP_NODE_INPUT: &str = "music.mapNodeInput";
+    pub const MUSIC_MAP_NODE_OUTPUT: &str = "music.mapNodeOutput";
+    pub const MUSIC_MAP_DEFAULT_SOURCE: &str = "music.mapDefaultSource";
+    pub const MUSIC_MAP_SYSTEM_AUDIO: &str = "music.mapSystemAudio";
+    pub const MUSIC_MAP_LOADING: &str = "music.mapLoading";
+    pub const MUSIC_MAP_LOAD_FAILED: &str = "music.mapLoadFailed";
+    pub const MUSIC_MAP_UNSELECTED: &str = "music.mapUnselected";
+    pub const MUSIC_MAP_DETAIL_CHECKING: &str = "music.mapDetailChecking";
+    pub const MUSIC_MAP_DETAIL_ELSEWHERE: &str = "music.mapDetailElsewhere";
+    pub const MUSIC_MAP_DETAIL_NO_PLAYBACK: &str = "music.mapDetailNoPlayback";
+    pub const MUSIC_MAP_DETAIL_STOPPED: &str = "music.mapDetailStopped";
+    pub const MUSIC_MAP_DETAIL_SIGNAL: &str = "music.mapDetailSignal";
+    pub const MUSIC_MAP_DETAIL_SILENT: &str = "music.mapDetailSilent";
+    pub const MUSIC_MAP_DETAIL_PROBING: &str = "music.mapDetailProbing";
+    pub const MUSIC_MAP_DETAIL_LOOP: &str = "music.mapDetailLoop";
+    pub const MUSIC_MAP_DETAIL_RATE: &str = "music.mapDetailRate";
+    pub const MUSIC_MAP_DETAIL_NOT_PRESENT: &str = "music.mapDetailNotPresent";
+    pub const MUSIC_MAP_DETAIL_UNPLUGGED: &str = "music.mapDetailUnplugged";
+    pub const MUSIC_MAP_DETAIL_DISABLED: &str = "music.mapDetailDisabled";
+    pub const MUSIC_MAP_DETAIL_MUTED: &str = "music.mapDetailMuted";
+    pub const MUSIC_MAP_DETAIL_GAIN_ZERO: &str = "music.mapDetailGainZero";
+    pub const MUSIC_MAP_DETAIL_BYPASSED: &str = "music.mapDetailBypassed";
+    pub const MUSIC_MAP_DETAIL_VST_COUNT: &str = "music.mapDetailVstCount";
+    pub const MUSIC_MAP_DETAIL_PASS_TESTING: &str = "music.mapDetailPassTesting";
+    pub const MUSIC_MAP_DETAIL_PASS_OK: &str = "music.mapDetailPassOk";
+    pub const MUSIC_MAP_DETAIL_PASS_DOUBLE: &str = "music.mapDetailPassDouble";
+    pub const MUSIC_MAP_DETAIL_PASS_NONE: &str = "music.mapDetailPassNone";
+    pub const MUSIC_MAP_DETAIL_PASS_READY: &str = "music.mapDetailPassReady";
+    pub const MUSIC_MAP_DETAIL_PASS_UNVERIFIED: &str = "music.mapDetailPassUnverified";
+    pub const MUSIC_MAP_ACTION_REFRESH: &str = "music.mapActionRefresh";
+    pub const MUSIC_MAP_ACTION_CONNECT: &str = "music.mapActionConnect";
+    pub const MUSIC_MAP_ACTION_PROBE: &str = "music.mapActionProbe";
+    pub const MUSIC_MAP_ACTION_CANCEL_PROBE: &str = "music.mapActionCancelProbe";
+    pub const MUSIC_MAP_ACTION_UNBYPASS: &str = "music.mapActionUnbypass";
+    pub const MUSIC_MAP_ACTION_EFFECTS: &str = "music.mapActionEffects";
+    pub const MUSIC_MAP_ACTION_PASS: &str = "music.mapActionPass";
+    pub const MUSIC_MAP_ACTION_CANCEL_PASS: &str = "music.mapActionCancelPass";
+    pub const MUSIC_MAP_COMPACT_SUMMARY: &str = "music.mapCompactSummary";
+    pub const MUSIC_MAP_NEXT_PASS_TESTING: &str = "music.mapNextPassTesting";
+    pub const MUSIC_MAP_NEXT_PROBING: &str = "music.mapNextProbing";
+    pub const MUSIC_MAP_NEXT_NOT_PRESENT: &str = "music.mapNextNotPresent";
+    pub const MUSIC_MAP_NEXT_UNPLUGGED: &str = "music.mapNextUnplugged";
+    pub const MUSIC_MAP_NEXT_DISABLED: &str = "music.mapNextDisabled";
+    pub const MUSIC_MAP_NEXT_LOOP: &str = "music.mapNextLoop";
+    pub const MUSIC_MAP_NEXT_RATE: &str = "music.mapNextRate";
+    pub const MUSIC_MAP_NEXT_DOUBLE: &str = "music.mapNextDouble";
+    pub const MUSIC_MAP_NEXT_NOT_PASSING: &str = "music.mapNextNotPassing";
+    pub const MUSIC_MAP_NEXT_CHOOSE_ROUTE: &str = "music.mapNextChooseRoute";
+    pub const MUSIC_MAP_NEXT_START_AUDIO: &str = "music.mapNextStartAudio";
+    pub const MUSIC_MAP_NEXT_MUTED: &str = "music.mapNextMuted";
+    pub const MUSIC_MAP_NEXT_GAIN_ZERO: &str = "music.mapNextGainZero";
+    pub const MUSIC_MAP_NEXT_BYPASSED: &str = "music.mapNextBypassed";
+    pub const MUSIC_MAP_NEXT_SILENT_PROBE: &str = "music.mapNextSilentProbe";
+    pub const MUSIC_MAP_NEXT_SILENT: &str = "music.mapNextSilent";
+    pub const MUSIC_MAP_NEXT_APP_SILENT: &str = "music.mapNextAppSilent";
+    pub const MUSIC_MAP_NEXT_AWAITING: &str = "music.mapNextAwaiting";
+    pub const MUSIC_MAP_NEXT_PASS_READY: &str = "music.mapNextPassReady";
+    pub const MUSIC_MAP_NEXT_VERIFIED: &str = "music.mapNextVerified";
+    pub const MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED: &str =
+        "music.mapNextVerifiedSourceUnverified";
+    pub const MUSIC_MAP_NEXT_UNVERIFIED: &str = "music.mapNextUnverified";
+    pub const MUSIC_TRIAL_TITLE: &str = "music.trialTitle";
+    pub const MUSIC_TRIAL_PROPOSE: &str = "music.trialPropose";
+    pub const MUSIC_TRIAL_POINTER: &str = "music.trialPointer";
+    pub const MUSIC_TRIAL_NO_LARGER: &str = "music.trialNoLarger";
+    pub const MUSIC_TRIAL_VERIFYING: &str = "music.trialVerifying";
+    pub const MUSIC_TRIAL_START: &str = "music.trialStart";
+    pub const MUSIC_TRIAL_STARTING: &str = "music.trialStarting";
+    pub const MUSIC_TRIAL_FIXED_DRIVER: &str = "music.trialFixedDriver";
+    pub const MUSIC_TRIAL_FIXED_FALLBACK: &str = "music.trialFixedFallback";
+    pub const MUSIC_TRIAL_DRIVER_PANEL_HINT: &str = "music.trialDriverPanelHint";
+    pub const MUSIC_TRIAL_MEASURING: &str = "music.trialMeasuring";
+    pub const MUSIC_TRIAL_MEASURING_LIVE: &str = "music.trialMeasuringLive";
+    pub const MUSIC_TRIAL_AWAITING_FINAL: &str = "music.trialAwaitingFinal";
+    pub const MUSIC_TRIAL_STATS_UNAVAILABLE: &str = "music.trialStatsUnavailable";
+    pub const MUSIC_TRIAL_RETRY_STATS: &str = "music.trialRetryStats";
+    pub const MUSIC_TRIAL_INVALIDATED: &str = "music.trialInvalidated";
+    pub const MUSIC_TRIAL_REMEASURE: &str = "music.trialRemeasure";
+    pub const MUSIC_TRIAL_VERDICT_IMPROVED: &str = "music.trialVerdictImproved";
+    pub const MUSIC_TRIAL_VERDICT_NO_CHANGE: &str = "music.trialVerdictNoChange";
+    pub const MUSIC_TRIAL_VERDICT_WORSE: &str = "music.trialVerdictWorse";
+    pub const MUSIC_TRIAL_BEFORE_ROW: &str = "music.trialBeforeRow";
+    pub const MUSIC_TRIAL_AFTER_ROW: &str = "music.trialAfterRow";
+    pub const MUSIC_TRIAL_KEEP: &str = "music.trialKeep";
+    pub const MUSIC_TRIAL_COMMITTING: &str = "music.trialCommitting";
+    pub const MUSIC_TRIAL_COMMIT_FAILED: &str = "music.trialCommitFailed";
+    pub const MUSIC_TRIAL_ROLLBACK: &str = "music.trialRollback";
+    pub const MUSIC_TRIAL_ROLLING_BACK: &str = "music.trialRollingBack";
+    pub const MUSIC_TRIAL_ROLLBACK_FAILED: &str = "music.trialRollbackFailed";
+    pub const MUSIC_TRIAL_ISOLATE_VST: &str = "music.trialIsolateVst";
+    pub const MUSIC_TRIAL_ISOLATE_HINT: &str = "music.trialIsolateHint";
+    pub const MUSIC_TRIAL_DISMISS: &str = "music.trialDismiss";
+    pub const MUSIC_TRIAL_FAILED: &str = "music.trialFailed";
+    pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
+    pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub const ALL: [&str; 765] = [
+    pub static ALL: [&str; 1034] = [
+        WORKSPACE_DEVICES,
+        WORKSPACE_IMPORT,
+        WORKSPACE_ERROR,
+        WORKSPACE_TO_MUSIC,
+        WORKSPACE_TO_VOICE,
+        WORKSPACE_CONFIRM,
+        WORKSPACE_WAIT,
+        WORKSPACE_CHECK,
+        WORKSPACE_VOICE_ONLY,
+        WORKSPACE_FAILED,
+        WORKSPACE_MISSING,
+        WORKSPACE_MISSING_MUSIC,
+        WORKSPACE_QUARANTINE,
+        WORKSPACE_RETRY,
+        WORKSPACE_START_WITHOUT_MISSING,
+        WORKSPACE_CHECKING_DEVICES,
+        WORKSPACE_FAILED_BUSY,
+        WORKSPACE_FAILED_STOP,
+        WORKSPACE_PURPOSE_MISMATCH,
+        WORKSPACE_RESUME,
+        WORKSPACE_STREAM_ERROR,
         VOICE_WAVE,
         EFFECT_TITLE,
         EFFECT_HINT,
@@ -827,6 +1118,7 @@ pub mod keys {
         REASON_START_AUDIO,
         REASON_LISTEN_PICK,
         REASON_SETUP_PICK,
+        REASON_SETUP_PICK_MUSIC,
         REASON_OBS_HOST,
         REASON_OBS_PORT,
         REASON_TIMING_DIRECTION,
@@ -836,6 +1128,10 @@ pub mod keys {
         REASON_TIMING_NOTE,
         REASON_TIMING_TARGET,
         REASON_LOCKED,
+        REASON_CABLE_LOOP,
+        CABLE_LOOP_STOPPED,
+        MUSIC_ASIO,
+        MUSIC_VOICEMEETER_INSERT,
         VST_MUTED_BAND,
         VST_MUTED_OPEN,
         FLOW_MUSIC,
@@ -844,6 +1140,12 @@ pub mod keys {
         SETUP_GOAL_MUSIC,
         SETUP_PLAYBACK,
         SETUP_MUSIC_HINT,
+        SETUP_MUSIC_CABLE,
+        SETUP_MUSIC_UNVERIFIED,
+        SETUP_MUSIC_NO_SOURCE,
+        SETUP_MUSIC_LOST,
+        SETUP_MUSIC_OUTPUT_LOST,
+        SETUP_MUSIC_BOTH_LOST,
         VST_OPEN_PAGE,
         OPEN_CONNECT,
         CONNECT_ADVANCED,
@@ -970,7 +1272,6 @@ pub mod keys {
         SAMPLES,
         AUTO,
         SETUPS_EMPTY,
-        SETUPS_APPLY,
         SETUPS_RESTORE,
         SETUPS_NAME,
         SETUPS_SAVE,
@@ -993,6 +1294,7 @@ pub mod keys {
         PRESET_RENAME_NAMED,
         PRESET_UP_NAMED,
         PRESET_DOWN_NAMED,
+        PRESET_DUPLICATE_NAMED,
         PRESET_EXPORT_NAMED,
         PRESET_DELETE_NAMED,
         PRESET_ASK_OVERWRITE,
@@ -1001,6 +1303,7 @@ pub mod keys {
         PRESET_RENAME_OK,
         PRESET_WITH_VST,
         PRESET_OVERWRITTEN,
+        PRESET_DUPLICATED,
         PRESET_BAND_NAMED,
         PRESET_BAND_ADD,
         PRESET_BAND_CHOOSE,
@@ -1062,6 +1365,32 @@ pub mod keys {
         VST_EMPTY,
         VST_EMPTY_SCOPE,
         VST_OFF,
+        VST_EDITOR_FAILED,
+        VST_DISABLE_FAILED,
+        VST_FAVORITE_ADD,
+        VST_FAVORITE_REMOVE,
+        VST_FAVORITE_FULL,
+        VST_FAVORITE_SAVE_FAILED,
+        VST_FAVORITE_ADD_NAMED,
+        VST_FAVORITE_REMOVE_NAMED,
+        VST_DETAILS,
+        VST_DETAIL_VENDOR,
+        VST_DETAIL_VERSION,
+        VST_DETAIL_CATEGORY,
+        VST_DETAIL_PATH,
+        VST_DETAIL_CLASS,
+        VST_DETAIL_UNKNOWN,
+        VST_FAILED_TITLE,
+        VST_FAILED_WHERE,
+        VST_FAILED_RETRY_NAMED,
+        VST_FAILED_CRASHED,
+        VST_FAILED_TIMED_OUT,
+        VST_FAILED_LOAD,
+        VST_FAILED_NO_FACTORY,
+        VST_FAILED_INVALID_OUTPUT,
+        VST_FAILED_SPAWN,
+        VST_FAILED_LEGACY,
+        VST_FAILED_UNKNOWN,
         VST_ENABLE,
         VST_MUTE,
         VST_MUTE_NAMED,
@@ -1080,6 +1409,7 @@ pub mod keys {
         VST_RELOAD_MISSING,
         VST_RELOAD_MISSING_HINT,
         SOUND_UNREAD,
+        SOUND_UNREAD_MUSIC,
         OFF_UNTIL_ON,
         NOISE,
         NOISE_LEAD,
@@ -1139,7 +1469,9 @@ pub mod keys {
         QUIT_HELP,
         PEAK_TITLE,
         PEAK_LEAD,
+        PEAK_LEAD_MUSIC,
         PEAK_SCOPE,
+        PEAK_SCOPE_MUSIC,
         PEAK_RESETS,
         PEAK_DETAILS,
         PEAK_CEILING,
@@ -1196,7 +1528,6 @@ pub mod keys {
         LEVEL_HIGH,
         LEVEL_LOW,
         LEVEL_OK,
-        OUTPUT_MUTED,
         COMPARE,
         COMPARE_ON,
         STATE_STOPPED,
@@ -1206,6 +1537,7 @@ pub mod keys {
         TRAY_SHOW,
         TRAY_QUIT,
         HOTKEY_FAILED,
+        HOTKEY_FAILED_MUSIC,
         LIVE_TITLE,
         LIVE_SCOPE,
         LIVE_REFRESH,
@@ -1323,6 +1655,7 @@ pub mod keys {
         HELP_RECEIVER_BODY,
         HELP_DROPOUTS,
         HELP_DROPOUTS_BODY,
+        MUSIC_HELP_DROPOUTS_BODY,
         HELP_KEEPS_RUNNING,
         HELP_KEEPS_RUNNING_BODY,
         ROUTING_INDEPENDENT,
@@ -1342,6 +1675,8 @@ pub mod keys {
         CLOSE,
         RESET_TO_100,
         UNMUTE,
+        UNMUTE_KEEPS_ZERO,
+        RESET_FROM_ZERO,
         STOP_SHORT,
         RAIL_HELP,
         RESET_NAMED,
@@ -1389,6 +1724,7 @@ pub mod keys {
         RECOVERY_RELOAD,
         RECOVERY_EMPTY,
         RECOVERY_SAFETY,
+        RECOVERY_SAFETY_MUSIC,
         RECOVERY_STOP,
         RECOVERY_DEVICE_STOP,
         RECOVERY_CHOOSE_DEVICE,
@@ -1512,16 +1848,27 @@ pub mod keys {
         SCAN_FOLDER_EMPTY,
         SCAN_FOLDER_SAVE_FAILED,
         SCAN_FOLDER_FULL,
+        SCAN_FOLDER_CHOOSE,
+        SCAN_FOLDER_CHOOSE_FAILED,
+        SCAN_FOUND,
+        SCAN_ADD_IN_EFFECTS,
+        SCAN_NONE_INSTALLED,
+        SCAN_CHECK_FOLDERS,
         USAGE_LOAD,
         USAGE_SWITCH_DEVICES,
         MUSIC_PLAYBACK,
         MUSIC_PRESET_LABEL,
-        MUSIC_PRESET_CHOOSE,
         MUSIC_SOUND_HINT,
+        MUSIC_COMPARE_ON,
+        MUSIC_PRESET_RESTORE,
+        MUSIC_PRESET_RESTORING,
+        MUSIC_PRESET_MANAGE,
+        MUSIC_PRESET_EMPTY,
         MUSIC_SOURCE_HINT,
         MUSIC_SOURCE_HINT_GENERIC,
         SETTINGS_OBS,
         SETTINGS_SHORTCUTS,
+        SETTINGS_GENERAL,
         SETTINGS_SYSTEM,
         POST_ON,
         POST_OFF,
@@ -1544,6 +1891,198 @@ pub mod keys {
         MIX_DIAG_RATE,
         MIX_DIAG_TRANSPORT,
         MIX_DIAG_DECLARED,
+        RAIL_EFFECTS,
+        MUSIC_PATH,
+        MUSIC_PATH_BYPASSED,
+        MUSIC_COMPARING,
+        MUSIC_CONNECT_SETTINGS,
+        MUSIC_NO_ROUTE,
+        MUSIC_ROUTE_LOADING,
+        MUSIC_ROUTE_FAILED,
+        MUSIC_VISUALS_TOGGLE,
+        EFFECTS_OPEN,
+        VISUALS_TITLE,
+        VISUALS_NOTE,
+        VISUALS_SAVE_FAILED,
+        AUTOSTART_TITLE,
+        AUTOSTART_NOTE,
+        AUTOSTART_SAVE_FAILED,
+        MUSIC_CONNECT_GUIDED,
+        MUSIC_CONNECT_MANUAL,
+        MUSIC_CONNECT_START,
+        MUSIC_CONNECT_SWITCH,
+        MUSIC_CONNECT_MISSING_START,
+        MUSIC_CONNECT_MISSING_SWITCH,
+        MUSIC_CUTS_OUT,
+        MUSIC_REASON_BUSY,
+        MUSIC_ASSIST_STEP1,
+        MUSIC_ASSIST_STEP2,
+        MUSIC_ASSIST_STEP3,
+        MUSIC_ASSIST_SYSTEM_BUS,
+        MUSIC_ASSIST_PLAYING_TAG,
+        MUSIC_ASSIST_CURRENT_OUTPUT,
+        MUSIC_ASSIST_CONTINUE_MANUALLY,
+        MUSIC_ASSIST_MANUAL_APP,
+        MUSIC_ASSIST_MANUAL_CHANNELS,
+        MUSIC_ASSIST_DEVICES_LOADING,
+        MUSIC_ASSIST_DEVICE_MISSING,
+        MUSIC_ASSIST_OUTPUT_MISSING,
+        MUSIC_ASSIST_OUTPUT_UNPLUGGED,
+        MUSIC_ASSIST_OUTPUT_DISABLED,
+        MUSIC_ASSIST_TRIAL_ACTIVE,
+        MUSIC_ASSIST_BUS_WIDE,
+        MUSIC_ASSIST_CHECK_PATCH_INSERT,
+        MUSIC_ASSIST_CHECK_PATCH_INSERT_PAIR,
+        MUSIC_ASSIST_CHECK_A1,
+        MUSIC_ASSIST_ROUTE_APP,
+        MUSIC_ASSIST_RATE_MISMATCH,
+        MUSIC_ASSIST_VM_NOT_RUNNING,
+        MUSIC_ASSIST_NO_VIRTUAL,
+        MUSIC_PASS_TITLE,
+        MUSIC_PASS_NOTE,
+        MUSIC_PASS_STARTING,
+        MUSIC_PASS_ATTENUATING,
+        MUSIC_PASS_RESTORE_NOW,
+        MUSIC_PASS_ASK,
+        MUSIC_PASS_CLEAR,
+        MUSIC_PASS_SLIGHT,
+        MUSIC_PASS_NONE,
+        MUSIC_PASS_UNSURE,
+        MUSIC_PASS_RESULT_OK,
+        MUSIC_PASS_RESULT_DOUBLE,
+        MUSIC_PASS_RESULT_NONE,
+        MUSIC_PASS_RESULT_UNSURE,
+        MUSIC_PROBE_TITLE,
+        MUSIC_PROBE_PLAYING,
+        MUSIC_PROBE_SINGLE_FOUND,
+        MUSIC_PROBE_USE_PAIR,
+        MUSIC_PROBE_VERIFY_PAUSE,
+        MUSIC_PROBE_PAUSE_PROMPT,
+        MUSIC_PROBE_MARKED_PAUSED,
+        MUSIC_PROBE_MEASURING_PAUSE,
+        MUSIC_PROBE_RESUME_PROMPT,
+        MUSIC_PROBE_MARKED_RESUMED,
+        MUSIC_PROBE_MEASURING_RESUME,
+        MUSIC_PROBE_CONFIRMED,
+        MUSIC_PROBE_MULTIPLE,
+        MUSIC_PROBE_NO_SIGNAL,
+        MUSIC_PROBE_NO_TELEMETRY,
+        MUSIC_PROBE_NO_MATCH,
+        MUSIC_PROBE_TIMEOUT,
+        MUSIC_PROBE_CANCEL,
+        MUSIC_LKG_TITLE,
+        MUSIC_LKG_NOT_PRESENT,
+        MUSIC_LKG_UNPLUGGED,
+        MUSIC_LKG_DISABLED,
+        MUSIC_LKG_DEFAULT_CHANGED,
+        MUSIC_LKG_APP_CHANGED,
+        MUSIC_LKG_SILENT,
+        MUSIC_LKG_QUARANTINED,
+        MUSIC_MAP_TITLE,
+        MUSIC_MAP_STOPPED_HERE,
+        MUSIC_MAP_HEALTH_OK,
+        MUSIC_MAP_HEALTH_CHECK,
+        MUSIC_MAP_HEALTH_PROBLEM,
+        MUSIC_MAP_HEALTH_AWAITING,
+        MUSIC_MAP_CONF_VERIFIED,
+        MUSIC_MAP_CONF_INFERRED,
+        MUSIC_MAP_CONF_UNVERIFIED,
+        MUSIC_MAP_NODE_SOURCE,
+        MUSIC_MAP_NODE_BUS,
+        MUSIC_MAP_NODE_INPUT,
+        MUSIC_MAP_NODE_OUTPUT,
+        MUSIC_MAP_DEFAULT_SOURCE,
+        MUSIC_MAP_SYSTEM_AUDIO,
+        MUSIC_MAP_LOADING,
+        MUSIC_MAP_LOAD_FAILED,
+        MUSIC_MAP_UNSELECTED,
+        MUSIC_MAP_DETAIL_CHECKING,
+        MUSIC_MAP_DETAIL_ELSEWHERE,
+        MUSIC_MAP_DETAIL_NO_PLAYBACK,
+        MUSIC_MAP_DETAIL_STOPPED,
+        MUSIC_MAP_DETAIL_SIGNAL,
+        MUSIC_MAP_DETAIL_SILENT,
+        MUSIC_MAP_DETAIL_PROBING,
+        MUSIC_MAP_DETAIL_LOOP,
+        MUSIC_MAP_DETAIL_RATE,
+        MUSIC_MAP_DETAIL_NOT_PRESENT,
+        MUSIC_MAP_DETAIL_UNPLUGGED,
+        MUSIC_MAP_DETAIL_DISABLED,
+        MUSIC_MAP_DETAIL_MUTED,
+        MUSIC_MAP_DETAIL_GAIN_ZERO,
+        MUSIC_MAP_DETAIL_BYPASSED,
+        MUSIC_MAP_DETAIL_VST_COUNT,
+        MUSIC_MAP_DETAIL_PASS_TESTING,
+        MUSIC_MAP_DETAIL_PASS_OK,
+        MUSIC_MAP_DETAIL_PASS_DOUBLE,
+        MUSIC_MAP_DETAIL_PASS_NONE,
+        MUSIC_MAP_DETAIL_PASS_READY,
+        MUSIC_MAP_DETAIL_PASS_UNVERIFIED,
+        MUSIC_MAP_ACTION_REFRESH,
+        MUSIC_MAP_ACTION_CONNECT,
+        MUSIC_MAP_ACTION_PROBE,
+        MUSIC_MAP_ACTION_CANCEL_PROBE,
+        MUSIC_MAP_ACTION_UNBYPASS,
+        MUSIC_MAP_ACTION_EFFECTS,
+        MUSIC_MAP_ACTION_PASS,
+        MUSIC_MAP_ACTION_CANCEL_PASS,
+        MUSIC_MAP_COMPACT_SUMMARY,
+        MUSIC_MAP_NEXT_PASS_TESTING,
+        MUSIC_MAP_NEXT_PROBING,
+        MUSIC_MAP_NEXT_NOT_PRESENT,
+        MUSIC_MAP_NEXT_UNPLUGGED,
+        MUSIC_MAP_NEXT_DISABLED,
+        MUSIC_MAP_NEXT_LOOP,
+        MUSIC_MAP_NEXT_RATE,
+        MUSIC_MAP_NEXT_DOUBLE,
+        MUSIC_MAP_NEXT_NOT_PASSING,
+        MUSIC_MAP_NEXT_CHOOSE_ROUTE,
+        MUSIC_MAP_NEXT_START_AUDIO,
+        MUSIC_MAP_NEXT_MUTED,
+        MUSIC_MAP_NEXT_GAIN_ZERO,
+        MUSIC_MAP_NEXT_BYPASSED,
+        MUSIC_MAP_NEXT_SILENT_PROBE,
+        MUSIC_MAP_NEXT_SILENT,
+        MUSIC_MAP_NEXT_APP_SILENT,
+        MUSIC_MAP_NEXT_AWAITING,
+        MUSIC_MAP_NEXT_PASS_READY,
+        MUSIC_MAP_NEXT_VERIFIED,
+        MUSIC_MAP_NEXT_VERIFIED_SOURCE_UNVERIFIED,
+        MUSIC_MAP_NEXT_UNVERIFIED,
+        MUSIC_TRIAL_TITLE,
+        MUSIC_TRIAL_PROPOSE,
+        MUSIC_TRIAL_POINTER,
+        MUSIC_TRIAL_NO_LARGER,
+        MUSIC_TRIAL_VERIFYING,
+        MUSIC_TRIAL_START,
+        MUSIC_TRIAL_STARTING,
+        MUSIC_TRIAL_FIXED_DRIVER,
+        MUSIC_TRIAL_FIXED_FALLBACK,
+        MUSIC_TRIAL_DRIVER_PANEL_HINT,
+        MUSIC_TRIAL_MEASURING,
+        MUSIC_TRIAL_MEASURING_LIVE,
+        MUSIC_TRIAL_AWAITING_FINAL,
+        MUSIC_TRIAL_STATS_UNAVAILABLE,
+        MUSIC_TRIAL_RETRY_STATS,
+        MUSIC_TRIAL_INVALIDATED,
+        MUSIC_TRIAL_REMEASURE,
+        MUSIC_TRIAL_VERDICT_IMPROVED,
+        MUSIC_TRIAL_VERDICT_NO_CHANGE,
+        MUSIC_TRIAL_VERDICT_WORSE,
+        MUSIC_TRIAL_BEFORE_ROW,
+        MUSIC_TRIAL_AFTER_ROW,
+        MUSIC_TRIAL_KEEP,
+        MUSIC_TRIAL_COMMITTING,
+        MUSIC_TRIAL_COMMIT_FAILED,
+        MUSIC_TRIAL_ROLLBACK,
+        MUSIC_TRIAL_ROLLING_BACK,
+        MUSIC_TRIAL_ROLLBACK_FAILED,
+        MUSIC_TRIAL_ISOLATE_VST,
+        MUSIC_TRIAL_ISOLATE_HINT,
+        MUSIC_TRIAL_DISMISS,
+        MUSIC_TRIAL_FAILED,
+        MUSIC_TRIAL_WARNING_BANNER,
+        MUSIC_TRIAL_OPEN_SUGGESTIONS,
     ];
 }
 
