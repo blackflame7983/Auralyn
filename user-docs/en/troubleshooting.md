@@ -2,7 +2,7 @@
 title: "Troubleshooting"
 description: "Find checks and a next action for each symptom."
 order: 7
-uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music listening", "Switch to streaming & calls", "Start audio on launch", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects", "Reduce dropouts", "Try without saving", "Advanced settings"]
+uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Plugin management", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music listening", "Switch to streaming & calls", "Start audio on launch", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Some plug-ins could not load. Retry or remove them on the Effects page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects", "Reduce dropouts", "Try without saving", "Advanced settings"]
 ---
 
 ## Settings will not open {#settings-open}
@@ -38,14 +38,14 @@ uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset
 
 ## VST will not load {#vst-load}
 
-1. Check first: read the loading error and confirm the VST is installed. If audio cannot start, Auralyn shows “Some plug-ins could not load. Retry or remove them on the VST page.”
-2. One action in Auralyn: for voice, open “VST” on the left; for listening to music, open “VST” under “Effects” (from Home, use “Open Effects”), then press “Rescan” to search the folders again. If a VST3 plugin is outside the standard folders, add that folder in “Folders to search”; Auralyn searches again right away. A folder that cannot be found stays in the list with the reason. A VST in the chain that cannot be loaded shows “Not loaded”; reload it with “Reload not-loaded VSTs”. VSTs that failed during the scan appear under “VSTs that couldn’t load”; press “Retry” on that row to check that file again. To start while missing VSTs stay in the saved rack, check them with “Open VST page”, then press “Start without missing plug-ins”. The saved rack stays as it is, and the skipped VSTs remain in their slots.
+1. Check first: read the loading error and confirm the VST is installed. If audio cannot start, Auralyn shows “Some plug-ins could not load. Retry or remove them on the VST page.” (“Some plug-ins could not load. Retry or remove them on the Effects page.” when listening to music).
+2. One action in Auralyn: for voice, open “VST” on the left; for listening to music, open “Plugin management” under “Settings”. Then press “Rescan” to search the folders again. If a VST3 plugin is outside the standard folders, add that folder in “Folders to search” on the same page; Auralyn searches again right away. A folder that cannot be found stays in the list with the reason. A VST in the chain that cannot be loaded shows “Not loaded”; reload it with “Reload not-loaded VSTs”. VSTs that failed during the scan appear under “VSTs that couldn’t load” on the same page; press “Retry” on that row to check that file again. To start while missing VSTs stay in the saved rack, check them with “Open VST page” (“Open Effects” when listening to music), then press “Start without missing plug-ins”. The saved rack stays as it is, and the skipped VSTs remain in their slots.
 3. If it persists: review the original error detail and the VST installation location. While the saved chain is protected, current changes are not saved automatically.
 
 ## VST editor will not open {#vst-editor}
 
 1. Check first: read the notice that the editor could not be opened, and that the saved rack is unchanged.
-2. One action in Auralyn: press “Turn off this VST” or “Open VST page”. Turning the VST off does not remove it from the saved rack.
+2. One action in Auralyn: press “Turn off this VST” or “Open VST page” (“Open Effects” when listening to music). Turning the VST off does not remove it from the saved rack.
 3. If it persists: for voice, check that slot on “VST” on the left; for listening to music, check it on “VST” under “Effects”, and delete and add it again if needed.
 
 ## Audio stopped unexpectedly {#stream-error}

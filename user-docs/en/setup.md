@@ -38,7 +38,7 @@ If there is no sound, see [No sound](./troubleshooting.md#no-sound).
 
 1. Stop playback and lower the volume on your listening device. Send your player to Voicemeeter Input. Route Banana's VAIO strip to the output connected to your listening device, such as A1. Other apps using VAIO will go through the same effects.
 2. In Banana's System Settings / Options, enable PATCH INSERT for both sides of VAIO. The main VAIO stereo pair is 7/8. AUX and other editions use different channel assignments.
-3. On first launch, select “Listen to music”, listed first, and press “Choose ASIO in Connection”. If you already set up audio, open “Connection” under “Settings”. If the current use is voice, press “Switch to music listening” and confirm. Then, in “Advanced settings”, select ASIO and the Voicemeeter Insert Virtual ASIO driver.
+3. On first launch, select “Listen to music”, listed first, and press “Choose ASIO in Connection”. If you already set up audio and the current use is voice, press “Switch to music listening” in “Connection” on the left and confirm. Then open “Connection” under “Settings”, open “Advanced settings”, and select ASIO and the Voicemeeter Insert Virtual ASIO driver.
 4. Set “Input channels” to 7/8 and “Return routing” to “Return to matching channels (Insert)”. Check both settings before starting audio, especially if you have a saved connection.
 5. Play a track quietly. If you still hear it when you mute Auralyn, stop playback and check PATCH INSERT and any other routes playing the original audio. Stop playback before quitting Auralyn, as the original audio may return at a different volume.
 
