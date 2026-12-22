@@ -6,6 +6,7 @@
 //! - `DEVICE_STATE_ACTIVE` 以外の端点には `Activate()` を一切呼ばない。
 //! - 実行ファイルのフルパスは一切外部へ出さない（ファイル名と SHA-256 `app_key` のみ）。
 
+use auralyn_core::route_eval::is_muted;
 use auralyn_core::routing::{
     classify_device_kind, detect_voicemeeter_edition, is_asio_driver_voicemeeter,
     sanitize_external_label, sanitized_app_display_name, should_activate_endpoint,
@@ -87,6 +88,7 @@ pub fn merge_mute_states(a: Option<bool>, b: Option<bool>) -> Option<bool> {
 }
 
 /// 同一アプリ・同一エンドポイントに複数セッションがあるときに最大ピークで統合する純粋関数。
+/// ミュートと確かめられたセッションのピークは聴こえないので、ほかのセッションがあれば数えない。
 pub fn aggregate_sessions(raw_sessions: Vec<ActiveAppSession>) -> Vec<ActiveAppSession> {
     let mut merged: BTreeMap<(String, String), ActiveAppSession> = BTreeMap::new();
     for session in raw_sessions {
@@ -98,11 +100,15 @@ pub fn aggregate_sessions(raw_sessions: Vec<ActiveAppSession>) -> Vec<ActiveAppS
         let key = (session.app_key.clone(), endpoint_key);
         match merged.get_mut(&key) {
             Some(existing) => {
+                existing.peak = match (is_muted(existing), is_muted(&session)) {
+                    (true, false) => session.peak,
+                    (false, true) => existing.peak,
+                    _ => merge_peak_readings(existing.peak, session.peak),
+                };
                 existing.endpoint_muted =
                     merge_mute_states(existing.endpoint_muted, session.endpoint_muted);
                 existing.session_muted =
                     merge_mute_states(existing.session_muted, session.session_muted);
-                existing.peak = merge_peak_readings(existing.peak, session.peak);
             }
             None => {
                 merged.insert(key, session);
@@ -996,6 +1002,41 @@ mod tests {
         // Some(true) と None の統合は未確認（None）を維持する。
         assert_eq!(merged[0].session_muted, None);
         assert_eq!(merged[0].peak, PeakReading::Measured { peak: 0.55 });
+    }
+
+    #[test]
+    fn a_muted_session_does_not_lend_its_peak_to_the_same_app() {
+        let session = |muted: Option<bool>, peak: f32| ActiveAppSession {
+            app_key: "app1".to_string(),
+            name: "chrome.exe".to_string(),
+            endpoint_id: EndpointId::from_raw_mmdevice_id("{0.0.0.00000000}.{111}"),
+            endpoint_name: "Speakers".to_string(),
+            endpoint_muted: Some(false),
+            session_muted: muted,
+            peak: PeakReading::Measured { peak },
+        };
+        let muted = session(Some(true), 0.5);
+        let also_muted = session(Some(true), 0.3);
+        for silent in [session(Some(false), 0.0), session(None, 0.0)] {
+            for order in [
+                [&muted, &silent, &also_muted],
+                [&silent, &muted, &also_muted],
+                [&muted, &also_muted, &silent],
+            ] {
+                let merged = aggregate_sessions(order.map(Clone::clone).to_vec());
+                assert_eq!(merged[0].peak, PeakReading::Measured { peak: 0.0 });
+                assert_eq!(
+                    merged[0].session_muted,
+                    if silent.session_muted.is_some() {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                );
+            }
+        }
+        let playing = aggregate_sessions(vec![muted.clone(), session(Some(false), 0.2)]);
+        assert_eq!(playing[0].peak, PeakReading::Measured { peak: 0.2 });
     }
 
     static TEST_CALLS: AtomicUsize = AtomicUsize::new(0);

@@ -20,9 +20,12 @@ pub const ACTIVE_PEAK_THRESHOLD: f32 = 0.005;
 
 /// アプリが鳴っているか。ミュートと確かめられたものを除く（ミュートを読めないものは残す）。
 pub fn is_sounding(session: &ActiveAppSession) -> bool {
-    session.peak.is_above(ACTIVE_PEAK_THRESHOLD)
-        && session.session_muted != Some(true)
-        && session.endpoint_muted != Some(true)
+    session.peak.is_above(ACTIVE_PEAK_THRESHOLD) && !is_muted(session)
+}
+
+/// ミュートと確かめられたか。
+pub fn is_muted(session: &ActiveAppSession) -> bool {
+    session.session_muted == Some(true) || session.endpoint_muted == Some(true)
 }
 
 /// Step 1「何を聴きたいか」の利用者選択。
