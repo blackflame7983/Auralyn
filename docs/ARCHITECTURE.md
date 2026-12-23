@@ -6,42 +6,35 @@
 flowchart TB
     subgraph app["画面のプロセス auralyn-gpui"]
         ui["画面 src-gpui"]
+        host["AudioHost<br/>vst-host の audio.rs・audio/"]
         model["規則 auralyn-ui-model<br/>（GPUI に依存しない）"]
         core["共通の部品 auralyn-core"]
-        host["AudioHost<br/>vst-host の audio.rs・audio/"]
         scan["VST の走査と一覧<br/>vst_host/scanner.rs・catalog.rs"]
         obslink["OBS との接続<br/>obs.rs・obs_setup.rs"]
+        ui -->|専用のスレッドで受付順に命令| host
         ui -->|判断を聞く| model
         model --> core
         ui --> core
-        ui -->|専用のスレッドで受付順に命令| host
-        ui --> scan
         ui --> obslink
+        ui --> scan
     end
 
-    subgraph engine["音声エンジンのプロセス audio_engine"]
-        main["入出力・内蔵処理・声の VST"]
-    end
-    subgraph post["配信ミックス用のプロセス audio_engine --post-mix-worker"]
-        postvst["ミックス後の VST"]
-    end
+    main["音声エンジンのプロセス audio_engine<br/>入出力・内蔵処理・声の VST"]
+    dev["音声機器・仮想ケーブル<br/>WASAPI / ASIO"]
+    postvst["配信ミックス用のプロセス<br/>audio_engine --post-mix-worker<br/>ミックス後の VST"]
     devscan["機器の一覧のプロセス<br/>audio_engine --scan"]
     vstscan["VST の走査のプロセス<br/>plugin_scanner（VST ごとに起動）"]
 
     files[("設定フォルダ<br/>workspaces/・gpui_*.json など")]
-    dev["音声機器・仮想ケーブル<br/>WASAPI / ASIO"]
     obs["OBS"]
 
+    main <-->|音声| dev
     host <-->|"stdin：1行の JSON<br/>stdout：IPC: で始まる1行の JSON"| main
     host <-->|同じ形式| postvst
     main <-->|"音声：共有メモリ"| postvst
     main -->|"起動して stdout の JSON を読む"| devscan
     scan -->|"起動して stdout の JSON を読む"| vstscan
-    ui --> files
-    host --> files
-    scan --> files
-    obslink --> files
-    main <-->|音声| dev
+    app --> files
     dev -.->|"音声（利用者が OBS で選ぶ）"| obs
     obslink <-->|"WebSocket（制御と確認。音声は通さない）"| obs
 ```
