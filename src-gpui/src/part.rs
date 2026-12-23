@@ -79,6 +79,23 @@ impl Fold {
     }
 }
 
+/// 自前の押せる部品のフォーカスの印。縁の内側に 2px の枠を描く（DESIGN 7）。`focus_visible` に渡す。
+/// `ring` は主色。主色が地に埋もれる部品（ミュート中の緊急ミュート）だけ、別の色を渡す。
+/// 枠線の太さではなく内側の影で描き、印が出ても大きさと並びを変えない。影は中を塗らないので、地が透ける部品にも使える。
+/// 影は丸ごと置き換わるので、もとの影を残す部品は `keep` に渡す。
+pub fn focus_ring(style: StyleRefinement, ring: Hsla, keep: Option<BoxShadow>) -> StyleRefinement {
+    let inner = BoxShadow {
+        color: ring,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: true,
+    };
+    style
+        .border_color(ring)
+        .shadow(keep.into_iter().chain([inner]).collect())
+}
+
 /// 押すと開け閉めする行。行のどこを押しても（Enter・Space でも）開閉し、`content` の右に ∨/∧ を出す。
 /// 読み上げは `label` と開閉の状態。見えている値は、使う側が `aria_description` に入れる（`aria_label` があると中の文は読まれない）。
 /// 中に押せる部品を置くときは、`Card` の ⓘ・右の部品のように押し始めを止め、押しても開閉しないようにする。
@@ -102,8 +119,11 @@ pub fn disclosure(
         .flex()
         .items_center()
         .gap_3()
+        // フォーカスの枠が中の文に重ならないよう、並びを変えずに外へ 4px 広げる。
+        .p_1()
+        .m(rems(-0.25))
         .rounded(px(color::radius("control")))
-        .focus_visible(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
+        .focus_visible(|style| focus_ring(style, color::primary(), None))
         .on_click(move |_, window, _| {
             fold.set(!open);
             window.refresh();
@@ -998,7 +1018,7 @@ pub fn alert_pill(id: impl Into<ElementId>, text: impl Into<SharedString>) -> St
         .focusable()
         .tab_stop(true)
         .cursor_pointer()
-        .focus_visible(|style| style.border_color(color::primary()))
+        .focus_visible(|style| focus_ring(style, color::primary(), None))
         .hover(|style| style.bg(color::warning().opacity(color::opacity("tint"))))
         .flex_none()
         .px_1p5()
@@ -1412,9 +1432,7 @@ fn value_box(
                             .track_focus(&level.focus)
                             .cursor_pointer()
                             .hover(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
-                            .focus_visible(|style| {
-                                style.bg(color::muted().opacity(color::opacity("tint")))
-                            })
+                            .focus_visible(|style| focus_ring(style, color::primary(), None))
                             .on_click(move |_, window, cx| {
                                 crate::value_edit::open(&state, &back, open.clone(), window, cx)
                             })

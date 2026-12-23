@@ -50,6 +50,49 @@ fn outside_part(found: impl Fn(&str) -> bool) -> Vec<String> {
         .collect()
 }
 
+/// 自前で作る押せる部品（`role(Role::Button)` の `div`）は、どれも `part::focus_ring` でフォーカスの位置を見せる。
+/// 地を薄く塗るだけだと、Tab で移った先が見えない（#1071、DESIGN 7）。
+#[test]
+fn every_custom_button_shows_its_focus() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&src, &mut files);
+    let (mut buttons, mut marks) = (0, 0);
+    for path in files
+        .iter()
+        .filter(|path| !path.ends_with("source_rules.rs"))
+    {
+        let text = fs::read_to_string(path).expect("src を読めません");
+        // 部品ごとの組み立て（`role` から次の `role(Role::Button)` の手前まで）に、印がちょうど1つあること。
+        for part in text.split("role(Role::Button)").skip(1) {
+            buttons += 1;
+            assert_eq!(
+                part.matches(".focus_visible(").count(),
+                1,
+                "{}: 押せる部品に .focus_visible(|style| part::focus_ring(style, ..)) を1つ付けてください",
+                path.display()
+            );
+        }
+        // 後から付けた `focus_visible` は前の印を丸ごと置き換えるので、使う側での上書きも許さない。
+        for mark in text.split(".focus_visible(").skip(1) {
+            marks += 1;
+            assert!(
+                mark.lines()
+                    .next()
+                    .unwrap_or_default()
+                    .contains("focus_ring("),
+                "{}: focus_visible には part::focus_ring を使ってください",
+                path.display()
+            );
+        }
+    }
+    assert!(buttons >= 4, "押せる部品を見つけられません（{buttons}）");
+    assert_eq!(
+        marks, buttons,
+        "focus_visible は部品の定義に1つだけ付けてください"
+    );
+}
+
 /// 量を変える操作は `part::Level` だけが作る。数を打つ欄・ダブルクリックで既定へ戻す・
 /// 動かしている間はエンジンの値でつまみを動かさない、を画面ごとに作り分けない（G4、#1014）。
 #[test]
