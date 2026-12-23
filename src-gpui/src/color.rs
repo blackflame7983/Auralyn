@@ -353,6 +353,18 @@ mod tests {
     }
 
     #[test]
+    fn the_muted_button_text_reads_in_every_theme() {
+        // ミュート中の緊急ミュートの字は地の色（`safety::render_mute`、WCAG 1.4.3、#1094）。
+        // 外側の赤い影が中まで塗り、その上に `destructive_soft` が載った実際の地で比べる。
+        for theme in Theme::ALL {
+            let token = |name: &str| super::token_in(name, theme);
+            let fill = token("destructive-text").blend(token("destructive").alpha(0.35));
+            let ratio = contrast(token("background"), fill);
+            assert!(ratio >= 4.5, "{theme:?}: {ratio:.2}");
+        }
+    }
+
+    #[test]
     fn every_color_is_in_the_tokens_of_every_theme() {
         for theme in auralyn_core::design::Theme::ALL {
             super::store(theme);
