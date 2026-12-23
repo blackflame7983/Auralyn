@@ -2,7 +2,7 @@
 
 状態：**承認済み（2026-11-22、利用者。J-17）**。C1〜C5 はすべて案のとおり。設計（方式の比較と詳細）は、この一覧を前提に書く。
 
-F1b-0 は、`docs/plans/audio-session-controller.md` の 13章の「F1b-0（旧 F1a-2）actor と持ち主の移行」と、18.2 の PRE-F1b-12 の段階。今の事実は `docs/archive/plans/audio-session-f1b0-inventory.md`（以下「洗い出し」）を正本にする。
+F1b-0 は、`docs/plans/audio-session-controller.md` の 13章の「F1b-0（旧 F1a-2）actor と持ち主の移行」と、18.2 の PRE-F1b-12 の段階。当時の事実は `docs/archive/plans/audio-session-f1b0-inventory.md`（以下「洗い出し」）にある。
 
 この一覧は、**利用者から見て何が変わるか**だけを並べる。仕組み（actor・受信箱・reader / writer / reaper のスレッド）の説明は設計に書く。
 
