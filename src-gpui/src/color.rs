@@ -192,7 +192,17 @@ pub fn destructive_text() -> Hsla {
 }
 /// 緊急ミュート中の塗り。`destructive` は塗り専用（DESIGN.md 5.1）。
 pub fn destructive_soft() -> Hsla {
-    token("destructive").alpha(0.35)
+    destructive_soft_in(theme())
+}
+fn destructive_soft_in(theme: Theme) -> Hsla {
+    token_in("destructive", theme).alpha(0.35)
+}
+/// ミュート中の緊急ミュートの字とフォーカスの枠。赤い塗りを地の色で抜く（DESIGN.md 5.1）。
+pub fn emergency_ink() -> Hsla {
+    emergency_ink_in(theme())
+}
+fn emergency_ink_in(theme: Theme) -> Hsla {
+    token_in("background", theme)
 }
 pub fn warning() -> Hsla {
     token("warning")
@@ -344,9 +354,9 @@ mod tests {
             }
             // ミュート中の緊急ミュートは、外側の赤い影が中まで塗り、その上に `destructive_soft` が載る。
             let glow = token("destructive-text");
-            let muted = glow.blend(token("destructive").alpha(0.35));
+            let muted = glow.blend(super::destructive_soft_in(theme));
             for (name, under) in [("muted fill", muted), ("muted glow", glow)] {
-                let ratio = contrast(background, under);
+                let ratio = contrast(super::emergency_ink_in(theme), under);
                 assert!(ratio >= 3.0, "{theme:?} {name}: {ratio:.2}");
             }
         }
@@ -354,12 +364,12 @@ mod tests {
 
     #[test]
     fn the_muted_button_text_reads_in_every_theme() {
-        // ミュート中の緊急ミュートの字は地の色（`safety::render_mute`、WCAG 1.4.3、#1094）。
+        // ミュート中の緊急ミュートの字（`safety::render_mute`、WCAG 1.4.3、#1094）。
         // 外側の赤い影が中まで塗り、その上に `destructive_soft` が載った実際の地で比べる。
         for theme in Theme::ALL {
-            let token = |name: &str| super::token_in(name, theme);
-            let fill = token("destructive-text").blend(token("destructive").alpha(0.35));
-            let ratio = contrast(token("background"), fill);
+            let glow = super::token_in("destructive-text", theme);
+            let fill = glow.blend(super::destructive_soft_in(theme));
+            let ratio = contrast(super::emergency_ink_in(theme), fill);
             assert!(ratio >= 4.5, "{theme:?}: {ratio:.2}");
         }
     }

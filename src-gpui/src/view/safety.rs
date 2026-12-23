@@ -21,7 +21,7 @@ impl MainView {
         });
         // ミュート中は赤い影が中まで塗り、本文の色の字も主色の枠も埋もれる（#1094）。どちらも地の色で抜く。
         let (text, focus) = if muted {
-            (color::background(), color::background())
+            (color::emergency_ink(), color::emergency_ink())
         } else {
             (color::foreground(), color::primary())
         };
