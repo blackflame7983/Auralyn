@@ -1,6 +1,6 @@
 # GPUI の試作：右の列の合否判定
 
-`audio-session-controller.md` 13.2（J-11）の分岐点のための試作の記録。判定のあと、試作は `src-gpui/`（GPUI 版の本実装の土台）として main に入れた（2026-11-25、[decisions.md](../gpui/decisions.md)）。下の動かし方と判定は試作の時点のもの（今の動かし方は [src-gpui/README.md](../../src-gpui/README.md)）。
+`audio-session-controller.md` 13.2（J-11）の分岐点のための試作の記録。判定のあと、試作は `src-gpui/`（GPUI 版の本実装の土台）として main に入れた（2026-11-25、[decisions.md](../../gpui/decisions.md)）。下の動かし方と判定は試作の時点のもの（今の動かし方は [src-gpui/README.md](../../../src-gpui/README.md)）。
 
 - 試作：当時の `prototypes/gpui-safety-column/`（今の `src-gpui/`）（GPUI Kit 0.11：`gpui-pre` 0.3.14 と `gpui-component` 0.11）
 - 範囲：右の列（緊急ミュート、入力メーターとマイク音量、出力のピーク・一言・出力音量、VSTを外して比較）と、実エンジンにつながるメーター。
@@ -51,7 +51,7 @@ cargo run -- --plugin "C:\Program Files\Common Files\VST3\<確認に使うVST>.v
   - 1：ピークの下がり方が遅い。Tauri 版と共通の規則（`useMeterLevels.ts`）の問題で、両方で直す。
   - 12：release の実行ファイル（30.2 MB）はできたが、別のフォルダでの起動とインストーラーは未確認。
   - 13：単体試験（`auralyn-ui-model` と試作）は動くが、画面の試験の手段（今のブラウザ試験の代わり）は未調査。
-- 見つかった落とし穴（部品のテーマがライトのまま、`ghost` のボタンが見えにくい、`[patch.crates-io]` が効かない、フォルダ型の `.vst3`、窓が隠れているかを知る API がない）は [docs/gpui/knowledge.md](../gpui/knowledge.md) に記録した。
+- 見つかった落とし穴（部品のテーマがライトのまま、`ghost` のボタンが見えにくい、`[patch.crates-io]` が効かない、フォルダ型の `.vst3`、窓が隠れているかを知る API がない）は [docs/gpui/knowledge.md](../../gpui/knowledge.md) に記録した。
 - 長時間の運転と、Windows の他の環境（表示倍率の組み合わせ・別の GPU）は確かめていない。
 
 利用者の感想：動作は軽快で使いやすそう（完成状態ではないので見た目の評価は保留）。

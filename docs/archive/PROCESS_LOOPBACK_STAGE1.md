@@ -3,7 +3,7 @@
 確認日: 2026-11-02。追跡: [Issue #233](https://github.com/blackflame7983/Auralyn/issues/233)。
 設計・受入条件は[実装計画](plans/PROCESS_LOOPBACK_AND_MIXING.md)、着手判断の根拠は[段階0の追加検証](PROCESS_LOOPBACK_STAGE0.md)を参照する。
 段階1までの実装・検証は`74a3aba`でコミット済み。段階1の受入全体や公開を完了したという記録ではない。
-利用者による入力・比較切替の確認後、[切替ノイズを抑える後続変更](COMPARISON_SWITCH_TRANSITION.md)を実装。改善版の再試聴で、クリックノイズと音量低下は許容範囲と確認した。
+利用者による入力・比較切替の確認後、[切替ノイズを抑える後続変更](../COMPARISON_SWITCH_TRANSITION.md)を実装。改善版の再試聴で、クリックノイズと音量低下は許容範囲と確認した。
 
 ## 実装した範囲
 
@@ -53,17 +53,17 @@ ASIOマイク、通常の機器入力、既存のSRC・回復処理は維持し�
 | 実Tauri | 隔離した設定とWebView2で、実UIのアプリ選択→Host→Engine→保存→停止→設定の再表示を確認。接続設定にPID・候補IDが残らず、再表示では再選択を促す |
 | 仮想ケーブル | 所有する小音量sourceをCABLE Inputへ送り、実EngineでCABLE Output→指定されたVoicemeeter Inputを確認。声／音楽の両用途で確認し、音楽ではNRが保存設定ONでも適用されない。通常設定のミュート・音量・既定ロールを保持 |
 
-ブラウザ試験はIPCモックであり、実Tauriとは別の証拠である。実Tauriと実Engineではモックを使わない。試験用の実行ファイルは隔離先へコピーし、通常起動用の`src-tauri/bin`は差し替えていない。通常起動で試す場合は[ビルド手順](BUILD_GUIDE.md)に沿ってHostとsidecarを一緒に再ビルドする。
+ブラウザ試験はIPCモックであり、実Tauriとは別の証拠である。実Tauriと実Engineではモックを使わない。試験用の実行ファイルは隔離先へコピーし、通常起動用の`src-tauri/bin`は差し替えていない。通常起動で試す場合は[ビルド手順](../BUILD_GUIDE.md)に沿ってHostとsidecarを一緒に再ビルドする。
 マイク権限を拒否したWindowsの状態、ASIOマイクの実機、第三者VSTを組み込んだ音質や安定性を、この表の成功に含めない。
 旧形式と通常機器入力の回帰、ASIOの構築・再試行・チャンネル契約は自動試験で確認したが、今回ASIOマイクを使った実機録音はしていない。
 
 再現用の入口:
 
-- [実Engineのプロセス入力](../scripts/verify_process_engine_input.py)
-- [実Engineのケーブル入力](../scripts/verify_process_audio_engine.py)
+- [実Engineのプロセス入力](../../scripts/verify_process_engine_input.py)
+- [実Engineのケーブル入力](../../scripts/verify_process_audio_engine.py)
 - [実Tauriのアプリ選択・保存](../scripts/verify-process-input-native.mjs)
 - [ブラウザのアプリ入力操作](../e2e/browser/process-input.spec.ts)
-- [Chrome・VLCと実VSTの連続試験](../scripts/verify_process_app_soak.py)
+- [Chrome・VLCと実VSTの連続試験](../../scripts/verify_process_app_soak.py)
 - [専用アプリの試聴手順](PROCESS_LOOPBACK_AUDITION.md)
 
 後続の[Chrome・VLCの確認記録](PROCESS_LOOPBACK_ACCEPTANCE_2026-11-02.md)では、実UIによる個別開始とTDR Novaの適用、製品SRCと同VSTを含む各65分のEngine連続運転を確認した。
@@ -73,7 +73,7 @@ ASIOマイク、通常の機器入力、既存のSRC・回復処理は維持し�
 全試験の集計・SHA-256・証拠の場所は、ignoredの`test-results/process-input-implementation-20261102/verification.json`に記録する。
 
 [改善版の後続確認](PROCESS_LOOPBACK_FOLLOWUP_2026-11-02.md)で、Chrome・VLC各65分と、対象終了後の再選択・別出力への経路変更・原音ミュート解除時の停止を追加確認した。
-利用者提供素材による[現行NRの比較手順](NR_MATERIAL_EVALUATION_2026-11-02.md)も用意した。オフライン比較とプロセス入力の実機受入は分ける。
+利用者提供素材による[現行NRの比較手順](../NR_MATERIAL_EVALUATION_2026-11-02.md)も用意した。オフライン比較とプロセス入力の実機受入は分ける。
 2026-11-03の[学習値保持の修正・検証](PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)では実素材の声用途でのNR切替を確認し、停止後に学習値を失う不具合を修正した。
 機器入力との分離はCABLE Outputと制御音で確認した。Chrome音声子プロセスの終了後は、Chrome側で素材を読み直すと同じ対象の取得へ復帰した。
 

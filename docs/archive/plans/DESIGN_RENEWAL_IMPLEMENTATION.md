@@ -1,6 +1,6 @@
 # デザイン刷新の実装計画（2026-11-12 作成）
 
-[DESIGN.md](../DESIGN.md) 10章の規則を、製品の画面へ段階的に実装する計画です。
+[DESIGN.md](../../DESIGN.md) 10章の規則を、製品の画面へ段階的に実装する計画です。
 この文書は計画であり、実装済みや検証済みの証拠ではありません。
 
 - 規則の正本：`docs/DESIGN.md` 10章
@@ -109,7 +109,7 @@ A で動かさないもの：ヘッダーのそのほか（ロゴ、状態、設
 - `src/index.css`：`.workspace-body`、`.footer-shadow`、列のスタイル
 - `src/i18n/messages.ts`
 - 試験：`layout/__tests__/HeaderControls.test.tsx`、`homeChrome.test.tsx`、`AppShellStart.test.tsx`、`e2e/browser/` のうちヘッダー・フッターを見ているもの（`layout`、`ui-reevaluation`、`notice-lane`、`setup-overflow`、`how-to-use`、`mixing`、`settings-followup`、`ui-refresh`、`ui-refinement`、`streamer-refinement`、`mode-layout`、`setup-asio`、`error-contrast`、`forced-colors-focus`）
-- 文書：`docs/DESIGN.md`（2.3、2.5、5.8 の例外の表にある所在、10.11 の表の1行目）、`user-docs/` とアプリの「使い方」のうち「右上」「フッター」「画面の下」など場所を書いている箇所（[USER_DOCS.md](../USER_DOCS.md) に従う）
+- 文書：`docs/DESIGN.md`（2.3、2.5、5.8 の例外の表にある所在、10.11 の表の1行目）、`user-docs/` とアプリの「使い方」のうち「右上」「フッター」「画面の下」など場所を書いている箇所（[USER_DOCS.md](../../USER_DOCS.md) に従う）
 
 上は見込みで、実装の最初に検索で確かめる。
 
@@ -273,7 +273,7 @@ B で動かさないもの：ヘッダー、右パネル（VST 構成）とそ�
 - `src/index.css`（本番帯・3連モジュール・大型メーターの規則の削除、カードと帯の規則）
 - `src/i18n/messages.ts`
 - 試験：`Home/__tests__/`（`LiveStrip`、`SoundChain`、`HomeControls`、`InputGainControl`）、`layout/__tests__/`（`homeChrome`、`AppShellStart`、`HeaderControls`）、`LevelMeter/__tests__/`、`src/__tests__/themeContrast.test.ts`、`e2e/browser/` のうち本番帯・音調整・大型メーター・オーロラを見ているもの（`home-actions`、`home-responsive`、`layout`、`mixing`、`open-issues`、`streamer-refinement`、`safety-column`、`stopped-home`、`unconfigured-live`、`live-mode-vst`、`mode-layout` など）
-- 文書：`docs/DESIGN.md`（10.1 の実装済みの範囲、10.11 の表の該当行、2.3・2.5・5.1・5.6・5.7 のうち置き換わる記述、メーターの数値の扱い）、`docs/TESTING.md` の該当箇所、`user-docs/` とアプリの「使い方」のうち、本番帯・大型メーター・オーロラ・3連モジュールに触れている箇所（[USER_DOCS.md](../USER_DOCS.md) に従う）
+- 文書：`docs/DESIGN.md`（10.1 の実装済みの範囲、10.11 の表の該当行、2.3・2.5・5.1・5.6・5.7 のうち置き換わる記述、メーターの数値の扱い）、`docs/TESTING.md` の該当箇所、`user-docs/` とアプリの「使い方」のうち、本番帯・大型メーター・オーロラ・3連モジュールに触れている箇所（[USER_DOCS.md](../../USER_DOCS.md) に従う）
 
 上は見込みで、実装の最初に検索で確かめる。
 
@@ -385,7 +385,7 @@ C で動かさないもの：右の列、設定のモーダルの中身と区分
 - `src/index.css`（外枠、レール、帯、`.sound-chain` の境目）
 - `src/i18n/messages.ts`（レールの名前、帯の読み上げ名。使わなくなったヘッダーのキーを消す）
 - 試験：`layout/__tests__/`（`HeaderControls` はレールとヘルプの試験へ置き換え、`AppShellStart`、`homeChrome`）、`Home/__tests__/`（`LiveStrip`、`SoundChain`）、`e2e/browser/` のうちヘッダーの設定・ヘルプのボタン、ボイスチェックの場所、音調整の列数を見ているもの
-- 文書：`docs/DESIGN.md`（10.1 の実装済みの範囲、10.11 の表の「5.5：ヘッダー」の行と「4章 右パネル・設定」の行の C で済んだ部分、2.3・4章・5.5 のヘッダーの記述）、`docs/TESTING.md`、`user-docs/` とアプリの「使い方」のうちヘッダー・歯車・ヘルプの場所・ボイスチェックの場所に触れている箇所（[USER_DOCS.md](../USER_DOCS.md) に従う）
+- 文書：`docs/DESIGN.md`（10.1 の実装済みの範囲、10.11 の表の「5.5：ヘッダー」の行と「4章 右パネル・設定」の行の C で済んだ部分、2.3・4章・5.5 のヘッダーの記述）、`docs/TESTING.md`、`user-docs/` とアプリの「使い方」のうちヘッダー・歯車・ヘルプの場所・ボイスチェックの場所に触れている箇所（[USER_DOCS.md](../../USER_DOCS.md) に従う）
 
 上は見込みで、実装の最初に検索で確かめる。
 

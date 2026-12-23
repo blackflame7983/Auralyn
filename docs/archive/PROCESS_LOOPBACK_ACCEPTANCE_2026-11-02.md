@@ -4,7 +4,7 @@
 Chrome・VLCをそれぞれ65分運転し、取得失敗と取得側不連続はともに0だった。
 TDR Novaを通した処理の継続と原音用デバイスの復元は確認できたが、出力callbackの遅延を記録したため、音切れゼロや段階1全体の合格とはしない。
 試聴用アプリの準備と、実UIからのChrome・VLCの個別開始も確認した。
-利用者から、プロセス入力と原音比較の切替を聴感で確認できたとの報告を受けた。切替時の小さなクリックノイズに対して[切替処理を改善](COMPARISON_SWITCH_TRANSITION.md)し、改善版の再試聴でクリックノイズと音量低下は許容範囲と確認した。
+利用者から、プロセス入力と原音比較の切替を聴感で確認できたとの報告を受けた。切替時の小さなクリックノイズに対して[切替処理を改善](../COMPARISON_SWITCH_TRANSITION.md)し、改善版の再試聴でクリックノイズと音量低下は許容範囲と確認した。
 二重再生・音切れ・音質の全条件を確認済みとはしない。[試聴手順](PROCESS_LOOPBACK_AUDITION.md)を参照する。
 
 ## 実アプリからSRC・VSTへ通した
@@ -91,10 +91,10 @@ probeの検証は段階0と同じ一時manifestを使い、製品全体のテス
 
 ## 再現する場合は音声を開始する明示試験として扱う
 
-入口は[scripts/verify_process_app_soak.py](../scripts/verify_process_app_soak.py)。
+入口は[scripts/verify_process_app_soak.py](../../scripts/verify_process_app_soak.py)。
 `--kind chrome|vlc`、`--engine`、`--probe`、`--vst`、`--raw-endpoint`、`--output-endpoint`を指定し、`--seconds 3900`で実行する。
 Chromeの今回の取り直しには`--chrome-media-kind audio-element --rate 48000`、VLCには`--rate 44100`を指定する。
-probeのビルドは[段階0の記録](PROCESS_LOOPBACK_STAGE0.md)、Engineは[ビルド手順](BUILD_GUIDE.md)に従う。
+probeのビルドは[段階0の記録](PROCESS_LOOPBACK_STAGE0.md)、Engineは[ビルド手順](../BUILD_GUIDE.md)に従う。
 未使用・非既定の原音用デバイスだけを指定し、返し用出力と分ける。
 
 試聴環境の作成は[scripts/prepare-process-input-audition.mjs](../scripts/prepare-process-input-audition.mjs)。

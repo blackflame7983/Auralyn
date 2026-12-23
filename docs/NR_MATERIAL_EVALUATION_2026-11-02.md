@@ -60,5 +60,5 @@ Rustライブラリは608件成功・5件ignored、Clippy全target＋probe featu
 候補の強度ごとの優劣、区間ごとの評価、小声・語尾の保持については個別の回答を得ていない。
 現行NRを継続して評価する根拠として扱い、既定の強度・モデルは変更しない。
 
-2026-11-03の[後続検証と修正](PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)では、実素材をプロセス入力の声用途で取得し、NRのOFF→ON→OFFを実Engineの録音でも確認した。
+2026-11-03の[後続検証と修正](archive/PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)では、実素材をプロセス入力の声用途で取得し、NRのOFF→ON→OFFを実Engineの録音でも確認した。
 機器入力との学習値の分離・保持は制御音で確認した。これは物理マイクでの測定や声の保持の聴感評価とは区別する。

@@ -42,6 +42,6 @@ CPAL の公開資料も [公式 WASAPI 実装](https://github.com/rustaudio/cpal
 - `core.rs` の既存の rate 選択・ストリーム構築・異率変換へ接続し、取り込み側の mix format、処理 rate、出力 rate を区別する。形式変更や機器消失では停止と再選択へ戻し、別機器へ無言で切り替えない。元の音を聴かずに取り込める専用の再生先を用意できない場合は、この方式を勧めず仮想ケーブル方式を案内する。
 - プロセス方式は `ActivateAudioInterfaceAsync` と非同期 COM 初期化、対象 PID の寿命、capture buffer を既存の有界キューへ渡す adapter の設計が必要になる。既存 `windows` crate の feature だけで実現できる範囲は未コンパイルであり、依存追加が不要とは断定しない。
 - `loopback_probe` は接続確認用の短時間取得であり、常時取り込みとして流用しない。
-- [FRAME_TIMING.md](FRAME_TIMING.md) の内部観測は、耳まで・OBSまでの遅延ではない。実装後は加工前と加工後の外部録音を含め、二重再生、停止、rate 変更、無音、長時間運転を別に検証する。
+- [FRAME_TIMING.md](../FRAME_TIMING.md) の内部観測は、耳まで・OBSまでの遅延ではない。実装後は加工前と加工後の外部録音を含め、二重再生、停止、rate 変更、無音、長時間運転を別に検証する。
 
 段階3で必要になる設計・検証を整理したもので、今回はライブラリ、音声 callback、入力ストリーム、既定デバイスを変更していない。

@@ -4,7 +4,7 @@
 ベースは`origin/main`の`1a6304b21797deba30da59a119614ea755dce414`。
 この記録はローカル検証時点のもの。検証時点では変更は未コミットで、push・PR作成・Issueへの書き込みは行っていない。
 その後の公開状態と独立レビューの結果はPR本文を参照する。
-仕様と条件別失効は [PREPARATION_FLOW.md](PREPARATION_FLOW.md) を参照。
+仕様と条件別失効は [PREPARATION_FLOW.md](../PREPARATION_FLOW.md) を参照。
 
 ## ローカルで確認した範囲
 

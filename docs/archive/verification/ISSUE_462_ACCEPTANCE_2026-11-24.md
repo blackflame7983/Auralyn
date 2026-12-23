@@ -9,9 +9,9 @@
 
 | 項目 | 内容 |
 |---|---|
-| 試験用 VST | `src-tauri/examples/crash_vst3.rs`（「Auralyn Crash Test」）。release ビルド。組み立て方は [TESTING.md](../TESTING.md) の「落ちる・固まるVSTでの実機の確認（#462）」 |
+| 試験用 VST | `src-tauri/examples/crash_vst3.rs`（「Auralyn Crash Test」）。release ビルド。組み立て方は [TESTING.md](../../TESTING.md) の「落ちる・固まるVSTでの実機の確認（#462）」 |
 | Host | debug ビルド。`npm run tauri -- dev --config src-tauri/tauri.debug-global.conf.json`、Tauri MCP CLI 0.13.2 で操作 |
-| 音声エンジン | **release** の `audio_engine.exe`を `target\debug\audio_engine.exe` に写して使った。理由：今のソースの debug の子は、機器を開く `Start` で `thread 'main' has overflowed its stack` により落ちる（[TESTING.md](../TESTING.md) の W 群の注記、#829。この確認の初回にも再現した）。確認の後、元の debug の子へ戻した |
+| 音声エンジン | **release** の `audio_engine.exe`を `target\debug\audio_engine.exe` に写して使った。理由：今のソースの debug の子は、機器を開く `Start` で `thread 'main' has overflowed its stack` により落ちる（[TESTING.md](../../TESTING.md) の W 群の注記、#829。この確認の初回にも再現した）。確認の後、元の debug の子へ戻した |
 | 組み合わせ | ラックは「Acon Digital Limit」（ほかの VST の役）と試験用 VST。音声は WASAPI の既定の入出力で動かした |
 | 利用者のデータ | `%APPDATA%\com.kuro7983.auralynhost`、`%LOCALAPPDATA%\com.kuro7983.auralynhost`（WebView の localStorage を含む）、`%LOCALAPPDATA%\Auralyn` を確認の前に退避し、終了後に元を消して写しを戻した。ファイル数・サイズ・更新時刻が一致（0 件の食い違い）。 |
 

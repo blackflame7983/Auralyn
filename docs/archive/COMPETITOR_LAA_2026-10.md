@@ -28,7 +28,7 @@ Stream Gear MixerとPR #105後のAuralynを含む現在の評価・改善順序�
 
 - **BGM 運用**: LAA Player（ローカル／YouTube／Web 再生、YouTube プレイリスト追加）、BGM リスト／歌枠リスト、Slot 1〜3 のセットリスト、タグ・履歴、曲ごとのラウドネス補正（ローカル約 −10 LUFS、YouTube/Web 約 −14 LUFS 目安）、シーン別 BGM と自動切替、LAA Live Pad、Overlay（Now/Next/履歴、テーマ、アニメ）。Auralyn にはこの領域がない。
 - **Voice と BGM の関係処理**: Ducking、BGM Masking、BGM 側 Auto Leveler、Master Mix Check。Auralyn は BGM を扱わないため構造上持てない。
-- **リアルタイム Auto Leveler**: Off／Assist／Safe。Voice・BGM 個別。Auralyn の自動ゲインは提案→適用→復元で、発話へ常時追従する機能ではない（[AUTO_GAIN.md](AUTO_GAIN.md)）。
+- **リアルタイム Auto Leveler**: Off／Assist／Safe。Voice・BGM 個別。Auralyn の自動ゲインは提案→適用→復元で、発話へ常時追従する機能ではない（[AUTO_GAIN.md](../AUTO_GAIN.md)）。
 - **ノイズ低減**: DeepFilterNet 系の AI Clean と Silero VAD による検出表示。Auralyn は nnnoiseless（RNNoise 系）。強度・音質の比較は未実施。
 - **内蔵 DSP の種類**: Limiter／Compressor／De-esser／EQ／Reverb を Current・Signalsmith・DSPFilters・Faust で切替。Airwindows 系 6 種。Voice プリセット 6 種（Natural／Bright／Warm／Live／Ballad／Radio）。
 - **診断**: 自動チェック、DSP Tune Lab（Noise → Voice/BGM DSP → Level → Master Mix）、Audio Doctor v1（無音・通常・大声・BGM の4段階測定、読み取り専用の提案、OBS 構成 preflight、一時 A/B 録音、条件付き適用と読み戻し、Watchdog）。設計思想（勝手に変えない、適用後に読み戻す）は Auralyn と近い。
@@ -41,7 +41,7 @@ Stream Gear MixerとPR #105後のAuralynを含む現在の評価・改善順序�
 - **ASIO**: ※同上。
 - **OBS 以外での利用**: Discord、ゲーム内 VC、通話アプリなど、OBS を起動しない用途にも届く。
 - **プロセス分離**: エンジンとスキャナーをUIから分離する。VSTごとの隔離ではなく、Engine停止時は送信も停止する。LAAの将来のVSTホストの障害隔離方式や、同条件での安定性は未確認。
-- **歌唱時モニター**: 自分用の出力は内蔵処理だけを通し、配信用 DSP（NR／VST）は別 worker に分ける二系統構成を実装済み（[SINGING_MONITOR.md](SINGING_MONITOR.md)。実機・聴感・長時間運転は未確認）。意味があるのは、加工した声（残響など）を自分の耳に返したい場合に限る。LAA の説明図は、自分の声を機器の直接モニター（AG03 など）で返す構成を前提にしている。この構成では配信側の VST の遅延が自分の返しに影響しないため、低遅延の返しだけでは Auralyn の優位にならない。
+- **歌唱時モニター**: 自分用の出力は内蔵処理だけを通し、配信用 DSP（NR／VST）は別 worker に分ける二系統構成を実装済み（[SINGING_MONITOR.md](../SINGING_MONITOR.md)。実機・聴感・長時間運転は未確認）。意味があるのは、加工した声（残響など）を自分の耳に返したい場合に限る。LAA の説明図は、自分の声を機器の直接モニター（AG03 など）で返す構成を前提にしている。この構成では配信側の VST の遅延が自分の返しに影響しないため、低遅延の返しだけでは Auralyn の優位にならない。
   - **配信側の声と伴奏の時間合わせ**: 説明図では、LAA は測定・同期オフセット・ずれの確認で、速い側（伴奏）を待たせて声に揃える。Timing Check（BGM とマイクのずれ測定）はこの手段で、自分の返しの遅延を補正するものではない（2026-10-27 訂正。初版は「LAA は OBS モニター経由の遅延を前提にしており、Timing Check はその補正手段」と記載していた）。Auralyn にも、OBS 録画を聴いて同期オフセットを手動で調整し、取り消せる機能がある。ただし伴奏を扱わないため、伴奏を自分の Player で再生する LAA と同じ自動測定は構造上できない。
 - **無料・OSS**: 試用の障壁が低い。
 
@@ -56,7 +56,7 @@ Auralynの方針は、自宅・ゲーセンの配信／通話を、環境が変�
 1. **機能数で正面から競わない**: BGM、Overlay、セットリスト、ASMR は相手の得意領域で、後追いになる。
 2. **共存を評価する**: 「マイクはAuralyn、OBS内のBGM管理はLAA等」を候補とし、二重NR・音量処理・取り込みとOBS接続を実機検証してから案内する。現段階で推奨構成にはしない。
 3. **初回調査時の検討項目**（現在の優先順位は[競合比較と改善順序](COMPETITOR_STRATEGY_2026-10.md)を参照）
-   - 歌唱時モニターの遅延を実測・公開する。現状は総遅延を測定していない（[LATENCY_MEASUREMENTS.md](LATENCY_MEASUREMENTS.md)）。
+   - 歌唱時モニターの遅延を実測・公開する。現状は総遅延を測定していない（[LATENCY_MEASUREMENTS.md](../LATENCY_MEASUREMENTS.md)）。
    - ノイズ低減の強化。#100後の現行NRを基準に#93で再比較し、DeepFilterNet3標準を追加候補として評価する。既定置換や別プロセス方式を先に確定しない。
    - VST のさらなる隔離（[ROADMAP_PENDING.md](ROADMAP_PENDING.md) のプラグイン単位の子プロセス化）。
    - OBS 以外の用途（Discord、ゲーム VC、通話）を前面に出す。

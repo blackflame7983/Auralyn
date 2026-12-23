@@ -73,7 +73,7 @@ Rustは`await_holding_lock`をdenyし、`gain_ramp`・`comparison`の製品処�
 
 `.github/CODEOWNERS`はガード変更のレビュー先を指定する。実際の強制にはGitHub側で必須チェックとCode Ownerレビューを保護する設定が必要である。
 同じ書込権限を持つ実行者は検査器と指紋の両方を変更できるため、指紋だけを敵対的改ざんへの防壁とは扱わない。GitHub設定の変更は対象と影響を示し、明示承認を得て行う。
-2026-11-17の設定確認と、承認後に必須CIを適用した記録は[整備後の確認](proposals/gardening-follow-up.md)を参照する。
+2026-11-17の設定確認と、承認後に必須CIを適用した記録は[整備後の確認](archive/proposals/gardening-follow-up.md)を参照する。
 
 ## UI・非同期フローを確認する
 

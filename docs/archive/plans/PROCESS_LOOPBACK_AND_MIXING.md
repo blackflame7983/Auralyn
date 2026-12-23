@@ -363,15 +363,15 @@ sample peak保護をTrue Peak保証として表示しない。
 入力切替、ミックス有効化、ラック構成変更には、停止中の下書き・検証・適用・保存・失敗時復旧を設ける。
 既存の保存ファイルを退避せず上書きする移行は行わない。通常の変更・保存の成功と、復旧原本の保護を別に検証する。
 
-実装中は[TESTING.md](../TESTING.md)に従って対象試験を実行する。
-音声処理・IPC変更の完了時は、[BUILD_GUIDE.md](../BUILD_GUIDE.md)のRust test/check/clippyとフロントの全体試験・型・buildを実行し、Rustのfmtも確認する。
+実装中は[TESTING.md](../../TESTING.md)に従って対象試験を実行する。
+音声処理・IPC変更の完了時は、[BUILD_GUIDE.md](../../BUILD_GUIDE.md)のRust test/check/clippyとフロントの全体試験・型・buildを実行し、Rustのfmtも確認する。
 IPC・プロセス寿命の変更には実sidecar試験、画面変更には関連DOM・ブラウザ試験を含める。
 配布依存を追加する場合はライセンスと配布方針のチェックも行う。
 実Tauriの保存・再起動試験は実音声の試験と区別する。
 
 この計画書の作成では、リンク・差分・文章を確認する。コードのbuildや音声取得は必要としない。
 各実装の報告は、ローカル自動試験、実機、OBS最終録音、聴感、長時間、未確認事項を分け、対象commit・機器・OS・アプリ・VST・rate・buffer・経路を添える。
-公開番号は段階名から決めず、公開時に[VERSIONING.md](../VERSIONING.md)に従って判断する。
+公開番号は段階名から決めず、公開時に[VERSIONING.md](../../VERSIONING.md)に従って判断する。
 
 ## 8. 段階0で確定する未解決事項
 
@@ -396,4 +396,4 @@ IPC・プロセス寿命の変更には実sidecar試験、画面変更には関�
 - [wasapi 0.26.0: AudioClient](https://docs.rs/wasapi/0.26.0/wasapi/struct.AudioClient.html) — 対応API、スレッド所有、プロセス取得で使えない照会API。現行依存へ採用済みという意味ではない。
 - [wasapi公開ソース](https://docs.rs/wasapi/latest/src/wasapi/api.rs.html) — 説明と実装の照合用。`include_tree=false`を「子を含めない」と解釈しない。
 - [Stream Gear Mixer公式配布ページ](https://booth.pm/ja/items/8177399)、[同梱説明書と画面の照合記録](../COMPETITOR_SGM_MANUAL_2026-10.md) — 説明書p.9の別出力先とミュート、p.36の本人用／配信用処理の違い。Auralynの実機合格の代用にはしない。
-- [SINGING_MONITOR.md](../SINGING_MONITOR.md)、[FRAME_TIMING.md](../FRAME_TIMING.md)、[LIVE_MODE_VST_TRANSACTION.md](LIVE_MODE_VST_TRANSACTION.md) — 現行の分岐・内部観測・復元保護。過去の検証記録は新経路の合格証拠にしない。
+- [SINGING_MONITOR.md](../../SINGING_MONITOR.md)、[FRAME_TIMING.md](../../FRAME_TIMING.md)、[LIVE_MODE_VST_TRANSACTION.md](../../plans/LIVE_MODE_VST_TRANSACTION.md) — 現行の分岐・内部観測・復元保護。過去の検証記録は新経路の合格証拠にしない。

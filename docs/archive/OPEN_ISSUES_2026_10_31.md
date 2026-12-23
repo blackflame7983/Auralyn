@@ -9,7 +9,7 @@ GitHubのOpen Issue全13件を現行ソースと照合した。作業ブラン�
 | Issue | 今回の結果 | 残る条件 |
 | --- | --- | --- |
 | [#150](https://github.com/blackflame7983/Auralyn/issues/150) | ファイル不在をHostで判別し、名前・影響の確認、原文と固有プロファイルのバックアップ後に明示保存して保護解除する出口を実装。アクセス失敗は不在扱いしない。保存原文・実ラック・世代・state・保存失敗を検証し、通常の音声やVSTを操作せず保存する | 実Tauriで削除・移動したVST、再起動、自動保存再開、バックアップからの復元の受入。移動先の指定は未実装 |
-| [#151](https://github.com/blackflame7983/Auralyn/issues/151) | 現行契約を調査し、[一体切替案](plans/LIVE_MODE_VST_TRANSACTION.md)へ必要なEngine/Host契約と受入を記録。機能は未実装 | 無音成立ACK、出力世代隔離、全件復元と内蔵処理完了、永続復旧原本、停止・緊急ミュート優先を実装・検証する必要がある |
+| [#151](https://github.com/blackflame7983/Auralyn/issues/151) | 現行契約を調査し、[一体切替案](../plans/LIVE_MODE_VST_TRANSACTION.md)へ必要なEngine/Host契約と受入を記録。機能は未実装 | 無音成立ACK、出力世代隔離、全件復元と内蔵処理完了、永続復旧原本、停止・緊急ミュート優先を実装・検証する必要がある |
 | [#152](https://github.com/blackflame7983/Auralyn/issues/152) | ホームとVSTパネルを同じ中央領域へ配置し、間の余白を外側へ移動。最大幅と予約幅を同じ時間で遷移させる。即時操作・低減設定を維持 | Windows実ウィンドウ最大化・実DPIでの受入 |
 | [#153](https://github.com/blackflame7983/Auralyn/issues/153) | 常設説明を1行へ整理し、対象範囲を既存情報ボタンへ移動。雑談の残響ONは明示確認後、登録用コピーだけOFF。保存成功後にもう片方を調整する入口を表示 | 実Tauriでの登録・再起動・実音声の受入 |
 | [#154](https://github.com/blackflame7983/Auralyn/issues/154) | 最後のクリップから10秒で警告色を弱め、記録は手動解除まで保持。経過秒数を表示。入力・フッター・大型メーターへ共通適用 | 実音声のクリップと実画面での視認性 |

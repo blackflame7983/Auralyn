@@ -6,7 +6,7 @@
 
 ## 監査の前提と基準
 
-- **対象**：`src-gpui/src/` の全画面、`crates/auralyn-core/tokens.json`、`crates/auralyn-ui-model/`、[DESIGN.md](./DESIGN.md)、[BRANDING.md](./BRANDING.md)、[gpui/decisions.md](./gpui/decisions.md)、[設計（ui-ux-100-2026-12）](./plans/ui-ux-100-2026-12.md)。
+- **対象**：`src-gpui/src/` の全画面、`crates/auralyn-core/tokens.json`、`crates/auralyn-ui-model/`、[DESIGN.md](../DESIGN.md)、[BRANDING.md](../BRANDING.md)、[gpui/decisions.md](../gpui/decisions.md)、[設計（ui-ux-100-2026-12）](./plans/ui-ux-100-2026-12.md)。
 - **確かめ方**（前回はコードだけ。今回は実機も見た）：
   - コード：ファイルと行を読んだ。各指摘に（コード）と書く。
   - 実機：2026-12-08、Windows 11、`main` のリリースビルドを、測定用の設定フォルダーで起動した。各指摘に（実機）と書く。

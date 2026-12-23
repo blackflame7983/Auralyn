@@ -15,7 +15,7 @@
 - 既存の`windows` 0.62.2による`ActivateAudioInterfaceAsync`と、`#[implement]`によるagileな完了通知。開始待ちの期限は5秒とする。
 - 取消・期限切れ後の通知は採用しない。OSのactivationを強制取消できたとは扱わず、引数は遅い完了まで保持する。未完了の要求は同一probe内で一つに制限し、再試行で資源を無制限に増やさない。
 - 48kHz・stereo・f32のPCMを有界キューで録音workerへ渡す。録音先は新規ファイルだけを受け付け、既存の録音を上書きしない。
-- [実機runner](../scripts/verify_process_loopback_probe.py)：専用ディレクトリへコピーしたsourceだけを起動・取得・回収する。合成信号と生ログはignoredの`target/process-loopback-probe/`へ保存する。
+- [実機runner](../../scripts/verify_process_loopback_probe.py)：専用ディレクトリへコピーしたsourceだけを起動・取得・回収する。合成信号と生ログはignoredの`target/process-loopback-probe/`へ保存する。
 
 当初はexampleだけでAPIを検証した。追加検証後は、同じ既存の`windows`／`windows-core` 0.62.2を製品の入力adapterにも使用する。解決版やCPALの更新は行っていない。
 `process-loopback-probe` featureは、試験用exampleを明示的にビルドするための入口として残す。
@@ -119,7 +119,7 @@ Python runnerの構文と文書リンクも確認した。製品UI、実Tauri、
 FFTは指定した合成信号の1区間の結果で、他アプリの音が常に混ざらない保証にはしない。
 全試験で、再生先のミュート・音量・既定ロールが試験前と一致することを確認した。
 
-追加runnerは[別再生先の検証](../scripts/verify_process_loopback_route.py)。本人用出力は利用者が指定したVoicemeeter Inputを使った。
+追加runnerは[別再生先の検証](../../scripts/verify_process_loopback_route.py)。本人用出力は利用者が指定したVoicemeeter Inputを使った。
 返しのデータ転送は確認したが、耳で原音の抑止・加工音・音質を確認した結果ではない。
 
 ### APIと速度差補正の採用判断

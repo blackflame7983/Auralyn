@@ -1,6 +1,6 @@
 # 比較切替の改善版で連続運転と異常時停止を確認した
 
-2026-11-02、[比較切替の改善](COMPARISON_SWITCH_TRANSITION.md)を含む実Engineで、Chrome・VLC各65分と異常時の停止・再選択を確認した。
+2026-11-02、[比較切替の改善](../COMPARISON_SWITCH_TRANSITION.md)を含む実Engineで、Chrome・VLC各65分と異常時の停止・再選択を確認した。
 取得は継続したが、callback遅延と音声待機を記録している。段階1の受入全体や「音切れなし」の判定にはしない。
 以前の[改善前の記録](PROCESS_LOOPBACK_ACCEPTANCE_2026-11-02.md)はそのまま保持する。
 
@@ -34,7 +34,7 @@ Chromeの待機resetは開始後約342秒・346秒に増えた。VLCのログに
 
 ## 終了・再選択・経路変更は所有するChromeで試した
 
-[異常時の実Engine試験](../scripts/verify_process_input_faults.py)は、通常のChromeと分けた小音量素材の再生だけを操作する。
+[異常時の実Engine試験](../../scripts/verify_process_input_faults.py)は、通常のChromeと分けた小音量素材の再生だけを操作する。
 原音用2機器をミュートし、返しもミュートした状態で、次を確認した。
 
 | 操作 | 観測 |
@@ -51,13 +51,13 @@ Chromeの待機resetは開始後約342秒・346秒に増えた。VLCのログに
 
 ## 次は実素材の聴感と残る実機条件を確認する
 
-利用者提供の配信から同一PCMを用意し、[現行NRの素材比較](NR_MATERIAL_EVALUATION_2026-11-02.md)へ進めた。
+利用者提供の配信から同一PCMを用意し、[現行NRの素材比較](../NR_MATERIAL_EVALUATION_2026-11-02.md)へ進めた。
 この比較はオフラインの候補生成であり、プロセス入力の声の用途でのNR切替やマイク学習結果の実機保護を代用しない。
 Host画面を含む長時間運転、ASIOマイク、マイク権限拒否、DPI・読み上げ、別VST・各サイトも残る。
 
 証拠はignoredの`test-results/process-input-followup-20261102/`に保存した。
 `chrome-65m`と`vlc-65m`の`summary.json`・`samples.jsonl`、`faults/summary.json`、全体の`verification.json`を参照する。
-再現用の連続試験は[既存runner](../scripts/verify_process_app_soak.py)へ`--comparison-switches --seconds 3900`を指定する。
+再現用の連続試験は[既存runner](../../scripts/verify_process_app_soak.py)へ`--comparison-switches --seconds 3900`を指定する。
 通常の自動テストへ音声開始を追加していない。
 
 2026-11-03追記：[学習値保持の修正・追加検証](PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)で、実素材の声用途と、Chrome音声service再生成後の取得復帰を追加確認した。

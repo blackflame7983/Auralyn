@@ -1,6 +1,6 @@
 # 歌唱・雑談モードとVST構成の一体切替（Issue #151）
 
-2026-10-31、`codex/live-mode-vst-transaction` で[設計案](plans/LIVE_MODE_VST_TRANSACTION.md)をローカル実装した。実機受入・配布完了の記録ではない。
+2026-10-31、`codex/live-mode-vst-transaction` で[設計案](../plans/LIVE_MODE_VST_TRANSACTION.md)をローカル実装した。実機受入・配布完了の記録ではない。
 
 ## 利用時の動作
 

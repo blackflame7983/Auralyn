@@ -10,14 +10,14 @@ NRの方式・強度の既定値は変更していない。
 次の開始時には、その値をどの入力用に退避するか分からず、新しい学習状態へ置き換えていた。
 直接`bind_noise_input`を往復する既存テストでは、実際の停止処理を通らないため検出できなかった。
 
-[停止時の回収処理](../crates/vst-host/src/audio_engine/core.rs)で学習値と入力の対応を残し、次の入力を束縛するときに既存の退避・復帰を行うよう修正した。
+[停止時の回収処理](../../crates/vst-host/src/audio_engine/core.rs)で学習値と入力の対応を残し、次の入力を束縛するときに既存の退避・復帰を行うよう修正した。
 測定の有効性は停止時に失効させる。値を保持することと、その値を現在の環境で確認済みと表示することは分ける。
-追加した[回帰テスト](../crates/vst-host/src/audio_engine/core/input.rs)は同じ入力への再開、別入力との往復、開始失敗と共通の回収処理の繰り返しを扱う。
+追加した[回帰テスト](../../crates/vst-host/src/audio_engine/core/input.rs)は同じ入力への再開、別入力との往復、開始失敗と共通の回収処理の繰り返しを扱う。
 回収は制御側で行い、音声callbackへ確保・待機・I/Oを追加していない。
 
 ## 実Engineで実素材のNR切替と学習値の復帰を確認した
 
-[明示検証runner](../scripts/verify_process_material_nr.py)は通常の設定から分離したEngineを起動する。
+[明示検証runner](../../scripts/verify_process_material_nr.py)は通常の設定から分離したEngineを起動する。
 利用者提供素材の1区間を専用Chromeで再生し、別の原音用出力をミュートして取得した。
 返しもEngineの最終出力でミュートし、ボイスチェックの加工前後を保存した。実行中の聴感確認は行っていない。
 
@@ -45,7 +45,7 @@ NRの方式・強度の既定値は変更していない。
 
 ## Chromeの音声子プロセス終了後は、Chrome側の読み直しが必要だった
 
-[異常時runner](../scripts/verify_process_input_faults.py)の`--audio-service-restart`で、所有するChromeの音声serviceだけを強制終了した。
+[異常時runner](../../scripts/verify_process_input_faults.py)の`--audio-service-restart`で、所有するChromeの音声serviceだけを強制終了した。
 ルートのPID・生成時刻と子孫関係を確認し、通常のChromeや他の作業のプロセスは対象にしていない。
 
 最初の判定は子プロセスの再生成と古い取得カウンターを使っており、不十分だった。

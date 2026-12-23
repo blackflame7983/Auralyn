@@ -3,7 +3,7 @@
 Auralyn の画面（GPUI Kit）。窓の外枠（左のレール・先頭の帯の開始と停止）、右の列（本番中の操作）、ホームの音の流れの帯、接続の画面（機器・周波数・バッファを選んで開始）、音づくり（ノイズ低減と声を整える）、VST の並びがある。
 
 - 決定と知見：[docs/gpui/decisions.md](../docs/gpui/decisions.md)、[docs/gpui/knowledge.md](../docs/gpui/knowledge.md)
-- 試作の判定の記録：[docs/plans/gpui-prototype-checklist.md](../docs/plans/gpui-prototype-checklist.md)
+- 試作の判定の記録：[docs/plans/gpui-prototype-checklist.md](../docs/archive/plans/gpui-prototype-checklist.md)
 
 ## 構成
 

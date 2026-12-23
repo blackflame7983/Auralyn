@@ -1,6 +1,6 @@
 # Issue 対応の進捗（2026-10-23着手、10-24継続）
 
-2026-10-25追記：残る機能実装 #28・#73〜#77 のローカル対応は [SINGING_MONITOR.md](SINGING_MONITOR.md) に記録した。以下の40件／41件の記録は当時の範囲であり、新しい歌唱モニター要件や実機合格を表さない。
+2026-10-25追記：残る機能実装 #28・#73〜#77 のローカル対応は [SINGING_MONITOR.md](../SINGING_MONITOR.md) に記録した。以下の40件／41件の記録は当時の範囲であり、新しい歌唱モニター要件や実機合格を表さない。
 
 対象は着手時に open だった40件と、途中で追加された #69 の計41件。基準はローカル `1efb62a42a43f66df3ff59600fc25f57fbfb672b`。
 以下は作業ブランチ `codex/issue-backlog` の記録であり、公開版の動作保証ではない。
@@ -10,7 +10,7 @@
 
 10月24日の追加read-only照合でもopenは同じ41件、新規番号・対象から消えた番号は0。Issueの更新／close、push／PR作成はこの作業で行っていない。
 
-#66は利用者の指定により後日手動確認とする。[実DPI・キーボード・Narratorの確認手順と記録欄](ACCESSIBILITY_MANUAL_CHECK.md)を追加したが、実施結果は全条件で未確認。通常の設定データを消して初回状態を作らず、別Windowsテストアカウントで初回／既存を隔離する。
+#66は利用者の指定により後日手動確認とする。[実DPI・キーボード・Narratorの確認手順と記録欄](../ACCESSIBILITY_MANUAL_CHECK.md)を追加したが、実施結果は全条件で未確認。通常の設定データを消して初回状態を作らず、別Windowsテストアカウントで初回／既存を隔離する。
 
 ## ローカルで修正した22件
 
@@ -40,7 +40,7 @@
 #44 B はVSTのロード・保存状態・初期bypass/mute/gain・遅延接続をまとめる要求へ移行した。成功前にprocessorを公開せず、開始時prepare失敗を開始拒否として返す。停止中の保存状態復元成功は、音声開始時のprepare完了と区別する。起動セッション・プリセット・プロファイル・削除undo・editor再読込を移行し、期限切れ・世代変更・部分失敗時の保存原本保護を維持する。独立レビューは重大な指摘なし。Aの起動試行内snapshotも実装・独立レビュー済みで、固定debug成果物による3経路の短時間比較を完了した。OSキャッシュを消したcold比較・長時間品質は未確認。
 #38 は部分復元後の原本上書き防止と再試行UIを実装し、開始直後のミュート・ゲイン保持をテストした。復旧状態・長時間等の残要件があり、全面完了件数には含めない。
 
-#34 は [歌向け内蔵処理の設計](SINGING_BUILTINS.md) に基づき、HPF・連動コンプレッション・高域シェルフ、設定CAS、実送出サンプルのピーク取得、候補生成・保存・core接続・UIを実装・ローカル統合検証した。独立レビューの指摘を修正し、短時間実機と900×600の実画面も確認した。利用者の指定により歌唱聴感は未確認として進め、全面完了件数には含めない。
+#34 は [歌向け内蔵処理の設計](../SINGING_BUILTINS.md) に基づき、HPF・連動コンプレッション・高域シェルフ、設定CAS、実送出サンプルのピーク取得、候補生成・保存・core接続・UIを実装・ローカル統合検証した。独立レビューの指摘を修正し、短時間実機と900×600の実画面も確認した。利用者の指定により歌唱聴感は未確認として進め、全面完了件数には含めない。
 
 #35 は声処理と独立した初期OFFの4FDN残響、保存・復元、余韻を含む候補生成とUIを実装した。旧profileの内蔵カテゴリに残響がなければOFF、カテゴリ自体がなければ従来どおり現在値を保持する。UIの独立レビューPASS。backend初回レビューの候補duration不一致P2を修正し、1回の再レビューPASS。歌唱聴感・クリック・長時間品質は未確認で、詳細と実機条件は下記へ記録する。
 
@@ -63,7 +63,7 @@
 | #47 | 段階Aの不足・破棄・滞留観測と完全frame読出しを実装・実機確認。段階Bの有限滞留回復を比較・実装し統合確認。軽量ASRC候補は事前品質基準に不合格で採用保留。実機での回復発火、共通／独立clockでの連続比較は未確認。可変比補正は必要時の比較候補であり必須実装と決めていない |
 | #48 | 合成信号546条件・単体CPU39条件の旧候補に加え、実出力rateを使う有界NR factoryへ修正。対応8k〜384k／最大3840frames、Start／両setter guard、旧≤192k数値一致・RT alloc/free0を対象検証し独立限定PASS。実歌唱・聴感・実Start／fallback・高rate実driver・最新全体性能・長時間は残る |
 | #49 | UI子課題の実画面・OS検証を含む親一覧。子のコード修正だけで全面完了にしない |
-| #66 | 実200%拡大・DPI・実キー・スクリーンリーダー・初回／既存状態の隔離確認。[手動確認手順と記録欄](ACCESSIBILITY_MANUAL_CHECK.md)を用意。利用者の指定で後日の手動確認とし、今は未確認 |
+| #66 | 実200%拡大・DPI・実キー・スクリーンリーダー・初回／既存状態の隔離確認。[手動確認手順と記録欄](../ACCESSIBILITY_MANUAL_CHECK.md)を用意。利用者の指定で後日の手動確認とし、今は未確認 |
 | #69 | 明示ja/en・主要導線・Settings・VoiceCheck・メーター・遅延詳細・プラグイン一覧・Guide／Wizard・プリセット等と通知hooks・typed OBS表示・共通確認／ライセンス枠を翻訳。日英2183keys、補助文整理後の全UI909件・型検査・Viteが成功。最新lib416件等も成功し、各表示sliceは独立レビューを通過。プリセット1890key時の実画面に加え、最新固定Hostで#28停止中詳細と#30希望の日本語／英語切替を確認。Browser／OS tray実表示等は未確認で、英語対応全体は未完了 |
 
 ## 検証記録
@@ -284,7 +284,7 @@ DSP予備計測は、実singing.rs＋reverb.rsをrustc1.92／opt3／LTO／panic=
 
 ### 歌／雑談モードの統合途中（#36）
 
-[本番モードの契約](LIVE_MODES.md)に沿い、内蔵処理だけの独立定義保存、明示歌／雑談指定、固定2voice・20msクロスフェードと最新1目標、音声callback受理／完了、自然tail、個別変更後のCustomを実装した。デバイス・VST・NR・gain・muteはモードに含めない。保護は明示操作・アプリ再起動でOFFとし、保護中の経路／ラック／全profile変更は開始前に拒否する。停止・緊急mute・具体的な同設定復旧は許可する。
+[本番モードの契約](../LIVE_MODES.md)に沿い、内蔵処理だけの独立定義保存、明示歌／雑談指定、固定2voice・20msクロスフェードと最新1目標、音声callback受理／完了、自然tail、個別変更後のCustomを実装した。デバイス・VST・NR・gain・muteはモードに含めない。保護は明示操作・アプリ再起動でOFFとし、保護中の経路／ラック／全profile変更は開始前に拒否する。停止・緊急mute・具体的な同設定復旧は許可する。
 
 frontendはOBS連動を方式排他の単一routerへ集約した。明示保存した連動だけ背景接続を保持し、接続時の現在sceneを適用せず、接続世代・最新連番・操作Intentを照合する。未割当や古いイベントを旧presetへのfallbackにしない。既存8操作に歌／雑談の明示hotkeyを加え、登録上限8を維持する。実OBS・OS hotkey／Stream Deckは未確認。
 
@@ -338,7 +338,7 @@ WASAPIの観測input peakは0.008042／0.007191。既知8kHz sourceを起動し�
 
 ### 同率入力選択の実装（#46）
 
-[入力レート選択の契約](INPUT_RATE_SELECTION.md)を追加。既存の起動能力snapshotを再利用し、WASAPIで既定入力と同ch／F32の対応rangeが出力rateを含む場合だけ、ch／bufferを保持して入力を同率へ変更する。能力取得失敗・別形式／chを対応と推測しない。優先入力のbuild拒否後は同じ出力rate／有効bufferで既定入力へ一度戻し、その後は従来の出力既定fallbackを一度使う。各fallback予算を一方向に消費し、最大3試行。毎回stream／callback所有値を回収してからprocessorを再準備する。ASIOとrubato1024は変更していない。
+[入力レート選択の契約](../INPUT_RATE_SELECTION.md)を追加。既存の起動能力snapshotを再利用し、WASAPIで既定入力と同ch／F32の対応rangeが出力rateを含む場合だけ、ch／bufferを保持して入力を同率へ変更する。能力取得失敗・別形式／chを対応と推測しない。優先入力のbuild拒否後は同じ出力rate／有効bufferで既定入力へ一度戻し、その後は従来の出力既定fallbackを一度使う。各fallback予算を一方向に消費し、最大3試行。毎回stream／callback所有値を回収してからprocessorを再準備する。ASIOとrubato1024は変更していない。
 
 新規4testsと既存snapshot回帰を含むcore対象40tests、all-target check／strict Clippy、rustfmt／差分チェック成功。独立レビューと実機は継続中で、対応能力どおり実機が受理すること、拒否時fallback、音質・CPU・総遅延の削減量を自動テストだけから保証しない。
 
@@ -350,7 +350,7 @@ WASAPIの観測input peakは0.008042／0.007191。既知8kHz sourceを起動し�
 
 ### 音声キュー段階Aと完全frame読出し（#47）
 
-[音声キュー観測の契約](QUEUE_DIAGNOSTICS.md)に基づき、入力受取、変換後生成／投入対象、受入／満杯時破棄、要求／読出し／不足補填、不足callback、現在／最大観測／容量、frameに満たないslotを分けて追加した。input/output rateが異なる場合は入力frameと出力frameを差し引かない。制御側observerとcallback単位の固定個数atomicだけを使い、sample別履歴、RTの時計・ログ・割当・lockは追加しない。既存sample ringは共有し、Engineが最後のArcを制御側へ保持する。
+[音声キュー観測の契約](../QUEUE_DIAGNOSTICS.md)に基づき、入力受取、変換後生成／投入対象、受入／満杯時破棄、要求／読出し／不足補填、不足callback、現在／最大観測／容量、frameに満たないslotを分けて追加した。input/output rateが異なる場合は入力frameと出力frameを差し引かない。制御側observerとcallback単位の固定個数atomicだけを使い、sample別履歴、RTの時計・ログ・割当・lockは追加しない。既存sample ringは共有し、Engineが最後のArcを制御側へ保持する。
 
 producerがf32を個別公開する途中にconsumerが片chだけpopする境界を修正した。output chの完全frame分だけを読み、不完全な末尾slotは次callbackへ残し、足りない全frameをゼロ補填する。既存のpush予算／mapping／満杯時破棄・callback容量・NR／既存推定遅延式は変更していない。
 
@@ -392,7 +392,7 @@ standalone CPUはNR＋再構成mix＋checksumだけで、39構成、512frames、
 
 ### 計算・申告値と未測定の表示（#28・#48）
 
-[遅延表示の契約](LATENCY_MEASUREMENTS.md)に沿い、実行状態・公称出力rate・固定buffer要求・NR設定／処理rate／処理frame・VST申告sampleを任意のlatencyMetadataとして追加した。Default bufferの内部仮値512を固定要求と扱わない。旧APIの数値は互換目的で維持し、UIでは非ASIO固定20ms加算・2bufferの総遅延換算・遅延評価を取り除いた。NRの10msは処理frame長の計算値で、約20msの数値研究結果も全信号遅延へ置換しない。全通過時間は未測定と明示し、停止後の現在値や古い世代の応答を表示しない。
+[遅延表示の契約](../LATENCY_MEASUREMENTS.md)に沿い、実行状態・公称出力rate・固定buffer要求・NR設定／処理rate／処理frame・VST申告sampleを任意のlatencyMetadataとして追加した。Default bufferの内部仮値512を固定要求と扱わない。旧APIの数値は互換目的で維持し、UIでは非ASIO固定20ms加算・2bufferの総遅延換算・遅延評価を取り除いた。NRの10msは処理frame長の計算値で、約20msの数値研究結果も全信号遅延へ置換しない。全通過時間は未測定と明示し、停止後の現在値や古い世代の応答を表示しない。
 
 独立レビューPASS。全Rust260lib＋queue2／lifecycle1／maintenance1／MSIX2／OTT editor1、全UI66files／488tests、all-target check／strict Clippy／TypeScript／Vite／debug build成功。OTT module lifetime1件は通常の明示実行条件によりignored。最後の音声キュー説明文の整理後は、対応UI3testsとViteを再確認した。最初の旧文言期待だけの失敗を修正し、3件すべて成功した。
 
@@ -418,7 +418,7 @@ ASIO順序の追加read-only調査では、同じ名前のsys driverを再利用
 
 ### 同率frame観測の初回実装・予備検証（#28）
 
-[対応frameの測定契約](FRAME_TIMING.md)に基づき、入力callback到着から対応する完全frameのpop直後までを観測する。input／output各1024件の固定Copyイベントを非RTで絶対queue frame範囲により結合。sourceの破棄穴、metadataの逆転・欠落、世代、回収待ちを分け、frame加重0.1ms bucketのp50／p95範囲とcoverageを返す。常時bounded drainでUI pollへ依存しない。異率のresampler対応とASIO timestamp周期分類は初版未対応で、全信号通過は未測定のまま。pop直後の固定FnOnce観測をhelperへ加え、音声受入／破棄／DSP方針は変更しない。IPC callback統計のBox化はJSON互換である。
+[対応frameの測定契約](../FRAME_TIMING.md)に基づき、入力callback到着から対応する完全frameのpop直後までを観測する。input／output各1024件の固定Copyイベントを非RTで絶対queue frame範囲により結合。sourceの破棄穴、metadataの逆転・欠落、世代、回収待ちを分け、frame加重0.1ms bucketのp50／p95範囲とcoverageを返す。常時bounded drainでUI pollへ依存しない。異率のresampler対応とASIO timestamp周期分類は初版未対応で、全信号通過は未測定のまま。pop直後の固定FnOnce観測をhelperへ加え、音声受入／破棄／DSP方針は変更しない。IPC callback統計のBox化はJSON互換である。
 
 初回独立read-onlyレビューPASS。音声範囲139tests、関連UI64tests、all-target check／strict Clippy／tsc／Vite成功。rootの全体検証はRust270lib＋関連統合、UI67files／491tests成功。OTT module lifetime1件は通常の明示実行条件によりignored。debug bins build51.57秒、固定engine SHA256 `693DD4B5AE476D277D265CAE62404FE0D7B08DFE0239DCCF0F6EDE29CE184EFE`、Host `408B42EA3222447DDAAE061147531ADC04B80C551E404E151204FBE683E0FBE7`を保持した。
 

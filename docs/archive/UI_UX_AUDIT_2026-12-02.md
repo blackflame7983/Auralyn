@@ -6,7 +6,7 @@
 
 ## 監査の前提と基準
 
-- **対象**：`src-gpui/src/` 全画面の実装コード、`crates/auralyn-core/tokens.json`、[DESIGN.md](./DESIGN.md)、[BRANDING.md](./BRANDING.md)、[gpui/decisions.md](./gpui/decisions.md)、および音声エンジン側のリアルタイム通知契約（`crates/vst-host/src/audio_engine/core/meter.rs`）。
+- **対象**：`src-gpui/src/` 全画面の実装コード、`crates/auralyn-core/tokens.json`、[DESIGN.md](../DESIGN.md)、[BRANDING.md](../BRANDING.md)、[gpui/decisions.md](../gpui/decisions.md)、および音声エンジン側のリアルタイム通知契約（`crates/vst-host/src/audio_engine/core/meter.rs`）。
 - **評価基準**：実機未検証を理由にした留保は使わず、コードと設計構造から確認できるデザイン・UI・UX の事実のみで採点しています。
 - **比較対象**：Elgato Wave Link、SteelSeries Sonar、Ableton Live、FabFilter、SoundSource 等の配信・音響ツール。目指す姿は「レベルメーターだらけの派手な画面」ではなく、**「適切な箇所で適切な情報が見え、その場で直感的に設定でき、余白・質感・動きに機材としての品格がある配信ツール」**です。
 

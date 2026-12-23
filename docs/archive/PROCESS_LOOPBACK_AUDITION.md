@@ -1,6 +1,6 @@
 # プロセス入力をChrome・VLCで試聴する
 
-[原音比較の切替改善](COMPARISON_SWITCH_TRANSITION.md)と、2026-11-03の[停止後の学習値保持の修正](PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)を含む版向け。本人用の返しは、指定された **Voicemeeter Input** を使う。
+[原音比較の切替改善](../COMPARISON_SWITCH_TRANSITION.md)と、2026-11-03の[停止後の学習値保持の修正](PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)を含む版向け。本人用の返しは、指定された **Voicemeeter Input** を使う。
 通常版と設定・WebView2・実行ファイルを分けた試聴環境を用意した。
 先に「起動」から「聞き比べ」までを読み、終了時にはWindows側の経路を戻す。
 自動検証の条件と結果は[連続運転の記録](PROCESS_LOOPBACK_ACCEPTANCE_2026-11-02.md)を参照する。

@@ -157,7 +157,7 @@ New-Item -ItemType Directory -Force $bundle | Out-Null
 Copy-Item "$env:CARGO_TARGET_DIR\release\examples\crash_vst3.dll" "$bundle\Auralyn Crash Test.vst3" -Force
 ```
 
-Auralyn の「VSTを追加」の「探すフォルダー」へ `...\target\crash-vst3` を足すと見つかる。`C:\Program Files` へは置かない。DLL は音声エンジンが読んでいる間は上書きできない（アプリを終了してから写す）。確認の結果は [ISSUE_462_ACCEPTANCE_2026-11-24.md](verification/ISSUE_462_ACCEPTANCE_2026-11-24.md)。
+Auralyn の「VSTを追加」の「探すフォルダー」へ `...\target\crash-vst3` を足すと見つかる。`C:\Program Files` へは置かない。DLL は音声エンジンが読んでいる間は上書きできない（アプリを終了してから写す）。確認の結果は [ISSUE_462_ACCEPTANCE_2026-11-24.md](archive/verification/ISSUE_462_ACCEPTANCE_2026-11-24.md)。
 
 ### 自発的に状態が変わるVSTの確認（#465）
 
@@ -210,8 +210,8 @@ Auralynには「未保存の印」の表示はないため、#465の完了条件
 
 ## 現行の検証手順（2026-10-15 改訂）
 
-プロセス入力の改善版での長時間運転・異常時停止は[2026-11-02の後続記録](PROCESS_LOOPBACK_FOLLOWUP_2026-11-02.md)を参照する。
-停止後の学習値保持、実素材の声用途、Chrome音声子プロセス終了後の確認は[2026-11-03の修正・検証記録](PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)を参照する。
+プロセス入力の改善版での長時間運転・異常時停止は[2026-11-02の後続記録](archive/PROCESS_LOOPBACK_FOLLOWUP_2026-11-02.md)を参照する。
+停止後の学習値保持、実素材の声用途、Chrome音声子プロセス終了後の確認は[2026-11-03の修正・検証記録](archive/PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)を参照する。
 明示runnerは`scripts/verify_process_material_nr.py`。PythonのNumPy・SoundFile、Node.js、インストール済みChrome、既存probe、未使用のCABLE Inputと別の原音用出力を必要とする。`--engine`、`--probe`、`--material`、`--raw-endpoint`、`--output-endpoint`、新規の`--output-dir`を指定する。物理マイクを開かず、通常のアプリ設定を使用しない。
 許諾済み配信のNR比較は[素材評価手順](NR_MATERIAL_EVALUATION_2026-11-02.md)を使う。
 `export_same_input_noise_candidates`は素材評価専用のignored試験で、`AURALYN_NR_EVALUATION_INPUT`へ絶対パスのfloat32ステレオWAV（最大10秒）、`AURALYN_NR_EVALUATION_OUTPUT`へ未作成の絶対パスを指定して明示実行する。
@@ -235,12 +235,12 @@ Auralynには「未保存の印」の表示はないため、#465の完了条件
 DSPの初回処理・resetをpanic=abortで計測する手順は[DSP_ABORT_VERIFICATION.md](DSP_ABORT_VERIFICATION.md)を参照する。
 検証用featureを明示したexampleだけを実行し、音声デバイスやストリームを起動しない。
 
-割当回数の検査とは分離した、実機ストリームなしの時間・保持メモリ比較は[DSP_RELEASE_PERFORMANCE.md](DSP_RELEASE_PERFORMANCE.md)を参照する。
+割当回数の検査とは分離した、実機ストリームなしの時間・保持メモリ比較は[DSP_RELEASE_PERFORMANCE.md](archive/DSP_RELEASE_PERFORMANCE.md)を参照する。
 性能比較のexampleでは検証用featureを有効にしない。
 
 ### OTTエディタの回帰確認
 
-OTT 1.37 / Windows 11 x64 / 96 DPIで、InitDll未実行時に要求サイズが4×4となり、背景・ノブ画像・ロゴが欠ける症状を再現した。詳細は [OTT_EDITOR_FIX.md](OTT_EDITOR_FIX.md)。
+OTT 1.37 / Windows 11 x64 / 96 DPIで、InitDll未実行時に要求サイズが4×4となり、背景・ノブ画像・ロゴが欠ける症状を再現した。詳細は [OTT_EDITOR_FIX.md](archive/OTT_EDITOR_FIX.md)。
 再確認では最新ソースからビルドしたaudio_engineを使用し、ビルド中にコピーされる古い配布sidecarを実行しない。
 
 - 音声ストリームを開始せずOTTを追加・表示し、310×440の内容全体、背景・ノブ・ロゴ・数値を確認する。

@@ -118,7 +118,7 @@ OBSは既存の検査画面から結果を共有し、指定名とwitnessが一�
 既存のモード切替/原音比較/ウィザード/設定移行も確認する。
 ブラウザー検証はTauri IPCを模擬した画面操作であり、実音声・OBSの検証ではない。
 
-実行結果と実機確認のチェックリストは [PREPARATION_FLOW_VERIFICATION.md](PREPARATION_FLOW_VERIFICATION.md) に記録する。
+実行結果と実機確認のチェックリストは [PREPARATION_FLOW_VERIFICATION.md](archive/PREPARATION_FLOW_VERIFICATION.md) に記録する。
 ノイズ測定の改善（#95）、新NR候補（#96）、DeepFilterNetの採用は実装しない。
 これらの後続は処理条件revisionを更新し、候補の試聴と設定適用・利用者確認を引き続き区別する。
 既存の実機受入（#72）、遅延（#28）、モニター/配信分離（#73〜#77）を本変更の単体試験で合格にしない。
