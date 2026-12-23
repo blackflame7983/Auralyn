@@ -31,6 +31,10 @@ impl EditorManager {
     pub fn has_open_editors(&self) -> bool {
         !self.editor_windows.is_empty()
     }
+    /// 窓を開いている VST の ID。
+    pub fn open_ids(&self) -> Vec<String> {
+        self.editor_windows.keys().cloned().collect()
+    }
     pub fn new() -> Self {
         Self {
             editor_windows: HashMap::new(),

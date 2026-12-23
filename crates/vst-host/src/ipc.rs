@@ -934,6 +934,11 @@ pub enum EngineEvent {
     EditorClosed {
         id: String,
     },
+    /// 窓の表示中に、一定間隔で送る VST の設定（`GetPluginState` と同じ形）。
+    EditorState {
+        id: String,
+        state: String,
+    },
     MixingSourceFailed,
     MixingOutputFailed,
     Log(String),

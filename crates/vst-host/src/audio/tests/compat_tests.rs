@@ -539,6 +539,10 @@ fn reader_forwards_the_remaining_legacy_notifications_with_their_names_and_paylo
             }),
             event_line(&EngineEvent::EditorOpened { id: "e1".into() }),
             event_line(&EngineEvent::EditorClosed { id: "e1".into() }),
+            event_line(&EngineEvent::EditorState {
+                id: "e1".into(),
+                state: "AAEC".into(),
+            }),
             event_line(&EngineEvent::ProcessingHealth {
                 state: HealthState::Stalled,
                 kind: Some(StallKind::Processing),
@@ -574,6 +578,10 @@ fn reader_forwards_the_remaining_legacy_notifications_with_their_names_and_paylo
         ),
         ("plugin-editor-opened", serde_json::json!({"id": "e1"})),
         ("plugin-editor-closed", serde_json::json!({"id": "e1"})),
+        (
+            "plugin-editor-state",
+            serde_json::json!({"id": "e1", "state": "AAEC"}),
+        ),
         (
             "audio-processing-health",
             serde_json::json!({"state": "stalled", "stallKind": "processing", "recentLate": 2, "recentUnderflow": 3, "windowSecs": 60}),

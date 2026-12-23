@@ -30,6 +30,7 @@ mod capabilities;
 mod commands;
 #[path = "core/control_stall.rs"]
 mod control_stall;
+mod editor_autosave;
 #[path = "core/input.rs"]
 mod input;
 #[path = "core/lifecycle.rs"]
@@ -647,6 +648,7 @@ impl Engine {
 
         let mut last_data_time = Instant::now();
         let mut last_heartbeat = Instant::now();
+        let mut editor_autosave = editor_autosave::EditorAutosave::default();
         let mut last_processing_watch = Instant::now();
         let mut last_channel_scan_was_zero = false;
         let mut last_channel_scan_generation = self.scan_generation;
@@ -777,6 +779,22 @@ impl Engine {
                     if last_processing_watch.elapsed() >= Duration::from_millis(250) {
                         self.poll_processing_health();
                         last_processing_watch = Instant::now();
+                    }
+
+                    // ミックス後の VST の子は、明示の操作でだけ保存するので送らない。
+                    if !self.post_role {
+                        for id in editor_autosave.due(self.editor_manager.open_ids(), Instant::now()) {
+                            let started = Instant::now();
+                            if let Some(instance) = self.plugin_manager.get(&id) {
+                                let _progress = control_watch.begin_operation(control_stall::Kind::GetPluginState, &id);
+                                match instance.get_state() {
+                                    Ok(state) => self.send_event(EngineEvent::EditorState { id: id.clone(), state }),
+                                    // 設定の取得に対応しない VST は毎回失敗するので、記録だけにする。
+                                    Err(e) => log::debug!("表示中の VST {id} の設定を取れません: {e}"),
+                                }
+                            }
+                            editor_autosave.finished(id, started, Instant::now());
+                        }
                     }
 
                     // Heartbeat (1s)

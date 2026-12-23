@@ -243,6 +243,14 @@ impl Reader {
                     let _ = c.emit("plugin-editor-closed", serde_json::json!({ "id": id }));
                 });
             }
+            EngineEvent::EditorState { id, state } => {
+                self.emit_chain(|c| {
+                    let _ = c.emit(
+                        "plugin-editor-state",
+                        serde_json::json!({ "id": id, "state": state }),
+                    );
+                });
+            }
             EngineEvent::ProcessingHealth {
                 state,
                 kind,
