@@ -1150,12 +1150,12 @@ impl ConnectPage {
                     cx,
                 )
                 .aria_description(summary)
+                .m_0()
                 .px_3()
                 .py_2()
                 .border_1()
                 .border_color(color::control_border())
-                .hover(|style| style.bg(color::track()))
-                .focus_visible(|style| style.border_color(color::primary())),
+                .hover(|style| style.bg(color::track())),
             )
             // 開閉の行との間（1rem）は `Unfold` が中身の上に持つ。
             .child(Unfold::new(

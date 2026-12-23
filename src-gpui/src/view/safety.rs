@@ -12,6 +12,19 @@ impl MainView {
         let muted = self.muted;
         // 使い道の切り替え中は解除できない。
         let held = muted && matches!(self.change, Switch::Waiting(_));
+        let muted_ring = muted.then(|| BoxShadow {
+            color: color::destructive_text(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: false,
+        });
+        // ミュート中は赤い影が中まで塗るので、主色の枠は埋もれる（ダークで 1.7:1）。地の色で抜く。
+        let focus = if muted {
+            color::background()
+        } else {
+            color::primary()
+        };
         div()
             .id("emergency-mute")
             .role(Role::Button)
@@ -38,19 +51,14 @@ impl MainView {
             .when(!held, |this| this.cursor_pointer())
             .map(|this| {
                 if muted {
-                    this.bg(color::destructive_soft()).shadow(vec![BoxShadow {
-                        color: color::destructive_text(),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(2.),
-                        inset: false,
-                    }])
+                    this.bg(color::destructive_soft())
+                        .shadow(muted_ring.iter().cloned().collect())
                 } else {
                     this.bg(color::background())
                         .hover(|style| style.bg(color::destructive_soft()))
                 }
             })
-            .focus_visible(|style| style.border_color(color::primary()))
+            .focus_visible(|style| crate::part::focus_ring(style, focus, muted_ring))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.press_emergency();
                 cx.notify();

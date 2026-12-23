@@ -325,6 +325,34 @@ mod tests {
     }
 
     #[test]
+    fn the_focus_ring_stands_off_in_every_theme() {
+        // 自前の押せる部品の枠（`part::focus_ring`）は、載る地と 3:1 以上離す（WCAG 1.4.11、#1071）。
+        for theme in Theme::ALL {
+            let token = |name: &str| super::token_in(name, theme);
+            let [card, background] = [token("card"), token("background")];
+            let wash = |under: gpui_kit::Hsla| {
+                under.blend(token("warning").opacity(super::opacity("wash")))
+            };
+            for (name, under) in [
+                ("card", card),
+                ("background", background),
+                ("alert on card", wash(card)),
+                ("alert on background", wash(background)),
+            ] {
+                let ratio = contrast(token("primary"), under);
+                assert!(ratio >= 3.0, "{theme:?} {name}: {ratio:.2}");
+            }
+            // ミュート中の緊急ミュートは、外側の赤い影が中まで塗り、その上に `destructive_soft` が載る。
+            let glow = token("destructive-text");
+            let muted = glow.blend(token("destructive").alpha(0.35));
+            for (name, under) in [("muted fill", muted), ("muted glow", glow)] {
+                let ratio = contrast(background, under);
+                assert!(ratio >= 3.0, "{theme:?} {name}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
     fn every_color_is_in_the_tokens_of_every_theme() {
         for theme in auralyn_core::design::Theme::ALL {
             super::store(theme);
