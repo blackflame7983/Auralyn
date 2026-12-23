@@ -228,6 +228,8 @@ pub enum Command {
     /// 並びと各 VST の中の設定を保存する。VST の窓を閉じたときはエンジンが自分で送る。
     /// 終了の前は、保存し終えたことを返事で受ける。
     SaveRack(Option<flume::Sender<()>>),
+    /// VST の窓の表示中に、エンジンが送ってきた中の設定（`EditorStates`）を保存する。異常終了に備える。
+    KeepEditorStates,
     /// OBS への到達確認のテスト音（`obs_link`）。結果は `Notice` でなく、渡された口へ返す。
     ReachTone(ToneStep, flume::Sender<Result<ReachReceipt, String>>),
 }
@@ -805,6 +807,7 @@ impl Engine {
         let urgent_mute = Arc::new(AtomicBool::new(false));
         let control_urgent_mute = urgent_mute.clone();
         let saved = workspace.clone();
+        let editor_states = EditorStates::default();
         let mut host = AudioHost::new(saved.dir.clone());
         let timing = vst_host_lib::obs_timing::conditions(&host);
         std::thread::Builder::new()
@@ -815,9 +818,12 @@ impl Engine {
                     notices: listener_notices,
                     exited: listener_exited,
                     commands: listener_commands,
+                    editor_states: editor_states.clone(),
                 }));
-                Control::new(host, root, &saved, notice_tx, exited, control_urgent_mute)
-                    .run(command_rx);
+                let mut control =
+                    Control::new(host, root, &saved, notice_tx, exited, control_urgent_mute);
+                control.editor_states = editor_states;
+                control.run(command_rx);
             })
             .expect("制御のスレッドを起動できません");
         Self {
@@ -866,7 +872,12 @@ struct Sink {
     exited: Arc<AtomicBool>,
     /// VST の窓を閉じたら保存を頼む。弱い参照にして、画面が閉じたら命令のスレッドが終わるようにする。
     commands: flume::WeakSender<Command>,
+    editor_states: EditorStates,
 }
+
+/// 窓の表示中にエンジンが送ってきた、まだ並びに残していない VST の設定（ID ごとに最後の1つ）。
+/// 命令の列に載せず別に持つのは、停止などで取り直したあとに、それより古い設定を捨てるため。
+type EditorStates = Arc<Mutex<std::collections::HashMap<String, String>>>;
 
 impl EventSink for Sink {
     fn send(&self, event: Event) -> Result<(), EmitError> {
@@ -881,6 +892,18 @@ impl EventSink for Sink {
                 let _ = commands.send(Command::SaveRack(None));
             }
         }
+        if event.name() == "plugin-editor-state" {
+            if let (Some(commands), Some(id), Some(state)) = (
+                self.commands.upgrade(),
+                payload["id"].as_str(),
+                payload["state"].as_str(),
+            ) {
+                if let Ok(mut states) = self.editor_states.lock() {
+                    states.insert(id.to_owned(), state.to_owned());
+                }
+                let _ = commands.send(Command::KeepEditorStates);
+            }
+        }
         on_event(event.name(), payload, &self.levels, &self.notices);
         Ok(())
     }
@@ -893,6 +916,8 @@ struct Control {
     rack: Vec<Slot>,
     /// 最後に読み直す前の ID（位置の順）。画面がまだ古い ID で送ってきた命令を、同じ位置の枠に当てる。
     renamed: Vec<String>,
+    /// `Sink` と共有する。
+    editor_states: EditorStates,
     /// 最後にエンジンから読んだ音づくりの設定。まだ読んでいなければ `None`。
     sound: Option<Sound>,
     /// 保存を読めず、脇へ移せもしなかった。上書きして消さないよう、この起動の間は保存しない。
@@ -1000,6 +1025,7 @@ impl Control {
             config_dir: workspace.dir.clone(),
             rack: Vec::new(),
             renamed: Vec::new(),
+            editor_states: Default::default(),
             listen: voice::Session::default(),
             mixed: None,
             modes_sequence: 0,
@@ -1927,6 +1953,7 @@ impl Control {
             Command::SetSound(change) => return self.set_sound(change),
             Command::PreviewSound(change) => return self.preview_sound(change),
             Command::ToggleNoise => return self.toggle_noise(),
+            Command::KeepEditorStates => return self.keep_editor_states(),
             Command::SaveRack(ref done) => {
                 // VST の設定の取得は長くなりうるので、音量とミュートを先に残す（終了の待ちは数秒で切れる）。
                 self.flush_levels();
@@ -2814,6 +2841,146 @@ mod tests {
         assert!(control
             .capture_states_with(true, |_, _| anyhow::bail!("timeout"))
             .is_err());
+    }
+
+    /// エンジンから設定が届いたことにする（命令はまだ処理しない）。
+    fn arrive(control: &Control, id: &str, state: &str) {
+        let mut states = control.editor_states.lock().unwrap();
+        states.insert(id.into(), state.into());
+    }
+
+    /// 窓の表示中に届いた設定は、その VST の分だけを保存する。もう無い ID と、読めていない枠には当てない。
+    #[test]
+    fn a_state_from_an_open_editor_is_saved_for_that_vst_only() {
+        let root = Root::new("editor-state");
+        let (mut control, _received) = control(&root, false);
+        control.rack = vec![
+            plugin("old"),
+            Slot {
+                id: "missing-1".into(),
+                loaded: false,
+                ..plugin("kept")
+            },
+        ];
+        arrive(&control, "gone", "x");
+        arrive(&control, "missing-1", "x");
+        control.execute(&Command::KeepEditorStates);
+        let file = format!("{VOICE}/gpui_rack.json");
+        assert_eq!(root.text(&file), None);
+
+        arrive(&control, "a", "new");
+        control.execute(&Command::KeepEditorStates);
+        let saved: Vec<RestorePluginRequest> =
+            serde_json::from_str(&root.text(&file).unwrap()).unwrap();
+        let states: Vec<_> = saved.iter().map(|r| r.state.as_deref()).collect();
+        assert_eq!(states, [Some("new"), Some("kept")]);
+
+        // 読めなかった保存は、自動保存でも上書きしない。
+        control.read_only = true;
+        arrive(&control, "a", "newer");
+        control.execute(&Command::KeepEditorStates);
+        assert!(!root.text(&file).unwrap().contains("newer"));
+    }
+
+    /// 停止や終了で取り直した設定を、その前に届いていた古い設定で上書きしない。
+    #[test]
+    fn a_state_that_arrived_before_a_fresh_capture_never_overwrites_it() {
+        let root = Root::new("editor-stale");
+        let (mut control, _received) = control(&root, false);
+        control.rack = vec![plugin("old")];
+        let states = control.editor_states.clone();
+        control
+            .capture_states_with(false, |_, _| {
+                // 取り直しの応答より先に、子が送っていた知らせが届く。
+                states.lock().unwrap().insert("a".into(), "stale".into());
+                Ok("fresh".into())
+            })
+            .unwrap();
+        control.execute(&Command::KeepEditorStates);
+        assert_eq!(control.rack[0].state.as_deref(), Some("fresh"));
+
+        // 取り直したあと、次の VST を待つ間に届いた設定は新しいので使う。
+        control.rack.push(Slot {
+            id: "b".into(),
+            ..plugin("old-b")
+        });
+        control
+            .capture_states_with(false, |_, id| {
+                if id == "b" {
+                    states.lock().unwrap().insert("a".into(), "newer".into());
+                }
+                Ok("fresh".into())
+            })
+            .unwrap();
+        control.execute(&Command::KeepEditorStates);
+        assert_eq!(control.rack[0].state.as_deref(), Some("newer"));
+        assert_eq!(control.rack[1].state.as_deref(), Some("fresh"));
+
+        // 取り直せなかったときは、届いていた設定を使う。
+        arrive(&control, "a", "arrived");
+        control
+            .capture_states_with(false, |_, _| anyhow::bail!("timeout"))
+            .unwrap();
+        control.execute(&Command::KeepEditorStates);
+        assert_eq!(control.rack[0].state.as_deref(), Some("arrived"));
+    }
+
+    /// 子が落ちたあとの読み直しは、落ちる前に届いていた設定から始める。
+    #[test]
+    fn recovery_starts_from_a_state_that_arrived_before_the_exit() {
+        let root = Root::new("editor-recover");
+        // 途中の切り替えがある状態にして、子を起こさずに読み直しを失敗させる（枠は設定ごと残る）。
+        let (mut control, _received) = control(&root, true);
+        control.rack = vec![plugin("old")];
+        arrive(&control, "a", "arrived");
+        control.exited.store(true, Ordering::SeqCst);
+        control.recover();
+        assert_eq!(control.rack[0].state.as_deref(), Some("arrived"));
+        let saved = root.text(&format!("{VOICE}/gpui_rack.json")).unwrap();
+        assert!(
+            saved.contains("arrived"),
+            "読み直しのあとに本体も落ちても残る"
+        );
+    }
+
+    /// エンジンの知らせは、待たずに保存の命令になる。
+    #[test]
+    fn an_editor_state_event_becomes_a_command() {
+        let (commands, received) = flume::unbounded();
+        let (notices, _kept) = flume::unbounded();
+        let sink = Sink {
+            levels: Arc::default(),
+            notices,
+            exited: Arc::default(),
+            commands: commands.downgrade(),
+            editor_states: Default::default(),
+        };
+        let payload = serde_json::json!({ "id": "a", "state": "s" });
+        sink.send(Event::new("plugin-editor-state", &payload).unwrap())
+            .unwrap();
+        assert_eq!(sink.editor_states.lock().unwrap()["a"], "s");
+        assert!(matches!(received.try_recv(), Ok(Command::KeepEditorStates)));
+    }
+
+    /// 内容が同じ並びは書き直さない（書くとファイルの更新時刻が変わる）。違えば書く。
+    #[test]
+    fn an_unchanged_rack_is_not_written_again() {
+        let root = Root::new("rack-unchanged");
+        let (mut control, _received) = control(&root, false);
+        let path = control.config_dir.join(RACK_FILE);
+        control.rack = vec![plugin("one")];
+        control.save(false);
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(old).unwrap();
+        drop(file);
+        let modified = || std::fs::metadata(&path).unwrap().modified().unwrap();
+
+        control.save(false);
+        assert_eq!(modified(), old);
+        control.rack[0].state = Some("two".into());
+        control.save(false);
+        assert_ne!(modified(), old);
     }
 
     #[test]

@@ -51,6 +51,8 @@ impl Control {
         }
         // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
         self.applied_preset = None;
+        // 落ちる前に届いていた窓の中の設定も残し、読み直しに使う。
+        self.keep_editor_states();
         let old = std::mem::take(&mut self.rack);
         self.renamed = old.iter().map(|slot| slot.id.clone()).collect();
         let hold = self.hold.take();
@@ -286,7 +288,14 @@ impl Control {
                 continue;
             }
             match query(&mut self.host, &slot.id) {
-                Ok(state) => taken.push((index, state)),
+                Ok(state) => {
+                    // 子の出力は1本の順なので、応答より前に子が送った設定は、もう届いている。古いので捨てる。
+                    // このあとに届く分は新しいので残す（`KeepEditorStates` が移す）。
+                    if let Ok(mut states) = self.editor_states.lock() {
+                        states.remove(&slot.id);
+                    }
+                    taken.push((index, state));
+                }
                 // 設定の取得に対応しない VST は、何度聞いても取れない。保存してある設定を残し、切り替えは止めない。
                 Err(e) if is_state_not_implemented(&e.to_string()) => {
                     log::warn!("{} は設定の取得に対応していません: {e}", slot.name);
@@ -303,18 +312,52 @@ impl Control {
         Ok(())
     }
 
+    /// 窓の表示中に届いた VST の設定を、並びに残して保存する。
+    /// 失敗は記録だけにする（一定間隔で知らせ続けない。閉じる・止める・終了するときの保存が知らせる）。
+    pub(super) fn keep_editor_states(&mut self) {
+        // 構成の切り替えの途中は書かない。切り替えの終わりに、並びごと保存する。
+        if !self.take_editor_states() || self.host.mode_vst_pending() {
+            return;
+        }
+        if let Err(e) = self.persist(false, false) {
+            log::warn!("VST の画面の表示中に、並びを自動保存できません: {e}");
+        }
+    }
+
+    /// 届いていた設定を枠へ移す。1つでも移したら真。
+    /// 読み直す前の古い ID には当てない（読み直しのあとの設定を、古い設定で上書きしないように）。
+    fn take_editor_states(&mut self) -> bool {
+        let states = self
+            .editor_states
+            .lock()
+            .map(|mut states| std::mem::take(&mut *states))
+            .unwrap_or_default();
+        let mut moved = false;
+        for (id, state) in states {
+            if let Some(slot) = self.rack.iter_mut().find(|s| s.loaded && s.id == id) {
+                slot.state = Some(state);
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// 並びを書く。ファイルの内容と同じなら書かない。
     fn write_rack(&self) -> anyhow::Result<()> {
         let path = self.config_dir.join(RACK_FILE);
         if self.rack.is_empty() && rack_unreadable(&path) {
             anyhow::bail!("読めない並びを空で上書きしません");
         }
         let bytes = rack_bytes(&self.rack)?;
+        if std::fs::read(&path).is_ok_and(|saved| saved == bytes) {
+            return Ok(());
+        }
         store::write_atomic(&path, &bytes)?;
         Ok(())
     }
 
     /// 並びを変えようとしたあと（成功でも失敗でも）。画面へ並び全体を送ってから保存する。
-    /// 中の設定は取り直さない（変わるのは VST の窓の中だけで、窓を閉じたときと止めたときに取る）。
+    /// 中の設定は取り直さない（変わるのは VST の窓の中だけで、窓の表示中はエンジンが送ってきて、閉じたときと止めたときに取る）。
     /// 並びが変わると、次の適用で退避し直す（構成の適用で通るときは、適用の終わりに名前を付け直す）。
     pub(super) fn changed(&mut self) {
         self.applied_preset = None;
