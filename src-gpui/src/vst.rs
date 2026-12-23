@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use auralyn_ui_model::rack::{self, Candidate, Scan, ScanResult};
+use auralyn_ui_model::rack::{self, Candidate, Rack, Scan, ScanResult, Vacant};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
@@ -189,8 +189,16 @@ pub fn list(rack: &[Slot], gains: &Gains, look: Look<'_>, send: OnCommand) -> im
         }))
 }
 
+/// 並びに枠が無いときの文。読み終える前に「まだありません」と言わない。
+fn vacant_title(vacant: Vacant) -> &'static str {
+    match vacant {
+        Vacant::Loading => keys::VST_LOADING,
+        Vacant::Empty => keys::VST_EMPTY,
+    }
+}
+
 pub struct VstPage {
-    rack: Vec<Slot>,
+    rack: Rack<Slot>,
     gains: Gains,
     catalog: Entity<Choices>,
     scan: Scan,
@@ -206,7 +214,7 @@ pub type OnOpenPlugins = Rc<dyn Fn(&mut Window, &mut App)>;
 impl VstPage {
     pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
-            rack: Vec::new(),
+            rack: Rack::Loading,
             gains: Gains::default(),
             catalog: new_catalog(window, cx),
             scan: Scan::NotYet,
@@ -239,22 +247,27 @@ impl VstPage {
         send: fn(&mut V, Command),
     ) {
         self.gains.sync(&rack, VOICE, window, cx, send);
-        self.rack = rack;
+        self.rack = Rack::Listed(rack);
     }
 
-    /// 通している VST の数と、並びの数。
-    pub fn counts(&self) -> (usize, usize) {
-        let passing = self
-            .rack
+    /// 通している VST の数と、並びの数。並びをまだ読み終えていなければ `None`。
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        (self.rack.vacant() != Some(Vacant::Loading))
+            .then(|| (self.passing_count(), self.rack.slots().len()))
+    }
+
+    /// 通している VST の数。読み終える前は 0 なので、数を見せるときは [`Self::counts`] を使う。
+    pub fn passing_count(&self) -> usize {
+        self.rack
+            .slots()
             .iter()
             .filter(|slot| slot.loaded && slot.enabled)
-            .count();
-        (passing, self.rack.len())
+            .count()
     }
 
     /// 音を消している VST がある。
     pub fn silenced(&self) -> bool {
-        self.rack.iter().any(Slot::silenced)
+        self.rack.slots().iter().any(Slot::silenced)
     }
 
     /// スキャンの結果が届いた（候補は `refill` で入れる）。
@@ -281,6 +294,7 @@ impl VstPage {
     /// その ID の VST が、読めていて音を通す設定になっている。
     pub fn passing(&self, id: &str) -> bool {
         self.rack
+            .slots()
             .iter()
             .any(|slot| slot.id == id && slot.loaded && slot.enabled)
     }
@@ -313,11 +327,12 @@ impl VstPage {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .when(self.rack.is_empty(), |this| {
-                    this.child(note(core(lang, keys::VST_EMPTY)))
+                .when_some(self.rack.vacant(), |this, vacant| {
+                    this.child(note(core(lang, vacant_title(vacant))))
                 })
                 .children(
                     self.rack
+                        .slots()
                         .iter()
                         .enumerate()
                         .map(|(index, slot)| quick_row(index, slot, lang, send.clone())),
@@ -387,7 +402,7 @@ impl VstPage {
                 ))
         });
         let compact_scan = on_open_plugins.is_some();
-        let has_missing = self.rack.iter().any(|slot| !slot.loaded);
+        let has_missing = self.rack.slots().iter().any(|slot| !slot.loaded);
         let failure_count = self.failures.len();
         crate::part::panel()
             .child(
@@ -479,15 +494,17 @@ impl VstPage {
             })
             .children(details)
             .map(|this| {
-                if self.rack.is_empty() {
+                if let Some(vacant) = self.rack.vacant() {
                     this.child(
                         Empty::new().header(
                             EmptyHeader::new()
-                                .title(EmptyTitle::new().child(core(lang, keys::VST_EMPTY)))
-                                .description(
-                                    EmptyDescription::new()
-                                        .child(core(lang, keys::VST_EMPTY_SCOPE)),
-                                ),
+                                .title(EmptyTitle::new().child(core(lang, vacant_title(vacant))))
+                                .when(vacant == Vacant::Empty, |this| {
+                                    this.description(
+                                        EmptyDescription::new()
+                                            .child(core(lang, keys::VST_EMPTY_SCOPE)),
+                                    )
+                                }),
                         ),
                     )
                 } else {
@@ -497,7 +514,7 @@ impl VstPage {
                         lang,
                         favoriting: Some(&favoriting),
                     };
-                    this.child(list(&self.rack, &self.gains, look, send))
+                    this.child(list(self.rack.slots(), &self.gains, look, send))
                 }
             })
     }
@@ -526,7 +543,7 @@ impl VstPage {
                         this.child(note(core(lang, keys::VST_SCANNING)))
                     }),
             )
-            .when(self.rack.iter().any(|slot| !slot.loaded), |this| {
+            .when(self.rack.slots().iter().any(|slot| !slot.loaded), |this| {
                 this.child(
                     div()
                         .flex()
@@ -1273,9 +1290,16 @@ fn confirm_remove(
 #[cfg(test)]
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
-    use super::failure_reason;
+    use super::{failure_reason, vacant_title};
     use crate::i18n::keys;
+    use auralyn_ui_model::rack::Vacant;
     use vst_host_lib::vst_host::catalog::FailureKind;
+
+    #[test]
+    fn a_rack_still_loading_does_not_say_there_are_no_vsts() {
+        assert_eq!(vacant_title(Vacant::Loading), keys::VST_LOADING);
+        assert_eq!(vacant_title(Vacant::Empty), keys::VST_EMPTY);
+    }
 
     #[test]
     fn every_failure_kind_has_its_own_text_and_keeps_the_detail() {

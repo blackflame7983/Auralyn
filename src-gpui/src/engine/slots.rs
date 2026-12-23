@@ -4,8 +4,14 @@ use super::*;
 use vst_host_lib::vst_host::is_state_not_implemented;
 
 impl Control {
-    /// 保存した並びを、同じ順・同じ ON/OFF・同じ VST の中の設定で読む。保存が無ければ何もしない。
+    /// 保存した並びを、同じ順・同じ ON/OFF・同じ VST の中の設定で読む。
+    /// 保存が無い・読めないときも、読み終えたことを画面へ知らせる（知らせないと「読み込み中」のまま残る）。
     pub(super) fn restore_saved(&mut self) {
+        self.read_saved();
+        self.send_rack();
+    }
+
+    fn read_saved(&mut self) {
         let text = match std::fs::read_to_string(self.config_dir.join(RACK_FILE)) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -25,7 +31,6 @@ impl Control {
                 self.set_aside();
             }
         }
-        self.send_rack();
     }
 
     /// 読めなかった保存を `.bad` へ移す。移せなくても、この起動の間は保存せず、空で上書きしない。

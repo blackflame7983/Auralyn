@@ -2564,6 +2564,29 @@ mod tests {
         }
     }
 
+    /// 届いた並びの枠の数。並びが届いていなければ `None`。
+    fn rack_notice(received: &flume::Receiver<Notice>) -> Option<usize> {
+        received.drain().find_map(|notice| match notice {
+            Notice::Rack(rack) => Some(rack.len()),
+            _ => None,
+        })
+    }
+
+    /// 並びが届くまで画面は「読み込み中」と出すので、読む物が無いときも空の並びを届ける。
+    #[test]
+    fn the_rack_is_sent_even_without_a_readable_save() {
+        let root = Root::new("rack-sent");
+        let (mut control, received) = control(&root, false);
+        control.restore_saved();
+        assert_eq!(rack_notice(&received), Some(0), "保存が無い");
+
+        // フォルダーなら、あるのに読めない。
+        std::fs::create_dir(control.config_dir.join(RACK_FILE)).unwrap();
+        control.restore_saved();
+        assert_eq!(rack_notice(&received), Some(0), "保存を読めない");
+        assert!(control.read_only);
+    }
+
     fn muted_notice(received: &flume::Receiver<Notice>) -> bool {
         received
             .try_iter()

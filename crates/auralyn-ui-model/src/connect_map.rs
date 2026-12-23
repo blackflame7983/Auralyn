@@ -33,7 +33,8 @@ pub struct MapContext {
     pub muted: bool,
     pub output_gain_zero: bool,
     pub compare_bypassed: bool,
-    pub active_vst_count: usize,
+    /// 通している VST の数。並びをまだ読み終えていなければ `None`。
+    pub active_vst_count: Option<usize>,
     pub can_probe_asio: bool,
     pub can_start_pass_through: bool,
     pub pass_through_busy: bool,
@@ -91,6 +92,7 @@ pub enum MapNodeDetail {
     EngineBypassed,
     /// 有効な VST 数。
     EngineVstCount(usize),
+    EngineVstLoading,
     /// 通過確認テスト実行中（−24 dB 一時減衰中）。
     PassThroughTesting,
     /// 通過確認テストで通過確認済み。
@@ -647,7 +649,10 @@ fn build_detail(
             } else if ctx.compare_bypassed {
                 MapNodeDetail::EngineBypassed
             } else {
-                MapNodeDetail::EngineVstCount(ctx.active_vst_count)
+                ctx.active_vst_count.map_or(
+                    MapNodeDetail::EngineVstLoading,
+                    MapNodeDetail::EngineVstCount,
+                )
             }
         }
         RouteSegmentKind::OutputTarget => {
@@ -862,7 +867,7 @@ mod tests {
             muted: false,
             output_gain_zero: false,
             compare_bypassed: false,
-            active_vst_count: 1,
+            active_vst_count: Some(1),
             can_probe_asio: false,
             can_start_pass_through: true,
             pass_through_busy: false,
@@ -1054,6 +1059,18 @@ mod tests {
         );
         assert_eq!(probe_map.nodes[1].action, Some(MapNodeAction::CancelProbe));
         assert_eq!(probe_map.nodes[3].action, Some(MapNodeAction::OpenConnect));
+    }
+
+    #[test]
+    fn a_rack_still_loading_is_not_counted_as_zero() {
+        let eval = evaluate_active_route(&sample_snapshot(), &base_active_input());
+        let mut ctx = base_ctx();
+        ctx.active_vst_count = None;
+        let map = build_connection_map(&eval, &ctx);
+        assert_eq!(map.nodes[2].detail, MapNodeDetail::EngineVstLoading);
+        ctx.active_vst_count = Some(0);
+        let map = build_connection_map(&eval, &ctx);
+        assert_eq!(map.nodes[2].detail, MapNodeDetail::EngineVstCount(0));
     }
 
     #[test]
