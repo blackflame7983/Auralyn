@@ -1762,6 +1762,22 @@ impl AudioHost {
         &mut self,
         request: crate::ipc::RestorePluginRequest,
     ) -> Result<crate::ipc::RestoredPlugin> {
+        self.restore_within(request, crate::audio_engine::restoration::RESTORE_BUDGET_MS)
+    }
+
+    /// 保存した VST を、アプリの起動時と用途の切り替え後に読む。読み込みの遅い VST も待つので、音声の開始より前にだけ呼ぶ。
+    pub fn restore_plugin_at_startup(
+        &mut self,
+        request: crate::ipc::RestorePluginRequest,
+    ) -> Result<crate::ipc::RestoredPlugin> {
+        self.restore_within(request, crate::audio_engine::restoration::STARTUP_BUDGET_MS)
+    }
+
+    fn restore_within(
+        &mut self,
+        request: crate::ipc::RestorePluginRequest,
+        budget_ms: u64,
+    ) -> Result<crate::ipc::RestoredPlugin> {
         request.validate().map_err(|error| anyhow!(error))?;
         if self.bundle_change_generation.is_some() {
             self.validate_bundle_connection()?;
@@ -1777,7 +1793,7 @@ impl AudioHost {
         let response = self.execute_running_command(IpcCommand::RestorePlugin {
             request,
             operation_id,
-            expires_at_ms: crate::audio_engine::restoration::unix_ms().saturating_add(8_000),
+            expires_at_ms: crate::audio_engine::restoration::unix_ms().saturating_add(budget_ms),
         })?;
         validate_restore_response(generation, self.engine_generation, operation_id, response)
     }

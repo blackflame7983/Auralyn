@@ -15,6 +15,15 @@ pub(crate) fn unix_ms() -> u64 {
         .unwrap_or(u64::MAX)
 }
 
+/// 復元で、VST 1つにかけてよい時間。再生中は、復元が戻るまで停止と緊急ミュートも待つので、長くしない。
+pub(crate) const RESTORE_BUDGET_MS: u64 = 8_000;
+/// アプリの起動時と用途の切り替え後に、音声の開始より前に行う復元だけに使う時間。
+/// 大きな VST は、しばらく使っていないと読み込みだけで8秒を超えることがある（Ozone 12 Elements で約8.5秒を実測）。
+/// 1つの段の途中では打ち切れないので、親が応答を待つ時間（`audio/deadline.rs` の B）との間に余裕を残す。
+pub(crate) const STARTUP_BUDGET_MS: u64 = 20_000;
+/// 子が受け付ける期限の上限。時計のずれなどでおかしな期限が来たら、読まずに断る。
+pub(crate) const MAX_BUDGET_MS: u64 = 22_000;
+
 pub(crate) struct StagedRestore {
     pub expected_ids: Option<Vec<String>>,
     pub expected_rack_revision: Option<u64>,
@@ -50,7 +59,7 @@ impl StagedRestore {
         request.validate().map_err(|error| anyhow!(error))?;
         let budget = expires_at_ms
             .checked_sub(unix_ms())
-            .filter(|ms| *ms > 0 && *ms <= 10_000)
+            .filter(|ms| *ms > 0 && *ms <= MAX_BUDGET_MS)
             .ok_or_else(|| anyhow!("VST復元要求の期限が切れました"))?;
         let deadline = Instant::now() + Duration::from_millis(budget);
         let phase = Instant::now();
@@ -121,5 +130,47 @@ impl StagedRestore {
         } else {
             Ok(None)
         }
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use crate::vst_host::instance::with_mock_vst;
+
+    fn request() -> RestorePluginRequest {
+        RestorePluginRequest {
+            path: "mock.vst3".into(),
+            state: Some(String::new()),
+            bypassed: false,
+            muted: false,
+            gain: 1.0,
+            class_id: None,
+        }
+    }
+
+    #[test]
+    fn a_slow_vst_is_kept_at_startup() {
+        with_mock_vst(false, |instance| {
+            let started = Instant::now();
+            let staged =
+                StagedRestore::load_with(request(), 1, unix_ms() + STARTUP_BUDGET_MS, |_| {
+                    Ok(instance)
+                })
+                .unwrap();
+            assert!(staged.deadline > started + Duration::from_secs(15));
+        });
+    }
+
+    #[test]
+    fn a_deadline_beyond_the_limit_is_refused_without_loading() {
+        let called = std::cell::Cell::new(false);
+        let result =
+            StagedRestore::load_with(request(), 1, unix_ms() + MAX_BUDGET_MS + 5_000, |_| {
+                called.set(true);
+                Err(anyhow!("must not load"))
+            });
+        assert!(result.is_err());
+        assert!(!called.get());
     }
 }

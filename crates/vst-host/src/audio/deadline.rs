@@ -154,6 +154,12 @@ mod tests {
         assert_eq!(reply_deadline(&command), expected, "{command:?}");
     }
 
+    // 子が受け付ける復元の期限は、親の応答待ちより前に来る（1つの段が長引いた分までは保証しない）。
+    #[test]
+    fn every_accepted_restore_deadline_comes_before_the_host_gives_up() {
+        assert!(Duration::from_millis(crate::audio_engine::restoration::MAX_BUDGET_MS) < B);
+    }
+
     // T5：代表の命令で、A 10秒・B 30秒・C 録音の時間＋10秒。
     #[test]
     fn t5_representative_commands_get_their_class_deadline() {

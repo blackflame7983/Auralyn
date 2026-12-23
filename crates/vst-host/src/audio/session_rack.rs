@@ -692,3 +692,62 @@ mod revision_tests {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+mod restore_budget_tests {
+    use super::tests::with_host;
+    use super::*;
+    use crate::audio_engine::restoration::unix_ms;
+
+    /// 親が送る復元の期限が、今から何ミリ秒後か。
+    fn sent_budget(
+        restore: fn(
+            &mut AudioHost,
+            crate::ipc::RestorePluginRequest,
+        ) -> Result<crate::ipc::RestoredPlugin>,
+    ) -> u64 {
+        let mut sent = 0;
+        with_host(
+            |command| match command {
+                IpcCommand::RestorePlugin { operation_id, .. } => IpcResponse::PluginRestored {
+                    operation_id,
+                    plugin: crate::ipc::RestoredPlugin {
+                        id: "id".into(),
+                        name: "Mock".into(),
+                        prepared: false,
+                        class_id: None,
+                        legacy_class_ambiguous: false,
+                        channel_layout: crate::ipc::ChannelLayout::Stereo,
+                    },
+                },
+                other => panic!("復元以外は送らない: {other:?}"),
+            },
+            |host, calls| {
+                let request = crate::ipc::RestorePluginRequest {
+                    path: "mock.vst3".into(),
+                    state: None,
+                    bypassed: false,
+                    muted: false,
+                    gain: 1.,
+                    class_id: None,
+                };
+                let before = unix_ms();
+                restore(host, request).unwrap();
+                let calls = calls.lock().unwrap();
+                let [IpcCommand::RestorePlugin { expires_at_ms, .. }] = calls.as_slice() else {
+                    panic!("復元を1回だけ送る: {calls:?}")
+                };
+                sent = expires_at_ms - before;
+            },
+        );
+        sent
+    }
+
+    #[test]
+    fn a_slow_vst_gets_more_time_only_at_startup() {
+        // 8.5秒かかる VST を、起動時の復元で捨てない。
+        assert!(sent_budget(AudioHost::restore_plugin_at_startup) >= 15_000);
+        // 再生中にも使う読み直しは、停止と緊急ミュートを長く待たせない。
+        assert!(sent_budget(AudioHost::restore_plugin) < 10_000);
+    }
+}
