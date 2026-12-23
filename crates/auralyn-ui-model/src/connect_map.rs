@@ -846,7 +846,7 @@ mod tests {
             muted: false,
             output_gain_zero: false,
             compare_bypassed: false,
-            active_vst_count: 1,
+            active_vst_count: Some(1),
             input_signal: InputSignalState::Present,
             sample_rate_hz: Some(48_000),
             pass_through_answer: None,
@@ -1063,14 +1063,23 @@ mod tests {
 
     #[test]
     fn a_rack_still_loading_is_not_counted_as_zero() {
-        let eval = evaluate_active_route(&sample_snapshot(), &base_active_input());
-        let mut ctx = base_ctx();
-        ctx.active_vst_count = None;
-        let map = build_connection_map(&eval, &ctx);
-        assert_eq!(map.nodes[2].detail, MapNodeDetail::EngineVstLoading);
-        ctx.active_vst_count = Some(0);
-        let map = build_connection_map(&eval, &ctx);
-        assert_eq!(map.nodes[2].detail, MapNodeDetail::EngineVstCount(0));
+        // 画面と同じく、診断と段の文に同じ数を渡す。
+        let engine = |count| {
+            let mut active = base_active_input();
+            active.active_vst_count = count;
+            let mut ctx = base_ctx();
+            ctx.active_vst_count = count;
+            let eval = evaluate_active_route(&sample_snapshot(), &active);
+            build_connection_map(&eval, &ctx).nodes[2].clone()
+        };
+        let loading = engine(None);
+        assert_eq!(loading.detail, MapNodeDetail::EngineVstLoading);
+        assert_eq!(loading.health, HealthStatus::Ok);
+        assert_eq!(loading.confidence, Confidence::Unverified);
+        let empty = engine(Some(0));
+        assert_eq!(empty.detail, MapNodeDetail::EngineVstCount(0));
+        assert_eq!(empty.health, HealthStatus::ActionNeeded);
+        assert_eq!(empty.confidence, Confidence::Verified);
     }
 
     #[test]
@@ -1088,7 +1097,7 @@ mod tests {
             muted: false,
             output_gain_zero: false,
             compare_bypassed: false,
-            active_vst_count: 0,
+            active_vst_count: Some(0),
             input_signal: InputSignalState::Silent,
             sample_rate_hz: None,
             pass_through_answer: None,

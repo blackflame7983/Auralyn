@@ -3081,7 +3081,7 @@ impl MainView {
             muted: self.muted,
             output_gain_zero,
             compare_bypassed,
-            active_vst_count: active_vst_count.unwrap_or_default(),
+            active_vst_count,
             // 5 秒以上の無音継続（SOURCE_HINT_AFTER）成立前は無音異常にしない。
             input_signal: if running {
                 self.input_signal()
