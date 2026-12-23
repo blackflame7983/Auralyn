@@ -61,8 +61,8 @@ ASIOマイク、通常の機器入力、既存のSRC・回復処理は維持し�
 
 - [実Engineのプロセス入力](../../scripts/verify_process_engine_input.py)
 - [実Engineのケーブル入力](../../scripts/verify_process_audio_engine.py)
-- [実Tauriのアプリ選択・保存](../scripts/verify-process-input-native.mjs)
-- [ブラウザのアプリ入力操作](../e2e/browser/process-input.spec.ts)
+- 実Tauriのアプリ選択・保存（`scripts/verify-process-input-native.mjs`）
+- ブラウザのアプリ入力操作（`e2e/browser/process-input.spec.ts`）
 - [Chrome・VLCと実VSTの連続試験](../../scripts/verify_process_app_soak.py)
 - [専用アプリの試聴手順](PROCESS_LOOPBACK_AUDITION.md)
 

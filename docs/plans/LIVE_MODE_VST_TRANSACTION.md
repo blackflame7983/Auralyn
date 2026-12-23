@@ -10,11 +10,11 @@
 
 ## 実装前に確認した不足
 
-- [`audio/live_modes.rs`](../../src-tauri/src/audio/live_modes.rs) の `AudioHost::live_modes` は選択・意図・世代を扱い、[`shortcuts.rs`](../../src-tauri/src/shortcuts.rs) のホットキーもここへ入る。OBS のモード連動は [`useLiveSceneRouting.ts`](../../src/hooks/useLiveSceneRouting.ts) から同じ Host コマンドへ入る。一方 `sync_live_modes` は Engine に直接モード復元を送るため、再起動・再同期も新契約に合わせる必要がある。
-- [`audio_engine/live_modes.rs`](../../src-tauri/src/audio_engine/live_modes.rs) の定義は内蔵設定のみで未知フィールドを拒否し、`queued`・`transitioning`・`settled` は内蔵処理の状態である。現状の `settled` は VST の適用完了を意味しない。保存形式・IPC・旧データ互換性と状態表示の変更が必要。
-- [`profile.rs`](../../src-tauri/src/profile.rs) の既存適用は機器・NR・内蔵処理も扱い、空の `plugins` はラック変更なしである。[`profile/plugin_chain.rs`](../../src-tauri/src/profile/plugin_chain.rs) は復元失敗を欠落として記録して先へ進む。これは部分適用の報告には使えるが、一体切替の全件成功保証ではない。バックアップには呼び出し元から渡された状態を使う。
-- [`audio/session_rack.rs`](../../src-tauri/src/audio/session_rack.rs) の Begin は空ラックの復元向けで、ゲインも設定する。[`audio_engine/core/session_rack.rs`](../../src-tauri/src/audio_engine/core/session_rack.rs) のラック情報には VST 内部 state がない。復旧には全インスタンスの state を取得し、取得前後のラック revision と順序を照合する必要がある。
-- [`audio_engine/core.rs`](../../src-tauri/src/audio_engine/core.rs) の `SetGlobalMute` 成功応答は、音声コールバックへの通知をキューした時点で返る。実際に無音へ反映済みの確認ではない。出力キューや分岐経路に残る音も含め、切替前後の世代を隔離する仕組みと確認が要る。
+- [`audio/live_modes.rs`](../../crates/vst-host/src/audio/live_modes.rs) の `AudioHost::live_modes` は選択・意図・世代を扱い、`shortcuts.rs` のホットキーもここへ入る。OBS のモード連動は `useLiveSceneRouting.ts` から同じ Host コマンドへ入る。一方 `sync_live_modes` は Engine に直接モード復元を送るため、再起動・再同期も新契約に合わせる必要がある。
+- [`audio_engine/live_modes.rs`](../../crates/vst-host/src/audio_engine/live_modes.rs) の定義は内蔵設定のみで未知フィールドを拒否し、`queued`・`transitioning`・`settled` は内蔵処理の状態である。現状の `settled` は VST の適用完了を意味しない。保存形式・IPC・旧データ互換性と状態表示の変更が必要。
+- [`profile.rs`](../../crates/vst-host/src/profile.rs) の既存適用は機器・NR・内蔵処理も扱い、空の `plugins` はラック変更なしである。[`profile/plugin_chain.rs`](../../crates/vst-host/src/profile/plugin_chain.rs) は復元失敗を欠落として記録して先へ進む。これは部分適用の報告には使えるが、一体切替の全件成功保証ではない。バックアップには呼び出し元から渡された状態を使う。
+- [`audio/session_rack.rs`](../../crates/vst-host/src/audio/session_rack.rs) の Begin は空ラックの復元向けで、ゲインも設定する。[`audio_engine/core/session_rack.rs`](../../crates/vst-host/src/audio_engine/core/session_rack.rs) のラック情報には VST 内部 state がない。復旧には全インスタンスの state を取得し、取得前後のラック revision と順序を照合する必要がある。
+- [`audio_engine/core.rs`](../../crates/vst-host/src/audio_engine/core.rs) の `SetGlobalMute` 成功応答は、音声コールバックへの通知をキューした時点で返る。実際に無音へ反映済みの確認ではない。出力キューや分岐経路に残る音も含め、切替前後の世代を隔離する仕組みと確認が要る。
 - 現行の本番保護はラック置換を拒否する。復元予約は他操作を制限するが、一体切替の安全性や完了を保証しない。長時間 Host の mutex を保持すると停止・緊急ミュート・状態取得も待たせるため、それだけを排他制御に使わない。
 
 ## 実装した契約と受入条件

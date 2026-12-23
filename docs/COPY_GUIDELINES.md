@@ -3,7 +3,7 @@
 **目的**: UI・LP・ドキュメントの表現を実際の性能に合わせ、「期待外れ」による失望と低評価を防ぐ。
 **対象**: 日本語のユーザー向けコピー（アプリ UI、ランディングページ仕様、ストア説明など）。
 
-本ガイドラインは `docs/CODING_GUIDELINES.md` の日本語 UX 指針と、`docs/PROPOSALS_AI_NOISE_HOST.md` のノイズ機能注意文方針を統合・昇格したものです。
+本ガイドラインは `docs/CODING_GUIDELINES.md` の日本語 UX 指針と、`docs/archive/PROPOSALS_AI_NOISE_HOST.md` のノイズ機能注意文方針を統合・昇格したものです。
 
 ---
 
@@ -31,7 +31,7 @@
 - **効きにくい対象**: 周囲の会話・BGM・突発音（**完全には消えません**）
 - Krisp や NVIDIA Broadcast と同等の分離性能ではないことを暗に示す（誇張しない）
 
-`PROPOSALS_AI_NOISE_HOST.md` より:
+`archive/PROPOSALS_AI_NOISE_HOST.md` より:
 
 > BGM や周囲会話を完全に消すものではない
 

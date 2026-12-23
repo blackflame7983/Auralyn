@@ -97,9 +97,9 @@ Chromeの今回の取り直しには`--chrome-media-kind audio-element --rate 48
 probeのビルドは[段階0の記録](PROCESS_LOOPBACK_STAGE0.md)、Engineは[ビルド手順](../BUILD_GUIDE.md)に従う。
 未使用・非既定の原音用デバイスだけを指定し、返し用出力と分ける。
 
-試聴環境の作成は[scripts/prepare-process-input-audition.mjs](../scripts/prepare-process-input-audition.mjs)。
+試聴環境の作成は`scripts/prepare-process-input-audition.mjs`。
 `CARGO_TARGET_DIR`で指定した場所のビルド済みEngineを複写し、Host・scanner・埋込みフロントをビルドする。
-実UIの確認は[scripts/verify-process-input-audition.mjs](../scripts/verify-process-input-audition.mjs)に専用環境とMCP CLIのパスを渡す。
+実UIの確認は`scripts/verify-process-input-audition.mjs`に専用環境とMCP CLIのパスを渡す。
 `--exercise-sources`は所有するChromeとVLCが上記の別出力先で再生中の場合に限り使い、実際に音声処理を開始する。
 通常の自動テストには追加していない。
 

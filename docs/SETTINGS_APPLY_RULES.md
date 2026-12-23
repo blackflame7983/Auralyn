@@ -92,11 +92,11 @@ OFF時は「保存値だけ編集できる」と「編集できない」を分�
 
 ### 現行コードで確認する場所
 
-- 接続と入出力プリセット：[AudioSettingsModal.tsx](../src/components/features/AudioSettings/AudioSettingsModal.tsx)、[useAudioConnectionController.ts](../src/components/features/AudioSettings/useAudioConnectionController.ts)。
-- 分離出力と試行：[LiveOutputPanel.tsx](../src/components/features/AudioSettings/LiveOutputPanel.tsx)、[MonitorTrial.tsx](../src/components/features/AudioSettings/MonitorTrial.tsx)。
-- 即時調整・下書き・モード：[SoundSettings.tsx](../src/components/features/AudioSettings/SoundSettings.tsx)、[useSingingDraft.ts](../src/hooks/useSingingDraft.ts)、[LiveModeControls.tsx](../src/components/features/AudioSettings/LiveModeControls.tsx)。
-- OBSとキー登録：[ObsConnectionSettings.tsx](../src/components/features/AudioSettings/ObsConnectionSettings.tsx)、[ObsModeRoutingSettings.tsx](../src/components/features/AudioSettings/ObsModeRoutingSettings.tsx)、[ShortcutsPanel.tsx](../src/components/features/AudioSettings/ShortcutsPanel.tsx)。
-- 表示とシステム：[DisplayPurposeSelector.tsx](../src/components/features/AudioSettings/DisplayPurposeSelector.tsx)、[UpdatePreferences.tsx](../src/components/features/AudioSettings/UpdatePreferences.tsx)、[SystemSettings.tsx](../src/components/features/AudioSettings/SystemSettings.tsx)。
+- 接続：[connect.rs](../src-gpui/src/connect.rs)、[engine/mod.rs](../src-gpui/src/engine/mod.rs)。入出力プリセットの画面は今は無い。
+- 分離出力：[live.rs](../src-gpui/src/live.rs)。旧画面の試行（`MonitorTrial.tsx`）は移り先が無い。
+- 即時調整・モード：[sound.rs](../src-gpui/src/sound.rs)、[limiter.rs](../src-gpui/src/limiter.rs)、[modes.rs](../src-gpui/src/modes.rs)。旧画面の下書き（`useSingingDraft.ts`）は移り先が無い。
+- OBSとキー登録：[obs.rs](../src-gpui/src/obs.rs)、[obs_link.rs](../src-gpui/src/obs_link.rs)、[scenes.rs](../src-gpui/src/scenes.rs)、[hotkeys.rs](../src-gpui/src/hotkeys.rs)。
+- 表示とシステム：[settings.rs](../src-gpui/src/settings.rs)、使い道は[setup.rs](../src-gpui/src/setup.rs)。旧画面の更新方針（`UpdatePreferences.tsx`）は移り先が無い。
 - Host内の高度な設定：[audio.rs の set_engine_tuning_config](../crates/vst-host/src/audio.rs)。UIの成功通知は登録要求の完了を示し、現在稼働中のスレッド設定を測定した証拠ではない。
 
 ## 4. 成功・失敗・競合を対象ごとに示す

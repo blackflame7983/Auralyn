@@ -159,6 +159,11 @@ Copy-Item "$env:CARGO_TARGET_DIR\release\examples\crash_vst3.dll" "$bundle\Aural
 
 Auralyn の「VSTを追加」の「探すフォルダー」へ `...\target\crash-vst3` を足すと見つかる。`C:\Program Files` へは置かない。DLL は音声エンジンが読んでいる間は上書きできない（アプリを終了してから写す）。確認の結果は [ISSUE_462_ACCEPTANCE_2026-11-24.md](archive/verification/ISSUE_462_ACCEPTANCE_2026-11-24.md)。
 
+今の制限（2026-11-24 に旧画面で利用者が「作らない」と決めたもの。GPUI 版の動きはコードで確かめたが、同じ決定を続けるかは利用者に確かめていない）：
+
+- 読まなかった VST を1本ずつ選んで戻す操作は無い。読めていない VST をまとめて読み直す（`src-gpui/src/engine/slots.rs` の `reload_missing`）。
+- エンジンの制御スレッドが固まっているあいだ、画面には出さない。記録はログの `Control stall: command=… plugin_id=… module=… elapsed_ms=…` だけ。`module` は止まった位置の DLL で、VST が眠って待っているときは `ntdll.dll` になる。
+
 ### 自発的に状態が変わるVSTの確認（#465）
 
 開発用CLI `vst_state_drift` は、操作なしで生成信号をVSTへ渡し、`getState`の内容を比較する。
