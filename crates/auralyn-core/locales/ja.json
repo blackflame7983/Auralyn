@@ -715,6 +715,7 @@
   "rack.card.cancel": "キャンセル",
   "rack.card.muted": "ミュート中",
   "rack.addEffects": "VSTを追加",
+  "rack.loading": "VSTを読み込み中…",
   "rack.empty.title": "VSTはまだありません",
   "rack.empty.scope": "VSTを追加すると、ここに上から順に並び、音にかかります。",
   "obsSetup.previewFailed": "変更予定を確認できませんでした。",

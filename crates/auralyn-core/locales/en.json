@@ -715,6 +715,7 @@
   "rack.card.cancel": "Cancel",
   "rack.card.muted": "Muted",
   "rack.addEffects": "Add VST",
+  "rack.loading": "Loading VSTs…",
   "rack.empty.title": "No VSTs yet",
   "rack.empty.scope": "When you add a VST, it lines up here from the top and processes the sound.",
   "obsSetup.previewFailed": "Could not review the proposed changes.",

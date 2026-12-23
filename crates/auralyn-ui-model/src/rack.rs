@@ -23,6 +23,38 @@ pub struct ScanFailure {
     pub reason: String,
 }
 
+/// 画面に出す VST の並び。エンジンが保存した並びを読み終えて届けるまでは、空でなく「まだ読んでいない」。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rack<T> {
+    Loading,
+    Listed(Vec<T>),
+}
+
+/// 並びに枠が無い理由。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vacant {
+    Loading,
+    Empty,
+}
+
+impl<T> Rack<T> {
+    /// 届いている枠。まだ読んでいない間は空なので、「無い」と伝える前に [`Rack::vacant`] を見る。
+    pub fn slots(&self) -> &[T] {
+        match self {
+            Rack::Loading => &[],
+            Rack::Listed(slots) => slots,
+        }
+    }
+
+    /// 枠が無ければ、その理由。
+    pub fn vacant(&self) -> Option<Vacant> {
+        match self {
+            Rack::Loading => Some(Vacant::Loading),
+            Rack::Listed(slots) => slots.is_empty().then_some(Vacant::Empty),
+        }
+    }
+}
+
 /// VST を探した様子。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scan {
@@ -529,5 +561,16 @@ mod tests {
         assert_eq!(reordered(&items, 2, 0), Some(vec!["b", "a"]));
         assert_eq!(reordered(&items, 0, 2), Some(vec!["b", "a"]));
         assert_eq!(reordered(&items, 0, 0), None);
+    }
+
+    #[test]
+    fn a_rack_that_has_not_arrived_is_not_called_empty() {
+        let loading = Rack::<u8>::Loading;
+        assert_eq!(loading.vacant(), Some(Vacant::Loading));
+        assert!(loading.slots().is_empty());
+        assert_eq!(Rack::<u8>::Listed(vec![]).vacant(), Some(Vacant::Empty));
+        let listed = Rack::Listed(vec![1, 2]);
+        assert_eq!(listed.vacant(), None);
+        assert_eq!(listed.slots(), [1, 2]);
     }
 }

@@ -33,7 +33,8 @@ pub struct MapContext {
     pub muted: bool,
     pub output_gain_zero: bool,
     pub compare_bypassed: bool,
-    pub active_vst_count: usize,
+    /// 通している VST の数。並びをまだ読み終えていなければ `None`。
+    pub active_vst_count: Option<usize>,
     pub can_probe_asio: bool,
     pub can_start_pass_through: bool,
     pub pass_through_busy: bool,
@@ -91,6 +92,7 @@ pub enum MapNodeDetail {
     EngineBypassed,
     /// 有効な VST 数。
     EngineVstCount(usize),
+    EngineVstLoading,
     /// 通過確認テスト実行中（−24 dB 一時減衰中）。
     PassThroughTesting,
     /// 通過確認テストで通過確認済み。
@@ -647,7 +649,10 @@ fn build_detail(
             } else if ctx.compare_bypassed {
                 MapNodeDetail::EngineBypassed
             } else {
-                MapNodeDetail::EngineVstCount(ctx.active_vst_count)
+                ctx.active_vst_count.map_or(
+                    MapNodeDetail::EngineVstLoading,
+                    MapNodeDetail::EngineVstCount,
+                )
             }
         }
         RouteSegmentKind::OutputTarget => {
@@ -841,7 +846,7 @@ mod tests {
             muted: false,
             output_gain_zero: false,
             compare_bypassed: false,
-            active_vst_count: 1,
+            active_vst_count: Some(1),
             input_signal: InputSignalState::Present,
             sample_rate_hz: Some(48_000),
             pass_through_answer: None,
@@ -862,7 +867,7 @@ mod tests {
             muted: false,
             output_gain_zero: false,
             compare_bypassed: false,
-            active_vst_count: 1,
+            active_vst_count: Some(1),
             can_probe_asio: false,
             can_start_pass_through: true,
             pass_through_busy: false,
@@ -1057,6 +1062,27 @@ mod tests {
     }
 
     #[test]
+    fn a_rack_still_loading_is_not_counted_as_zero() {
+        // 画面と同じく、診断と段の文に同じ数を渡す。
+        let engine = |count| {
+            let mut active = base_active_input();
+            active.active_vst_count = count;
+            let mut ctx = base_ctx();
+            ctx.active_vst_count = count;
+            let eval = evaluate_active_route(&sample_snapshot(), &active);
+            build_connection_map(&eval, &ctx).nodes[2].clone()
+        };
+        let loading = engine(None);
+        assert_eq!(loading.detail, MapNodeDetail::EngineVstLoading);
+        assert_eq!(loading.health, HealthStatus::Ok);
+        assert_eq!(loading.confidence, Confidence::Unverified);
+        let empty = engine(Some(0));
+        assert_eq!(empty.detail, MapNodeDetail::EngineVstCount(0));
+        assert_eq!(empty.health, HealthStatus::ActionNeeded);
+        assert_eq!(empty.confidence, Confidence::Verified);
+    }
+
+    #[test]
     fn loading_and_failed_devices_state_do_not_misreport_unselected() {
         let snap = EnvironmentSnapshot::default();
         let active = ActiveRouteInput {
@@ -1071,7 +1097,7 @@ mod tests {
             muted: false,
             output_gain_zero: false,
             compare_bypassed: false,
-            active_vst_count: 0,
+            active_vst_count: Some(0),
             input_signal: InputSignalState::Silent,
             sample_rate_hz: None,
             pass_through_answer: None,

@@ -562,6 +562,7 @@ fn node_detail_text(lang: Lang, detail: &MapNodeDetail) -> String {
         MapNodeDetail::EngineVstCount(count) => {
             core_with(lang, keys::MUSIC_MAP_DETAIL_VST_COUNT, &[("count", count)])
         }
+        MapNodeDetail::EngineVstLoading => core(lang, keys::VST_LOADING).to_string(),
         MapNodeDetail::PassThroughTesting => {
             core(lang, keys::MUSIC_MAP_DETAIL_PASS_TESTING).to_string()
         }

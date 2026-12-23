@@ -255,7 +255,8 @@ pub struct ActiveRouteInput {
     pub muted: bool,
     pub output_gain_zero: bool,
     pub compare_bypassed: bool,
-    pub active_vst_count: usize,
+    /// 通している VST の数。並びをまだ読み終えていなければ `None`（0 件と診断しない）。
+    pub active_vst_count: Option<usize>,
     pub input_signal: InputSignalState,
     pub sample_rate_hz: Option<u32>,
     pub pass_through_answer: Option<PassThroughAnswer>,
@@ -526,7 +527,7 @@ pub fn evaluate_active_route(
         if engine_health == HealthStatus::Ok {
             engine_health = HealthStatus::ActionNeeded;
         }
-    } else if active.active_vst_count == 0 {
+    } else if active.active_vst_count == Some(0) {
         issues.push(DiagnosticIssue {
             code: DiagnosticCode::BypassedOrNoActiveVst,
             confidence: Confidence::Verified,
@@ -540,9 +541,18 @@ pub fn evaluate_active_route(
     segments.push(RouteSegment {
         kind: RouteSegmentKind::AuralynEngine,
         label: "Auralyn".to_string(),
-        confidence: Confidence::Verified,
+        // ほかに異常が無く、VST もまだ読み終えていなければ、正常とは確かめられていない。
+        confidence: if active.active_vst_count.is_none() && engine_health == HealthStatus::Ok {
+            Confidence::Unverified
+        } else {
+            Confidence::Verified
+        },
         health: engine_health,
-        detail: format!("有効 VST: {}", active.active_vst_count),
+        detail: active
+            .active_vst_count
+            .map_or("VST を読み込み中".to_string(), |count| {
+                format!("有効 VST: {count}")
+            }),
     });
 
     // 6. 出口ノード（まず端点の状態を確認し、非 ACTIVE なら古い通過回答より優先して異常とする）
@@ -1556,7 +1566,7 @@ mod tests {
                 muted: false,
                 output_gain_zero: false,
                 compare_bypassed: false,
-                active_vst_count: 0,
+                active_vst_count: Some(0),
                 input_signal: InputSignalState::Present,
                 sample_rate_hz: Some(48_000),
                 pass_through_answer: Some(PassThroughAnswer::ClearlyQuieter),
@@ -1615,7 +1625,7 @@ mod tests {
             muted: false,
             output_gain_zero: false,
             compare_bypassed: false,
-            active_vst_count: 1,
+            active_vst_count: Some(1),
             input_signal: InputSignalState::Present,
             sample_rate_hz: Some(48_000),
             pass_through_answer: None,

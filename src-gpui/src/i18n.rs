@@ -163,6 +163,7 @@ pub mod keys {
     pub const VST_SEARCH: &str = "pluginBrowser.searchPlaceholder";
     pub const VST_SCANNING: &str = "pluginBrowser.scanning";
     pub const VST_REFRESH: &str = "pluginBrowser.refresh";
+    pub const VST_LOADING: &str = "rack.loading";
     pub const VST_EMPTY: &str = "rack.empty.title";
     pub const VST_EMPTY_SCOPE: &str = "rack.empty.scope";
     pub const VST_OFF: &str = "vst.off";
@@ -1048,7 +1049,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1034] = [
+    pub static ALL: [&str; 1035] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1362,6 +1363,7 @@ pub mod keys {
         VST_SEARCH,
         VST_SCANNING,
         VST_REFRESH,
+        VST_LOADING,
         VST_EMPTY,
         VST_EMPTY_SCOPE,
         VST_OFF,
