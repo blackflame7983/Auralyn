@@ -18,7 +18,7 @@
 `.github/workflows/rustsec-audit.yml` は PR・main 更新・週次・手動で直下の `Cargo.lock` を最新の RustSec DB と照合する。ローカルでも依存更新時とリリース前に `cargo audit --file Cargo.lock` を実行する。導入と例外の扱いは [DEPENDENCY_MAINTENANCE.md](DEPENDENCY_MAINTENANCE.md) を参照する。これは署名、実機、Rustビルドの検証とは別であり、GitHub 上の実行結果と branch protection 設定は別途確認する。
 
 `.github/workflows/frontend-quality.yml` はPR、main更新、手動実行で検査を回す（名前は既存の必須チェックに合わせて残している）。
-`checks`（Windows）は Node.js 24・Python 3.12 で `npm run verify -- --full`（設定指紋・Ruff・Rust 例外台帳・検査器の試験・UI用語・制御文字・スクリプト試験）を実行する。
+`checks`（Windows）は Node.js 24・Python 3.12 で `npm run verify -- --full`（設定指紋・Ruff・Rust 例外台帳・検査器の試験・UI用語・文書のリンク・制御文字・スクリプト試験）を実行する。
 `rust`（Linux）は直下の `cargo fmt --all -- --check` と、`auralyn-core`・`auralyn-ui-model` の Clippy と試験を実行する。
 `gpui`（Windows）は `config/asio-sdk.json` で固定した ASIO SDK を `scripts/prepare-asio-sdk.cjs` で用意し（zip はキャッシュし、SHA-256 は毎回照合する）、`cargo test --locked -p auralyn-gpui` を実行する。
 `vst-host`（Windows）は同じ ASIO SDK を用意し、`cargo test --locked -p vst-host --lib --bins --tests --no-fail-fast` と、`cargo clippy --locked -p vst-host -p auralyn-gpui --all-targets -- -D warnings` を実行する。
