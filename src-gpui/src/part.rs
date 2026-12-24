@@ -1341,6 +1341,13 @@ impl LevelRow {
     }
 }
 
+/// 1行の形で、溝に残す最小の幅と、値の欄の幅。
+const MIN_TRACK: f32 = 120.;
+const VALUE_WIDTH: f32 = 64.;
+/// 溝と値を並べるのに要る幅（間は `gap_3` の 12px）。これより狭い所に置くと右へはみ出す。
+#[cfg(test)]
+pub(crate) const LEVEL_ROW_MIN: f32 = MIN_TRACK + 12. + VALUE_WIDTH;
+
 impl RenderOnce for LevelRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
@@ -1416,16 +1423,36 @@ impl RenderOnce for LevelRow {
                 .child(slider)
                 .into_any_element();
         }
+        // 名前の右に溝の最小幅が残らない幅では、名前を上の行へ回す（溝が細ると細かく動かせない。#1074）。
+        // それでも入らない幅（2列になったばかりの VST の行）では、右端の部品を下の行の右へ回す。
+        // 溝・値・右端の部品は `flex_auto`（元の幅が中身の幅）にし、名前を先に、右端の部品をあとに回す。
         div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_x_3()
             .when_some(label, |this, label| {
-                this.child(div().flex_none().text_sm().child(label))
+                this.child(div().flex_none().max_w_full().text_sm().child(label))
             })
-            .child(div().flex_1().child(slider))
-            .child(value_box.w(px(64.)).h(px(24.)).text_sm())
-            .children(trailing)
+            .child(
+                div()
+                    .flex_auto()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(div().flex_1().min_w(px(MIN_TRACK)).child(slider))
+                            .child(value_box.w(px(VALUE_WIDTH)).h(px(24.)).text_sm()),
+                    )
+                    .children(trailing.map(|trailing| div().flex_none().ml_auto().child(trailing))),
+            )
             .into_any_element()
     }
 }

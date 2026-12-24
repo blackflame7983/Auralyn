@@ -469,7 +469,7 @@
   "band.quitHelp": "窓の × では、音は止まらずにトレイへ隠れます。",
   "band.stopFailed": "Auralyn の音を止められませんでした。",
   "shell.safetyColumn": "本番中の操作",
-  "shell.compareOn": "VSTを外して比較中です（VSTオフ。ノイズ低減・声を整える機能は継続）",
+  "shell.compareOn": "VSTを一時オフ中（ノイズ低減・声を整えるはそのまま）",
   "shell.unknown": "音声の状態を確認できません",
   "shell.stopped": "音声停止中",
   "shell.unconfigured": "音声未設定",

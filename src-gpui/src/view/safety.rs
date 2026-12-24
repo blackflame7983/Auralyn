@@ -268,8 +268,6 @@ impl MainView {
                 CompareBlocker::Stopped => keys::REASON_START_AUDIO,
                 CompareBlocker::Locked => keys::REASON_LOCKED,
             });
-        // 音楽を聴くときは、比較中の下の文を音楽向けにする（ボタン名は DESIGN 2.5 に従い固定）。
-        let original = self.music && bypassed;
         div()
             .flex()
             .flex_col()
@@ -289,20 +287,17 @@ impl MainView {
                     })),
             )
             .map(|this| {
-                let text = if original {
-                    Some(keys::MUSIC_COMPARE_ON)
-                } else if bypassed {
-                    Some(keys::COMPARE_ON)
-                } else {
-                    blocker
+                // 比較中の文だけ、音楽を聴くときは音楽向けにする（ボタン名は DESIGN 2.5 に従い固定）。
+                let text = match (bypassed, self.music) {
+                    (true, true) => Some(keys::MUSIC_COMPARE_ON),
+                    (true, false) => Some(keys::COMPARE_ON),
+                    (false, _) => blocker,
                 };
-                // 文が無いときも1行分を空けておき、下のロックを動かさない。
+                // 折り返して全文を出す。文が無いときも同じ行数を空けておき、下のロックを動かさない。
                 this.child(
                     div()
-                        .min_h(px(COMPARE_NOTE_HEIGHT))
-                        .line_height(px(COMPARE_NOTE_HEIGHT))
-                        // 音楽向けの文は、全文が読めるよう折り返す。
-                        .when(!original, |this| this.truncate())
+                        .min_h(px(COMPARE_NOTE_LINE * COMPARE_NOTE_LINES))
+                        .line_height(px(COMPARE_NOTE_LINE))
                         .text_xs()
                         .text_color(color::muted())
                         .children(text.map(|key| core(lang, key))),
@@ -466,5 +461,45 @@ fn volume(level: &crate::part::Level, label: &'static str, lang: Lang) -> impl I
         .stacked()
 }
 
-/// 比較のボタンの下の文（`text_xs` の1行）の高さ。
-const COMPARE_NOTE_HEIGHT: f32 = 16.;
+/// 比較のボタンの下の文（`text_xs`）の1行の高さと、いつも空けておく行数。
+const COMPARE_NOTE_LINE: f32 = 16.;
+const COMPARE_NOTE_LINES: f32 = 2.;
+
+#[cfg(test)]
+mod tests {
+    use super::{keys, COMPARE_NOTE_LINES};
+    use crate::i18n::{core, Lang};
+    use crate::{typeface, view};
+    use gpui_kit::FontWeight;
+
+    /// 折り返した文が空けておいた行数を超えると、比較を入れるたびに下のロックが動く（#1070）。
+    #[test]
+    fn the_compare_notes_fit_the_lines_kept_for_them() {
+        /// `text_xs`（12px）と、右の列の左右の余白（`p_3`）・枠線。
+        const TEXT: f32 = 12.;
+        const EDGES: f32 = 2. * 12. + 1.;
+        let line = view::SAFETY_COLUMN_WIDTH - EDGES;
+        let width = |text: &str| typeface::width(text, TEXT, FontWeight::NORMAL);
+        for lang in [Lang::Ja, Lang::En] {
+            for key in [
+                keys::MUSIC_COMPARE_ON,
+                keys::COMPARE_ON,
+                keys::REASON_START_AUDIO,
+                keys::REASON_LOCKED,
+            ] {
+                let text = core(lang, key);
+                // 行の終わりには、次の行へ送った語（日本語は、行頭に置けない字と送った2字まで）の空きが残りうる。
+                let longest_word = match lang {
+                    Lang::Ja => 2. * TEXT,
+                    Lang::En => text.split(' ').map(width).fold(0., f32::max),
+                };
+                let room = line + (COMPARE_NOTE_LINES - 1.) * (line - longest_word);
+                assert!(
+                    width(text) <= room,
+                    "{lang:?} の「{text}」は {:.0}px で、空けた行の {room:.0}px に収まりません",
+                    width(text)
+                );
+            }
+        }
+    }
+}

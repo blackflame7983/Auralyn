@@ -280,6 +280,12 @@ pub fn candidate_title(candidate: &Candidate, favorite: bool) -> String {
     }
 }
 
+/// 候補の一覧の幅。中身（`content`）に合わせ、入力欄（`field`）より狭くせず、欄を置いた行（`row`）より広げない。
+/// 欄をまだ測っていなければ `None`（部品に任せる）。
+pub fn menu_width(content: f32, field: f32, row: f32) -> Option<f32> {
+    (field > 0.0).then(|| content.min(row).max(field))
+}
+
 /// VST ごとの音量の上限（200%）。
 pub const MAX_GAIN: f32 = 2.0;
 
@@ -301,6 +307,16 @@ pub fn silences(loaded: bool, enabled: bool, muted: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_widens_to_its_names_within_the_row() {
+        assert_eq!(menu_width(300.0, 200.0, 400.0), Some(300.0));
+        // 短い名前だけなら欄と同じ幅、長すぎる名前は行の幅で止める。
+        assert_eq!(menu_width(120.0, 200.0, 400.0), Some(200.0));
+        assert_eq!(menu_width(900.0, 200.0, 400.0), Some(400.0));
+        // 欄を測る前は部品に任せる。
+        assert_eq!(menu_width(300.0, 0.0, 0.0), None);
+    }
 
     #[test]
     fn only_a_loaded_enabled_muted_slot_silences() {

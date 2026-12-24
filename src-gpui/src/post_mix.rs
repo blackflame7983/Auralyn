@@ -8,7 +8,6 @@ use auralyn_ui_model::post_mix::{Block, PostMix};
 use auralyn_ui_model::rack::Candidate;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::select::Select;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -18,7 +17,7 @@ use crate::color;
 use crate::engine::{Command, PostAction, Slot, Witness};
 use crate::i18n::{core, keys, Lang};
 use crate::part::{card, note, Card, Fold, OnCommand};
-use crate::vst::{self, Choices, Gains, Look, Ops};
+use crate::vst::{self, Catalog, Gains, Look, Ops};
 
 const OPS: Ops = Ops {
     prefix: "post",
@@ -40,7 +39,7 @@ pub struct PostMixPanel {
     /// 最後の操作が断られた理由（次の操作が通るまで残す）。
     failed: Option<String>,
     gains: Gains,
-    catalog: Entity<Choices>,
+    catalog: Catalog,
     /// 普段は畳んでおき、配信 VST を有効にしたら開く。
     fold: Fold,
 }
@@ -53,7 +52,7 @@ impl PostMixPanel {
             read_failed: None,
             failed: None,
             gains: Gains::default(),
-            catalog: vst::new_catalog(window, cx),
+            catalog: Catalog::new(window, cx),
             fold: Fold::default(),
         }
     }
@@ -101,13 +100,13 @@ impl PostMixPanel {
     }
 
     pub fn set_catalog(
-        &self,
+        &mut self,
         candidates: &[Candidate],
         favorites: &[String],
         window: &mut Window,
         cx: &mut App,
     ) {
-        vst::fill_catalog(&self.catalog, candidates, favorites, window, cx);
+        self.catalog.fill(candidates, favorites, window, cx);
     }
 
     /// `mix_active` はオケを適用中、`audio_running` は音声が止まっていない、`scanning` は VST の候補を探している。
@@ -152,7 +151,7 @@ impl PostMixPanel {
                     cx.defer(move |cx| send(Command::PostMix(action, None), cx));
                 })
         };
-        let chosen = self.catalog.read(cx).selected_value().cloned();
+        let chosen = self.catalog.chosen(cx);
         let saved = if post.saved.is_empty() {
             core(lang, keys::POST_NONE).to_owned()
         } else {
@@ -225,35 +224,23 @@ impl PostMixPanel {
                     this.child(note(core(lang, keys::POST_NEEDS_MIX)))
                 })
                 .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div().flex_1().min_w(color::width("flex-min")).child(
-                                Select::new(&self.catalog)
-                                    .placeholder(core(lang, keys::POST_CHOOSE))
-                                    .search_placeholder(core(lang, keys::POST_CHOOSE))
-                                    .accessibility_label(core(lang, keys::POST_CHOOSE))
-                                    .disabled(scanning || audio_running),
-                            ),
-                        )
+                    self.catalog
+                        .row()
+                        .child(self.catalog.picker(
+                            core(lang, keys::POST_CHOOSE),
+                            core(lang, keys::POST_CHOOSE),
+                            scanning || audio_running,
+                        ))
                         .child({
                             let send = send.clone();
                             Button::new("post-add")
                                 .label(core(lang, keys::POST_ADD))
                                 .primary()
                                 .small()
-                                .disabled(audio_running || chosen.is_none())
-                                .on_click(move |_, _, cx| {
-                                    if let Some(candidate) = chosen.clone() {
-                                        send(
-                                            Command::PostMix(PostAction::Add(candidate), None),
-                                            cx,
-                                        );
-                                    }
-                                })
+                                .disabled(scanning || audio_running || chosen.is_none())
+                                .on_click(self.catalog.on_add(move |candidate, cx| {
+                                    send(Command::PostMix(PostAction::Add(candidate), None), cx)
+                                }))
                         })
                         .child({
                             let send = send.clone();
