@@ -5,13 +5,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use auralyn_ui_model::measurement::{Action, Measurement, Quality, State};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Checkbox};
 use crate::engine::Command;
 use crate::i18n::{core, keys, Lang};
 use crate::part::{note, with_hint, OnCommand};

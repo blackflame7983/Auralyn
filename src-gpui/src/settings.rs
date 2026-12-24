@@ -15,13 +15,13 @@ use std::sync::LazyLock;
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
 use auralyn_ui_model::settings::Section;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::switch::Switch;
+use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Switch};
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note, noted, segment, segment_of, with_hint, Fold, OnCommand};

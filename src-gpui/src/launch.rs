@@ -3,10 +3,11 @@
 use std::path::PathBuf;
 
 use auralyn_ui_model::connect::Purpose;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::control::Button;
 use crate::i18n::{core, keys, Lang};
 use crate::{color, desktop, engine, view, workspace};
 

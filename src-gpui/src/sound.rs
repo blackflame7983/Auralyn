@@ -9,12 +9,12 @@ use auralyn_ui_model::chain::{self, Guard, Reductions};
 use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::sound::{self, Change, Knob, NoiseMode, Preset, Sound};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::Switch;
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::limiter::LimiterPanel;

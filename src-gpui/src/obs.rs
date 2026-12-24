@@ -11,15 +11,15 @@ use auralyn_ui_model::obs::{
     self, Invalid, Reach, State, Target, Verdict, DEFAULT_HOST, DEFAULT_PORT, RECHECK_MS,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Checkbox, Input};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::obs_changes::Changes;
 use crate::obs_link::{ObsLink, Order, Reply, Setup, SetupDone};

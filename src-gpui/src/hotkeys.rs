@@ -6,14 +6,15 @@ use std::rc::Rc;
 
 use auralyn_ui_model::shortcuts::{self, Action, Pressed, Refusal};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::select::{SearchableVec, SelectItem, SelectState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Select};
 use crate::desktop::Desktop;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, Fold};

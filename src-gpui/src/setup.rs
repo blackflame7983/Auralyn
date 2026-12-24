@@ -4,13 +4,14 @@
 use auralyn_ui_model::connect::{self, Device};
 use auralyn_ui_model::setup::{self, Choice, Goal, MusicGuide, MusicLost, StartNeed};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::select::{SearchableVec, Select};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::select::SearchableVec;
 use gpui_kit::component::{Disableable as _, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::connect::{devices, Devices};
+use crate::control::{Button, Select};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note};
 
