@@ -71,8 +71,9 @@ impl Control {
             return self.refill_sound();
         }
         // もう次の子が動いていれば、その子に読んである枠はそのままにし、前の子に残した枠だけを読む（二重に読み込まない）。
-        self.exited.store(false, Ordering::SeqCst);
+        // 生きていると見た直後に届いた終了の印は、消さずに残す。
         if current.is_none() {
+            self.exited.store(false, Ordering::SeqCst);
             self.refilled = self.host.engine_generation();
         }
         // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
