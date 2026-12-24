@@ -215,6 +215,22 @@ mod tests {
     }
 
     #[test]
+    fn meter_fills_stand_off_the_well_in_every_theme() {
+        // メーターとゲージの塗りは、計器の溝と 3:1 以上離す（WCAG 1.4.11、#1079）。
+        for theme in Theme::ALL {
+            for fill in [
+                "aurora-green",
+                "aurora-teal",
+                "meter-warning",
+                "meter-danger",
+            ] {
+                let ratio = ratio(fill, "well", theme);
+                assert!(ratio >= 3.0, "{theme:?} {fill}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
     fn hex_colors_round_trip() {
         let color = Rgb::parse_hex("#0b6f65").unwrap();
         assert_eq!(

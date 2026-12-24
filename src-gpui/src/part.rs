@@ -678,7 +678,12 @@ pub fn gauge(amount_db: Option<f32>) -> Div {
             .bottom_0()
             .left(relative(chain::gauge_position(db)))
             .w(px(1.))
-            .bg(color::card())
+            // 塗りの上では切れ目、まだ届いていない溝の上では薄い線に見せる（どちらも 3:1 以上、#1079）。
+            .bg(if amount_db >= db {
+                color::card()
+            } else {
+                color::muted()
+            })
     }))
 }
 
@@ -824,7 +829,7 @@ pub fn segment<T: Copy + PartialEq + 'static>(
     options: &[(T, &'static str)],
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Segment {
     let options = options
         .iter()
         .map(|(value, label)| (*value, SharedString::from(core(lang, label))))
@@ -838,7 +843,7 @@ pub fn segment_of<T: Copy + PartialEq + 'static>(
     options: impl IntoIterator<Item = (T, SharedString)>,
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Segment {
     segment_when(
         id,
         options
@@ -856,7 +861,7 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
     options: impl IntoIterator<Item = (T, SharedString, bool)>,
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Segment {
     let on_pick = Rc::new(on_pick);
     let mut selected = None;
     let buttons = options
@@ -882,6 +887,7 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
         id: id.into(),
         buttons,
         selected,
+        held: false,
     }
 }
 
@@ -908,10 +914,19 @@ pub(crate) fn segment_colors(theme: &gpui_kit::component::Theme) -> [Hsla; 3] {
 /// 印の位置はボタンを描いたあとに測り（左端のボタンからの相対）、次の描画で置く。測る前（初めの1枚）は、
 /// ボタン自身の選んだ地で描く。動きを減らす設定では、印はすぐ移る。
 #[derive(IntoElement)]
-struct Segment {
+pub struct Segment {
     id: SharedString,
     buttons: Vec<Button>,
     selected: Option<usize>,
+    held: bool,
+}
+
+impl Segment {
+    /// その処理が OFF で、選んでもまだ音に効かない間。選んだ印の線を主色にしない（#784）。
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
 }
 
 impl RenderOnce for Segment {
@@ -939,6 +954,7 @@ impl RenderOnce for Segment {
         let theme = cx.theme();
         let radius = theme.radius;
         let [track, chosen, bar] = segment_colors(theme);
+        let bar = if self.held { color::muted() } else { bar };
         div()
             .on_children_prepainted(move |bounds, window, cx| {
                 // 下の層の後ろにあるボタンだけを、左端のボタンからの相対で覚える。変わったら描き直して印を合わせる。
@@ -1265,6 +1281,7 @@ impl Level {
             show,
             label: None,
             disabled: false,
+            held: false,
             trailing: None,
             stacked: false,
         }
@@ -1281,6 +1298,7 @@ pub struct LevelRow {
     show: fn(f32) -> String,
     label: Option<SharedString>,
     disabled: bool,
+    held: bool,
     trailing: Option<AnyElement>,
     stacked: bool,
 }
@@ -1294,6 +1312,12 @@ impl LevelRow {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// その処理が OFF で、値がまだ音に効かない間。塗りを主色にしない（動かせるかは変えない。#784）。
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
         self
     }
 
@@ -1319,6 +1343,7 @@ impl RenderOnce for LevelRow {
             show,
             label,
             disabled,
+            held,
             trailing,
             stacked,
         } = self;
@@ -1332,7 +1357,7 @@ impl RenderOnce for LevelRow {
                     }
                 }
             })
-            .child(slider(&level, disabled, named.clone(), cx));
+            .child(slider(&level, disabled, held, named.clone(), cx));
         let value_box = value_box(&level, lang, named.clone(), show(value), disabled, cx);
         if stacked {
             return div()
@@ -1490,7 +1515,13 @@ pub fn mute(id: impl Into<ElementId>, lang: Lang, muted: bool, what: Muting) -> 
 /// 横のスライダーに、既定の値の目印と、起点から今の値までの塗りを足す（#988）。範囲と今の値は状態から読む。
 /// 部品は左端から塗るので、その溝と塗りを透明にし、溝・塗り・目印を下に描く。起点は `slider::origin`（0 をまたぐ範囲は 0）。
 /// 目盛りは均等（部品の Linear）とする。
-fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl IntoElement {
+fn slider(
+    level: &Level,
+    disabled: bool,
+    held: bool,
+    label: SharedString,
+    cx: &App,
+) -> impl IntoElement {
     use auralyn_ui_model::slider::{fill, fraction};
     // 使える状態で描いたつまみだけが、離したことを受ける（使えないと Slider はマウスを離したことを聞かない）。
     if !disabled {
@@ -1528,7 +1559,11 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
                                 .left(relative(from))
                                 .w(relative(to - from))
                                 .rounded_full()
-                                .bg(color::primary()),
+                                .bg(if held {
+                                    color::muted()
+                                } else {
+                                    color::primary()
+                                }),
                         )
                         .child(
                             div()
