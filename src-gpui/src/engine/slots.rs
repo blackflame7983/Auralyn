@@ -83,7 +83,7 @@ impl Control {
     }
 
     /// 復旧で選んだ VST を、読み直したあとの子から外して「読めていない」枠にする。
-    /// 選ぶ前に音づくりを開くなどで、子が落ちる前の並びをもう読み直していたときに使う。
+    /// 選ぶ前に音づくりを変える・VST を足すなどで、子が落ちる前の並びをもう読み直していたときに使う。
     pub(super) fn hold_loaded(&mut self, hold: &Hold) {
         let ids: Vec<String> = self.rack.iter().map(|slot| slot.id.clone()).collect();
         for index in 0..self.rack.len() {

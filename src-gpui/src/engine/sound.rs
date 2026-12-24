@@ -54,7 +54,7 @@ impl Control {
         }
     }
 
-    /// [`Self::read_sound`] と同じく読んで送り、読めた値と、ノイズ低減の種類がまだ無い（空）かを返す。読めなければ `None`。
+    /// 変える前に読んで送り（子が落ちていたら先に読み直す。落ちた子の既定値を読まない）、読めた値と、ノイズ低減の種類がまだ無い（空）かを返す。読めなければ `None`。
     fn current_sound(&mut self) -> Option<(Sound, bool)> {
         self.recover();
         match self.host.get_engine_runtime_stats() {
