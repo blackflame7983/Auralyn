@@ -444,13 +444,9 @@ impl RenderOnce for Card {
                             .aria_level(2)
                             .aria_label(title)
                             .font_weight(FontWeight::SEMIBOLD)
-                            // 開閉させない間も、移したフォーカスを失わない。押せないので Tab では止めない。
+                            // 開閉させない間も、移したフォーカスを失わない。押せないので Tab では止めず、枠も付けない（次の Tab はここから進む）。
                             .when_some(self.held.as_ref(), |this, fold| {
                                 this.track_focus(&fold.head(cx).tab_stop(false))
-                                    .rounded(px(color::radius("control")))
-                                    .focus_visible(|style| {
-                                        focus_ring(style, color::primary(), None)
-                                    })
                             })
                             .child(title),
                     )
