@@ -269,7 +269,7 @@ impl LivePanel {
                 .gap_3()
                 // 読めなかった理由は下に、読み直しは見出しの右に出る。
                 .when(self.live.is_none() && self.failed.is_none(), |this| {
-                    this.child(note(core(lang, keys::STATE_LOADING)))
+                    this.child(crate::part::loading("live-loading", lang))
                 })
                 .when_some(verdict, |this, verdict| {
                     let (text, warn) = match verdict {

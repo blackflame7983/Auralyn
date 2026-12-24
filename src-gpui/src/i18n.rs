@@ -346,7 +346,7 @@ pub mod keys {
     pub const LIVE_SCOPE: &str = "liveOutput.scope";
     pub const LIVE_REFRESH: &str = "liveOutput.refresh";
     pub const STATE_LOADING: &str = "gpuiShell.stateLoading";
-    pub const STATE_REREAD: &str = "gpuiShell.stateReread";
+    pub const STATE_UNKNOWN: &str = "gpuiShell.stateUnknown";
     pub const LIVE_DEVICE: &str = "liveOutput.device";
     pub const LIVE_OFF: &str = "liveOutput.disabled";
     pub const LIVE_MISSING: &str = "liveOutput.missing";
@@ -1551,7 +1551,7 @@ pub mod keys {
         LIVE_SCOPE,
         LIVE_REFRESH,
         STATE_LOADING,
-        STATE_REREAD,
+        STATE_UNKNOWN,
         LIVE_DEVICE,
         LIVE_OFF,
         LIVE_MISSING,

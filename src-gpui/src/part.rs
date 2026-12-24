@@ -67,6 +67,11 @@ impl Fold {
             .clone()
     }
 
+    /// 見出しの行へフォーカスを移す（中の押した部品が、結果が届いて消えるとき）。
+    pub fn focus_head(&self, window: &mut Window, cx: &mut App) {
+        self.head(cx).focus(window, cx);
+    }
+
     /// 既定で畳む区画が、いま開いているか。
     pub fn is_open(&self) -> bool {
         self.open_or(false)
@@ -144,7 +149,8 @@ pub fn disclosure(
 /// 伸び縮みさせる（DESIGN 5.6 の「高さを動かさない」の、この部品だけの例外）。
 /// 閉じている途中に開き直すと、今の高さから折り返す（`transition` が残りの時間を縮める）。
 /// 中身の自然な高さは、開き終えて止まっている間も描くたびに測って覚え、閉じ始めの1枚目からその高さで切り取る。
-/// 動いている間だけ切り取り、開き終えたら中身をそのまま置く（中身の高さが変わってもすぐ追う）。閉じ終えたら描かない。
+/// 動いている間だけ切り取り、開き終えたら中身をそのまま置く（中身の高さが変わってもすぐ追う）。閉じ終えたら描かない
+/// （動きなしで閉じたときだけ、フォーカスを見出しへ戻すために高さ 0 で1枚描く）。
 /// 見出しとの間 `gap` は中身の上に含め、閉じ終える前に間だけが残らないようにする。動きを減らす設定では、
 /// `transition_with_status` がすぐ行き先を返すので、すぐ開く・閉じる。
 #[derive(IntoElement)]
@@ -201,7 +207,8 @@ impl RenderOnce for Unfold {
         }
         let drawn = window.use_keyed_state((self.id.clone(), "drawn"), cx, |_, _| false);
         let farewell = !self.open && !moving && *drawn.read(cx);
-        drawn.update(cx, |drawn, _| *drawn = self.open || moving);
+        // 動いて閉じたときは、動いている間に戻してある。見えない中身を Tab の順に残さないよう、閉じ終えたら描かない。
+        drawn.update(cx, |drawn, _| *drawn = self.open);
         if farewell {
             window.request_animation_frame();
         } else if !self.open && !moving {
@@ -737,23 +744,33 @@ pub fn unread(
     id: &'static str,
     lang: Lang,
     failed: Option<String>,
-    retry: impl Fn(&mut App) + 'static,
+    retry: Button,
 ) -> Div {
     let body = div().flex().flex_col().items_start().gap_2();
     match Unread::of(failed) {
-        Unread::Loading => body.child(note(core(lang, keys::STATE_LOADING))),
+        Unread::Loading => body.child(loading(id, lang)),
         Unread::Failed(message) => body
-            .child(div().text_sm().text_color(color::warning()).child(message))
-            .child(reread(id, lang, retry)),
+            .child(
+                div()
+                    .id((id, 1usize))
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .text_sm()
+                    .text_color(color::warning())
+                    .child(message),
+            )
+            .child(retry),
     }
 }
 
-/// 状態を読み直すボタン。
-pub fn reread(id: &'static str, lang: Lang, retry: impl Fn(&mut App) + 'static) -> Button {
-    Button::new(id)
-        .label(core(lang, keys::STATE_REREAD))
-        .outline()
-        .on_click(move |_, _, cx| retry(cx))
+/// まだ一度も読めていない状態を待っている間の1行。読み上げにも載せる。
+pub fn loading(id: &'static str, lang: Lang) -> impl IntoElement {
+    let text = core(lang, keys::STATE_LOADING);
+    div()
+        .id((id, 0usize))
+        .role(Role::Status)
+        .aria_label(text)
+        .child(note(text))
 }
 
 /// ボタンと、その横の1行（押せない理由、または押すと起きること）。狭い窓では下へ折り返す。

@@ -880,7 +880,7 @@ fn row(lang: Lang, name: &'static str, value: String) -> impl IntoElement {
 pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
     card(
         core(lang, keys::HELP_TROUBLE),
-        web_link("help-docs", lang, core(lang, keys::HELP_DOCS), docs::INDEX).outline(),
+        web_link("help-docs", lang, core(lang, keys::HELP_DOCS), None, docs::INDEX).outline(),
         div().flex().flex_col().gap_3().children(
             Trouble::ALL
                 .into_iter()
@@ -902,6 +902,7 @@ pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
                                 .child(doc_link(
                                     format!("help-{trouble:?}"),
                                     core(lang, keys::HELP_MORE),
+                                    Some(title),
                                     target,
                                     lang,
                                 ))
@@ -910,6 +911,7 @@ pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
                                         doc_link(
                                             format!("help-{guide:?}"),
                                             core(lang, guide_label(guide)),
+                                            None,
                                             guide.target(),
                                             lang,
                                         )
@@ -923,24 +925,36 @@ pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
 }
 
 /// 公式サイトのドキュメントを開くリンク。
-fn doc_link(id: String, label: &'static str, target: &'static str, lang: Lang) -> Button {
-    web_link(SharedString::from(id), lang, label, target).link()
+fn doc_link(
+    id: String,
+    label: &'static str,
+    about: Option<&str>,
+    target: &'static str,
+    lang: Lang,
+) -> Button {
+    web_link(SharedString::from(id), lang, label, about, target).link()
 }
 
 /// 押すとブラウザで公式サイトを開くボタン。アプリの外へ出ることを、押す前に印・ツールチップ・読み上げで伝える。
+/// `about` は、同じ `label`（「詳しく」）が並ぶときに、読み上げで行き先を見分ける名前。
 fn web_link(
     id: impl Into<ElementId>,
     lang: Lang,
     label: &'static str,
+    about: Option<&str>,
     target: impl Into<SharedString>,
 ) -> Button {
     let target = target.into();
     let opens = core(lang, keys::HELP_OPENS_BROWSER);
+    let name = match about {
+        Some(about) => format!("{label} {about} {opens}"),
+        None => format!("{label} {opens}"),
+    };
     Button::new(id)
         .label(label)
         .icon(IconName::ExternalLink)
         .tooltip(opens)
-        .accessibility_label(format!("{label} {opens}"))
+        .accessibility_label(name)
         .on_click(move |_, _, cx| cx.open_url(&docs::url(&target, lang == Lang::En)))
 }
 
@@ -1035,6 +1049,7 @@ pub fn glossary(lang: Lang, fold: Option<&Fold>) -> impl IntoElement {
                             SharedString::from(term.anchor.clone()),
                             lang,
                             core(lang, keys::HELP_MORE),
+                            Some(&term.title),
                             target,
                         )
                         .link(),
