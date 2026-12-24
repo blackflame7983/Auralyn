@@ -404,16 +404,15 @@ pub fn band(
                 .text_color(color::muted())
                 // 細い窓では切れるので、ツールチップで全部を出す。
                 .when_some(route, |this, route| {
-                    let (route, full, next) = match route {
-                        Route::Flowing(route) => (route.clone(), route, false),
+                    let (route, full) = match route {
+                        Route::Flowing(route) => (route.clone(), route),
                         Route::Next(route) => {
                             let full: SharedString =
                                 core_with(lang, keys::BAND_NEXT_ROUTE, &[("route", &route)]).into();
-                            (route, full, true)
+                            (route, full)
                         }
                     };
                     this.aria_label(full.clone())
-                        .when(next, |this| this.opacity(color::opacity("half")))
                         .child(route)
                         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 }),
@@ -496,12 +495,11 @@ fn preset_chip(preset: PresetChip, lang: Lang) -> impl IntoElement {
                     keys::PRESET_BAND_ADD
                 },
             );
+            // 外側の文字色はボタンが自分の色で上書きするので、ボタンの種類ごと注意の色にする（#1073）。
             slot.child(
-                div()
-                    .when(failed, |this| this.text_color(color::warning()))
-                    .child(
-                        button(label.into()).on_click(move |_, window, cx| on_manage(window, cx)),
-                    ),
+                button(label.into())
+                    .when(failed, |this| this.warning())
+                    .on_click(move |_, window, cx| on_manage(window, cx)),
             )
         }
         Chip::Current { .. } | Chip::Choose | Chip::Switching(_) => {
@@ -516,7 +514,8 @@ fn preset_chip(preset: PresetChip, lang: Lang) -> impl IntoElement {
             };
             let switching = matches!(chip, Chip::Switching(_));
             let items = Rc::new(items);
-            slot.when(dim, |this| this.opacity(color::opacity("half")))
+            // 半分まで薄めると名前が 4.5:1 を下回るので、`press` の段までにする（#1072）。
+            slot.when(dim, |this| this.opacity(color::opacity("press")))
                 .child(button(label.into()).dropdown_caret(true).dropdown_menu(
                     move |popup, _, _| {
                         let popup = items.iter().fold(popup, |popup, item| {

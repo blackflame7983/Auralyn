@@ -112,6 +112,7 @@ impl LimiterPanel {
         let true_peak = limit == Limit::TruePeak;
         let unread = self.peak.is_none();
         let disabled = unread || locked;
+        let off = self.enabled() != Some(true);
         let title = if true_peak {
             keys::TRUE_PEAK_TITLE
         } else {
@@ -215,7 +216,8 @@ impl LimiterPanel {
                             if unread { unknown } else { tenth },
                         )
                         .label(core(lang, keys::PEAK_CEILING))
-                        .disabled(disabled),
+                        .disabled(disabled)
+                        .held(off),
                 )
                 .child(
                     self.release
@@ -225,7 +227,8 @@ impl LimiterPanel {
                             if unread { unknown } else { whole },
                         )
                         .label(core(lang, keys::PEAK_RELEASE))
-                        .disabled(disabled),
+                        .disabled(disabled)
+                        .held(off),
                 ),
         )
         .icon(if true_peak {

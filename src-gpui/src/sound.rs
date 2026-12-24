@@ -165,7 +165,7 @@ impl SoundPage {
     }
 
     /// つまみの1行。
-    fn knob(&self, knob: Knob, lang: Lang) -> impl IntoElement {
+    fn knob(&self, knob: Knob, on: bool, lang: Lang) -> impl IntoElement {
         let (label, named, show): (&'static str, Option<&'static str>, fn(f32) -> String) =
             match knob {
                 Knob::LowCut => (keys::SINGING_LOW_CUT, None, whole),
@@ -184,6 +184,7 @@ impl SoundPage {
         self.knobs[knob as usize]
             .row(lang, name, show)
             .label(core(lang, label))
+            .held(!on)
     }
 
     /// ノイズ低減・声を整える・大きな音を抑えるの ON/OFF。まだ読めていない段は `None`（OFF と見せずに「—」）。
@@ -275,16 +276,13 @@ impl SoundPage {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(segment(
-                            "noise-mode",
-                            lang,
-                            &NOISE_MODES,
-                            current.noise_mode,
-                            {
+                        .child(
+                            segment("noise-mode", lang, &NOISE_MODES, current.noise_mode, {
                                 let set = set.clone();
                                 move |mode, _, cx| set(Change::NoiseMode(mode), cx)
-                            },
-                        ))
+                            })
+                            .held(!current.noise_on),
+                        )
                         .when(current.noise_mode.is_none(), |this| {
                             this.child(note(core(lang, keys::NOISE_MODE_FIRST)))
                         })
@@ -317,16 +315,19 @@ impl SoundPage {
                                         .child(core(lang, keys::NOISE_DETAILS)),
                                 )
                                 .child(div().text_sm().child(core(lang, keys::NOISE_ADAPTIVE)))
-                                .child(segment(
-                                    "noise-adaptive",
-                                    lang,
-                                    &ADAPTIVE_MODES,
-                                    current.noise_mode,
-                                    {
-                                        let set = set.clone();
-                                        move |mode, _, cx| set(Change::NoiseMode(mode), cx)
-                                    },
-                                ))
+                                .child(
+                                    segment(
+                                        "noise-adaptive",
+                                        lang,
+                                        &ADAPTIVE_MODES,
+                                        current.noise_mode,
+                                        {
+                                            let set = set.clone();
+                                            move |mode, _, cx| set(Change::NoiseMode(mode), cx)
+                                        },
+                                    )
+                                    .held(!current.noise_on),
+                                )
                                 .when_some(
                                     current.noise_mode.and_then(|mode| match mode {
                                         NoiseMode::Measured => Some(keys::NOISE_MEASURED_MEANS),
@@ -349,6 +350,7 @@ impl SoundPage {
                                     self.strength
                                         .row(lang, core(lang, keys::STRENGTH_NAMED), percent)
                                         .label(core(lang, keys::STRENGTH))
+                                        .held(!current.noise_on)
                                         .disabled(current.noise_mode.is_none()),
                                 )
                                 .child(
@@ -400,10 +402,13 @@ impl SoundPage {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(segment("effects-preset", lang, &PRESETS, current.preset, {
-                            let set = set.clone();
-                            move |preset, _, cx| set(Change::Preset(preset), cx)
-                        }))
+                        .child(
+                            segment("effects-preset", lang, &PRESETS, current.preset, {
+                                let set = set.clone();
+                                move |preset, _, cx| set(Change::Preset(preset), cx)
+                            })
+                            .held(!current.effects_on),
+                        )
                         .child({
                             let singing = current.preset == Some(Preset::Singing);
                             shift(
@@ -411,8 +416,9 @@ impl SoundPage {
                                 div().flex().flex_col().gap_2().map(|this| {
                                     if singing {
                                         this.children(
-                                            [Knob::LowCut, Knob::Dynamics, Knob::Brightness]
-                                                .map(|knob| self.knob(knob, lang)),
+                                            [Knob::LowCut, Knob::Dynamics, Knob::Brightness].map(
+                                                |knob| self.knob(knob, current.effects_on, lang),
+                                            ),
                                         )
                                     } else {
                                         this.child(
@@ -422,7 +428,8 @@ impl SoundPage {
                                                     core(lang, keys::EFFECTS_AMOUNT),
                                                     percent,
                                                 )
-                                                .label(core(lang, keys::EFFECTS_AMOUNT)),
+                                                .label(core(lang, keys::EFFECTS_AMOUNT))
+                                                .held(!current.effects_on),
                                         )
                                     }
                                 }),
@@ -453,7 +460,7 @@ impl SoundPage {
                         }),
                     div().flex().flex_col().gap_2().children(
                         [Knob::ReverbMix, Knob::ReverbDecay, Knob::ReverbDamping]
-                            .map(|knob| self.knob(knob, lang)),
+                            .map(|knob| self.knob(knob, current.reverb.enabled, lang)),
                     ),
                 ))
             })
@@ -476,7 +483,7 @@ impl SoundPage {
                                 set(Change::DeEsserOn(*on), cx)
                             }
                         }),
-                    self.knob(Knob::DeEsser, lang),
+                    self.knob(Knob::DeEsser, current.deesser.on, lang),
                 ))
             })
             .when(part == Part::Peak, |this| {

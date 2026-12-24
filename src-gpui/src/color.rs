@@ -69,13 +69,44 @@ fn paint_parts(kit: &mut ThemeColor, theme: Theme) {
     kit.secondary_active = tint;
     kit.list_active = tint;
     kit.link = primary;
-    kit.link_hover = primary.opacity(opacity("hover"));
-    kit.link_active = primary.opacity(opacity("press"));
+    kit.link_hover = shade(primary, token("background"), "hover", theme);
+    kit.link_active = shade(primary, token("background"), "press", theme);
     kit.slider_bar = primary;
     kit.progress_bar = primary;
-    kit.switch = token("input").opacity(opacity("half"));
+    // 明るい地では、つまみをカードの白、OFF の溝を濃い灰色にする（黒いつまみは ON に見える、#984）。
     // 暗い地では、地と同じ色のつまみが OFF の溝に沈むので、文字の色にする。
-    kit.switch_thumb = token("foreground");
+    (kit.switch, kit.switch_thumb) = match theme {
+        Theme::Light => (token("input"), token("card")),
+        Theme::Dark | Theme::Gaming => {
+            (token("input").opacity(opacity("half")), token("foreground"))
+        }
+    };
+    // 塗りのボタン。載せる・押すで地へ薄めると、明るい地では字が読めなくなるので、字から離れる側へ寄せる（#1097）。
+    for (fill, text, hover, active, color, on) in [
+        (
+            &mut kit.button_primary,
+            &mut kit.button_primary_foreground,
+            &mut kit.button_primary_hover,
+            &mut kit.button_primary_active,
+            primary,
+            token("primary-foreground"),
+        ),
+        (
+            &mut kit.button_danger,
+            &mut kit.button_danger_foreground,
+            &mut kit.button_danger_hover,
+            &mut kit.button_danger_active,
+            destructive,
+            token("destructive-foreground"),
+        ),
+    ] {
+        *fill = color;
+        *text = on;
+        *hover = shade(color, on, "hover", theme);
+        *active = shade(color, on, "press", theme);
+    }
+    // 枠線のボタンとアイコンは、この色を字に使い、地へは部品が薄めて塗る（ふだん 0.1、載せる 0.2、押す 0.4 倍）。
+    // 危険は、塗り専用の `destructive` だと暗い地で読めないので、文字用の色を渡す。
     for (fill, text, hover, active, color, on) in [
         (
             &mut kit.primary,
@@ -86,28 +117,12 @@ fn paint_parts(kit: &mut ThemeColor, theme: Theme) {
             token("primary-foreground"),
         ),
         (
-            &mut kit.button_primary,
-            &mut kit.button_primary_foreground,
-            &mut kit.button_primary_hover,
-            &mut kit.button_primary_active,
-            primary,
-            token("primary-foreground"),
-        ),
-        (
             &mut kit.danger,
             &mut kit.danger_foreground,
             &mut kit.danger_hover,
             &mut kit.danger_active,
-            destructive,
-            token("destructive-foreground"),
-        ),
-        (
-            &mut kit.button_danger,
-            &mut kit.button_danger_foreground,
-            &mut kit.button_danger_hover,
-            &mut kit.button_danger_active,
-            destructive,
-            token("destructive-foreground"),
+            token("destructive-text"),
+            token("background"),
         ),
         (
             &mut kit.warning,
@@ -137,8 +152,20 @@ fn paint_parts(kit: &mut ThemeColor, theme: Theme) {
         *fill = color;
         *text = on;
         *hover = color.opacity(opacity("hover"));
-        *active = color.opacity(opacity("press"));
+        // 部品は押す間を2倍濃く塗る。字が読めるよう、半分にして載せたときと同じ濃さにそろえる。
+        *active = color.opacity(opacity("hover") / 2.);
     }
+}
+
+/// `color` を、隣り合う色 `beside`（塗りなら字、リンクなら地）から離れる側へ `step` の段だけ寄せた、透けない色。
+fn shade(color: Hsla, beside: Hsla, step: &str, theme: Theme) -> Hsla {
+    let [text, ground] = ["foreground", "background"].map(|name| token_in(name, theme));
+    let away = if (text.l - beside.l).abs() > (ground.l - beside.l).abs() {
+        text
+    } else {
+        ground
+    };
+    away.blend(color.opacity(opacity(step)))
 }
 
 fn token(name: &str) -> Hsla {
@@ -327,8 +354,103 @@ mod tests {
             let [track, chosen, bar] = crate::part::segment_colors(&kit);
             let track = super::token_in("card", theme).blend(track);
             let chosen = track.blend(chosen);
+            // OFF の項目では、線を `muted-foreground` にする（`Segment::held`）。
+            let held = super::token_in("muted-foreground", theme);
             for (name, under) in [("track", track), ("chosen", chosen)] {
-                let ratio = contrast(bar, under);
+                for bar in [bar, held] {
+                    let ratio = contrast(bar, under);
+                    assert!(ratio >= 3.0, "{theme:?} {name}: {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn button_text_reads_in_every_state_and_theme() {
+        // 字は、ふだん・載せる・押すのどれでも 4.5:1 以上にする（WCAG 1.4.3、#1097・#1073・#1072）。
+        for theme in Theme::ALL {
+            let mut kit = gpui_kit::component::ThemeColor::default();
+            super::paint_parts(&mut kit, theme);
+            let check = |name: &str, text: Hsla, under: Hsla| {
+                assert_eq!([text.a, under.a], [1.0; 2], "{theme:?} {name}: 透けている");
+                let ratio = contrast(text, under);
+                assert!(ratio >= 4.5, "{theme:?} {name}: {ratio:.2}");
+            };
+            for fill in [
+                kit.button_primary,
+                kit.button_primary_hover,
+                kit.button_primary_active,
+            ] {
+                check("primary", kit.button_primary_foreground, fill);
+            }
+            for fill in [
+                kit.button_danger,
+                kit.button_danger_hover,
+                kit.button_danger_active,
+            ] {
+                check("danger", kit.button_danger_foreground, fill);
+            }
+            for surface in ["card", "background", "popover"] {
+                let surface = super::token_in(surface, theme);
+                // 枠線のボタンの地の濃さは、gpui-component 0.11.0 の `outline_background` と同じ。
+                for (name, text, washes) in [
+                    (
+                        "outline danger",
+                        kit.danger,
+                        [kit.danger, kit.danger_hover, kit.danger_active],
+                    ),
+                    (
+                        "outline warning",
+                        kit.warning,
+                        [kit.warning, kit.warning_hover, kit.warning_active],
+                    ),
+                ] {
+                    for (wash, strength) in washes.into_iter().zip([0.1, 0.2, 0.4]) {
+                        check(name, text, surface.blend(wash.opacity(strength)));
+                    }
+                }
+                for link in [kit.link, kit.link_hover, kit.link_active] {
+                    check("link", link, surface);
+                }
+                check("note", super::token_in("muted-foreground", theme), surface);
+            }
+        }
+    }
+
+    #[test]
+    fn the_switch_thumb_stands_off_its_track() {
+        for theme in Theme::ALL {
+            let mut kit = gpui_kit::component::ThemeColor::default();
+            super::paint_parts(&mut kit, theme);
+            for surface in ["card", "background"] {
+                let surface = super::token_in(surface, theme);
+                let off = surface.blend(kit.switch);
+                let ratio = contrast(kit.switch_thumb, off);
+                assert!(ratio >= 3.0, "{theme:?} off: {ratio:.2}");
+                if theme == Theme::Light {
+                    // 白いつまみは溝の濃さだけで見えるので、溝も面から 3:1 以上離す（#984）。
+                    for (name, a, b) in [
+                        ("track", off, surface),
+                        ("on", kit.switch_thumb, kit.primary),
+                    ] {
+                        let ratio = contrast(a, b);
+                        assert!(ratio >= 3.0, "{theme:?} {name}: {ratio:.2}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gauge_ticks_and_held_fills_stand_off_in_every_theme() {
+        for theme in Theme::ALL {
+            let token = |name: &str| super::token_in(name, theme);
+            for (name, a, b) in [
+                ("tick on the well", "muted-foreground", "well"),
+                ("tick on the fill", "card", "aurora-teal"),
+                ("held slider", "muted-foreground", "muted"),
+            ] {
+                let ratio = contrast(token(a), token(b));
                 assert!(ratio >= 3.0, "{theme:?} {name}: {ratio:.2}");
             }
         }

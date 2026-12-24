@@ -110,6 +110,24 @@ fn the_emergency_mute_sets_its_text_color_once() {
     assert!(body.contains("(color::emergency_ink(), color::emergency_ink())"));
 }
 
+/// 帯の文字を半分に薄めない（#1072）。薄めてよいのは、読ませない経過時間の印だけ。
+/// 切り替えに失敗した札は、外側の文字色でなくボタンの種類で注意の色にする（#1073）。
+#[test]
+fn the_band_keeps_its_text_readable() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell.rs");
+    let text = fs::read_to_string(path).expect("shell.rs を読めません");
+    let (_, rest) = text
+        .split_once(".id(\"band-route\")")
+        .expect("経路がありません");
+    let (route, _) = rest.split_once("}),").expect("経路の終わりがありません");
+    assert!(
+        !route.contains("opacity("),
+        "経路の文字を薄めないでください"
+    );
+    assert_eq!(text.matches("opacity(\"half\")").count(), 1);
+    assert!(text.contains(".when(failed, |this| this.warning())"));
+}
+
 /// 量を変える操作は `part::Level` だけが作る。数を打つ欄・ダブルクリックで既定へ戻す・
 /// 動かしている間はエンジンの値でつまみを動かさない、を画面ごとに作り分けない（G4、#1014）。
 #[test]
