@@ -564,6 +564,7 @@ pub fn status_label(phase: Phase, lang: Lang) -> &'static str {
         match phase {
             Phase::Unconfigured => keys::STATUS_UNCONFIGURED,
             Phase::Stopped => keys::STATUS_STOPPED,
+            Phase::Launching => keys::LAUNCHING,
             Phase::Starting => keys::STARTING,
             Phase::Running => keys::STATUS_RUNNING,
             Phase::Stopping => keys::STOPPING,
@@ -599,6 +600,7 @@ fn button_label(phase: Phase, lang: Lang) -> &'static str {
         lang,
         match phase {
             Phase::Unconfigured | Phase::Stopped => keys::START,
+            Phase::Launching => keys::LAUNCHING,
             Phase::Starting => keys::STARTING,
             Phase::Running => keys::STOP_SHORT,
             Phase::Stopping => keys::STOPPING,
