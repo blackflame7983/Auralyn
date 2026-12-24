@@ -54,11 +54,26 @@ impl Control {
         }
     }
 
+    /// 音づくりを含む統計を読む。子がいないと、ホストは初期値を成功として返すので `None` にする（#1103）。
+    /// 動いている子は、ノイズ低減の種類を必ず名前で返す。
+    pub(super) fn engine_stats(
+        &mut self,
+    ) -> anyhow::Result<Option<vst_host_lib::audio::EngineRuntimeStats>> {
+        let stats = self.host.get_engine_runtime_stats()?;
+        Ok((!stats.noise_reduction_mode.is_empty()).then_some(stats))
+    }
+
     /// 変える前に読んで送り（子が落ちていたら先に読み直す。落ちた子の既定値を読まない）、読めた値と、ノイズ低減の種類がまだ無い（空）かを返す。読めなければ `None`。
     fn current_sound(&mut self) -> Option<(Sound, bool)> {
         self.recover();
-        match self.host.get_engine_runtime_stats() {
-            Ok(stats) => {
+        match self.engine_stats().map(|stats| (stats, self.sound)) {
+            // 子がいなければ、最後に読めた値を初期値で上書きしない。
+            Ok((None, Some(last))) => {
+                let _ = self.notices.send(Notice::Sound(last));
+                Some((last, last.noise_mode.is_none()))
+            }
+            Ok((stats, _)) => {
+                let stats = stats.unwrap_or_default();
                 let (singing, reverb, deesser) = self.builtin_values();
                 let sound = Sound {
                     noise_on: stats.noise_reduction_enabled,
