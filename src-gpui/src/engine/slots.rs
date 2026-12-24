@@ -145,6 +145,11 @@ impl Control {
         slot.loaded && !self.child_gone() && slot.child == self.host.engine_generation()
     }
 
+    /// この枠を読んだ子は、落ちたと分かっている。
+    fn buried(&self, slot: &Slot) -> bool {
+        slot.child == NO_CHILD || (slot.child > 0 && self.dead.load(Ordering::SeqCst) >= slot.child)
+    }
+
     /// 世代の分からない終了（期限切れなど）は、次の子に読む前に、読んである枠を「前の子のもの」にして片づける。
     /// 印を残したまま次の子に読むと、その枠まで読み直して二重になる。
     fn settle_exit(&mut self) {
@@ -346,14 +351,13 @@ impl Control {
         if self.child_gone() {
             return Ok(());
         }
-        // 前の子に残した枠は、今の子は持っていないので聞かない。途中で子が替わったら、聞いた枠の失敗として扱う。
-        let asked: Vec<bool> = self.rack.iter().map(|slot| self.lives(slot)).collect();
         let mut taken = Vec::new();
-        for (index, asked) in asked.into_iter().enumerate() {
+        for index in 0..self.rack.len() {
             // 問い合わせは VST ごとに待つので、合間に緊急ミュートを効かせる。
             self.apply_urgent_mute();
             let slot = &self.rack[index];
-            if keeps_saved_state(slot.loaded) || !asked {
+            // 落ちた子に読んであった枠も、次の子は持っていないので同じ。
+            if keeps_saved_state(slot.loaded) || self.buried(slot) {
                 continue;
             }
             match query(&mut self.host, &slot.id) {
