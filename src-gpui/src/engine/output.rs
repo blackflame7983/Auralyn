@@ -180,7 +180,7 @@ impl Control {
         self.levels.muted = true;
         self.levels_dirty = true;
         // 落ちた子には送らない（送ると子を起こす）。同じ要求の `SetMute(true)` が順番どおりに届く。
-        if !self.exited.load(Ordering::SeqCst) {
+        if !self.child_gone() {
             if let Err(e) = self.host.set_global_mute(true) {
                 log::warn!("緊急ミュートを反映できません: {e}");
             }

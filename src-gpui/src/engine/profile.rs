@@ -443,8 +443,12 @@ impl Control {
                 self.apply_sound(sound, None);
             }
         }
-        let child = self.host.engine_generation();
-        let whole = self.sound_held == sound::Held::By(child);
+        let began = Began {
+            child: self.host.engine_generation(),
+            whole: self.sound_held == sound::Held::By(self.host.engine_generation()),
+            dead: self.dead.load(Ordering::SeqCst),
+            exits: self.exits,
+        };
         if let Some(nc) = &profile.noise_control {
             self.host.set_noise_control_config(
                 nc.enabled,
@@ -456,7 +460,7 @@ impl Control {
         if self.running_config().is_some() {
             let applying = self.switch_live(name, profile)?;
             if matches!(applying, Applying::Done) {
-                self.ensure_child(whole.then_some(child))?;
+                self.ensure_child(&began)?;
             }
             return Ok(applying);
         }
@@ -473,16 +477,20 @@ impl Control {
         if profile.includes_plugin_category() {
             self.replace_rack(profile.plugins)?;
         }
-        self.ensure_child(whole.then_some(child))?;
+        self.ensure_child(&began)?;
         Ok(Applying::Done)
     }
 
-    /// 途中で子が落ちた・かけ始めに音づくりがそろっていた子（`child`）が替わったら、
+    /// 途中で子が落ちた・かけ始めに音づくりがそろっていた子が替わったら、
     /// このあとかける前の音づくりを送り直すので、かけ終えたことにしない。
-    fn ensure_child(&self, child: Option<u64>) -> anyhow::Result<()> {
+    /// かけ始めより前の子の遅れた終了は、失敗にしない。
+    fn ensure_child(&self, began: &Began) -> anyhow::Result<()> {
+        let dead = self.dead.load(Ordering::SeqCst);
+        let died = self.exited.load(Ordering::SeqCst)
+            || self.exits != began.exits
+            || (dead > began.dead && dead >= began.child);
         anyhow::ensure!(
-            !self.exited.load(Ordering::SeqCst)
-                && child.is_none_or(|child| child == self.host.engine_generation()),
+            !died && (!began.whole || began.child == self.host.engine_generation()),
             "適用の途中で音声エンジンが止まりました。もう一度適用してください"
         );
         Ok(())
@@ -544,7 +552,8 @@ impl Control {
     /// エンジンの並びをそのまま画面の並びにする。中の設定は取り直して保存する。
     /// 子プロセスが終了しているとき（`present: false`）は空の一覧が返るため、保存済みの並びを消さない。
     fn reread_rack(&mut self) {
-        if self.exited.load(Ordering::SeqCst) {
+        // 子が替わっていたら、次の子の空の並びで上書きしない。
+        if self.child_gone() || self.needs_refill() {
             return;
         }
         match self.host.session_rack(SessionRackRequest::Snapshot) {
@@ -552,7 +561,8 @@ impl Control {
                 present, plugins, ..
             }) => {
                 if apply_rack_snapshot(&mut self.rack, &mut self.renamed, present, plugins) {
-                    self.hold_rack();
+                    let child = self.host.engine_generation();
+                    self.rack.iter_mut().for_each(|slot| slot.child = child);
                     self.send_rack();
                     self.save(true);
                 }
@@ -595,6 +605,15 @@ impl Control {
     }
 }
 
+/// 構成をかけ始めたときの子。
+struct Began {
+    child: u64,
+    /// 音づくりを全部持っていた。
+    whole: bool,
+    dead: u64,
+    exits: u64,
+}
+
 /// 構成をかけた結果。`Later` は VST の入れ替えをホストが進めていて、終わったら `settle_profile` が知らせる。
 pub(super) enum Applying {
     Done,
@@ -628,6 +647,7 @@ fn apply_rack_snapshot(
             muted: plugin.muted,
             gain: plugin.gain,
             loaded: true,
+            child: 0,
             path: plugin.path,
             class_id: plugin.class_id,
             state: None,
@@ -942,6 +962,7 @@ mod tests {
             muted: false,
             gain: 0.5,
             loaded: true,
+            child: 0,
             path: "C:/VST3/Nova.vst3".into(),
             class_id: None,
             state: Some("kept".into()),

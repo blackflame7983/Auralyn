@@ -584,11 +584,16 @@ pub struct Slot {
     pub gain: f32,
     /// 保存にはあるが、子に読めていない（ファイルが無いなど）。画面では削除だけができる。
     pub loaded: bool,
+    /// 読んだ子の世代（`loaded` のときだけ意味がある）。
+    child: u64,
     path: String,
     class_id: Option<String>,
     /// 最後に保存した VST の中の設定。子が落ちたあとの読み直しに使う。
     state: Option<String>,
 }
+
+/// もういない子に読んだ枠の `Slot::child`。
+const NO_CHILD: u64 = u64::MAX;
 
 impl Slot {
     /// VST のファイルの場所（画面に出す）。
@@ -811,8 +816,8 @@ impl Engine {
         let listener_notices = notice_tx.clone();
         let exited = Arc::new(AtomicBool::new(false));
         let listener_exited = exited.clone();
-        let rack_child = Arc::new(AtomicU64::new(0));
-        let listener_rack_child = rack_child.clone();
+        let dead = Arc::new(AtomicU64::new(0));
+        let listener_dead = dead.clone();
         let urgent_mute = Arc::new(AtomicBool::new(false));
         let control_urgent_mute = urgent_mute.clone();
         let saved = workspace.clone();
@@ -827,7 +832,7 @@ impl Engine {
                     levels: listener_levels,
                     notices: listener_notices,
                     exited: listener_exited,
-                    rack_child: listener_rack_child,
+                    dead: listener_dead,
                     exited_generation,
                     commands: listener_commands,
                     editor_states: editor_states.clone(),
@@ -835,7 +840,7 @@ impl Engine {
                 let mut control =
                     Control::new(host, root, &saved, notice_tx, exited, control_urgent_mute);
                 control.editor_states = editor_states;
-                control.rack_child = rack_child;
+                control.dead = dead;
                 control.run(command_rx);
             })
             .expect("制御のスレッドを起動できません");
@@ -881,10 +886,10 @@ impl Engine {
 struct Sink {
     levels: Arc<Mutex<LevelSlot>>,
     notices: flume::Sender<Notice>,
-    /// 子が落ちた。次の開始は空の子で始まるので、VST を読み直す。
+    /// 子が落ちたが、どの子かは分からない（応答の期限切れなど）。次の開始は空の子で始まるので、VST を読み直す。
     exited: Arc<AtomicBool>,
-    /// 並びの VST を最後に読んだ子の世代（`Control::rack_child`）。
-    rack_child: Arc<AtomicU64>,
+    /// 落ちた子のうち、いちばん新しい世代。今の子と比べるので、前の子の遅れた知らせとは取り違えない。
+    dead: Arc<AtomicU64>,
     /// 知らせを受けている間だけ、落ちた子の世代（分からなければ 0）。
     exited_generation: Arc<AtomicU64>,
     /// VST の窓を閉じたら保存を頼む。弱い参照にして、画面が閉じたら命令のスレッドが終わるようにする。
@@ -904,9 +909,10 @@ impl EventSink for Sink {
         if event.name() == "audio-engine-exited" {
             // 0 なら、ホストが応答の期限切れで終わらせた子で、世代は分からない。
             let generation = self.exited_generation.load(Ordering::SeqCst);
-            // 並びをもう次の子に読んであれば、前の子の遅れた終了では読み直さない（二重に読み込まないように）。
-            if generation == 0 || generation >= self.rack_child.load(Ordering::SeqCst) {
+            if generation == 0 {
                 self.exited.store(true, Ordering::SeqCst);
+            } else {
+                self.dead.fetch_max(generation, Ordering::SeqCst);
             }
             if let Some(exit) = payload.as_object_mut() {
                 if generation > 0 {
@@ -951,9 +957,13 @@ struct Control {
     sound_held: sound::Held,
     /// 保存を読めず、脇へ移せもしなかった。上書きして消さないよう、この起動の間は保存しない。
     read_only: bool,
+    /// `Sink` と共有する。読むのは `child_gone`・`needs_refill` を通す。
     exited: Arc<AtomicBool>,
-    /// 並びの VST を最後に読んだ子の世代（`Sink` と共有する。まだ読んでいなければ 0）。
-    rack_child: Arc<AtomicU64>,
+    dead: Arc<AtomicU64>,
+    /// 落ちたあとの読み直しを済ませた子の世代（同じ終了で繰り返し読み直さない）。
+    refilled: u64,
+    /// 世代の分からない終了を片づけた回数（適用の途中で落ちたかを見分ける）。
+    exits: u64,
     /// 子が落ちたあとの読み直しで、読まずに残す VST（`Command::Recover` の間だけ）。
     hold: Option<Hold>,
     /// 「読めていない」枠に付けた仮の ID の数。仮の ID が本物や前の仮の ID と重ならないよう、数え続ける。
@@ -1065,7 +1075,9 @@ impl Control {
             applying: None,
             applied_preset: None,
             applied_part: false,
-            rack_child: Arc::default(),
+            dead: Arc::default(),
+            refilled: 0,
+            exits: 0,
             order: Default::default(),
             posted: None,
             trail: Default::default(),
@@ -1234,8 +1246,7 @@ impl Control {
         persist: bool,
         allow_recycle: bool,
     ) -> (anyhow::Result<vst_host_lib::audio::AudioConfig>, bool) {
-        let had_existing_engine =
-            self.host.get_state().is_running && !self.exited.load(Ordering::SeqCst);
+        let had_existing_engine = self.host.get_state().is_running && !self.child_gone();
         let armed = self
             .host
             .live_modes(vst_host_lib::audio_engine::live_modes::Request::Snapshot)
@@ -1255,7 +1266,7 @@ impl Control {
             self,
             |control, first_err| {
                 // 1 回目の開始中に子がクラッシュした場合は既存のクラッシュ復旧導線へ譲る。
-                let child_exited = control.exited.load(Ordering::SeqCst);
+                let child_exited = control.child_gone();
                 pre_eligible && !child_exited && is_asio_driver_start_error(first_err)
             },
             |control| {
@@ -1291,7 +1302,7 @@ impl Control {
                     }
                 }
                 control.recover();
-                if control.exited.load(Ordering::SeqCst) {
+                if control.child_gone() || control.needs_refill() {
                     anyhow::bail!(
                         "Failed to restore VST plugins after engine recycle (original: {first_err})"
                     );
@@ -1467,7 +1478,7 @@ impl Control {
     fn trial_failure(&self, trial_id: u64, message: String) -> TrialFailure {
         TrialFailure {
             message,
-            running: self.playing && !self.exited.load(Ordering::SeqCst),
+            running: self.playing && !self.child_gone(),
             restorable: self
                 .active_trial
                 .as_ref()
@@ -1788,10 +1799,11 @@ impl Control {
             Command::Start | Command::StartAllowMissing(None) => return self.start_saved(),
             Command::Recover(ref hold) => {
                 // 落ちたあとの並びをもう読み直していたら（選ぶ前に別の操作で子が起きた）、先に外す。
-                match hold {
-                    Some(hold) if !self.exited.load(Ordering::SeqCst) => self.hold_loaded(hold),
-                    _ => self.hold = hold.clone(),
+                // 前の子に残した枠は、開始のあとの読み直しで外す。
+                if let Some(hold) = hold.as_ref().filter(|_| !self.child_gone()) {
+                    self.hold_loaded(hold);
                 }
+                self.hold = hold.clone();
                 self.start_saved();
                 self.hold = None;
                 return;
@@ -1816,7 +1828,7 @@ impl Control {
                 // 表示の手がかりなので、断られても帯の警告にしない（止まっている間は開始のときに頼み直す）。
                 // 子がいない・落ちたあとは送らない（送ると子を起こしてしまう。新しい子は監視なしで始まる）。
                 self.channel_scan = active;
-                if !self.host.get_state().is_running || self.exited.load(Ordering::SeqCst) {
+                if !self.host.get_state().is_running || self.child_gone() {
                     return;
                 }
                 if let Err(e) = self.host.set_channel_scan(active) {
@@ -1828,21 +1840,20 @@ impl Control {
                 test_id,
                 duration_secs,
             } => {
-                let result =
-                    if !self.host.get_state().is_running || self.exited.load(Ordering::SeqCst) {
-                        Err("not_running".to_string())
-                    } else {
-                        self.host
-                            .start_pass_through_test(test_id, duration_secs)
-                            .map_err(|e| e.to_string())
-                    };
+                let result = if !self.host.get_state().is_running || self.child_gone() {
+                    Err("not_running".to_string())
+                } else {
+                    self.host
+                        .start_pass_through_test(test_id, duration_secs)
+                        .map_err(|e| e.to_string())
+                };
                 let _ = self
                     .notices
                     .send(Notice::PassThroughStarted { test_id, result });
                 return;
             }
             Command::CancelPassThroughTest => {
-                if self.host.get_state().is_running && !self.exited.load(Ordering::SeqCst) {
+                if self.host.get_state().is_running && !self.child_gone() {
                     if let Err(e) = self.host.cancel_pass_through_test() {
                         log::warn!("通過確認テストを解除できません: {e}");
                     }
@@ -1880,7 +1891,13 @@ impl Control {
             }
             Command::RemovePlugin(ref id) => return self.remove(id),
             Command::ReloadMissing => return self.reload_missing(),
-            Command::Refill => return self.recover(),
+            Command::Refill => {
+                // 頼まれたあとに今の子も落ちていれば、復旧の選び方を待つ。
+                if !self.child_gone() {
+                    self.recover();
+                }
+                return;
+            }
             Command::MovePlugin { ref id, to } => return self.place(id, to),
             Command::SetPluginEnabled { ref id, enabled } => {
                 return self.edit(
@@ -2076,7 +2093,7 @@ impl Control {
         }
         // 子が落ちて途切れたなら、復旧の案内に任せ、次に始まったときに頼み直す。
         // 画面が「確認しています」のまま止まらないよう、未取得の通知だけは送る。
-        if self.exited.load(Ordering::SeqCst) {
+        if self.child_gone() {
             log::warn!("子が落ちて機器の走査が途切れました: {error}");
             let _ = self.notices.send(Notice::DevicesFailed);
             return;
@@ -2561,6 +2578,7 @@ mod tests {
             muted: true,
             gain: 0.5,
             loaded: true,
+            child: 0,
             path: "C:/VST3/Comp.vst3".into(),
             class_id: None,
             state: None,
@@ -2632,6 +2650,7 @@ mod tests {
             muted: false,
             gain: 1.0,
             loaded: true,
+            child: 0,
             path: "C:/VST3/Comp.vst3".into(),
             class_id: None,
             state: Some(state.into()),
@@ -3004,6 +3023,64 @@ mod tests {
         assert!(received.try_iter().next().is_none());
     }
 
+    /// もう次の子が動いていれば、その子に読んである枠は読み直さず（二重に鳴らさず）、前の子に残した枠だけを読む（#1102）。
+    /// 動いている子の「読めていない」枠（落とした VST・復旧で除いた VST）も、勝手には読まない。
+    #[test]
+    fn a_refill_reads_only_what_the_running_child_does_not_have() {
+        let root = Root::new("refill-partial");
+        // 途中の切り替えがある状態にして、子を起こさずに読みを失敗させる（読んだ枠は仮の ID になる）。
+        let (mut control, _received) = control(&root, true);
+        let slot = |id: &str, loaded: bool, child: u64| Slot {
+            id: id.into(),
+            loaded,
+            child,
+            ..plugin(id)
+        };
+        control.rack = vec![
+            slot("stranded", true, 7),
+            slot("live", true, 0),
+            slot("dropped", false, 7),
+        ];
+        assert!(control.needs_refill() && !control.child_gone());
+        control.execute(&Command::Refill);
+        let rack: Vec<_> = control
+            .rack
+            .iter()
+            .map(|slot| (slot.id.as_str(), slot.loaded))
+            .collect();
+        assert_eq!(
+            rack,
+            [("missing-1", false), ("live", true), ("dropped", false)]
+        );
+        assert!(!control.needs_refill());
+    }
+
+    /// 前の子の遅れた終了で頼まれた読み直しは、今の子も落ちていれば、復旧の選び方を待つ。
+    #[test]
+    fn a_refill_waits_for_the_choice_when_the_current_child_is_gone_too() {
+        let root = Root::new("refill-gone");
+        let (mut control, _received) = control(&root, true);
+        control.rack = vec![plugin("kept")];
+        control.exited.store(true, Ordering::SeqCst);
+        control.execute(&Command::Refill);
+        assert_eq!(control.rack[0].id, "a");
+        assert!(control.child_gone());
+    }
+
+    /// 起動時に1つ目の VST で子が落ちても、次の子に読んだ2つ目を、あとで二重に読まない。
+    #[test]
+    fn an_exit_while_restoring_is_settled_before_the_next_vst() {
+        let root = Root::new("settle-exit");
+        let (mut control, _received) = control(&root, true);
+        control.rack = vec![plugin("before")];
+        control.exited.store(true, Ordering::SeqCst);
+        control.restore(plugin("next").request());
+        assert!(!control.child_gone());
+        // 前に読んであった枠は、もういない子のもの。読み直すのはこの枠だけ。
+        assert_eq!(control.rack[0].child, NO_CHILD);
+        assert!(control.needs_refill());
+    }
+
     /// 開始の命令は、結果より先に「実行し始めた」を知らせる（#1091）。
     #[test]
     fn a_start_is_announced_before_its_result() {
@@ -3029,7 +3106,7 @@ mod tests {
             levels: Arc::default(),
             notices,
             exited: Arc::default(),
-            rack_child: Arc::default(),
+            dead: Arc::default(),
             exited_generation: Arc::new(AtomicU64::new(4)),
             commands: commands.downgrade(),
             editor_states: Default::default(),
@@ -3048,12 +3125,12 @@ mod tests {
             kept.try_recv(),
             Ok(Notice::EngineExited(exit)) if exit.engine == Some(4)
         ));
-        assert!(sink.exited.swap(false, Ordering::SeqCst));
-        // 並びをもう次の子（5）に読んであれば、前の子（4）の遅れた終了では読み直さない。
-        sink.rack_child.store(5, Ordering::SeqCst);
+        // どの子かが分かれば世代だけを残す。前の子（3）の遅れた終了で、新しい終了（4）を消さない。
+        sink.exited_generation.store(3, Ordering::SeqCst);
         sink.send(Event::new("audio-engine-exited", &exit).unwrap())
             .unwrap();
         assert!(kept.try_recv().is_ok() && !sink.exited.load(Ordering::SeqCst));
+        assert_eq!(sink.dead.load(Ordering::SeqCst), 4);
         // 応答の期限切れなど、世代が分からない終了には付けない。
         sink.exited_generation.store(0, Ordering::SeqCst);
         sink.send(Event::new("audio-engine-exited", &exit).unwrap())
