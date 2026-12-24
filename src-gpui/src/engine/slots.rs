@@ -346,13 +346,14 @@ impl Control {
         if self.child_gone() {
             return Ok(());
         }
+        // 前の子に残した枠は、今の子は持っていないので聞かない。途中で子が替わったら、聞いた枠の失敗として扱う。
+        let asked: Vec<bool> = self.rack.iter().map(|slot| self.lives(slot)).collect();
         let mut taken = Vec::new();
-        for index in 0..self.rack.len() {
+        for (index, asked) in asked.into_iter().enumerate() {
             // 問い合わせは VST ごとに待つので、合間に緊急ミュートを効かせる。
             self.apply_urgent_mute();
             let slot = &self.rack[index];
-            // 前の子に残した枠も、今の子は持っていない。
-            if keeps_saved_state(slot.loaded) || !self.lives(slot) {
+            if keeps_saved_state(slot.loaded) || !asked {
                 continue;
             }
             match query(&mut self.host, &slot.id) {
