@@ -7,14 +7,14 @@ use std::rc::Rc;
 
 use auralyn_ui_model::scan_folders::{self, Reject, STANDARD};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use vst_host_lib::vst_host::scanner::{SkippedScanRoot, SkippedScanRootReason};
 
 use crate::color;
+use crate::control::{Button, Input};
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{note, Card, Fold, OnCommand};

@@ -93,6 +93,52 @@ fn every_custom_button_shows_its_focus() {
     );
 }
 
+/// 押せる部品は `control` の型を使う。gpui-kit の部品を直に置くと、キーで隠れた部品へ移ってもページが送られない（#1093）。
+#[test]
+fn controls_come_from_the_control_module() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&src, &mut files);
+    let controls = [
+        ("button", "Button"),
+        ("switch", "Switch"),
+        ("checkbox", "Checkbox"),
+        ("input", "Input"),
+        ("select", "Select"),
+    ];
+    for path in files
+        .iter()
+        .filter(|path| !path.ends_with("control.rs") && !path.ends_with("source_rules.rs"))
+    {
+        let text = fs::read_to_string(path).expect("src を読めません");
+        for (module, name) in controls {
+            for used in text.split(&format!("component::{module}::")).skip(1) {
+                let items = used.split(';').next().unwrap_or_default();
+                let direct = items
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|item| item == name);
+                assert!(
+                    !direct,
+                    "{}: {name} は crate::control から使ってください",
+                    path.display()
+                );
+            }
+        }
+        // 自前の押せる部品は `div` を `revealed` で包んでから組み立てる。
+        for (before, _) in text
+            .match_indices("role(Role::Button)")
+            .map(|(at, _)| text.split_at(at))
+        {
+            let start = before.rfind("div()").unwrap_or_default();
+            assert!(
+                before[..start].ends_with("revealed("),
+                "{}: 押せる部品は control::revealed で包んでください",
+                path.display()
+            );
+        }
+    }
+}
+
 /// 緊急ミュートの字の色は1か所で決め、子の行で上書きしない。ミュート中は `color::emergency_ink` にする。
 /// 比は `color` の試験 `the_muted_button_text_reads_in_every_theme` が守る（#1094）。
 #[test]

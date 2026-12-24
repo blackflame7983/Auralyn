@@ -9,18 +9,18 @@ use std::rc::Rc;
 
 use auralyn_ui_model::rack::{self, Candidate, Rack, Scan, ScanResult, Vacant};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
+use gpui_kit::component::select::{SearchableVec, SelectItem, SelectState};
 use gpui_kit::component::slider::SliderEvent;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Select, Switch};
 use crate::engine::{Command, Slot};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, disclosure, note, Fold, Level, OnCommand, Unfold};

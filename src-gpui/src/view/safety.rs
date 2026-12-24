@@ -25,8 +25,7 @@ impl MainView {
         } else {
             (color::foreground(), color::primary())
         };
-        div()
-            .id("emergency-mute")
+        crate::control::revealed(div().id("emergency-mute"))
             .role(Role::Button)
             .aria_label(core(lang, keys::EMERGENCY))
             .aria_toggled(if muted { Toggled::True } else { Toggled::False })

@@ -9,8 +9,8 @@ use auralyn_ui_model::slider::Gesture;
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{transition, transition_with_status, MotionStatus, Presence, Transition};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Escape, Input};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::Escape;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -22,6 +22,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{follow_focus, revealed, Button, Input, Revealed};
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 
@@ -106,11 +107,10 @@ pub fn disclosure(
     label: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
-) -> Stateful<Div> {
+) -> Revealed<Stateful<Div>> {
     let head = fold.head(cx);
     let fold = fold.clone();
-    div()
-        .id(id)
+    revealed(div().id(id))
         .role(Role::Button)
         .aria_label(label)
         .aria_expanded(open)
@@ -814,7 +814,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
 ) -> impl IntoElement {
     let values: Vec<T> = options.iter().map(|(value, _)| *value).collect();
     let id: SharedString = id.into();
-    RadioGroup::vertical(id)
+    let group = RadioGroup::vertical(id)
         .selected_index(values.iter().position(|value| current == Some(*value)))
         .children(
             options
@@ -826,7 +826,8 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             if let Some(value) = values.get(*index) {
                 on_pick(*value, window, cx);
             }
-        })
+        });
+    revealed(group)
 }
 
 /// どれか1つを選ぶ（短い語の選択肢）。つながった切り替えにして、押すと動くボタンと見分ける。
@@ -1034,9 +1035,11 @@ impl RenderOnce for Segment {
 }
 
 /// 押すと音を戻す・原因を開く、注意の札（出力のミュート・VST のミュート）。キーでも押せる。
-pub fn alert_pill(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id)
+pub fn alert_pill(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> Revealed<Stateful<Div>> {
+    revealed(div().id(id))
         .role(Role::Button)
         .focusable()
         .tab_stop(true)
@@ -1104,6 +1107,7 @@ pub fn why(id: impl Into<ElementId>, reason: impl Into<SharedString>) -> Statefu
 
 /// 縦に送る領域。`area` は id を持つ中身で、送り位置は `handle` が覚える。
 /// 下に続きがあるときだけ、下端にうすいフェードと動かない下向きの山形を重ねる（DESIGN 10.3、#1001）。
+/// キーで隠れた部品へ移ったら、見える所まで送る（`control::follow_focus`、#1093）。
 /// フェードは押せず、下の操作の邪魔をしない。`behind` は領域の背景の色。
 pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div {
     let more_below = |handle: &ScrollHandle| {
@@ -1116,12 +1120,13 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
     div()
         .relative()
         .min_h_0()
-        .child(
+        .child(follow_focus(
+            handle,
             area.size_full()
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
                 .track_scroll(handle),
-        )
+        ))
         // 送れる量は描くたびの配置で決まる。窓の大きさや中身が変わって印と食い違ったら、次の描画でやり直す。
         .child({
             let handle = handle.clone();
@@ -1143,7 +1148,7 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(px(40.))
+                    .h(px(auralyn_ui_model::scroll::FADE))
                     .flex()
                     .justify_center()
                     .items_end()
@@ -1171,6 +1176,7 @@ thread_local! {
 /// 描画の始め（`MainView::render`）に呼ぶ。前の描画で、動かしている途中のつまみを描かなかったら
 /// （区画を畳む・画面を移る・表示が替わる・使えなくなる）、今の値で離したことにする（`finish`）。
 pub fn begin_pass(window: &mut Window, cx: &mut App) {
+    crate::control::begin_pass();
     finish(GESTURE.with_borrow_mut(Gesture::begin_pass), window, cx);
 }
 
@@ -1477,27 +1483,26 @@ fn value_box(
             None => {
                 let state = level.state.clone();
                 let back = level.focus.clone();
-                div()
-                    .id(ElementId::NamedInteger(
-                        "slider-value".into(),
-                        level.state.entity_id().as_u64(),
-                    ))
-                    .px_1()
-                    .rounded_sm()
-                    .when(!disabled, |this| {
-                        let open = shown.clone();
-                        this.role(Role::Button)
-                            .aria_label(core_with(lang, keys::TYPE_VALUE, &[("name", &named)]))
-                            .track_focus(&level.focus)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
-                            .focus_visible(|style| focus_ring(style, color::primary(), None))
-                            .on_click(move |_, window, cx| {
-                                crate::value_edit::open(&state, &back, open.clone(), window, cx)
-                            })
-                    })
-                    .child(shown)
-                    .into_any_element()
+                revealed(div().id(ElementId::NamedInteger(
+                    "slider-value".into(),
+                    level.state.entity_id().as_u64(),
+                )))
+                .px_1()
+                .rounded_sm()
+                .when(!disabled, |this| {
+                    let open = shown.clone();
+                    this.role(Role::Button)
+                        .aria_label(core_with(lang, keys::TYPE_VALUE, &[("name", &named)]))
+                        .track_focus(&level.focus)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
+                        .focus_visible(|style| focus_ring(style, color::primary(), None))
+                        .on_click(move |_, window, cx| {
+                            crate::value_edit::open(&state, &back, open.clone(), window, cx)
+                        })
+                })
+                .child(shown)
+                .into_any_element()
             }
         },
     )
@@ -1612,7 +1617,7 @@ fn slider(
                         ),
                 ),
         )
-        .child(
+        .child(revealed(
             Slider::new(&level.state)
                 .horizontal()
                 .disabled(disabled)
@@ -1620,7 +1625,7 @@ fn slider(
                 // 外周が消えるので、塗りと見分けられる文字の色でつまみを塗る。
                 .text_color(color::foreground())
                 .accessibility_label(label),
-        )
+        ))
 }
 
 #[cfg(test)]

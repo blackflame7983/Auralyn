@@ -6,7 +6,7 @@ use std::rc::Rc;
 use auralyn_ui_model::live_modes::Chip;
 use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
@@ -14,6 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::Button;
 use crate::i18n::{core, core_with, keys, Lang};
 
 /// レールの幅（76px）。右の線と左右の余白を含む。

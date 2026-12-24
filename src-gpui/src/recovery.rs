@@ -5,12 +5,13 @@ use std::rc::Rc;
 
 use auralyn_ui_model::recovery::{Choice, Exit, Summary, VstOp};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::Button;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note};
 

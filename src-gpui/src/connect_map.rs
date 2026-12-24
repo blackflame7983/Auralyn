@@ -17,12 +17,13 @@ use auralyn_ui_model::connect_map::{
     ConnectionMapModel, MapNode, MapNodeAction, MapNodeDetail, MapNodeLabel, NextStepKind,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::Button;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::Card;
 

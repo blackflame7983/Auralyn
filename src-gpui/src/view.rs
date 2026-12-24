@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::select::{SearchableVec, SelectEvent};
 use gpui_kit::component::slider::SliderEvent;
@@ -32,6 +32,7 @@ use crate::connect_assist::{
     AssistAction, AssistTick, ConnectAssist, RouteKey, StartContext, VerifyContext,
 };
 use crate::connect_map;
+use crate::control::Button;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, ProfileFile, StartWith,
@@ -4234,6 +4235,7 @@ fn message_banner(
                 .border_color(color::warning().opacity(color::opacity("edge")))
                 .bg(color::notice())
                 .shadow_md()
+                .when(live, |this| this.child(crate::control::cover()))
                 .child(Icon::new(IconName::TriangleAlert).text_color(color::warning()))
                 .child(
                     div()

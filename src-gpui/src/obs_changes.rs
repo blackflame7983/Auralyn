@@ -1,12 +1,13 @@
 //! OBS のカードの「OBS の変更確認と復元」：変更予定を確かめてから適用し、履歴から元に戻す。
 //! 変更そのものと履歴はホストの `obs_setup`（アプリを終えるまで保持）。説明文は `obs_text`。
 
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use vst_host_lib::obs_setup::{Change, History, Plan};
 
+use crate::control::Button;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::obs::OnOrder;
 use crate::obs_link::{Order, Setup, SetupDone};

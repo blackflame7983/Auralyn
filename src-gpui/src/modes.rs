@@ -3,12 +3,12 @@
 
 use auralyn_ui_model::live_modes::{self, LiveModes};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::Button;
 use crate::engine::{Command, ModeAction};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{note, OnCommand};

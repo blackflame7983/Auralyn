@@ -12,13 +12,14 @@ use auralyn_ui_model::guided_connect::{ManualStart, PendingApp};
 use auralyn_ui_model::mix;
 use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::select::{SearchableVec, Select, SelectDelegate, SelectState};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::select::{SearchableVec, SelectDelegate, SelectState};
 use gpui_kit::component::{Disableable as _, Icon, IndexPath, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Select};
 use crate::engine::StartWith;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{hint, note, shift, with_hint, Fold, Unfold};
