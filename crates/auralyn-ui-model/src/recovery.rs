@@ -45,7 +45,11 @@ impl Engines {
         let Some(engine) = engine else {
             return true;
         };
-        if self.started.max(self.exited).is_some_and(|last| engine < last) {
+        if self
+            .started
+            .max(self.exited)
+            .is_some_and(|last| engine < last)
+        {
             return false;
         }
         self.exited = Some(engine);
