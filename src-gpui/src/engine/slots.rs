@@ -113,6 +113,12 @@ impl Control {
         format!("missing-{}", self.placeholders)
     }
 
+    /// 今の子が並びの VST を持っている。
+    pub(super) fn hold_rack(&self) {
+        self.rack_child
+            .store(self.host.engine_generation(), Ordering::SeqCst);
+    }
+
     /// 1つ読む。返すのは ID・名前・種類。音量は並びに入れるとき（`restore`）にそろえてある。
     /// `startup` は、音声の開始より前の復元（`restore_saved`）だけ真にする（遅い VST を長く待つ）。
     fn reload(
@@ -126,6 +132,7 @@ impl Control {
         } else {
             self.host.restore_plugin(request)?
         };
+        self.hold_rack();
         Ok((plugin.id, plugin.name, plugin.class_id.or(class_id)))
     }
 
@@ -388,12 +395,15 @@ impl Control {
         };
         log::info!("VST3 を読み込む: {binary}");
         match self.host.load_plugin(binary, class_id) {
-            Ok(plugin) => Some((
-                plugin.id,
-                plugin.name,
-                binary.to_owned(),
-                plugin.class_id.or(class_id.map(str::to_owned)),
-            )),
+            Ok(plugin) => {
+                self.hold_rack();
+                Some((
+                    plugin.id,
+                    plugin.name,
+                    binary.to_owned(),
+                    plugin.class_id.or(class_id.map(str::to_owned)),
+                ))
+            }
             Err(e) => {
                 self.fail("load_plugin", e);
                 None

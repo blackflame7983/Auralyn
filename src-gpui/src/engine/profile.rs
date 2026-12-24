@@ -552,6 +552,7 @@ impl Control {
                 present, plugins, ..
             }) => {
                 if apply_rack_snapshot(&mut self.rack, &mut self.renamed, present, plugins) {
+                    self.hold_rack();
                     self.send_rack();
                     self.save(true);
                 }

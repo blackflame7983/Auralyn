@@ -1236,7 +1236,10 @@ impl MainView {
             // 始め直す前の子の終了が、新しい子の開始よりあとに届いた。音は流れている。
             // 開始のときにまだ知らせが無く、並びを読み直していないことがあるので、そろえてもらう。
             Notice::EngineExited(exit) if !self.engines.exit(exit.engine) => {
-                self.send(Command::Refill)
+                // 新しい子も落ちていれば、復旧の選び方を待つ。
+                if self.recovery.is_none() {
+                    self.send(Command::Refill)
+                }
             }
             Notice::EngineExited(mut exit) => {
                 exit.with_vst = !self.bypassed && self.vst.passing_count() > 0;

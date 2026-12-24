@@ -811,6 +811,8 @@ impl Engine {
         let listener_notices = notice_tx.clone();
         let exited = Arc::new(AtomicBool::new(false));
         let listener_exited = exited.clone();
+        let rack_child = Arc::new(AtomicU64::new(0));
+        let listener_rack_child = rack_child.clone();
         let urgent_mute = Arc::new(AtomicBool::new(false));
         let control_urgent_mute = urgent_mute.clone();
         let saved = workspace.clone();
@@ -825,6 +827,7 @@ impl Engine {
                     levels: listener_levels,
                     notices: listener_notices,
                     exited: listener_exited,
+                    rack_child: listener_rack_child,
                     exited_generation,
                     commands: listener_commands,
                     editor_states: editor_states.clone(),
@@ -832,6 +835,7 @@ impl Engine {
                 let mut control =
                     Control::new(host, root, &saved, notice_tx, exited, control_urgent_mute);
                 control.editor_states = editor_states;
+                control.rack_child = rack_child;
                 control.run(command_rx);
             })
             .expect("制御のスレッドを起動できません");
@@ -879,6 +883,8 @@ struct Sink {
     notices: flume::Sender<Notice>,
     /// 子が落ちた。次の開始は空の子で始まるので、VST を読み直す。
     exited: Arc<AtomicBool>,
+    /// 並びの VST を最後に読んだ子の世代（`Control::rack_child`）。
+    rack_child: Arc<AtomicU64>,
     /// 知らせを受けている間だけ、落ちた子の世代（分からなければ 0）。
     exited_generation: Arc<AtomicU64>,
     /// VST の窓を閉じたら保存を頼む。弱い参照にして、画面が閉じたら命令のスレッドが終わるようにする。
@@ -896,10 +902,13 @@ impl EventSink for Sink {
             .payload::<serde_json::Value>()
             .map_err(EmitError::Serialize)?;
         if event.name() == "audio-engine-exited" {
-            self.exited.store(true, Ordering::SeqCst);
+            // 0 なら、ホストが応答の期限切れで終わらせた子で、世代は分からない。
+            let generation = self.exited_generation.load(Ordering::SeqCst);
+            // 並びをもう次の子に読んであれば、前の子の遅れた終了では読み直さない（二重に読み込まないように）。
+            if generation == 0 || generation >= self.rack_child.load(Ordering::SeqCst) {
+                self.exited.store(true, Ordering::SeqCst);
+            }
             if let Some(exit) = payload.as_object_mut() {
-                // 0 なら、ホストが応答の期限切れで終わらせた子で、世代は分からない。
-                let generation = self.exited_generation.load(Ordering::SeqCst);
                 if generation > 0 {
                     exit.insert("generation".into(), generation.into());
                 }
@@ -943,6 +952,8 @@ struct Control {
     /// 保存を読めず、脇へ移せもしなかった。上書きして消さないよう、この起動の間は保存しない。
     read_only: bool,
     exited: Arc<AtomicBool>,
+    /// 並びの VST を最後に読んだ子の世代（`Sink` と共有する。まだ読んでいなければ 0）。
+    rack_child: Arc<AtomicU64>,
     /// 子が落ちたあとの読み直しで、読まずに残す VST（`Command::Recover` の間だけ）。
     hold: Option<Hold>,
     /// 「読めていない」枠に付けた仮の ID の数。仮の ID が本物や前の仮の ID と重ならないよう、数え続ける。
@@ -1054,6 +1065,7 @@ impl Control {
             applying: None,
             applied_preset: None,
             applied_part: false,
+            rack_child: Arc::default(),
             order: Default::default(),
             posted: None,
             trail: Default::default(),
@@ -3017,6 +3029,7 @@ mod tests {
             levels: Arc::default(),
             notices,
             exited: Arc::default(),
+            rack_child: Arc::default(),
             exited_generation: Arc::new(AtomicU64::new(4)),
             commands: commands.downgrade(),
             editor_states: Default::default(),
@@ -3035,6 +3048,12 @@ mod tests {
             kept.try_recv(),
             Ok(Notice::EngineExited(exit)) if exit.engine == Some(4)
         ));
+        assert!(sink.exited.swap(false, Ordering::SeqCst));
+        // 並びをもう次の子（5）に読んであれば、前の子（4）の遅れた終了では読み直さない。
+        sink.rack_child.store(5, Ordering::SeqCst);
+        sink.send(Event::new("audio-engine-exited", &exit).unwrap())
+            .unwrap();
+        assert!(kept.try_recv().is_ok() && !sink.exited.load(Ordering::SeqCst));
         // 応答の期限切れなど、世代が分からない終了には付けない。
         sink.exited_generation.store(0, Ordering::SeqCst);
         sink.send(Event::new("audio-engine-exited", &exit).unwrap())

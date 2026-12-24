@@ -49,7 +49,8 @@ fn deliver<T, F>(
         let child = generation(host);
         let whole = whole || again || !held.fits(child);
         failures = send(host, whole);
-        if !whole && held.is_guess() {
+        let replaced = matches!(held, Held::Touched(_)) && generation(host) != child;
+        if !whole && held.is_guess() && !replaced {
             let held = if failures.is_empty() {
                 // 子がいなければ、送ったときに起きた子が受け取っている。
                 Held::Touched(generation(host))
@@ -713,6 +714,11 @@ mod tests {
         assert_eq!(
             give(Held::Touched(1), false, &[], false),
             (Held::By(2), 0, vec![true])
+        );
+        // 送っている間に替わったら、前の変更を受け取っていないので、全部を送り直す。
+        assert_eq!(
+            give(Held::Touched(2), false, &[1], false),
+            (Held::By(3), 0, vec![false, true])
         );
         assert!(Held::Guess.fits(2) && Held::Touched(2).fits(2) && Held::By(2).fits(2));
         assert!(!Held::Touched(1).fits(2) && !Held::By(1).fits(2) && !Held::Pending.fits(2));
