@@ -4,7 +4,7 @@
 //! 並びと VST の中の設定は「保存」で保存する（起動し直したあとは「保存した VST を復元」で読み込む）。
 //! 保存が読めないときは「保存設定を復旧する」で、今の保存を脇へ保管して無効にする。
 
-use auralyn_ui_model::post_mix::{Block, PostMix};
+use auralyn_ui_model::post_mix::PostMix;
 use auralyn_ui_model::rack::Candidate;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
@@ -115,11 +115,11 @@ impl PostMixPanel {
         self.catalog.fill(candidates, favorites, window, cx);
     }
 
-    /// `mix_active` はオケを適用中、`audio_running` は音声が止まっていない、`scanning` は VST の候補を探している。
+    /// `mix_active` はオケを適用中（`None` は確かめられていない。理由は配信ミックスに出ている）、`audio_running` は音声が止まっていない、`scanning` は VST の候補を探している。
     pub fn render(
         &self,
         lang: Lang,
-        mix_active: bool,
+        mix_active: Option<bool>,
         audio_running: bool,
         scanning: bool,
         cx: &App,
@@ -145,7 +145,7 @@ impl PostMixPanel {
             .hint(lang, core(lang, keys::POST_SCOPE))
             .into_any_element();
         };
-        let block = post.enable_block(mix_active, audio_running);
+        let block = post.enable_block(mix_active == Some(true), audio_running);
         // 保存・読み直し・復元は並び全体を扱うので、動かしている途中のつまみを先に離したことにする（`part::finish_moving`）。
         // その確定は `Release` の購読が送り、購読は今の処理のあとで呼ばれるので、こちらも `defer` でその後ろに並べる
         // （保存が確定より先に届くと、離していない値を保存し、そのあとに確定が来る）。
@@ -231,7 +231,7 @@ impl PostMixPanel {
                             send(Command::PostMix(PostAction::Enable(*checked), None), cx)
                         })
                 })
-                .when(block == Some(Block::NeedsMix) && !post.enabled, |this| {
+                .when(mix_active == Some(false) && !post.enabled, |this| {
                     this.child(note(core(lang, keys::POST_NEEDS_MIX)))
                 })
                 .child(

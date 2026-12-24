@@ -203,9 +203,14 @@ impl MixPanel {
         }
     }
 
-    /// オケを適用中か（ミックス後の VST を有効にする前提）。確かめられない間は、前に読めた値で有効にさせない。
+    /// オケを適用中か。読めない間は、最後に読めた値。
     pub fn active(&self) -> bool {
-        self.read_failed.is_none() && self.mix.as_ref().is_some_and(|m| m.active.is_some())
+        self.mix.as_ref().is_some_and(|m| m.active.is_some())
+    }
+
+    /// 今の状態を読めているときだけ、オケを適用中か（ミックス後の VST を有効にする前提）。
+    pub fn confirmed_active(&self) -> Option<bool> {
+        (self.mix.is_some() && self.read_failed.is_none()).then(|| self.active())
     }
 
     /// 使っている・使うつもりで残っている（適用中か保存済み）か、知らせることがある。音楽鑑賞のホームで出すかの判断。

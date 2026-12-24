@@ -116,7 +116,8 @@ pub fn disclosure(
     content: impl IntoElement,
     cx: &App,
 ) -> Revealed<Stateful<Div>> {
-    let head = fold.head(cx);
+    // 畳ませない間の見出し（`Card::held`）が Tab で止めない設定にするので、戻す（設定は同じハンドルで共有される）。
+    let head = fold.head(cx).tab_stop(true);
     let fold = fold.clone();
     revealed(div().id(id))
         .role(Role::Button)
