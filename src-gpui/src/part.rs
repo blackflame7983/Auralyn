@@ -671,28 +671,28 @@ pub fn gauge(amount_db: Option<f32>) -> Div {
     let Some(amount_db) = amount_db else {
         return div().w_full().h(px(GAUGE_HEIGHT));
     };
-    gauge_bar(amount_db, px(GAUGE_HEIGHT)).children(chain::GAUGE_TICKS_DB.map(|db| {
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(relative(chain::gauge_position(db)))
-            .w(px(1.))
-            // 塗りの上では切れ目、まだ届いていない溝の上では薄い線に見せる（どちらも 3:1 以上、#1079）。
-            .bg(if amount_db >= db {
-                color::card()
-            } else {
-                color::muted()
-            })
-    }))
+    gauge_bar(amount_db, px(GAUGE_HEIGHT), &chain::GAUGE_TICKS_DB)
 }
 
 /// 声の通り道の段の値の下に置く細いゲージ。目盛りは引かない。
 pub fn mini_gauge(amount_db: f32) -> Div {
-    gauge_bar(amount_db, px(MINI_GAUGE_HEIGHT))
+    gauge_bar(amount_db, px(MINI_GAUGE_HEIGHT), &[])
 }
 
-fn gauge_bar(amount_db: f32, height: Pixels) -> Div {
+/// 目盛りは、溝の上では薄い線、塗りの上では切れ目に見せる（どちらも 3:1 以上、#1079）。溝の線を塗りの下に敷き、
+/// 切れ目を塗りの中に入れて塗りの幅で切るので、塗りの端が目盛りに重なる間も消えない。
+fn gauge_bar(amount_db: f32, height: Pixels, ticks: &[f32]) -> Div {
+    let filled = chain::gauge_position(amount_db);
+    let tick = |at: f32, color: Hsla| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(at))
+            .w(px(1.))
+            .bg(color)
+    };
+    let places = ticks.iter().map(|db| chain::gauge_position(*db));
     div()
         .relative()
         .w_full()
@@ -700,14 +700,21 @@ fn gauge_bar(amount_db: f32, height: Pixels) -> Div {
         .rounded_full()
         .overflow_hidden()
         .bg(color::well())
+        .children(places.clone().map(|at| tick(at, color::muted())))
         .child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left_0()
-                .w(relative(chain::gauge_position(amount_db)))
-                .bg(color::aurora_teal()),
+                .w(relative(filled))
+                .overflow_hidden()
+                .bg(color::aurora_teal())
+                .children(
+                    places
+                        .filter(|at| *at < filled)
+                        .map(|at| tick(at / filled, color::card())),
+                ),
         )
 }
 

@@ -387,11 +387,11 @@ GPUI 版（`src-gpui/`）の画面の構成・文言・用語・見た目を決�
 
 - 主ボタンの文字と塗り、主色と背景、危険の塗りとその文字は、全テーマで 4.5:1 以上にする。
 - 塗りのボタンと文字リンクは、載せる・押すで薄めず、文字（リンクは地）から離れる側へ寄せる。枠線の危険のボタンの字は `destructive-text` にする。どの状態も 4.5:1 以上に保つ（試験 `button_text_reads_in_every_state_and_theme`）。
-- 読ませる文字を半透明にしない。帯の経過時間の「—:—:—」のような、読ませない印だけは薄めてよい。帯のプリセットの札は、止まっている間 `press` の段まで薄める。
+- 読ませる文字は、薄めて 4.5:1 を下回らせない。帯の経路は薄めず、帯のプリセットの札は、止まっている間 `press` の段までにする。半分（`half`）に薄めてよいのは、経過時間の「—:—:—」のような読ませない印だけにする（試験 `the_band_keeps_its_text_readable`）。
 - 計器の塗り（`aurora-green`・`aurora-teal`・`meter-warning`・`meter-danger`）は、溝（`well`）と 3:1 以上離す（試験 `meter_fills_stand_off_the_well_in_every_theme`）。
-- Switch のつまみは、ライトではカードの白、OFF の溝は `input` にする。ダークとゲーミングのつまみは文字の色にする。
-- 4.5:1 と面の彩度を確かめる試験を置く〔未実装 #1019〕。
-- 選んだ印・丸の印・無効の表示は周囲と 3:1 以上にし、地の明暗だけに頼らず太字・枠・アイコンの色を併用する。`part::segment` の選んだ印は地の差が 1.5:1 ほどなので、下端に主色の線を引いて見分ける（線は溝・印の地と 3:1 以上、試験 `the_segment_mark_stands_off_in_every_theme`、#1006）。
+- Switch のつまみは、ライトではカードの白、OFF の溝は `input` にする。ダークとゲーミングのつまみは文字の色にする。使えない間は部品が溝を半分に薄めるので、ライトではつまみと溝が 1.75:1 まで近づく（使えない理由は、横の文で伝える）。
+- 主色の文字と背景、ボタンの字は試験で確かめる（上の `button_text_reads_in_every_state_and_theme`）。面の彩度を確かめる試験は〔未実装 #1019〕。
+- 選んだ印・丸の印・無効の表示は周囲と 3:1 以上にし、地の明暗だけに頼らず太字・枠・アイコンの色を併用する。`part::segment` の選んだ印は地の差が 1.5:1 ほどなので、下端に主色の線を引いて見分ける（線は溝・印の地と 3:1 以上、試験 `the_segment_mark_stands_off_in_every_theme`、#1006）。処理が OFF の項目では、線を `muted-foreground` にする（10章の音づくり）。
 - 区画は面の明るさで分け、強い枠で区切らない（2026-12-03 本人が選んだ。11-29 の「区画は枠で区切る」を置き換えた）。
 - 面は4段にする：計器の溝 `well` ＜ 地 `background` ＜ カード `card` ＜ 浮く面 `popover`。レールと中央の地は `background`、カードと右の列は `card`、ポップアップは `popover`。お知らせは `popover` に注意の色を 16%（`tint`）重ねた面にする（`color::notice`。ライトでは `popover` とカードが同じ白なので、面の色でもカードと地から 1.1:1 以上離す。試験 `the_notice_stands_off_the_page_in_every_theme`）。メーターの溝と音の流れの波形の面は、地より沈めて `well` にする。
 - カードと地は全テーマで 1.1:1 以上、カードの枠（`border`）とカードは 1.15〜1.6:1（見えるが罫線にならない薄さ）にする（`crates/auralyn-core/src/design.rs` の `cards_stand_above_the_background_in_every_theme`・`card_borders_are_faint_in_every_theme`）。
@@ -539,7 +539,7 @@ Auralyn は作業の道具なので、動きは状態の変化を伝えるため
 | :--- | :--- | :--- |
 | 操作・選ぶ | gpui-kit `Button`、`part::segment`、`part::choices`、`Switch`、`Checkbox` | 5.2 |
 | 量を変える | `part::Level`（`Level::row`、右の列は `stacked`） | 名前・溝・値を1行に置く。値を押すと数を入れ、ダブルクリックで既定へ戻す。動かしている間は、届いた値でつまみを動かさない。値に単位を添えて読ませる〔未実装 #1019〕。`Slider` を作るのは part.rs だけ（試験 `only_part_builds_sliders`） |
-| 音を消す | `part::mute` | 枠線のボタン。音を消している間は危険の色にし、押した状態を読み上げる。Switch で作らない。何を消すかは `part::Muting` で渡し、ミュートの文言を読むのは part.rs だけ（試験 `only_part_builds_mute_toggles`・`only_part_names_mute_toggles`）。VST の右クリックのメニューは印つきの項目のまま |
+| 音を消す | `part::mute` | 枠線のボタン。音を消している間は危険の色で塗り、押した状態を読み上げる。Switch で作らない。何を消すかは `part::Muting` で渡し、ミュートの文言を読むのは part.rs だけ（試験 `only_part_builds_mute_toggles`・`only_part_names_mute_toggles`）。VST の右クリックのメニューは印つきの項目のまま |
 | 文字の入力 | gpui-kit `Input`・`InputState` | 自前の文字入力を作らない（日本語入力） |
 | 選択欄 | gpui-kit `Select`・`SelectState` | |
 | 見出しつきの区画 | `part::Card` | 見出しの前にアイコン、後ろに ⓘ。今の状態は見出しの右に `Card::summary` で短く出す。見出しと ⓘ は縮めず、要約は残りの幅で「…」に省略する。残りが 48px 未満なら、要約と右の部品は次の行の右へ回る（狭い窓で重ならせない）。操作の結果は見出しのすぐ下に `Card::result` で折り返して全文を出し（断った・失敗は注意の色）、出ている間だけ場所を取る（結果のために行を空けておかない） |

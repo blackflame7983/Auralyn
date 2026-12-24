@@ -372,7 +372,7 @@ mod tests {
             let mut kit = gpui_kit::component::ThemeColor::default();
             super::paint_parts(&mut kit, theme);
             let check = |name: &str, text: Hsla, under: Hsla| {
-                assert_eq!(under.a, 1.0, "{theme:?} {name}: 地が透けている");
+                assert_eq!([text.a, under.a], [1.0; 2], "{theme:?} {name}: 透けている");
                 let ratio = contrast(text, under);
                 assert!(ratio >= 4.5, "{theme:?} {name}: {ratio:.2}");
             };
