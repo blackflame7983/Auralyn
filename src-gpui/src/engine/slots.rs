@@ -726,6 +726,7 @@ mod tests {
             muted: false,
             gain: 1.0,
             loaded: false,
+            child: 0,
             path: "C:/VST3/Comp.vst3".into(),
             class_id: None,
             state: Some("kept".into()),
