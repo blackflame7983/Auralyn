@@ -72,7 +72,9 @@ impl Control {
         }
         // もう次の子が動いていれば、その子に読んである枠はそのままにし、前の子に残した枠だけを読む（二重に読み込まない）。
         self.exited.store(false, Ordering::SeqCst);
-        self.refilled = self.host.engine_generation();
+        if current.is_none() {
+            self.refilled = self.host.engine_generation();
+        }
         // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
         if !self.applied_part {
             self.applied_preset = None;
@@ -82,7 +84,14 @@ impl Control {
         let old = std::mem::take(&mut self.rack);
         self.renamed = old.iter().map(|slot| slot.id.clone()).collect();
         let hold = self.hold.take();
+        // 動いている子に読み足す途中でその子が落ちたら、残りは読まずに復旧の選び方を待つ（`reload_missing` と同じ）。
+        let mut cut = false;
         for slot in old {
+            cut = cut || current.is_some_and(|child| self.current_child() != Some(child));
+            if cut {
+                self.rack.push(slot);
+                continue;
+            }
             // 動いている子の「読めていない」枠は、頼まれなければ読まない（落とした VST や、復旧で除いた VST かもしれない）。
             if current.is_some_and(|child| {
                 if slot.loaded {
@@ -106,6 +115,10 @@ impl Control {
             } else {
                 self.restore(slot.request());
             }
+        }
+        if current.is_some_and(|child| self.current_child() != Some(child)) {
+            // 音づくりを送ると次の子を起こすので、並びだけを知らせる。
+            return self.send_rack();
         }
         if current.is_some() {
             self.match_order();
