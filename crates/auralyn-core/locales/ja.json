@@ -921,6 +921,7 @@
   "gpuiShell.copyMixReload": "保存した設定に戻す",
   "gpuiShell.stateLoading": "状態を読み込み中…",
   "gpuiShell.stateReread": "もう一度読み込む",
+  "gpuiShell.opensBrowser": "ブラウザで開きます",
   "gpuiShell.copyRecoveryEmpty": "VSTなしで再開",
   "gpuiShell.copyRecoveryDeviceStop": "停止したままにする",
   "gpuiShell.copyPrepExternalChanged": "確認をやり直す",

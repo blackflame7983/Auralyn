@@ -151,7 +151,7 @@ pub fn appearance(
                 "help-appearance".into(),
                 core(lang, keys::HELP_MORE),
                 docs::APPEARANCE,
-                lang == Lang::En,
+                lang,
             ))),
     )
     .icon(IconName::Palette)
@@ -878,13 +878,9 @@ fn row(lang: Lang, name: &'static str, value: String) -> impl IntoElement {
 /// 困ったとき：症状ごとに次の1手と、ドキュメントの該当箇所へのリンク。
 /// `tray` は通知領域のアイコンがあるか。
 pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
-    let english = lang == Lang::En;
     card(
         core(lang, keys::HELP_TROUBLE),
-        Button::new("help-docs")
-            .label(core(lang, keys::HELP_DOCS))
-            .outline()
-            .on_click(move |_, _, cx| cx.open_url(&docs::url(docs::INDEX, english))),
+        web_link("help-docs", lang, core(lang, keys::HELP_DOCS), docs::INDEX).outline(),
         div().flex().flex_col().gap_3().children(
             Trouble::ALL
                 .into_iter()
@@ -907,7 +903,7 @@ pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
                                     format!("help-{trouble:?}"),
                                     core(lang, keys::HELP_MORE),
                                     target,
-                                    english,
+                                    lang,
                                 ))
                                 .when(trouble == Trouble::NotReceived, |this| {
                                     this.children(Guide::ALL.map(|guide| {
@@ -915,7 +911,7 @@ pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
                                             format!("help-{guide:?}"),
                                             core(lang, guide_label(guide)),
                                             guide.target(),
-                                            english,
+                                            lang,
                                         )
                                     }))
                                 }),
@@ -927,11 +923,25 @@ pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
 }
 
 /// 公式サイトのドキュメントを開くリンク。
-fn doc_link(id: String, label: &'static str, target: &'static str, english: bool) -> Button {
-    Button::new(SharedString::from(id))
+fn doc_link(id: String, label: &'static str, target: &'static str, lang: Lang) -> Button {
+    web_link(SharedString::from(id), lang, label, target).link()
+}
+
+/// 押すとブラウザで公式サイトを開くボタン。アプリの外へ出ることを、押す前に印・ツールチップ・読み上げで伝える。
+fn web_link(
+    id: impl Into<ElementId>,
+    lang: Lang,
+    label: &'static str,
+    target: impl Into<SharedString>,
+) -> Button {
+    let target = target.into();
+    let opens = core(lang, keys::HELP_OPENS_BROWSER);
+    Button::new(id)
         .label(label)
-        .link()
-        .on_click(move |_, _, cx| cx.open_url(&docs::url(target, english)))
+        .icon(IconName::ExternalLink)
+        .tooltip(opens)
+        .accessibility_label(format!("{label} {opens}"))
+        .on_click(move |_, _, cx| cx.open_url(&docs::url(&target, lang == Lang::En)))
 }
 
 fn guide_label(guide: Guide) -> &'static str {
@@ -1021,10 +1031,13 @@ pub fn glossary(lang: Lang, fold: Option<&Fold>) -> impl IntoElement {
                 .child(note(term.summary.clone()))
                 .child(
                     div().flex().child(
-                        Button::new(SharedString::from(term.anchor.clone()))
-                            .label(core(lang, keys::HELP_MORE))
-                            .link()
-                            .on_click(move |_, _, cx| cx.open_url(&docs::url(&target, english))),
+                        web_link(
+                            SharedString::from(term.anchor.clone()),
+                            lang,
+                            core(lang, keys::HELP_MORE),
+                            target,
+                        )
+                        .link(),
                     ),
                 )
         })),

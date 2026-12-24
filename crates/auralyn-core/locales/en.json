@@ -921,6 +921,7 @@
   "gpuiShell.copyMixReload": "Restore saved settings",
   "gpuiShell.stateLoading": "Loading status…",
   "gpuiShell.stateReread": "Try again",
+  "gpuiShell.opensBrowser": "Opens in your browser",
   "gpuiShell.copyRecoveryEmpty": "Resume without VSTs",
   "gpuiShell.copyRecoveryDeviceStop": "Keep stopped",
   "gpuiShell.copyPrepExternalChanged": "Check again",

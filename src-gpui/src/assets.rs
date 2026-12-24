@@ -45,6 +45,7 @@ icon_assets!(
         Pencil,
         Download,
         Upload,
+        ExternalLink,
     ]
 );
 

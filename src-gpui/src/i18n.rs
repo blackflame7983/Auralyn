@@ -436,6 +436,7 @@ pub mod keys {
     pub const HELP_TROUBLE: &str = "help.section.trouble";
     pub const HELP_DOCS: &str = "help.readMore";
     pub const HELP_MORE: &str = "help.learnMore";
+    pub const HELP_OPENS_BROWSER: &str = "gpuiShell.opensBrowser";
     pub const HELP_TERMS: &str = "help.section.terms";
     pub const GUIDE_OBS: &str = "gpuiShell.guideObs";
     pub const GUIDE_CALL: &str = "gpuiShell.guideCall";
@@ -1053,7 +1054,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1039] = [
+    pub static ALL: [&str; 1040] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1640,6 +1641,7 @@ pub mod keys {
         HELP_TROUBLE,
         HELP_DOCS,
         HELP_MORE,
+        HELP_OPENS_BROWSER,
         HELP_TERMS,
         GUIDE_OBS,
         GUIDE_CALL,
