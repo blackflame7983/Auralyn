@@ -326,6 +326,20 @@ impl MainView {
                         })
                     })
                 }))
+            })
+            // 診断（設定の「システム」）への入口。初回の設定を終えるまでは、見るものが無いので出さない。
+            .when(!self.first_run, |this| {
+                this.child(
+                    Button::new("processing-details")
+                        .label(core(lang, keys::PROCESSING_DETAILS))
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_settings(Section::System);
+                            cx.notify();
+                        })),
+                )
             });
         crate::part::scroll_y(
             &self.safety_scroll,
