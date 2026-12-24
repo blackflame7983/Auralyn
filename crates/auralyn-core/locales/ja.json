@@ -920,7 +920,6 @@
   "gpuiShell.copySourceAsio": "アプリの音声は、接続方式が WASAPI のときだけ選べます。",
   "gpuiShell.copyMixReload": "保存した設定に戻す",
   "gpuiShell.stateLoading": "状態を読み込み中…",
-  "gpuiShell.stateUnknown": "確認できません",
   "gpuiShell.opensBrowser": "ブラウザで開きます",
   "gpuiShell.copyRecoveryEmpty": "VSTなしで再開",
   "gpuiShell.copyRecoveryDeviceStop": "停止したままにする",

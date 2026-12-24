@@ -449,7 +449,8 @@ impl MixPanel {
         send: OnCommand,
         goto: OnGoto,
     ) -> impl IntoElement {
-        let Some(mix) = self.mix.as_ref() else {
+        // 読み直せなかった間は、前に読めた値を今の状態として見せず、それを前提にする操作もさせない。
+        let Some(mix) = self.mix.as_ref().filter(|_| self.read_failed.is_none()) else {
             return card(
                 core(lang, keys::MIX_TITLE),
                 div(),
@@ -469,17 +470,13 @@ impl MixPanel {
         let route_unmuted = app_chosen && !matches!(chosen, Some((_, true)));
         let confirmed = self.confirmed.get();
         let ready = output_ready == Some(true);
-        // 読み直せなかった間は、前に読めた値を今の状態として見せず、それを前提にする操作もさせない。
-        let stale = self.read_failed.is_some();
         let can_apply = ready
-            && !stale
             && !mix.running
             && mix.error.is_none()
             && matches!(chosen, Some((_, true)))
             && confirmed;
         // ほかの理由（配信用の出力・止める・ミュート）は上に注意として出ている。
-        let apply_reason = if !ready || stale || mix.running || route_unmuted || mix.error.is_some()
-        {
+        let apply_reason = if !ready || mix.running || route_unmuted || mix.error.is_some() {
             None
         } else if self.selected(cx).is_none() {
             Some(keys::REASON_MIX_DEVICE)
@@ -505,7 +502,6 @@ impl MixPanel {
         let warning = |text: String| div().text_sm().text_color(color::warning()).child(text);
         // 畳んでいても、いまオケに何を使っているかだけは見出しの横で分かる（使っていなければ OFF）。
         let summary = match &mix.active {
-            _ if stale => core(lang, keys::STATE_UNKNOWN).to_owned(),
             Some(Source::Device { input_id, .. }) => self
                 .devices
                 .iter()
@@ -515,8 +511,7 @@ impl MixPanel {
             None => core(lang, keys::POST_OFF).to_owned(),
         };
         // 注意・失敗が出ている間は畳まない（見えないと気づけない）。
-        let attention = stale
-            || self.failed.is_some()
+        let attention = self.failed.is_some()
             || self.apps_failed.is_some()
             || mix.error.is_some()
             || mix.failed
@@ -541,25 +536,15 @@ impl MixPanel {
                             ),
                         )
                 })
-                .child(row(
-                    lang,
-                    keys::MIX_CURRENT,
-                    if stale {
-                        core(lang, keys::STATE_UNKNOWN).to_owned()
-                    } else {
-                        current(&mix.active)
-                    },
-                ))
-                .when(
-                    !stale && mix.active.is_none() && mix.saved.is_some(),
-                    |this| this.child(row(lang, keys::MIX_SAVED, current(&mix.saved))),
-                )
+                .child(row(lang, keys::MIX_CURRENT, current(&mix.active)))
+                .when(mix.active.is_none() && mix.saved.is_some(), |this| {
+                    this.child(row(lang, keys::MIX_SAVED, current(&mix.saved)))
+                })
                 .when(mix.failed, |this| {
                     this.child(warning(core(lang, keys::MIX_INPUT_FAILED).to_owned()))
                 })
                 .children(
                     [
-                        self.read_failed.clone(),
                         self.failed.clone(),
                         mix.error.clone(),
                         self.apps_failed.clone(),
@@ -568,9 +553,6 @@ impl MixPanel {
                     .flatten()
                     .map(warning),
                 )
-                .when(stale, |this| {
-                    this.child(div().child(self.reread(lang, send.clone())))
-                })
                 // 保存が読めない・書き換えられたときは、読み直すまで変えられない。
                 .when(mix.error.is_some(), |this| {
                     let send = send.clone();
@@ -671,7 +653,7 @@ impl MixPanel {
                                         Button::new("mix-disable")
                                             .label(core(lang, keys::MIX_DISABLE))
                                             .outline()
-                                            .disabled(mix.running || stale)
+                                            .disabled(mix.running)
                                             .on_click(move |_, _, cx| {
                                                 send(Command::Mix(MixAction::Disable), cx)
                                             }),

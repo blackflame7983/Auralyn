@@ -346,7 +346,6 @@ pub mod keys {
     pub const LIVE_SCOPE: &str = "liveOutput.scope";
     pub const LIVE_REFRESH: &str = "liveOutput.refresh";
     pub const STATE_LOADING: &str = "gpuiShell.stateLoading";
-    pub const STATE_UNKNOWN: &str = "gpuiShell.stateUnknown";
     pub const LIVE_DEVICE: &str = "liveOutput.device";
     pub const LIVE_OFF: &str = "liveOutput.disabled";
     pub const LIVE_MISSING: &str = "liveOutput.missing";
@@ -1054,7 +1053,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1040] = [
+    pub static ALL: [&str; 1039] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1551,7 +1550,6 @@ pub mod keys {
         LIVE_SCOPE,
         LIVE_REFRESH,
         STATE_LOADING,
-        STATE_UNKNOWN,
         LIVE_DEVICE,
         LIVE_OFF,
         LIVE_MISSING,

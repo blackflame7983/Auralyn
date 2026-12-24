@@ -16,7 +16,7 @@ use crate::color;
 use crate::control::{Button, Switch};
 use crate::engine::{Command, PostAction, Slot, Witness};
 use crate::i18n::{core, keys, Lang};
-use crate::part::{card, note, Card, Fold, OnCommand};
+use crate::part::{card, note, unread, Card, Fold, OnCommand};
 use crate::vst::{self, Catalog, Gains, Look, Ops};
 
 const OPS: Ops = Ops {
@@ -125,10 +125,14 @@ impl PostMixPanel {
             .flatten()
             .map(warning);
         let Some(post) = self.post.as_ref() else {
+            let retry = Button::new("post-reread")
+                .label(core(lang, keys::MODES_REFRESH))
+                .outline()
+                .on_click(move |_, _, cx| send(Command::PostMix(PostAction::Read, None), cx));
             return card(
                 core(lang, keys::POST_TITLE),
                 div(),
-                div().flex().flex_col().gap_2().children(warnings),
+                unread("post-unread", lang, self.read_failed.clone(), retry),
             )
             .icon(IconName::SlidersHorizontal)
             .hint(lang, core(lang, keys::POST_SCOPE))

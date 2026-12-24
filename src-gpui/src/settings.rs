@@ -954,10 +954,8 @@ fn web_link(
 ) -> Button {
     let target = target.into();
     let opens = core(lang, keys::HELP_OPENS_BROWSER);
-    let name = match about {
-        Some(about) => format!("{label} {about} {opens}"),
-        None => format!("{label} {opens}"),
-    };
+    // ツールチップは読み上げの説明にもなるので、名前にはブラウザのことを重ねない。
+    let name = about.map_or_else(|| label.to_owned(), |about| format!("{label} {about}"));
     Button::new(id)
         .label(label)
         .icon(IconName::ExternalLink)
