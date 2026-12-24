@@ -102,7 +102,7 @@ const ENV_DIAG_POLL: Duration = Duration::from_secs(3);
 const TRIAL_STATS_POLL: Duration = Duration::from_secs(2);
 /// 音楽鑑賞の通常稼働中に音切れ警告を監視する間隔（M5）。
 const STABILITY_WATCH_POLL: Duration = Duration::from_secs(30);
-/// 右の列の幅（`src/index.css` の `--safety-column-width`）。
+/// 右の列の幅。
 pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
 
 /// 帯の下のお知らせ。`detail` は技術的な原文（ⓘ の奥に置く）、`connect` は「接続の画面へ」を添えるか、
