@@ -112,8 +112,13 @@ fn controls_come_from_the_control_module() {
     {
         let text = fs::read_to_string(path).expect("src を読めません");
         for (module, name) in controls {
-            for used in text.split(&format!("component::{module}::")).skip(1) {
-                let items = used.split(';').next().unwrap_or_default();
+            for used in text.split(&format!("{module}::")).skip(1) {
+                // `button::Button` なら名前1つ、`button::{Button, …}` なら波かっこの中。
+                let items = match used.strip_prefix('{') {
+                    Some(list) => list.split('}').next(),
+                    None => used.split(|c: char| !c.is_alphanumeric()).next(),
+                }
+                .unwrap_or_default();
                 let direct = items
                     .split(|c: char| !c.is_alphanumeric() && c != '_')
                     .any(|item| item == name);
@@ -126,7 +131,7 @@ fn controls_come_from_the_control_module() {
         }
         // 自前の押せる部品は `div` を `revealed` で包んでから組み立てる。
         for (before, _) in text
-            .match_indices("role(Role::Button)")
+            .match_indices("Role::Button)")
             .map(|(at, _)| text.split_at(at))
         {
             let start = before.rfind("div()").unwrap_or_default();

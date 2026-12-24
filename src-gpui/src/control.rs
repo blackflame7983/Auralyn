@@ -245,14 +245,17 @@ impl Element for Spot {
 }
 
 /// 送れる領域の中身を包み、キーで移ったフォーカスが隠れていれば見える所まで送る。マウスで移ったときは送らない。
-pub fn follow_focus(handle: &ScrollHandle, area: impl IntoElement) -> impl IntoElement {
+/// 前の1枚のフォーカスは領域の id ごとに覚える。同じ画面に領域が2つあるので（ページと右の列）、固定の id にしない。
+pub fn follow_focus(handle: &ScrollHandle, area: Stateful<Div>) -> impl IntoElement {
     Follow {
+        id: Element::id(&area),
         handle: handle.clone(),
         area: area.into_any_element(),
     }
 }
 
 struct Follow {
+    id: Option<ElementId>,
     handle: ScrollHandle,
     area: AnyElement,
 }
@@ -262,7 +265,7 @@ impl Element for Follow {
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
-        Some("follow-focus".into())
+        self.id.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -304,6 +307,8 @@ impl Element for Follow {
         SPOTS.set(Some(Vec::new()));
         self.area.prepaint(window, cx);
         let spots = SPOTS.take().unwrap_or_default();
+        // 位置を控えたときの送り位置。描き終えるまでにホイールで動いても、同じ時点の値で計算する。
+        let offset = self.handle.offset();
         let handle = self.handle.clone();
         // どの包みがフォーカスを含むかは、この1枚を描き終えると引ける。
         window.on_next_frame(move |window, cx| {
@@ -312,7 +317,7 @@ impl Element for Follow {
                 .filter(|(inside, _)| inside.contains_focused(window, cx))
                 .min_by_key(|(_, bounds)| bounds.size.height);
             if let Some((_, target)) = target {
-                show(&handle, *target, window);
+                show(&handle, offset, *target, window);
             }
         });
     }
@@ -331,14 +336,15 @@ impl Element for Follow {
     }
 }
 
-/// `target`（窓の中の位置）が隠れていれば、見える所まで送る。
-fn show(handle: &ScrollHandle, target: Bounds<Pixels>, window: &mut Window) {
+/// `target`（送り位置が `offset` のときの、窓の中の位置）が隠れていれば、見える所まで送る。
+fn show(handle: &ScrollHandle, offset: Point<Pixels>, target: Bounds<Pixels>, window: &mut Window) {
     let view = handle.bounds();
     let covered = COVER
         .get()
         .filter(|cover| cover.intersects(&view))
+        // お知らせより上に全体が見えている部品は、動かさない。
+        .filter(|cover| target.top() < view.top() || target.bottom() > cover.top())
         .map_or(view.top(), |cover| cover.bottom().max(view.top()));
-    let offset = handle.offset();
     let to = auralyn_ui_model::scroll::reveal(
         offset.y.as_f32(),
         handle.max_offset().y.as_f32(),
