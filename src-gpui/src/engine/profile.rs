@@ -204,7 +204,7 @@ impl Control {
         }
         // 声も接続設定は含めないため、`capture_current_profile`（接続込みの検査）を通さずランタイム統計から組み立てる。
         let Some(stats) = self.engine_stats()? else {
-            anyhow::bail!("音声エンジンが止まり、今の音づくりを読めません。音声を始めてから、もう一度お試しください");
+            anyhow::bail!("音声エンジンが止まり、今の音づくりを読めません。落ちる VST があれば外し、音声を開始できてから、もう一度お試しください");
         };
         let noise_control = presets::ProfileNoiseControl {
             enabled: stats.noise_reduction_enabled,
