@@ -6,6 +6,10 @@
 /// 音声の状態。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
+    /// 起動の準備中（保存した VST の復元と、保存した入出力の確認）。エンジンはまだ命令を受け取らない。
+    /// 途中でエンジンが落ちても、準備が終わるまでは停止中にしない（始める操作を先に受けると、
+    /// 準備が終わった知らせや次に落ちた知らせが、その開始の結果に見える。#1091）。
+    Launching,
     /// 保存した入出力の設定がない。開始を押すと、保存した設定を読み直す（今までの版で設定した後に、起動し直さずに始められる）。
     Unconfigured,
     Stopped,
@@ -19,7 +23,9 @@ pub enum Phase {
 /// 状態を進める出来事。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-    /// 利用者が開始を押した。
+    /// 起動の準備が終わり、命令を受け取れるようになった。
+    Ready,
+    /// 利用者が開始を押した。またはエンジンが、待たせていた開始を実行し始めた。
     StartRequested,
     /// 利用者が停止を押した。
     StopRequested,
@@ -36,19 +42,21 @@ pub enum Event {
 
 impl Phase {
     /// 起動の直後。保存した設定を読み終えるまで操作を待つ。
-    pub const LAUNCH: Phase = Phase::Starting;
+    pub const LAUNCH: Phase = Phase::Launching;
 
     /// 出来事を受けた後の状態。今の状態で意味のない出来事では変わらない。
     #[must_use]
     pub fn next(self, event: Event) -> Phase {
         match (self, event) {
+            (Phase::Launching, Event::Ready) => Phase::Stopped,
+            (Phase::Launching, Event::Stopped) => Phase::Launching,
             (Phase::Stopped | Phase::Unconfigured, Event::StartRequested) => Phase::Starting,
             (Phase::Running, Event::StopRequested) => Phase::Stopping,
             (Phase::Running, Event::RestartRequested) => Phase::Starting,
             (_, Event::Started) => Phase::Running,
             (Phase::Unconfigured, Event::Stopped) => Phase::Unconfigured,
             (_, Event::Stopped) => Phase::Stopped,
-            (Phase::Starting, Event::StartFailed) => Phase::Stopped,
+            (Phase::Launching | Phase::Starting, Event::StartFailed) => Phase::Stopped,
             (Phase::Stopping, Event::StopFailed) => Phase::Running,
             (_, Event::NoSavedConfig) => Phase::Unconfigured,
             (phase, _) => phase,
@@ -57,7 +65,7 @@ impl Phase {
 
     /// 結果を待っている。帯のボタンを押せなくする。
     pub fn busy(self) -> bool {
-        matches!(self, Phase::Starting | Phase::Stopping)
+        matches!(self, Phase::Launching | Phase::Starting | Phase::Stopping)
     }
 
     /// 止まっていて、始められる。
@@ -179,6 +187,43 @@ mod tests {
         assert_eq!(retried, Phase::Starting);
         assert_eq!(retried.next(Event::NoSavedConfig), Phase::Unconfigured);
         assert_eq!(retried.next(Event::Started), Phase::Running);
+    }
+
+    /// 起動時の復元中に VST が何度落ちても、準備が終わるまで再開を受けない。終わってからの再開は実行中になる（#1091）。
+    #[test]
+    fn a_crash_while_launching_waits_until_ready_before_a_start() {
+        let crashed = Phase::LAUNCH.next(Event::Stopped);
+        assert!(crashed.busy() && !crashed.can_start());
+        assert_eq!(crashed.next(Event::StartRequested), crashed);
+        assert_eq!(crashed.next(Event::Stopped), crashed);
+        let ready = crashed.next(Event::Ready);
+        assert_eq!(ready, Phase::Stopped);
+        let started = ready.next(Event::StartRequested).next(Event::Started);
+        assert_eq!(started, Phase::Running);
+    }
+
+    #[test]
+    fn ready_does_not_cancel_a_requested_start() {
+        for phase in [Phase::Starting, Phase::Running, Phase::Unconfigured] {
+            assert_eq!(phase.next(Event::Ready), phase);
+        }
+    }
+
+    /// 再開が順番を待つ間に、前の操作でまた落ちても、実行し始めた知らせで結果を待ち直す（#1091）。
+    #[test]
+    fn a_crash_before_a_queued_start_does_not_hide_its_result() {
+        let crashed = Phase::Stopped
+            .next(Event::StartRequested)
+            .next(Event::Stopped);
+        assert_eq!(crashed, Phase::Stopped);
+        let began = crashed.next(Event::StartRequested);
+        assert_eq!(began, Phase::Starting);
+        assert_eq!(began.next(Event::Started), Phase::Running);
+    }
+
+    #[test]
+    fn launching_ends_when_the_saved_config_cannot_be_read() {
+        assert_eq!(Phase::LAUNCH.next(Event::StartFailed), Phase::Stopped);
     }
 
     #[test]

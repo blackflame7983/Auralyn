@@ -151,7 +151,7 @@ pub fn band_action(
     has_next_draft: bool,
 ) -> BandAction {
     match phase {
-        Phase::Starting | Phase::Stopping => BandAction::Busy,
+        Phase::Launching | Phase::Starting | Phase::Stopping => BandAction::Busy,
         Phase::Running => BandAction::Stop,
         Phase::Unconfigured | Phase::Stopped if has_next_draft => BandAction::CheckSwitch,
         Phase::Unconfigured => BandAction::StartSaved,
@@ -179,7 +179,7 @@ pub fn primary_start(phase: Phase, unsaved: bool) -> Option<PrimaryStart> {
         Phase::Unconfigured => Some(PrimaryStart::Page),
         Phase::Stopped if unsaved => Some(PrimaryStart::Page),
         Phase::Stopped => Some(PrimaryStart::Band),
-        Phase::Starting | Phase::Running | Phase::Stopping => None,
+        Phase::Launching | Phase::Starting | Phase::Running | Phase::Stopping => None,
     }
 }
 

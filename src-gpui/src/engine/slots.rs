@@ -75,12 +75,15 @@ impl Control {
         // 新しい子の音づくりは既定値で始まるので、落ちる前の設定を送り直す。
         if let Some(sound) = self.sound {
             self.apply_sound(sound, None);
+        } else {
+            // 起動時に落ちて、まだ一度も読めていない。
+            self.read_sound();
         }
         self.send_rack();
     }
 
     /// 復旧で選んだ VST を、読み直したあとの子から外して「読めていない」枠にする。
-    /// 選ぶ前に音づくりを開くなどで、子が落ちる前の並びをもう読み直していたときに使う。
+    /// 選ぶ前に音づくりを変える・VST を足すなどで、子が落ちる前の並びをもう読み直していたときに使う。
     pub(super) fn hold_loaded(&mut self, hold: &Hold) {
         let ids: Vec<String> = self.rack.iter().map(|slot| slot.id.clone()).collect();
         for index in 0..self.rack.len() {

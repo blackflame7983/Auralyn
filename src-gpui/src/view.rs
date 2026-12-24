@@ -1047,7 +1047,8 @@ impl MainView {
                     message.allow_missing = true;
                 }
             }
-            Notice::Ready => self.advance(SessionEvent::Stopped),
+            Notice::Ready => self.advance(SessionEvent::Ready),
+            Notice::Starting => self.advance(SessionEvent::StartRequested),
             Notice::ChangeFailed(failure) => {
                 self.setup_goal = None;
                 self.change.finish();
@@ -1513,7 +1514,7 @@ impl MainView {
                 self.running_since.get_or_insert_with(Instant::now);
             }
             Phase::Stopped | Phase::Unconfigured => self.running_since = None,
-            Phase::Starting | Phase::Stopping => {}
+            Phase::Launching | Phase::Starting | Phase::Stopping => {}
         }
         match (was_running, self.phase.running()) {
             (false, true) => {
@@ -3897,7 +3898,7 @@ impl Render for MainView {
                                             exit,
                                             lang,
                                             self.music,
-                                            self.start_phase().can_start(),
+                                            recovery::wait_reason(self.start_phase()),
                                             {
                                                 let entity = entity.clone();
                                                 move |choice, _, cx| {
