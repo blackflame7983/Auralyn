@@ -10,8 +10,9 @@ pub(super) enum Held {
     /// まだ本物の子から読んでいない（子がいないときの初期値を含む）。次に読めた値を採る。
     #[default]
     Guess,
-    /// `Guess` に利用者の変更を足して、子が受け付けた。次に読めた値を採るが、読む前に落ちたら次の子へ送り直す。
-    Touched,
+    /// `Guess` に利用者の変更を足して、この世代の子が受け付けた。その子から読めた値を採るが、
+    /// 読む前に替わったら次の子へ送り直す。
+    Touched(u64),
     /// 送りたい音づくりがあるが、全部を受け取った子がいない。
     Pending,
     /// この世代の子。
@@ -21,11 +22,15 @@ pub(super) enum Held {
 impl Held {
     /// 今の子（`generation`）から読んだ値を採ってよい・変わった区画だけを送ってよい。
     fn fits(self, generation: u64) -> bool {
-        self.is_guess() || self == Held::By(generation)
+        match self {
+            Held::Guess => true,
+            Held::Touched(child) | Held::By(child) => child == generation,
+            Held::Pending => false,
+        }
     }
 
     fn is_guess(self) -> bool {
-        matches!(self, Held::Guess | Held::Touched)
+        matches!(self, Held::Guess | Held::Touched(_))
     }
 }
 
@@ -46,7 +51,8 @@ fn deliver<T, F>(
         failures = send(host, whole);
         if !whole && held.is_guess() {
             let held = if failures.is_empty() {
-                Held::Touched
+                // 子がいなければ、送ったときに起きた子が受け取っている。
+                Held::Touched(generation(host))
             } else {
                 held
             };
@@ -693,18 +699,23 @@ mod tests {
         // まだ本物の子から読んでいない初期値では、子の設定を上書きしない。受け付けた変更は、読む前に落ちても失わない。
         assert_eq!(
             give(Held::Guess, false, &[1], false),
-            (Held::Touched, 0, vec![false])
+            (Held::Touched(3), 0, vec![false])
         );
         assert_eq!(
             give(Held::Guess, false, &[], true),
             (Held::Guess, 1, vec![false])
         );
         assert_eq!(
-            give(Held::Touched, true, &[], false),
+            give(Held::Touched(2), true, &[], false),
             (Held::By(2), 0, vec![true])
         );
-        assert!(Held::Guess.fits(2) && Held::Touched.fits(2) && Held::By(2).fits(2));
-        assert!(!Held::By(1).fits(2) && !Held::Pending.fits(2));
+        // 変更を受け付けた子が知らせなしで替わっていたら、次の子へは全部を送る。
+        assert_eq!(
+            give(Held::Touched(1), false, &[], false),
+            (Held::By(2), 0, vec![true])
+        );
+        assert!(Held::Guess.fits(2) && Held::Touched(2).fits(2) && Held::By(2).fits(2));
+        assert!(!Held::Touched(1).fits(2) && !Held::By(1).fits(2) && !Held::Pending.fits(2));
     }
 
     #[test]

@@ -21,6 +21,38 @@ pub struct Exit {
     pub with_vst: bool,
 }
 
+/// 知らせを受けた子の世代。開始と終了の知らせは別のスレッドから届くので、順が入れ替わる（#1102）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Engines {
+    started: Option<u64>,
+    exited: Option<u64>,
+}
+
+impl Engines {
+    /// 開始の知らせを受けるか。もう落ちた子のものなら受けない。
+    /// `unknown` は、世代の分からない子が落ちて復旧の途中であること。そのときは、
+    /// 始め直して結果を待っている（`starting`）間に届いたものだけを新しい開始とみなす。
+    pub fn start(&mut self, engine: u64, unknown: bool, starting: bool) -> bool {
+        if self.exited.is_some_and(|exited| exited >= engine) || (unknown && !starting) {
+            return false;
+        }
+        self.started = Some(engine);
+        true
+    }
+
+    /// 終了の知らせを受けるか。最後に始まった子・落ちた子より前の子のものなら受けない。
+    pub fn exit(&mut self, engine: Option<u64>) -> bool {
+        let Some(engine) = engine else {
+            return true;
+        };
+        if self.started.max(self.exited).is_some_and(|last| engine < last) {
+            return false;
+        }
+        self.exited = Some(engine);
+        true
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cause {
     /// VST の操作の途中。
@@ -149,19 +181,6 @@ impl Exit {
     /// 音声を始めた直後に落ち、VST も音を処理していた。機器と VST のどちらが原因かは分からない（#857）。
     pub fn device_or_vst(&self) -> bool {
         self.is_device() && self.settling && self.with_vst
-    }
-
-    /// 開始の知らせが、落ちた子のもの（もう鳴っていない）か。開始と終了の知らせは別のスレッドから届き、順が入れ替わる。
-    /// 世代が分からなければ、始め直して結果を待っている（`starting`）間に届いたものだけを新しい開始とみなす。
-    pub fn outdates_start(&self, engine: u64, starting: bool) -> bool {
-        self.engine.map_or(!starting, |exited| exited >= engine)
-    }
-
-    /// 終了の知らせが、最後に始めた子（`started`）より前の子のもの。今の音声は止まっていない。
-    pub fn is_before(&self, started: Option<u64>) -> bool {
-        self.engine
-            .zip(started)
-            .is_some_and(|(exited, started)| exited < started)
     }
 
     /// 原因の候補の VST。機器のときは、残っている VST を候補にしない。
@@ -356,25 +375,33 @@ mod tests {
     #[test]
     fn only_a_start_of_the_exited_engine_is_outdated() {
         use crate::session::{Event, Phase};
-        let old = Exit {
-            engine: Some(4),
-            ..Exit::default()
-        };
+        let mut old = Engines::default();
+        assert!(old.exit(Some(4)));
         let phase = Phase::Stopped
             .next(Event::StartRequested)
             .next(Event::Stopped);
         assert_eq!(phase, Phase::Stopped);
-        assert!(!old.outdates_start(5, phase == Phase::Starting));
+        assert!({ old }.start(5, false, phase == Phase::Starting));
         assert_eq!(phase.next(Event::Started), Phase::Running);
-        assert!(old.outdates_start(4, false));
-        assert!(old.outdates_start(4, true));
+        assert!(!old.start(4, false, false) && !old.start(4, false, true));
         // 新しい子の開始より遅れて届いた、古い子の終了。
-        assert!(old.is_before(Some(5)));
-        assert!(!old.is_before(Some(4)) && !old.is_before(None));
+        let mut new = Engines::default();
+        assert!(new.start(5, false, true));
+        assert!(!new.exit(Some(4)) && new.exit(Some(5)));
         // 世代が分からないとき。
-        let unknown = Exit::default();
-        assert!(unknown.outdates_start(5, false) && !unknown.outdates_start(5, true));
-        assert!(!unknown.is_before(Some(5)));
+        let mut unknown = Engines::default();
+        assert!(!unknown.start(5, true, false) && unknown.start(5, true, true));
+        assert!(unknown.exit(None));
+    }
+
+    /// 続けて2つの子が落ち、知らせの順が入れ替わっても、落ちた子の開始で「実行中」にしない。
+    #[test]
+    fn a_late_exit_does_not_hide_the_exit_of_a_newer_engine() {
+        let mut engines = Engines::default();
+        assert!(engines.exit(Some(5)));
+        assert!(!engines.exit(Some(4)));
+        assert!(!engines.start(5, false, true));
+        assert!(engines.start(6, false, true));
     }
 
     #[test]

@@ -80,7 +80,7 @@ use auralyn_ui_model::music::{home_focus, should_auto_start, AuroraState, AutoSt
 use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
-use auralyn_ui_model::recovery::{Choice, Exit};
+use auralyn_ui_model::recovery::{Choice, Engines, Exit};
 use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
@@ -259,8 +259,8 @@ pub struct MainView {
     setup: SetupPanel,
     /// 音声エンジンが落ちて、まだ始め直していない。ホームに復旧のカードを出す。
     recovery: Option<Exit>,
-    /// 最後に始まった音声の子の世代。
-    started_engine: Option<u64>,
+    /// 最後に始まった・落ちた音声の子の世代。
+    engines: Engines,
     /// 設定の画面の稼働統計。`None` は読めていない・読めなかった。
     stats: Option<Stats>,
     mix_stats: diagnostics::Mix,
@@ -702,7 +702,7 @@ impl MainView {
             first_run: false,
             setup,
             recovery: None,
-            started_engine: None,
+            engines: Engines::default(),
             stats: None,
             mix_stats: diagnostics::Mix::default(),
             diag_fold: Default::default(),
@@ -1127,11 +1127,13 @@ impl MainView {
             } => self.prep.apply(observation, confirm),
             // 落ちた子の開始の知らせが、落ちた知らせよりあとに届いた（別のスレッドから届く）。
             Notice::Started { engine, .. }
-                if self.recovery.as_ref().is_some_and(|exit| {
-                    exit.outdates_start(engine, matches!(self.phase, Phase::Starting))
-                }) => {}
+                if !self.engines.start(
+                    engine,
+                    self.recovery.as_ref().is_some_and(|e| e.engine.is_none()),
+                    matches!(self.phase, Phase::Starting),
+                ) => {}
             Notice::Started {
-                engine,
+                engine: _,
                 input,
                 output,
                 connection,
@@ -1139,7 +1141,6 @@ impl MainView {
                 buffer_size,
                 sample_rate,
             } => {
-                self.started_engine = Some(engine);
                 self.next_draft = None;
                 self.missing_start = None;
                 if self.message.as_ref().is_some_and(|m| m.allow_missing) {
@@ -1233,7 +1234,10 @@ impl MainView {
                 });
             }
             // 始め直す前の子の終了が、新しい子の開始よりあとに届いた。音は流れている。
-            Notice::EngineExited(exit) if exit.is_before(self.started_engine) => {}
+            // 開始のときにまだ知らせが無く、並びを読み直していないことがあるので、そろえてもらう。
+            Notice::EngineExited(exit) if !self.engines.exit(exit.engine) => {
+                self.send(Command::Refill)
+            }
             Notice::EngineExited(mut exit) => {
                 exit.with_vst = !self.bypassed && self.vst.passing_count() > 0;
                 self.applying_preset = false;

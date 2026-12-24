@@ -361,12 +361,27 @@ impl Control {
         }
         // 子が落ちていたら先に読み直す（あとで読み直すと、落ちる前の音づくりで構成の値を上書きしてしまう）。
         self.recover();
-        let result = self.apply_profile_parts(name, restore);
+        let profile = match self.ready_profile(name, restore) {
+            Ok(profile) => profile,
+            // まだ何も変えていない。
+            Err(e) => return self.applied(name, restore, Err(e)),
+        };
+        let result = self.apply_profile_parts(name, profile);
         if matches!(result, Ok(Applying::Later)) {
             self.applying = Some((name.to_owned(), restore));
             return Ok(());
         }
-        self.applied(name, restore, result.map(|_| ()))
+        let result = self.applied(name, restore, result.map(|_| ()));
+        self.keep_backup_after(name, restore, &result);
+        result
+    }
+
+    /// 途中で失敗したら、並びはもう替わっていることがある。同じ構成をかけ直すときに、かける前の退避を上書きしない。
+    fn keep_backup_after(&mut self, name: &str, restore: bool, result: &anyhow::Result<()>) {
+        if result.is_err() && !restore {
+            self.applied_preset = Some(name.to_owned());
+            self.applied_part = true;
+        }
     }
 
     /// 構成をかけ終えた（失敗も）。音づくりを読み直して保存し、結果を知らせる。
@@ -383,6 +398,7 @@ impl Control {
         if result.is_ok() {
             // 退避から戻したあとは、次の適用でいまの状態を退避し直す。
             self.applied_preset = (!restore).then(|| name.to_owned());
+            self.applied_part = false;
             self.tell(ProfileFile::Applied {
                 name: name.to_owned(),
                 restore,
@@ -391,13 +407,8 @@ impl Control {
         result
     }
 
-    /// 構成に無い分類は変えない。外せない VST があればそこで止める（画面から消えたまま鳴り続けないように）。
-    /// 音声が動いているときはエンジンの切り替えを使い、VST を入れ替えるなら後で終わる（`Applying::Later`）。
-    pub(super) fn apply_profile_parts(
-        &mut self,
-        name: &str,
-        restore: bool,
-    ) -> anyhow::Result<Applying> {
+    /// 構成を読み、今かけられるかを確かめ、かける前の状態を退避する。ここまでは何も変えない。
+    fn ready_profile(&mut self, name: &str, restore: bool) -> anyhow::Result<presets::Preset> {
         let mut profile =
             presets::load_preset(&self.config_dir, name).map_err(anyhow::Error::msg)?;
         if self.purpose == Purpose::Music {
@@ -416,6 +427,16 @@ impl Control {
             presets::save_preset(&self.config_dir, presets::BACKUP_PROFILE_NAME, &backup)
                 .map_err(anyhow::Error::msg)?;
         }
+        Ok(profile)
+    }
+
+    /// 構成に無い分類は変えない。外せない VST があればそこで止める（画面から消えたまま鳴り続けないように）。
+    /// 音声が動いているときはエンジンの切り替えを使い、VST を入れ替えるなら後で終わる（`Applying::Later`）。
+    fn apply_profile_parts(
+        &mut self,
+        name: &str,
+        profile: presets::Preset,
+    ) -> anyhow::Result<Applying> {
         // 構成に無い区画が初期値になったり、あとの送り直しで構成の値が消えたりしないよう、先に今の音づくりをそろえる。
         if profile.noise_control.is_some() || profile.builtin_fx.is_some() {
             if let Some(sound) = self.sound.filter(|_| !self.sound_is_held()) {
@@ -456,11 +477,12 @@ impl Control {
         Ok(Applying::Done)
     }
 
-    /// かけ始めに音づくりがそろっていた子（`child`）が途中で替わったら、このあとかける前の音づくりを送り直すので、
-    /// かけ終えたことにしない。
+    /// 途中で子が落ちた・かけ始めに音づくりがそろっていた子（`child`）が替わったら、
+    /// このあとかける前の音づくりを送り直すので、かけ終えたことにしない。
     fn ensure_child(&self, child: Option<u64>) -> anyhow::Result<()> {
         anyhow::ensure!(
-            child.is_none_or(|child| child == self.host.engine_generation()),
+            !self.exited.load(Ordering::SeqCst)
+                && child.is_none_or(|child| child == self.host.engine_generation()),
             "適用の途中で音声エンジンが止まりました。もう一度適用してください"
         );
         Ok(())
@@ -497,13 +519,14 @@ impl Control {
         let Some((name, restore)) = self.applying.take() else {
             return;
         };
-        let failed = self
-            .host
-            .live_modes(ModesRequest::Snapshot)
-            .ok()
-            .and_then(|snapshot| snapshot.transaction)
-            .filter(|t| t.phase != "completed")
-            .map(|t| t.error.unwrap_or(t.phase));
+        let failed = match self.host.live_modes(ModesRequest::Snapshot) {
+            Ok(snapshot) => snapshot
+                .transaction
+                .filter(|t| t.phase != "completed")
+                .map(|t| t.error.unwrap_or(t.phase)),
+            // 終わりを確かめられないので、かけ終えたことにしない。
+            Err(e) => Some(e.to_string()),
+        };
         self.reread_rack();
         // 切り替えの失敗でエンジン側が安全のミュートを掛けていたら、控えと画面に合わせる。
         self.adopt_host_mute();
@@ -511,7 +534,9 @@ impl Control {
             Some(error) => Err(anyhow::anyhow!(error)),
             None => Ok(()),
         };
-        if let Err(e) = self.applied(&name, restore, result) {
+        let result = self.applied(&name, restore, result);
+        self.keep_backup_after(&name, restore, &result);
+        if let Err(e) = result {
             self.fail("apply_profile", e);
         }
     }
@@ -811,6 +836,35 @@ mod tests {
         control.applying = Some(("B".into(), false));
         control.apply_profile("B", false);
         assert!(received.try_iter().next().is_none());
+        assert_eq!(backup_states(&control), ["B"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 途中で失敗した構成をかけ直しても、最初にかける前の退避を残す。落ちた子の読み直しをはさんでも同じ。
+    #[test]
+    fn retrying_a_half_applied_preset_keeps_the_first_backup() {
+        let (mut control, _received, root) = control("half-applied", Purpose::Music);
+        let mut preset = voice_preset("B");
+        preset.plugins = vec![plugin("B")];
+        presets::save_preset(&control.config_dir, "B", &preset).unwrap();
+        control.restore(RestorePluginRequest {
+            path: "C:/VST3/A.vst3".into(),
+            state: Some("A".into()),
+            bypassed: false,
+            muted: false,
+            gain: 0.5,
+            class_id: None,
+        });
+        control.apply_profile("B", false);
+        // 並びは替わったが、かけ終えられなかったことにする。
+        control.keep_backup_after("B", false, &Err(anyhow::anyhow!("the engine exited")));
+        control.exited.store(true, Ordering::SeqCst);
+        control.apply_profile("B", false);
+        assert_eq!(backup_states(&control), ["A"]);
+
+        // かけ終えたあとに落ちたら、これまでどおり次の適用で退避し直す。
+        control.exited.store(true, Ordering::SeqCst);
+        control.apply_profile("B", false);
         assert_eq!(backup_states(&control), ["B"]);
         let _ = std::fs::remove_dir_all(&root);
     }

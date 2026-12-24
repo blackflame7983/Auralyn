@@ -51,7 +51,9 @@ impl Control {
             return self.refill_sound();
         }
         // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
-        self.applied_preset = None;
+        if !self.applied_part {
+            self.applied_preset = None;
+        }
         // 落ちる前に届いていた窓の中の設定も残し、読み直しに使う。
         self.keep_editor_states();
         let old = std::mem::take(&mut self.rack);

@@ -114,6 +114,8 @@ pub enum Command {
     RemovePlugin(String),
     /// 読めていない VST を、並びの同じ位置でもう一度読む。
     ReloadMissing,
+    /// 前の子が落ちた知らせが、次の子の開始よりあとに届いた。並びと音づくりをまだ読み直していなければ、読み直す。
+    Refill,
     /// 並びの1つを、その位置へ動かす。
     MovePlugin {
         id: String,
@@ -964,6 +966,8 @@ struct Control {
     applying: Option<(String, bool)>,
     /// 最後にかけた構成の名前（手で並び・音づくりを変えるまで）。同じ構成をかけ直すときは退避を上書きしない。
     applied_preset: Option<String>,
+    /// `applied_preset` は途中まででかけ終えていない。落ちたあとの読み直しをはさんでも、かけ直すまで退避（かける前の状態）を残す。
+    applied_part: bool,
     /// プリセットの並びと、歌・雑談の役目（`gpui_presets.json`）。
     order: auralyn_ui_model::profile::Order,
     /// 最後に読んだミックス後の VST の状態（世代）。
@@ -1049,6 +1053,7 @@ impl Control {
             modes_sequence: 0,
             applying: None,
             applied_preset: None,
+            applied_part: false,
             order: Default::default(),
             posted: None,
             trail: Default::default(),
@@ -1863,6 +1868,7 @@ impl Control {
             }
             Command::RemovePlugin(ref id) => return self.remove(id),
             Command::ReloadMissing => return self.reload_missing(),
+            Command::Refill => return self.recover(),
             Command::MovePlugin { ref id, to } => return self.place(id, to),
             Command::SetPluginEnabled { ref id, enabled } => {
                 return self.edit(
