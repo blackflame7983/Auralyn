@@ -19,11 +19,11 @@ impl MainView {
             spread_radius: px(2.),
             inset: false,
         });
-        // ミュート中は赤い影が中まで塗るので、主色の枠は埋もれる（ダークで 1.7:1）。地の色で抜く。
-        let focus = if muted {
-            color::background()
+        // ミュート中は赤い影が中まで塗り、本文の色の字も主色の枠も埋もれる（#1094）。どちらも地の色で抜く。
+        let (text, focus) = if muted {
+            (color::emergency_ink(), color::emergency_ink())
         } else {
-            color::primary()
+            (color::foreground(), color::primary())
         };
         div()
             .id("emergency-mute")
@@ -47,7 +47,7 @@ impl MainView {
             .border_color(color::destructive_text())
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(color::foreground())
+            .text_color(text)
             .when(!held, |this| this.cursor_pointer())
             .map(|this| {
                 if muted {
@@ -66,11 +66,9 @@ impl MainView {
             .child(core(lang, keys::EMERGENCY))
             .when(muted, |this| {
                 this.child(
-                    // 赤い地に赤い字は明るい外観で読みにくいので、字は本文の色にする（赤は枠と地で伝える）。
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color::foreground())
                         .child(core(lang, keys::MUTED_SHORT)),
                 )
             })

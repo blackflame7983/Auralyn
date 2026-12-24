@@ -93,6 +93,23 @@ fn every_custom_button_shows_its_focus() {
     );
 }
 
+/// 緊急ミュートの字の色は1か所で決め、子の行で上書きしない。ミュート中は `color::emergency_ink` にする。
+/// 比は `color` の試験 `the_muted_button_text_reads_in_every_theme` が守る（#1094）。
+#[test]
+fn the_emergency_mute_sets_its_text_color_once() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view/safety.rs");
+    let text = fs::read_to_string(path).expect("safety.rs を読めません");
+    let (_, rest) = text
+        .split_once("fn render_mute(")
+        .expect("render_mute がありません");
+    let (body, _) = rest
+        .split_once("fn render_input(")
+        .expect("render_input がありません");
+    assert_eq!(body.matches(".text_color(").count(), 1);
+    assert!(body.contains(".text_color(text)"));
+    assert!(body.contains("(color::emergency_ink(), color::emergency_ink())"));
+}
+
 /// 量を変える操作は `part::Level` だけが作る。数を打つ欄・ダブルクリックで既定へ戻す・
 /// 動かしている間はエンジンの値でつまみを動かさない、を画面ごとに作り分けない（G4、#1014）。
 #[test]
