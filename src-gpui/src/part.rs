@@ -1344,6 +1344,9 @@ impl LevelRow {
 /// 1行の形で、溝に残す最小の幅と、値の欄の幅。
 const MIN_TRACK: f32 = 120.;
 const VALUE_WIDTH: f32 = 64.;
+/// 溝と値を並べるのに要る幅（間は `gap_3` の 12px）。これより狭い所に置くと右へはみ出す。
+#[cfg(test)]
+pub(crate) const LEVEL_ROW_MIN: f32 = MIN_TRACK + 12. + VALUE_WIDTH;
 
 impl RenderOnce for LevelRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -1421,6 +1424,8 @@ impl RenderOnce for LevelRow {
                 .into_any_element();
         }
         // 名前の右に溝の最小幅が残らない幅では、名前を上の行へ回す（溝が細ると細かく動かせない。#1074）。
+        // それでも入らない幅（2列になったばかりの VST の行）では、右端の部品を下の行の右へ回す。
+        // 溝・値・右端の部品は `flex_auto`（元の幅が中身の幅）にし、名前を先に、右端の部品をあとに回す。
         div()
             .flex()
             .flex_wrap()
@@ -1431,13 +1436,22 @@ impl RenderOnce for LevelRow {
             })
             .child(
                 div()
-                    .flex_1()
+                    .flex_auto()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_3()
-                    .child(div().flex_1().min_w(px(MIN_TRACK)).child(slider))
-                    .child(value_box.w(px(VALUE_WIDTH)).h(px(24.)).text_sm())
-                    .children(trailing),
+                    .gap_x_3()
+                    .gap_y_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(div().flex_1().min_w(px(MIN_TRACK)).child(slider))
+                            .child(value_box.w(px(VALUE_WIDTH)).h(px(24.)).text_sm()),
+                    )
+                    .children(trailing.map(|trailing| div().flex_none().ml_auto().child(trailing))),
             )
             .into_any_element()
     }
@@ -1644,27 +1658,6 @@ mod tests {
             .fold(f32::MAX, f32::min);
         assert!((low - color::opacity("half")).abs() < 1e-4, "{low}");
         assert!((super::breath(0.5) - low).abs() < 1e-4);
-    }
-
-    /// 名前を上へ回しても、溝の最小幅・値・ミュートが区画に入らないと、右へはみ出す（#1074）。
-    #[test]
-    fn the_narrowest_column_keeps_the_minimum_slider_track() {
-        use crate::i18n::{core, keys, Lang};
-        /// 部品の間（`gap_3`）、区画の枠線、`Button` の Small の左右の余白（`px_2`）と枠線。
-        const GAP: f32 = 12.;
-        const PANEL_BORDER: f32 = 1.;
-        const BUTTON_EDGES: f32 = 2. * (8. + 1.);
-        let inner =
-            (color::width("column") - (color::space("inset") + px(PANEL_BORDER)) * 2.).as_f32();
-        for lang in [Lang::Ja, Lang::En] {
-            let mute = crate::typeface::width(
-                core(lang, keys::VST_MUTE),
-                14.,
-                gpui_kit::FontWeight::MEDIUM,
-            ) + BUTTON_EDGES;
-            let needed = super::MIN_TRACK + GAP + super::VALUE_WIDTH + GAP + mute;
-            assert!(needed <= inner, "{lang:?}: {needed:.0} > {inner:.0}");
-        }
     }
 
     #[test]

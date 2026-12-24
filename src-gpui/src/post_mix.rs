@@ -237,7 +237,7 @@ impl PostMixPanel {
                                 .label(core(lang, keys::POST_ADD))
                                 .primary()
                                 .small()
-                                .disabled(audio_running || chosen.is_none())
+                                .disabled(scanning || audio_running || chosen.is_none())
                                 .on_click(self.catalog.on_add(move |candidate, cx| {
                                     send(Command::PostMix(PostAction::Add(candidate), None), cx)
                                 }))

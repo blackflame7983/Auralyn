@@ -270,11 +270,15 @@ impl Catalog {
     }
 }
 
-/// 親の幅を測って覚える（描かない）。
+/// 親の幅を測って覚える（描かない）。一覧の幅は描く前に決めるので、測った幅が変わったら次の描画でやり直す。
 fn measure(width: &Rc<Cell<Pixels>>) -> impl IntoElement {
     let width = width.clone();
     canvas(
-        move |bounds, _, _| width.set(bounds.size.width),
+        move |bounds, window, _| {
+            if width.replace(bounds.size.width) != bounds.size.width {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        },
         |_, _, _, _| {},
     )
     .absolute()
@@ -534,7 +538,8 @@ impl VstPage {
                         Button::new("vst-add")
                             .label(core(lang, keys::VST_ADD))
                             .primary()
-                            .disabled(chosen.is_none())
+                            // 探している間は欄も使えないので、欄へ戻すフォーカス（`on_add`）の行き先が無い。
+                            .disabled(scanning || chosen.is_none())
                             .on_click(self.catalog.on_add(move |candidate, cx| {
                                 send(Command::AddPlugin(candidate), cx)
                             }))
@@ -1398,9 +1403,25 @@ fn confirm_remove(
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
     use super::{failure_reason, vacant_title};
+    use crate::color;
     use crate::i18n::keys;
     use auralyn_ui_model::rack::Vacant;
     use vst_host_lib::vst_host::catalog::FailureKind;
+
+    /// 2列になったばかりの幅の並びの行に、溝の最小幅と値が入らないと、右へはみ出す（#1074）。
+    #[test]
+    fn the_narrowest_rack_row_fits_the_volume_slider() {
+        /// 区画の枠線と、枠の左右の余白（`px_3`）。
+        const PANEL_BORDER: f32 = 1.;
+        const SLOT_PADDING: f32 = 12.;
+        let edges = color::space("inset").as_f32() + PANEL_BORDER + SLOT_PADDING;
+        let row = color::width("column").as_f32() - 2. * edges - super::INDENT;
+        assert!(
+            crate::part::LEVEL_ROW_MIN <= row,
+            "{} > {row}",
+            crate::part::LEVEL_ROW_MIN
+        );
+    }
 
     #[test]
     fn a_rack_still_loading_does_not_say_there_are_no_vsts() {
