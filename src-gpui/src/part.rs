@@ -740,12 +740,7 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
 }
 
 /// 状態をまだ一度も読めていないカードの中身。読み込み中と、読めなかった（理由と読み直しのボタン）を分ける。
-pub fn unread(
-    id: &'static str,
-    lang: Lang,
-    failed: Option<String>,
-    retry: Button,
-) -> Div {
+pub fn unread(id: &'static str, lang: Lang, failed: Option<String>, retry: Button) -> Div {
     let body = div().flex().flex_col().items_start().gap_2();
     match Unread::of(failed) {
         Unread::Loading => body.child(loading(id, lang)),

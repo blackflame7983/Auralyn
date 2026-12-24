@@ -150,6 +150,7 @@ pub fn appearance(
             .child(div().child(doc_link(
                 "help-appearance".into(),
                 core(lang, keys::HELP_MORE),
+                Some(core(lang, keys::APPEARANCE)),
                 docs::APPEARANCE,
                 lang,
             ))),
@@ -880,7 +881,14 @@ fn row(lang: Lang, name: &'static str, value: String) -> impl IntoElement {
 pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {
     card(
         core(lang, keys::HELP_TROUBLE),
-        web_link("help-docs", lang, core(lang, keys::HELP_DOCS), None, docs::INDEX).outline(),
+        web_link(
+            "help-docs",
+            lang,
+            core(lang, keys::HELP_DOCS),
+            None,
+            docs::INDEX,
+        )
+        .outline(),
         div().flex().flex_col().gap_3().children(
             Trouble::ALL
                 .into_iter()
