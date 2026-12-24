@@ -1048,6 +1048,7 @@ impl MainView {
                 }
             }
             Notice::Ready => self.advance(SessionEvent::Ready),
+            Notice::Starting => self.advance(SessionEvent::StartRequested),
             Notice::ChangeFailed(failure) => {
                 self.setup_goal = None;
                 self.change.finish();

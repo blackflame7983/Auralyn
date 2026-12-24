@@ -507,6 +507,9 @@ pub enum Notice {
     CableLoop,
     /// 音声エンジンが落ちた。音は止まっている。
     EngineExited(auralyn_ui_model::recovery::Exit),
+    /// 開始の命令を実行し始めた（このあとに結果が届く）。命令が順番を待つ間に子が落ちて画面が停止中に戻っていても、
+    /// 結果を待ち直す（待たないと、このあとの `Started` を落ちる前の知らせとして捨てる。#1091）。
+    Starting,
     /// 保存した入力がアプリの音声なので、自動では開始しなかった（アプリの名前）。
     AppNotResumed(String),
     /// 保存した入出力の設定がない。
@@ -1714,6 +1717,15 @@ impl Control {
                     .send(Notice::ChangeFailed(SwitchFailure::PurposeMismatch));
                 return;
             }
+        }
+        if matches!(
+            command,
+            Command::Start
+                | Command::StartWith(_)
+                | Command::StartAllowMissing(_)
+                | Command::Recover(_)
+        ) {
+            let _ = self.notices.send(Notice::Starting);
         }
         if matches!(command, Command::Start | Command::StartWith(_))
             && self.rack.iter().any(|slot| !slot.loaded)
@@ -2941,6 +2953,36 @@ mod tests {
             saved.contains("arrived"),
             "読み直しのあとに本体も落ちても残る"
         );
+    }
+
+    /// 落ちたあとに画面が音づくりを読んでも、復旧の方法を選ぶまで並びを読み直さない（#1091）。
+    #[test]
+    fn reading_the_sound_after_an_exit_does_not_reload_the_rack() {
+        let root = Root::new("read-after-exit");
+        let (mut control, received) = control(&root, true);
+        control.rack = vec![plugin("kept")];
+        control.exited.store(true, Ordering::SeqCst);
+        control.execute(&Command::ReadSound);
+        assert!(control.exited.load(Ordering::SeqCst));
+        assert_eq!(control.rack[0].id, "a");
+        // まだ一度も読めていないので、送る値も無い。
+        assert!(received.try_iter().next().is_none());
+    }
+
+    /// 開始の命令は、結果より先に「実行し始めた」を知らせる（#1091）。
+    #[test]
+    fn a_start_is_announced_before_its_result() {
+        for command in [Command::Start, Command::Recover(None)] {
+            let root = Root::new("start-announced");
+            let (mut control, received) = control(&root, false);
+            control.protected = true;
+            control.execute(&command);
+            let notices: Vec<_> = received.try_iter().collect();
+            assert!(matches!(
+                notices[..],
+                [Notice::Starting, Notice::Unconfigured]
+            ));
+        }
     }
 
     /// エンジンの知らせは、待たずに保存の命令になる。

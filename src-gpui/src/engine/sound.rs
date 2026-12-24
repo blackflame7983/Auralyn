@@ -4,8 +4,15 @@ use super::output::peak_config;
 use super::*;
 
 impl Control {
-    /// エンジンの統計から音づくりの設定を読み、画面へ送る。子が落ちていたら、先に読み直す（落ちた子の既定値を読まない）。
+    /// エンジンの統計から音づくりの設定を読み、画面へ送る。子が落ちていたら、最後に読んだ値を送る。
+    /// 読むだけで並びを読み直すと、落ちる VST で何度も落ち、復旧の方法を選ぶ間も止まった知らせが続く（#1091）。
     pub(super) fn read_sound(&mut self) {
+        if self.exited.load(Ordering::SeqCst) {
+            if let Some(sound) = self.sound {
+                let _ = self.notices.send(Notice::Sound(sound));
+            }
+            return;
+        }
         self.current_sound();
     }
 

@@ -25,7 +25,7 @@ pub enum Phase {
 pub enum Event {
     /// 起動の準備が終わり、命令を受け取れるようになった。
     Ready,
-    /// 利用者が開始を押した。
+    /// 利用者が開始を押した。またはエンジンが、待たせていた開始を実行し始めた。
     StartRequested,
     /// 利用者が停止を押した。
     StopRequested,
@@ -207,6 +207,18 @@ mod tests {
         for phase in [Phase::Starting, Phase::Running, Phase::Unconfigured] {
             assert_eq!(phase.next(Event::Ready), phase);
         }
+    }
+
+    /// 再開が順番を待つ間に、前の操作でまた落ちても、実行し始めた知らせで結果を待ち直す（#1091）。
+    #[test]
+    fn a_crash_before_a_queued_start_does_not_hide_its_result() {
+        let crashed = Phase::Stopped
+            .next(Event::StartRequested)
+            .next(Event::Stopped);
+        assert_eq!(crashed, Phase::Stopped);
+        let began = crashed.next(Event::StartRequested);
+        assert_eq!(began, Phase::Starting);
+        assert_eq!(began.next(Event::Started), Phase::Running);
     }
 
     #[test]

@@ -75,6 +75,9 @@ impl Control {
         // 新しい子の音づくりは既定値で始まるので、落ちる前の設定を送り直す。
         if let Some(sound) = self.sound {
             self.apply_sound(sound, None);
+        } else {
+            // 起動時に落ちて、まだ一度も読めていない。
+            self.read_sound();
         }
         self.send_rack();
     }
