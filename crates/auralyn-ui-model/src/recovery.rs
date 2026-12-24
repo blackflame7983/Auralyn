@@ -15,6 +15,10 @@ pub struct Exit {
     pub output: Option<String>,
     /// 機器を開く途中（`false`）か、始めた直後（`true`）か。
     pub settling: bool,
+    /// 落ちた子の世代。分からなければ `None`。
+    pub engine: Option<u64>,
+    /// 落ちたとき、音を通す VST が並びにあった。
+    pub with_vst: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,6 +146,24 @@ impl Exit {
         self.cause == Cause::Device
     }
 
+    /// 音声を始めた直後に落ち、VST も音を処理していた。機器と VST のどちらが原因かは分からない（#857）。
+    pub fn device_or_vst(&self) -> bool {
+        self.is_device() && self.settling && self.with_vst
+    }
+
+    /// 開始の知らせが、落ちた子のもの（もう鳴っていない）か。開始と終了の知らせは別のスレッドから届き、順が入れ替わる。
+    /// 世代が分からなければ、始め直して結果を待っている（`starting`）間に届いたものだけを新しい開始とみなす。
+    pub fn outdates_start(&self, engine: u64, starting: bool) -> bool {
+        self.engine.map_or(!starting, |exited| exited >= engine)
+    }
+
+    /// 終了の知らせが、最後に始めた子（`started`）より前の子のもの。今の音声は止まっていない。
+    pub fn is_before(&self, started: Option<u64>) -> bool {
+        self.engine
+            .zip(started)
+            .is_some_and(|(exited, started)| exited < started)
+    }
+
     /// 原因の候補の VST。機器のときは、残っている VST を候補にしない。
     pub fn suspect(&self) -> Option<Suspect> {
         if self.cause != Cause::Vst {
@@ -186,7 +208,16 @@ impl Exit {
     }
 
     /// 出す選択肢。機器のときは機器を開かずに止めておくのをすすめる。
+    /// VST かもしれないときは、どちらが原因かを確かめられる「VST なし」をすすめる。
     pub fn choices(&self) -> Vec<Choice> {
+        if self.device_or_vst() {
+            return vec![
+                Choice::Empty,
+                Choice::KeepStopped,
+                Choice::ChooseDevice,
+                Choice::Reload,
+            ];
+        }
         if self.is_device() {
             return vec![
                 Choice::KeepStopped,
@@ -285,6 +316,65 @@ mod tests {
             unnamed.summary(),
             Summary::DeviceOpening(Some("ASIO".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_crash_right_after_starting_with_vsts_offers_to_start_without_them_first() {
+        let exit = Exit {
+            cause: Cause::Device,
+            settling: true,
+            with_vst: true,
+            ..Exit::default()
+        };
+        assert!(exit.device_or_vst());
+        assert_eq!(
+            exit.choices(),
+            [
+                Choice::Empty,
+                Choice::KeepStopped,
+                Choice::ChooseDevice,
+                Choice::Reload
+            ]
+        );
+        // VST がないとき・機器を開く途中は、これまでどおり機器の案内。
+        for exit in [
+            Exit {
+                with_vst: false,
+                ..exit.clone()
+            },
+            Exit {
+                settling: false,
+                ..exit
+            },
+        ] {
+            assert!(!exit.device_or_vst());
+            assert_eq!(exit.choices()[0], Choice::KeepStopped);
+        }
+    }
+
+    /// 再開の途中で待機中の古い子が落ちても、次の子の開始は実行中になる。落ちた子の開始は捨てる（#1102）。
+    #[test]
+    fn only_a_start_of_the_exited_engine_is_outdated() {
+        use crate::session::{Event, Phase};
+        let old = Exit {
+            engine: Some(4),
+            ..Exit::default()
+        };
+        let phase = Phase::Stopped
+            .next(Event::StartRequested)
+            .next(Event::Stopped);
+        assert_eq!(phase, Phase::Stopped);
+        assert!(!old.outdates_start(5, phase == Phase::Starting));
+        assert_eq!(phase.next(Event::Started), Phase::Running);
+        assert!(old.outdates_start(4, false));
+        assert!(old.outdates_start(4, true));
+        // 新しい子の開始より遅れて届いた、古い子の終了。
+        assert!(old.is_before(Some(5)));
+        assert!(!old.is_before(Some(4)) && !old.is_before(None));
+        // 世代が分からないとき。
+        let unknown = Exit::default();
+        assert!(unknown.outdates_start(5, false) && !unknown.outdates_start(5, true));
+        assert!(!unknown.is_before(Some(5)));
     }
 
     #[test]

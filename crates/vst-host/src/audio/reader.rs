@@ -316,6 +316,7 @@ impl Reader {
         }
         log::error!("Audio engine exited: {exit:?}");
         self.conditions.engine_event(self.epoch, false);
+        self.notifier.note_exit(self.engine_generation);
         self.notifier.chain(|c| {
             let _ = c.emit("audio-conditions-changed", ());
             let _ = c.emit("audio-engine-exited", exit);

@@ -259,6 +259,8 @@ pub struct MainView {
     setup: SetupPanel,
     /// 音声エンジンが落ちて、まだ始め直していない。ホームに復旧のカードを出す。
     recovery: Option<Exit>,
+    /// 最後に始まった音声の子の世代。
+    started_engine: Option<u64>,
     /// 設定の画面の稼働統計。`None` は読めていない・読めなかった。
     stats: Option<Stats>,
     mix_stats: diagnostics::Mix,
@@ -700,6 +702,7 @@ impl MainView {
             first_run: false,
             setup,
             recovery: None,
+            started_engine: None,
             stats: None,
             mix_stats: diagnostics::Mix::default(),
             diag_fold: Default::default(),
@@ -1122,10 +1125,13 @@ impl MainView {
                 observation,
                 confirm,
             } => self.prep.apply(observation, confirm),
-            // 落ちたあと、まだ始め直していないのに届いた開始は、落ちる前の開始の知らせ（落ちた知らせと別のスレッドから届く）。
-            Notice::Started { .. }
-                if self.recovery.is_some() && !matches!(self.phase, Phase::Starting) => {}
+            // 落ちた子の開始の知らせが、落ちた知らせよりあとに届いた（別のスレッドから届く）。
+            Notice::Started { engine, .. }
+                if self.recovery.as_ref().is_some_and(|exit| {
+                    exit.outdates_start(engine, matches!(self.phase, Phase::Starting))
+                }) => {}
             Notice::Started {
+                engine,
                 input,
                 output,
                 connection,
@@ -1133,6 +1139,7 @@ impl MainView {
                 buffer_size,
                 sample_rate,
             } => {
+                self.started_engine = Some(engine);
                 self.next_draft = None;
                 self.missing_start = None;
                 if self.message.as_ref().is_some_and(|m| m.allow_missing) {
@@ -1225,7 +1232,10 @@ impl MainView {
                     recovery: Some(Recovery::Resume),
                 });
             }
-            Notice::EngineExited(exit) => {
+            // 始め直す前の子の終了が、新しい子の開始よりあとに届いた。音は流れている。
+            Notice::EngineExited(exit) if exit.is_before(self.started_engine) => {}
+            Notice::EngineExited(mut exit) => {
+                exit.with_vst = self.vst.passing_count() > 0;
                 self.applying_preset = false;
                 self.audio_stopped();
                 self.recovery = Some(exit);

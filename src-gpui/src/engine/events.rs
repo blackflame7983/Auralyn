@@ -6,7 +6,7 @@ use auralyn_ui_model::recovery::{Cause, Exit};
 /// ホストが `audio-engine-exited` のあとに出す旧の `audio-error` の本文。
 const LEGACY_EXIT: &str = "Audio Engine Process Exited (Crash?)";
 
-/// `audio-engine-exited` の本文（ホストの `ExitPayload`、camelCase）。
+/// `audio-engine-exited` の本文（ホストの `ExitPayload`、camelCase）。`generation` は受け口（`Sink`）が足す。
 fn exit(payload: &serde_json::Value) -> Exit {
     let text = |key: &str| payload.get(key).and_then(|v| v.as_str()).map(str::to_owned);
     Exit {
@@ -19,6 +19,8 @@ fn exit(payload: &serde_json::Value) -> Exit {
         input: text("input"),
         output: text("output"),
         settling: text("phase").as_deref() == Some("settling"),
+        engine: payload.get("generation").and_then(|v| v.as_u64()),
+        ..Exit::default()
     }
 }
 
@@ -266,7 +268,8 @@ mod tests {
         let levels = Mutex::new(LevelSlot::default());
         let (tx, rx) = flume::unbounded();
         let payload = serde_json::json!({
-            "cause": "vst_operation", "op": "restore", "path": "C:/a.vst3", "classId": "X", "name": "A"
+            "cause": "vst_operation", "op": "restore", "path": "C:/a.vst3", "classId": "X", "name": "A",
+            "generation": 3
         });
         on_event("audio-engine-exited", payload, &levels, &tx);
         on_event("audio-error", serde_json::json!(LEGACY_EXIT), &levels, &tx);
@@ -277,6 +280,7 @@ mod tests {
             exit.suspect().map(|s| s.class_id),
             Some(Some("X".to_owned()))
         );
+        assert_eq!(exit.engine, Some(3));
         assert!(rx.try_recv().is_err());
     }
 

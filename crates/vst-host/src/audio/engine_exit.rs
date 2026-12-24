@@ -240,6 +240,19 @@ impl InFlight {
     }
 }
 
+impl super::AudioHost {
+    /// 今の子の世代。子を作る・こちらから終わらせるたびに増え、同じ値なら同じ子。子がまだいなければ 0。
+    pub fn engine_generation(&self) -> u64 {
+        self.engine_generation
+    }
+
+    /// 自分から終わった子の世代。`audio-engine-exited` の受け口が、どの子の終了かを知るのに使う
+    /// （通知の本文は旧来の形のまま変えない）。応答の期限切れでこちらが終わらせた子は控えない。
+    pub fn exited_generation(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        self.emitter.exited()
+    }
+}
+
 /// 停止中のホームからの操作用。engine が居るときだけ送り、居なければ起動せず失敗にする。
 /// 終了済みの engine も起こし直さない。状態の読取りが先に空を返して、画面は「状態を読み取れません」へ戻る。
 /// 確認と送信のあいだに終了しても、送信側が読取りの終了を見て失敗にするだけで、起動は通らない。

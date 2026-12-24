@@ -387,6 +387,26 @@ fn b40a_engine_generation_keeps_its_update_points() {
     finish(host, observer);
 }
 
+/// 予期せず終わった子の世代だけを控える。こちらから終わらせた子は数えない（#1102）。
+#[test]
+fn only_an_unexpected_exit_records_its_generation() {
+    let (mut host, observer) = scripted_parts([("GetDevices", vec![Step::Exit])]);
+    let exited = host.exited_generation();
+    host.ensure_engine_running().unwrap();
+    host.kill_engine();
+    host.ensure_engine_running().unwrap();
+    assert_eq!(exited.load(Ordering::SeqCst), 0);
+    let crashed = host.engine_generation();
+    // 応答は通知を出し終えてから返るので、待たずに読める。
+    let _ = host.execute_running_command(IpcCommand::GetDevices);
+    assert_eq!(exited.load(Ordering::SeqCst), crashed);
+    assert!(observer.probe(1).wait_exit(5000));
+    host.ensure_engine_running().unwrap();
+    assert!(host.engine_generation() > crashed);
+    assert_eq!(exited.load(Ordering::SeqCst), crashed);
+    finish(host, observer);
+}
+
 // `Drop`：記録の子も含め、共通の2秒で終える。確かめられなくても戻る（今は上限なく待つ）。
 #[test]
 fn drop_waits_at_most_the_shared_two_seconds_even_when_a_child_never_confirms() {

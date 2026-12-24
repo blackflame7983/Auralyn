@@ -203,7 +203,8 @@ impl Control {
             });
         }
         // 声も接続設定は含めないため、`capture_current_profile`（接続込みの検査）を通さずランタイム統計から組み立てる。
-        let Some(stats) = self.engine_stats()? else {
+        // 音づくりを全部は受け取っていない子の値も、初期値が混ざるので使わない（#1106）。
+        let Some(stats) = self.engine_stats()?.filter(|_| self.sound_is_held()) else {
             anyhow::bail!("音声エンジンが止まり、今の音づくりを読めません。落ちる VST があれば外し、音声を開始できてから、もう一度お試しください");
         };
         let noise_control = presets::ProfileNoiseControl {
@@ -414,6 +415,12 @@ impl Control {
             let backup = self.capture_profile(presets::BACKUP_PROFILE_NAME)?;
             presets::save_preset(&self.config_dir, presets::BACKUP_PROFILE_NAME, &backup)
                 .map_err(anyhow::Error::msg)?;
+        }
+        // 構成に無い区画が初期値になったり、あとの送り直しで構成の値が消えたりしないよう、先に今の音づくりをそろえる。
+        if profile.noise_control.is_some() || profile.builtin_fx.is_some() {
+            if let Some(sound) = self.sound.filter(|_| !self.sound_is_held()) {
+                self.apply_sound(sound, None);
+            }
         }
         if let Some(nc) = &profile.noise_control {
             self.host.set_noise_control_config(

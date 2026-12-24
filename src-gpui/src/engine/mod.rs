@@ -5,7 +5,7 @@
 //! - メーターは届くたびに画面へ送らず、最新の値だけを置く。画面が描画の周期で読む。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -388,6 +388,8 @@ pub enum Notice {
         confirm: Option<u64>,
     },
     Started {
+        /// 始まった子の世代（`AudioHost::engine_generation`）。
+        engine: u64,
         input: Option<String>,
         output: Option<String>,
         /// 動き始めた接続（始めるのに失敗して戻したときは、元の接続）。
@@ -816,10 +818,13 @@ impl Engine {
         std::thread::Builder::new()
             .name("gpui-control".into())
             .spawn(move || {
+                let exited_generation = host.exited_generation();
                 host.set_event_sink(Arc::new(Sink {
                     levels: listener_levels,
                     notices: listener_notices,
                     exited: listener_exited,
+                    exited_generation,
+                    told_generation: AtomicU64::new(0),
                     commands: listener_commands,
                     editor_states: editor_states.clone(),
                 }));
@@ -873,6 +878,9 @@ struct Sink {
     notices: flume::Sender<Notice>,
     /// 子が落ちた。次の開始は空の子で始まるので、VST を読み直す。
     exited: Arc<AtomicBool>,
+    /// 落ちた子の世代（ホストが知らせの前に書く）と、最後に知らせに付けた世代。
+    exited_generation: Arc<AtomicU64>,
+    told_generation: AtomicU64,
     /// VST の窓を閉じたら保存を頼む。弱い参照にして、画面が閉じたら命令のスレッドが終わるようにする。
     commands: flume::WeakSender<Command>,
     editor_states: EditorStates,
@@ -884,11 +892,18 @@ type EditorStates = Arc<Mutex<std::collections::HashMap<String, String>>>;
 
 impl EventSink for Sink {
     fn send(&self, event: Event) -> Result<(), EmitError> {
-        let payload = event
+        let mut payload = event
             .payload::<serde_json::Value>()
             .map_err(EmitError::Serialize)?;
         if event.name() == "audio-engine-exited" {
             self.exited.store(true, Ordering::SeqCst);
+            if let Some(exit) = payload.as_object_mut() {
+                // 増えていなければ、ホストが応答の期限切れで終わらせた子で、世代は分からない。
+                let generation = self.exited_generation.load(Ordering::SeqCst);
+                if self.told_generation.swap(generation, Ordering::SeqCst) < generation {
+                    exit.insert("generation".into(), generation.into());
+                }
+            }
         }
         if event.name() == "plugin-editor-closed" {
             if let Some(commands) = self.commands.upgrade() {
@@ -923,6 +938,8 @@ struct Control {
     editor_states: EditorStates,
     /// 最後にエンジンから読んだ音づくりの設定。まだ読んでいなければ `None`。
     sound: Option<Sound>,
+    /// `sound` を全部持っている子。
+    sound_held: sound::Held,
     /// 保存を読めず、脇へ移せもしなかった。上書きして消さないよう、この起動の間は保存しない。
     read_only: bool,
     exited: Arc<AtomicBool>,
@@ -1042,6 +1059,7 @@ impl Control {
             devices_force_refresh: false,
             asio_used_in_child: false,
             sound: None,
+            sound_held: Default::default(),
             read_only: false,
             exited,
             hold: None,
@@ -1652,6 +1670,7 @@ impl Control {
         let buffer_size = config.as_ref().and_then(|c| c.buffer_size);
         let sample_rate = config.as_ref().and_then(|c| c.sample_rate);
         let _ = self.notices.send(Notice::Started {
+            engine: self.host.engine_generation(),
             input,
             output,
             connection: config.clone().map(saved_of),
@@ -2989,11 +3008,13 @@ mod tests {
     #[test]
     fn an_editor_state_event_becomes_a_command() {
         let (commands, received) = flume::unbounded();
-        let (notices, _kept) = flume::unbounded();
+        let (notices, kept) = flume::unbounded();
         let sink = Sink {
             levels: Arc::default(),
             notices,
             exited: Arc::default(),
+            exited_generation: Arc::new(AtomicU64::new(4)),
+            told_generation: AtomicU64::new(0),
             commands: commands.downgrade(),
             editor_states: Default::default(),
         };
@@ -3002,6 +3023,22 @@ mod tests {
             .unwrap();
         assert_eq!(sink.editor_states.lock().unwrap()["a"], "s");
         assert!(matches!(received.try_recv(), Ok(Command::KeepEditorStates)));
+
+        // 落ちた知らせには、落ちた子の世代を付ける（#1102）。
+        let exit = serde_json::json!({ "cause": "unknown" });
+        sink.send(Event::new("audio-engine-exited", &exit).unwrap())
+            .unwrap();
+        assert!(matches!(
+            kept.try_recv(),
+            Ok(Notice::EngineExited(exit)) if exit.engine == Some(4)
+        ));
+        // ホストが控えていない終了（応答の期限切れ）には、前の子の世代を付けない。
+        sink.send(Event::new("audio-engine-exited", &exit).unwrap())
+            .unwrap();
+        assert!(matches!(
+            kept.try_recv(),
+            Ok(Notice::EngineExited(exit)) if exit.engine.is_none()
+        ));
     }
 
     /// 内容が同じ並びは書き直さない（書くとファイルの更新時刻が変わる）。違えば書く。

@@ -47,7 +47,8 @@ impl Control {
     /// 復旧で選んだ `hold` の VST は読まずに並びへ残す。
     pub(super) fn recover(&mut self) {
         if !self.exited.swap(false, Ordering::SeqCst) {
-            return;
+            // 落ちた知らせが来ないまま子が替わっていたら、音づくりだけは全部そろえる（#1106）。
+            return self.refill_sound();
         }
         // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
         self.applied_preset = None;
@@ -73,7 +74,7 @@ impl Control {
             }
         }
         // 新しい子の音づくりは既定値で始まるので、落ちる前の設定を送り直す。
-        if let Some(sound) = self.sound {
+        if let Some(sound) = self.sound.filter(|_| self.sound_held != sound::Held::Guess) {
             self.apply_sound(sound, None);
         } else {
             // 起動時に落ちて、まだ一度も読めていない。

@@ -61,7 +61,9 @@ pub fn render(
             )
             .child(note(core(
                 lang,
-                if exit.is_device() {
+                if exit.device_or_vst() {
+                    keys::RECOVERY_DEVICE_OR_VST_DESCRIPTION
+                } else if exit.is_device() {
                     keys::RECOVERY_DEVICE_DESCRIPTION
                 } else {
                     keys::RECOVERY_DESCRIPTION

@@ -493,6 +493,7 @@
   "recovery.reload": "全セッションを再読み込み",
   "recovery.stop": "停止したままにする",
   "recovery.deviceDescription": "機器を開く途中、または音声を始めた直後に停止しました。原因は確定していません。機器を開かずに止めたまま、別の機器を選ぶことをおすすめします。",
+  "recovery.deviceOrVstDescription": "機器かVSTのどちらかが原因の可能性がありますが、確定していません。まずVSTなしで再開し、それでも止まるときは別の機器を選んでください。",
   "recovery.chooseDevice": "別の機器を選ぶ",
   "settings.obs": "OBS連携",
   "settings.general": "一般",
