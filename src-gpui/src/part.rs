@@ -45,6 +45,8 @@ pub struct Card {
     result: Option<(SharedString, bool)>,
     trailing: Option<AnyElement>,
     fold: Option<Fold>,
+    /// 畳ませない間の開閉。見出しがそのフォーカスの行き先を受け継ぐ（`Fold::focus_head`）。
+    held: Option<Fold>,
     open_by_default: bool,
     body: AnyElement,
 }
@@ -326,6 +328,7 @@ impl Card {
             result: None,
             trailing: None,
             fold: None,
+            held: None,
             open_by_default: false,
             body: body.into_any_element(),
         }
@@ -346,6 +349,7 @@ impl Card {
     /// `attention`（注意・失敗が出ている）の間は畳まずに開いたままにし、開閉もさせない。
     pub fn fold(mut self, fold: &Fold, attention: bool) -> Self {
         self.fold = (!attention).then(|| fold.clone());
+        self.held = attention.then(|| fold.clone());
         self
     }
 
@@ -440,6 +444,14 @@ impl RenderOnce for Card {
                             .aria_level(2)
                             .aria_label(title)
                             .font_weight(FontWeight::SEMIBOLD)
+                            // 開閉させない間も、移したフォーカスを失わない。押せないので Tab では止めない。
+                            .when_some(self.held.as_ref(), |this, fold| {
+                                this.track_focus(&fold.head(cx).tab_stop(false))
+                                    .rounded(px(color::radius("control")))
+                                    .focus_visible(|style| {
+                                        focus_ring(style, color::primary(), None)
+                                    })
+                            })
                             .child(title),
                     )
                     .when_some(self.hint, |this, (lang, text)| {

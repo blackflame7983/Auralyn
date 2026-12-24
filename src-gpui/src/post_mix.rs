@@ -42,6 +42,8 @@ pub struct PostMixPanel {
     catalog: Catalog,
     /// 普段は畳んでおき、配信 VST を有効にしたら開く。
     fold: Fold,
+    /// 「状態を更新」のフォーカス。読めるとボタンが消えるので、見出しへ移す。
+    reread_focus: FocusHandle,
 }
 
 impl PostMixPanel {
@@ -54,6 +56,7 @@ impl PostMixPanel {
             gains: Gains::default(),
             catalog: Catalog::new(window, cx),
             fold: Fold::default(),
+            reread_focus: cx.focus_handle(),
         }
     }
 
@@ -68,6 +71,9 @@ impl PostMixPanel {
         match result {
             Ok((post, rack)) => {
                 self.read_failed = None;
+                if self.reread_focus.is_focused(window) {
+                    self.fold.focus_head(window, cx);
+                }
                 self.gains.sync(&rack, OPS, window, cx, send);
                 if post.enabled && !self.post.as_ref().is_some_and(|p| p.enabled) {
                     self.fold.set(true);
@@ -128,6 +134,7 @@ impl PostMixPanel {
             let retry = Button::new("post-reread")
                 .label(core(lang, keys::MODES_REFRESH))
                 .outline()
+                .track_focus(&self.reread_focus)
                 .on_click(move |_, _, cx| send(Command::PostMix(PostAction::Read, None), cx));
             return card(
                 core(lang, keys::POST_TITLE),
