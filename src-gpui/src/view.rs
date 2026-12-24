@@ -1235,7 +1235,7 @@ impl MainView {
             // 始め直す前の子の終了が、新しい子の開始よりあとに届いた。音は流れている。
             Notice::EngineExited(exit) if exit.is_before(self.started_engine) => {}
             Notice::EngineExited(mut exit) => {
-                exit.with_vst = self.vst.passing_count() > 0;
+                exit.with_vst = !self.bypassed && self.vst.passing_count() > 0;
                 self.applying_preset = false;
                 self.audio_stopped();
                 self.recovery = Some(exit);

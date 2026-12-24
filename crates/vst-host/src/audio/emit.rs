@@ -76,7 +76,7 @@ impl super::AudioHost {
 pub(crate) struct Notifier {
     emitter: std::sync::Mutex<Option<AudioEmitter>>,
     order: std::sync::Mutex<()>,
-    /// 予期せず終わった子の世代のうち、最後のもの。`audio-engine-exited` を出す前に reader が書く。
+    /// いま出している列が知らせる、自分から終わった子の世代。その列の外では 0（`order` の下で書く）。
     exited: Arc<AtomicU64>,
     /// 試験用：chain_if が順序のロックを取る直前に着いた回数。
     #[cfg(test)]
@@ -114,9 +114,13 @@ impl Notifier {
             .clone()
     }
 
-    /// 予期せず終わった子の世代を控える。
-    pub(crate) fn note_exit(&self, generation: u64) {
-        self.exited.fetch_max(generation, Ordering::SeqCst);
+    /// 子が自分から終わった知らせの列。出している間だけ、受け口がその子の世代を読める。
+    pub(crate) fn exit_chain(&self, generation: u64, f: impl FnOnce(&Chain<'_>)) {
+        self.chain(|chain| {
+            self.exited.store(generation, Ordering::SeqCst);
+            f(chain);
+            self.exited.store(0, Ordering::SeqCst);
+        });
     }
 
     pub(crate) fn exited(&self) -> Arc<AtomicU64> {

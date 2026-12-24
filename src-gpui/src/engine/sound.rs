@@ -10,6 +10,8 @@ pub(super) enum Held {
     /// まだ本物の子から読んでいない（子がいないときの初期値を含む）。次に読めた値を採る。
     #[default]
     Guess,
+    /// `Guess` に利用者の変更を足して、子が受け付けた。次に読めた値を採るが、読む前に落ちたら次の子へ送り直す。
+    Touched,
     /// 送りたい音づくりがあるが、全部を受け取った子がいない。
     Pending,
     /// この世代の子。
@@ -19,7 +21,11 @@ pub(super) enum Held {
 impl Held {
     /// 今の子（`generation`）から読んだ値を採ってよい・変わった区画だけを送ってよい。
     fn fits(self, generation: u64) -> bool {
-        self == Held::Guess || self == Held::By(generation)
+        self.is_guess() || self == Held::By(generation)
+    }
+
+    fn is_guess(self) -> bool {
+        matches!(self, Held::Guess | Held::Touched)
     }
 }
 
@@ -38,7 +44,12 @@ fn deliver<T, F>(
         let child = generation(host);
         let whole = whole || again || !held.fits(child);
         failures = send(host, whole);
-        if !whole && held == Held::Guess {
+        if !whole && held.is_guess() {
+            let held = if failures.is_empty() {
+                Held::Touched
+            } else {
+                held
+            };
             return (held, failures);
         }
         if generation(host) == child {
@@ -63,7 +74,8 @@ impl Control {
 
     /// 落ちた知らせが来ないまま子が替わっていたら、覚えている音づくりを全部送る。子がいなければ起こさない。
     pub(super) fn refill_sound(&mut self) {
-        if self.sound_is_held() || !self.host.get_state().is_running {
+        // 読むだけの操作からも来るので、子が生きて答えるときだけ送る（送ると、終わった子の次を起こしてしまう）。
+        if self.sound_is_held() || !matches!(self.engine_stats(), Ok(Some(_))) {
             return;
         }
         if let Some(sound) = self.sound {
@@ -678,12 +690,20 @@ mod tests {
             give(Held::By(2), false, &[], true),
             (Held::By(2), 1, vec![false])
         );
-        // まだ本物の子から読んでいない初期値では、子の設定を上書きしない。
+        // まだ本物の子から読んでいない初期値では、子の設定を上書きしない。受け付けた変更は、読む前に落ちても失わない。
         assert_eq!(
             give(Held::Guess, false, &[1], false),
-            (Held::Guess, 0, vec![false])
+            (Held::Touched, 0, vec![false])
         );
-        assert!(Held::Guess.fits(2) && Held::By(2).fits(2));
+        assert_eq!(
+            give(Held::Guess, false, &[], true),
+            (Held::Guess, 1, vec![false])
+        );
+        assert_eq!(
+            give(Held::Touched, true, &[], false),
+            (Held::By(2), 0, vec![true])
+        );
+        assert!(Held::Guess.fits(2) && Held::Touched.fits(2) && Held::By(2).fits(2));
         assert!(!Held::By(1).fits(2) && !Held::Pending.fits(2));
     }
 

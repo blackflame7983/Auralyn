@@ -246,8 +246,8 @@ impl super::AudioHost {
         self.engine_generation
     }
 
-    /// 自分から終わった子の世代。`audio-engine-exited` の受け口が、どの子の終了かを知るのに使う
-    /// （通知の本文は旧来の形のまま変えない）。応答の期限切れでこちらが終わらせた子は控えない。
+    /// 自分から終わった子の世代。`audio-engine-exited` の受け口が、知らせを受けている間に読み、どの子の終了かを知る
+    /// （通知の本文は旧来の形のまま変えない）。応答の期限切れでこちらが終わらせた子の知らせでは 0（分からない）。
     pub fn exited_generation(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
         self.emitter.exited()
     }

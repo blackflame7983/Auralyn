@@ -824,7 +824,6 @@ impl Engine {
                     notices: listener_notices,
                     exited: listener_exited,
                     exited_generation,
-                    told_generation: AtomicU64::new(0),
                     commands: listener_commands,
                     editor_states: editor_states.clone(),
                 }));
@@ -878,9 +877,8 @@ struct Sink {
     notices: flume::Sender<Notice>,
     /// 子が落ちた。次の開始は空の子で始まるので、VST を読み直す。
     exited: Arc<AtomicBool>,
-    /// 落ちた子の世代（ホストが知らせの前に書く）と、最後に知らせに付けた世代。
+    /// 知らせを受けている間だけ、落ちた子の世代（分からなければ 0）。
     exited_generation: Arc<AtomicU64>,
-    told_generation: AtomicU64,
     /// VST の窓を閉じたら保存を頼む。弱い参照にして、画面が閉じたら命令のスレッドが終わるようにする。
     commands: flume::WeakSender<Command>,
     editor_states: EditorStates,
@@ -898,9 +896,9 @@ impl EventSink for Sink {
         if event.name() == "audio-engine-exited" {
             self.exited.store(true, Ordering::SeqCst);
             if let Some(exit) = payload.as_object_mut() {
-                // 増えていなければ、ホストが応答の期限切れで終わらせた子で、世代は分からない。
+                // 0 なら、ホストが応答の期限切れで終わらせた子で、世代は分からない。
                 let generation = self.exited_generation.load(Ordering::SeqCst);
-                if self.told_generation.swap(generation, Ordering::SeqCst) < generation {
+                if generation > 0 {
                     exit.insert("generation".into(), generation.into());
                 }
             }
@@ -3014,7 +3012,6 @@ mod tests {
             notices,
             exited: Arc::default(),
             exited_generation: Arc::new(AtomicU64::new(4)),
-            told_generation: AtomicU64::new(0),
             commands: commands.downgrade(),
             editor_states: Default::default(),
         };
@@ -3032,7 +3029,8 @@ mod tests {
             kept.try_recv(),
             Ok(Notice::EngineExited(exit)) if exit.engine == Some(4)
         ));
-        // ホストが控えていない終了（応答の期限切れ）には、前の子の世代を付けない。
+        // 応答の期限切れなど、世代が分からない終了には付けない。
+        sink.exited_generation.store(0, Ordering::SeqCst);
         sink.send(Event::new("audio-engine-exited", &exit).unwrap())
             .unwrap();
         assert!(matches!(

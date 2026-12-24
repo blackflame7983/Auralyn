@@ -387,23 +387,48 @@ fn b40a_engine_generation_keeps_its_update_points() {
     finish(host, observer);
 }
 
-/// 予期せず終わった子の世代だけを控える。こちらから終わらせた子は数えない（#1102）。
+/// 終了の知らせを受けている間だけ、その子の世代を読める。こちらから出した終了の知らせでは 0（#1102）。
 #[test]
-fn only_an_unexpected_exit_records_its_generation() {
+fn an_exit_notice_carries_the_generation_of_its_own_engine() {
+    use auralyn_core::event::{EmitError, Event, EventSink};
+    use std::sync::atomic::AtomicU64;
+    struct Seen(Arc<AtomicU64>, Mutex<Vec<(String, u64)>>);
+    impl EventSink for Seen {
+        fn send(&self, event: Event) -> Result<(), EmitError> {
+            let generation = self.0.load(Ordering::SeqCst);
+            let mut seen = self.1.lock().unwrap();
+            seen.push((event.name().to_owned(), generation));
+            Ok(())
+        }
+    }
     let (mut host, observer) = scripted_parts([("GetDevices", vec![Step::Exit])]);
-    let exited = host.exited_generation();
+    let seen = Arc::new(Seen(host.exited_generation(), Mutex::default()));
+    host.set_event_sink(seen.clone());
     host.ensure_engine_running().unwrap();
     host.kill_engine();
     host.ensure_engine_running().unwrap();
-    assert_eq!(exited.load(Ordering::SeqCst), 0);
-    let crashed = host.engine_generation();
+    let first = host.engine_generation();
     // 応答は通知を出し終えてから返るので、待たずに読める。
     let _ = host.execute_running_command(IpcCommand::GetDevices);
-    assert_eq!(exited.load(Ordering::SeqCst), crashed);
     assert!(observer.probe(1).wait_exit(5000));
     host.ensure_engine_running().unwrap();
-    assert!(host.engine_generation() > crashed);
-    assert_eq!(exited.load(Ordering::SeqCst), crashed);
+    let second = host.engine_generation();
+    let _ = host.execute_running_command(IpcCommand::GetDevices);
+    // 遅れて届いた前の子の終了にも、その子の世代が付く。
+    host.emitter.exit_chain(first, |chain| {
+        let _ = chain.emit("audio-engine-exited", ());
+    });
+    host.notice("audio-engine-exited", ());
+    let exits: Vec<u64> = seen
+        .1
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == "audio-engine-exited")
+        .map(|(_, generation)| *generation)
+        .collect();
+    assert!(first < second);
+    assert_eq!(exits, [first, second, first, 0]);
     finish(host, observer);
 }
 

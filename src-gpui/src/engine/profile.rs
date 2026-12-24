@@ -422,6 +422,8 @@ impl Control {
                 self.apply_sound(sound, None);
             }
         }
+        let child = self.host.engine_generation();
+        let whole = self.sound_held == sound::Held::By(child);
         if let Some(nc) = &profile.noise_control {
             self.host.set_noise_control_config(
                 nc.enabled,
@@ -431,7 +433,11 @@ impl Control {
             )?;
         }
         if self.running_config().is_some() {
-            return self.switch_live(name, profile);
+            let applying = self.switch_live(name, profile)?;
+            if matches!(applying, Applying::Done) {
+                self.ensure_child(whole.then_some(child))?;
+            }
+            return Ok(applying);
         }
         if let Some(fx) = &profile.builtin_fx {
             self.host.set_built_in_effects_from_profile(
@@ -446,7 +452,18 @@ impl Control {
         if profile.includes_plugin_category() {
             self.replace_rack(profile.plugins)?;
         }
+        self.ensure_child(whole.then_some(child))?;
         Ok(Applying::Done)
+    }
+
+    /// かけ始めに音づくりがそろっていた子（`child`）が途中で替わったら、このあとかける前の音づくりを送り直すので、
+    /// かけ終えたことにしない。
+    fn ensure_child(&self, child: Option<u64>) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            child.is_none_or(|child| child == self.host.engine_generation()),
+            "適用の途中で音声エンジンが止まりました。もう一度適用してください"
+        );
+        Ok(())
     }
 
     /// 動いている間に構成をかける。VST を含むなら無音にして内蔵の処理と一体で入れ替え（ホストが後から進める）、
