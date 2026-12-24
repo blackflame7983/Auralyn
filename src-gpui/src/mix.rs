@@ -19,7 +19,9 @@ use crate::color;
 use crate::control::{Button, Checkbox, Input, Select, Switch};
 use crate::engine::{Command, MixAction};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{action, card, note, percent, with_hint, Card, Fold, Level, Muting, OnCommand};
+use crate::part::{
+    action, card, note, percent, reread, unread, with_hint, Card, Fold, Level, Muting, OnCommand,
+};
 use crate::prep::{Goto, OnGoto};
 
 type Names = SelectState<Vec<SharedString>>;
@@ -426,12 +428,9 @@ impl MixPanel {
             return card(
                 core(lang, keys::MIX_TITLE),
                 div(),
-                div().flex().flex_col().gap_2().when_some(
-                    self.read_failed.clone(),
-                    |this, message| {
-                        this.child(div().text_sm().text_color(color::warning()).child(message))
-                    },
-                ),
+                unread("mix-reread", lang, self.read_failed.clone(), move |cx| {
+                    send(Command::Mix(MixAction::Read), cx)
+                }),
             )
             .icon(IconName::Music)
             .hint(lang, core(lang, keys::MIX_LEAD))
@@ -527,6 +526,12 @@ impl MixPanel {
                     .flatten()
                     .map(warning),
                 )
+                .when(self.read_failed.is_some(), |this| {
+                    let send = send.clone();
+                    this.child(reread("mix-reread", lang, move |cx| {
+                        send(Command::Mix(MixAction::Read), cx)
+                    }))
+                })
                 // 保存が読めない・書き換えられたときは、読み直すまで変えられない。
                 .when(mix.error.is_some(), |this| {
                     let send = send.clone();

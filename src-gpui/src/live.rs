@@ -267,6 +267,10 @@ impl LivePanel {
                 .flex()
                 .flex_col()
                 .gap_3()
+                // 読めなかった理由は下に、読み直しは見出しの右に出る。
+                .when(self.live.is_none() && self.failed.is_none(), |this| {
+                    this.child(note(core(lang, keys::STATE_LOADING)))
+                })
                 .when_some(verdict, |this, verdict| {
                     let (text, warn) = match verdict {
                         Verdict::Off => (keys::LIVE_OFF, false),

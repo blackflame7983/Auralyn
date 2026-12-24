@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use auralyn_ui_model::slider::Gesture;
+use auralyn_ui_model::unread::Unread;
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{transition, transition_with_status, MotionStatus, Presence, Transition};
@@ -188,7 +189,7 @@ impl RenderOnce for Unfold {
         // 閉じていく中身は描き続けるので、Tab の順からは外れない（gpui-pre は描いた部品の tab stop を外す口を持たない）。
         // 閉じる間だけ中身の入れ物にフォーカスを追わせ（Tab では止まらない）、前の1枚で中にフォーカスがあれば見出しへ戻す。
         // 止まっている間は追わせない（空いた所を押すと入れ物にフォーカスが移り、読み上げに名前の無い部品が増える）ので、
-        // 閉じ始めは2枚目で戻し、動きを減らす設定ですぐ閉じたときは戻せない。
+        // 閉じ始めは2枚目で戻す。動きを減らす設定ですぐ閉じたときも、高さ 0 で1枚だけ描いて追わせ、次の1枚で戻す。
         let inside = window
             .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -198,7 +199,12 @@ impl RenderOnce for Unfold {
             // 描いている間の focus は描き直しを頼まないので、見出しのフォーカスの印を次の1枚で描く。
             window.request_animation_frame();
         }
-        if !self.open && !moving {
+        let drawn = window.use_keyed_state((self.id.clone(), "drawn"), cx, |_, _| false);
+        let farewell = !self.open && !moving && *drawn.read(cx);
+        drawn.update(cx, |drawn, _| *drawn = self.open || moving);
+        if farewell {
+            window.request_animation_frame();
+        } else if !self.open && !moving {
             return Empty.into_any_element();
         }
         // gpui-base の `MotionReveal` は自分の要素の状態にしか高さを持たず、止まっている間の普通の `div` では
@@ -213,7 +219,7 @@ impl RenderOnce for Unfold {
                 }
             })
             .id(self.id)
-            .when(moving, |this| {
+            .when(moving || farewell, |this| {
                 this.h(height * shown.value).overflow_hidden()
             })
             .when(!self.open, |this| this.track_focus(&inside))
@@ -724,6 +730,30 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
         .text_sm()
         .text_color(color::muted())
         .child(text.into())
+}
+
+/// 状態をまだ一度も読めていないカードの中身。読み込み中と、読めなかった（理由と読み直しのボタン）を分ける。
+pub fn unread(
+    id: &'static str,
+    lang: Lang,
+    failed: Option<String>,
+    retry: impl Fn(&mut App) + 'static,
+) -> Div {
+    let body = div().flex().flex_col().items_start().gap_2();
+    match Unread::of(failed) {
+        Unread::Loading => body.child(note(core(lang, keys::STATE_LOADING))),
+        Unread::Failed(message) => body
+            .child(div().text_sm().text_color(color::warning()).child(message))
+            .child(reread(id, lang, retry)),
+    }
+}
+
+/// 状態を読み直すボタン。
+pub fn reread(id: &'static str, lang: Lang, retry: impl Fn(&mut App) + 'static) -> Button {
+    Button::new(id)
+        .label(core(lang, keys::STATE_REREAD))
+        .outline()
+        .on_click(move |_, _, cx| retry(cx))
 }
 
 /// ボタンと、その横の1行（押せない理由、または押すと起きること）。狭い窓では下へ折り返す。
