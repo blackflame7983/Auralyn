@@ -488,6 +488,8 @@ impl Control {
         let dead = self.dead.load(Ordering::SeqCst);
         let died = self.exited.load(Ordering::SeqCst)
             || self.exits != began.exits
+            // 落ちた知らせが来ないまま替わり、前の子に読んだ枠が残っている。
+            || self.needs_refill()
             || (dead > began.dead && dead >= began.child);
         anyhow::ensure!(
             !died && (!began.whole || began.child == self.host.engine_generation()),

@@ -966,6 +966,8 @@ struct Control {
     exits: u64,
     /// 子が落ちたあとの読み直しで、読まずに残す VST（`Command::Recover` の間だけ）。
     hold: Option<Hold>,
+    /// 復旧の「再開」では、読めていない枠も読み直す（`Command::Recover` の間だけ）。
+    retry_missing: bool,
     /// 「読めていない」枠に付けた仮の ID の数。仮の ID が本物や前の仮の ID と重ならないよう、数え続ける。
     placeholders: u64,
     root: PathBuf,
@@ -1090,6 +1092,7 @@ impl Control {
             read_only: false,
             exited,
             hold: None,
+            retry_missing: false,
             placeholders: 0,
             root,
             purpose: workspace.purpose,
@@ -1804,8 +1807,10 @@ impl Control {
                     self.hold_loaded(hold);
                 }
                 self.hold = hold.clone();
+                self.retry_missing = true;
                 self.start_saved();
                 self.hold = None;
+                self.retry_missing = false;
                 return;
             }
             Command::StartWith(ref start) | Command::StartAllowMissing(Some(ref start)) => {
@@ -1893,8 +1898,8 @@ impl Control {
             Command::ReloadMissing => return self.reload_missing(),
             Command::Refill => {
                 // 頼まれたあとに今の子も落ちていれば、復旧の選び方を待つ。
-                if !self.child_gone() {
-                    self.recover();
+                if let Some(child) = self.current_child() {
+                    self.recover_into(Some(child));
                 }
                 return;
             }
@@ -3053,6 +3058,19 @@ mod tests {
             [("missing-1", false), ("live", true), ("dropped", false)]
         );
         assert!(!control.needs_refill());
+
+        // 復旧の「再開」では、除いた VST のほかの「読めていない」枠も読み直す（読めないので仮の ID が変わる）。
+        let ids = |control: &Control| {
+            let ids = control.rack.iter().map(|slot| slot.id.clone());
+            ids.collect::<Vec<_>>()
+        };
+        control.retry_missing = true;
+        control.recover();
+        assert_eq!(ids(&control), ["missing-2", "live", "missing-3"]);
+        control.hold = Some(Hold::All);
+        control.retry_missing = true;
+        control.recover();
+        assert_eq!(ids(&control), ["missing-2", "live", "missing-3"]);
     }
 
     /// 前の子の遅れた終了で頼まれた読み直しは、今の子も落ちていれば、復旧の選び方を待つ。

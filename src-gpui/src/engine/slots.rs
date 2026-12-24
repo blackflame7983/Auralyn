@@ -46,12 +46,31 @@ impl Control {
     /// 開始のあとと、VST を足す前に呼ぶ（足すと子が起き、落ちる前の並びが消えたままになる）。
     /// 復旧で選んだ `hold` の VST は読まずに並びへ残す。
     pub(super) fn recover(&mut self) {
-        if !self.needs_refill() {
+        let current = self.current_child();
+        self.recover_into(current);
+    }
+
+    /// 動いている今の子の世代。落ちていれば `None`。
+    pub(super) fn current_child(&self) -> Option<u64> {
+        (!self.child_gone()).then(|| self.host.engine_generation())
+    }
+
+    /// `current` は動いている今の子（`None` なら落ちていて、全部を次の子に読む）。
+    pub(super) fn recover_into(&mut self, current: Option<u64>) {
+        // 復旧で「再開」を選んだときは、除いた VST のほかの「読めていない」枠も読み直す。
+        let retry = std::mem::take(&mut self.retry_missing)
+            && self.rack.iter().any(|slot| {
+                !slot.loaded
+                    && !self
+                        .hold
+                        .as_ref()
+                        .is_some_and(|h| h.holds(&slot.path, slot.class_id.as_deref()))
+            });
+        if !retry && !self.needs_refill() {
             // 落ちた知らせが来ないまま子が替わっていたら、音づくりだけは全部そろえる（#1106）。
             return self.refill_sound();
         }
         // もう次の子が動いていれば、その子に読んである枠はそのままにし、前の子に残した枠だけを読む（二重に読み込まない）。
-        let current = (!self.child_gone()).then(|| self.host.engine_generation());
         self.exited.store(false, Ordering::SeqCst);
         self.refilled = self.host.engine_generation();
         // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
@@ -64,8 +83,14 @@ impl Control {
         self.renamed = old.iter().map(|slot| slot.id.clone()).collect();
         let hold = self.hold.take();
         for slot in old {
-            // 動いている子の「読めていない」枠は、ここでは読まない（落とした VST や、復旧で除いた VST かもしれない）。
-            if current.is_some_and(|child| !slot.loaded || slot.child == child) {
+            // 動いている子の「読めていない」枠は、頼まれなければ読まない（落とした VST や、復旧で除いた VST かもしれない）。
+            if current.is_some_and(|child| {
+                if slot.loaded {
+                    slot.child == child
+                } else {
+                    !retry
+                }
+            }) {
                 self.rack.push(slot);
             } else if hold
                 .as_ref()
@@ -145,9 +170,12 @@ impl Control {
         slot.loaded && !self.child_gone() && slot.child == self.host.engine_generation()
     }
 
-    /// この枠を読んだ子は、落ちたと分かっている。
+    /// この枠を読んだ子は、もういない（落ちた知らせが来ないまま替わったときも）。
     fn buried(&self, slot: &Slot) -> bool {
-        slot.child == NO_CHILD || (slot.child > 0 && self.dead.load(Ordering::SeqCst) >= slot.child)
+        slot.child == NO_CHILD
+            || (slot.child > 0
+                && (slot.child != self.host.engine_generation()
+                    || self.dead.load(Ordering::SeqCst) >= slot.child))
     }
 
     /// 世代の分からない終了（期限切れなど）は、次の子に読む前に、読んである枠を「前の子のもの」にして片づける。
