@@ -128,7 +128,7 @@ const TOKENS_JSON: &str = include_str!("../tokens.json");
 pub fn tokens() -> &'static Tokens {
     static TOKENS: OnceLock<Tokens> = OnceLock::new();
     TOKENS.get_or_init(|| {
-        Tokens::from_json(TOKENS_JSON).expect("埋め込んだ design/tokens.json が読めません")
+        Tokens::from_json(TOKENS_JSON).expect("埋め込んだ crates/auralyn-core/tokens.json が読めません")
     })
 }
 
