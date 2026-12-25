@@ -257,6 +257,7 @@ fn view(snapshot: &PostSnapshot) -> (PostMix, Vec<Slot>) {
             muted: p.muted,
             gain: p.gain,
             loaded: true,
+            child: 0,
             path: p.path.clone(),
             class_id: p.class_id.clone(),
             state: None,
