@@ -18,7 +18,7 @@
 `.github/workflows/rustsec-audit.yml` は PR・main 更新・週次・手動で直下の `Cargo.lock` を最新の RustSec DB と照合する。ローカルでも依存更新時とリリース前に `cargo audit --file Cargo.lock` を実行する。導入と例外の扱いは [DEPENDENCY_MAINTENANCE.md](DEPENDENCY_MAINTENANCE.md) を参照する。これは署名、実機、Rustビルドの検証とは別であり、GitHub 上の実行結果と branch protection 設定は別途確認する。
 
 `.github/workflows/frontend-quality.yml` はPR、main更新、手動実行で検査を回す（名前は既存の必須チェックに合わせて残している）。
-`checks`（Windows）は Node.js 24・Python 3.12 で `npm run verify -- --full`（設定指紋・Ruff・Rust 例外台帳・検査器の試験・UI用語・制御文字・スクリプト試験）を実行する。
+`checks`（Windows）は Node.js 24・Python 3.12 で `npm run verify -- --full`（設定指紋・Ruff・Rust 例外台帳・検査器の試験・UI用語・文書のリンク・制御文字・スクリプト試験）を実行する。
 `rust`（Linux）は直下の `cargo fmt --all -- --check` と、`auralyn-core`・`auralyn-ui-model` の Clippy と試験を実行する。
 `gpui`（Windows）は `config/asio-sdk.json` で固定した ASIO SDK を `scripts/prepare-asio-sdk.cjs` で用意し（zip はキャッシュし、SHA-256 は毎回照合する）、`cargo test --locked -p auralyn-gpui` を実行する。
 `vst-host`（Windows）は同じ ASIO SDK を用意し、`cargo test --locked -p vst-host --lib --bins --tests --no-fail-fast` と、`cargo clippy --locked -p vst-host -p auralyn-gpui --all-targets -- -D warnings` を実行する。
@@ -157,7 +157,12 @@ New-Item -ItemType Directory -Force $bundle | Out-Null
 Copy-Item "$env:CARGO_TARGET_DIR\release\examples\crash_vst3.dll" "$bundle\Auralyn Crash Test.vst3" -Force
 ```
 
-Auralyn の「VSTを追加」の「探すフォルダー」へ `...\target\crash-vst3` を足すと見つかる。`C:\Program Files` へは置かない。DLL は音声エンジンが読んでいる間は上書きできない（アプリを終了してから写す）。確認の結果は [ISSUE_462_ACCEPTANCE_2026-11-24.md](verification/ISSUE_462_ACCEPTANCE_2026-11-24.md)。
+Auralyn の「VSTを追加」の「探すフォルダー」へ `...\target\crash-vst3` を足すと見つかる。`C:\Program Files` へは置かない。DLL は音声エンジンが読んでいる間は上書きできない（アプリを終了してから写す）。確認の結果は [ISSUE_462_ACCEPTANCE_2026-11-24.md](archive/verification/ISSUE_462_ACCEPTANCE_2026-11-24.md)。
+
+今の制限（2026-11-24 に旧画面で利用者が「作らない」と決めたもの。GPUI 版の動きはコードで確かめたが、同じ決定を続けるかは利用者に確かめていない）：
+
+- 読まなかった VST を1本ずつ選んで戻す操作は無い。読めていない VST をまとめて読み直す（`src-gpui/src/engine/slots.rs` の `reload_missing`）。
+- エンジンの制御スレッドが固まっているあいだ、画面には出さない。記録はログの `Control stall: command=… plugin_id=… module=… elapsed_ms=…` だけ。`module` は止まった位置の DLL で、VST が眠って待っているときは `ntdll.dll` になる。
 
 ### 自発的に状態が変わるVSTの確認（#465）
 
@@ -220,8 +225,8 @@ Auralynには「未保存の印」の表示はないため、#465の完了条件
 
 ## 現行の検証手順（2026-10-15 改訂）
 
-プロセス入力の改善版での長時間運転・異常時停止は[2026-11-02の後続記録](PROCESS_LOOPBACK_FOLLOWUP_2026-11-02.md)を参照する。
-停止後の学習値保持、実素材の声用途、Chrome音声子プロセス終了後の確認は[2026-11-03の修正・検証記録](PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)を参照する。
+プロセス入力の改善版での長時間運転・異常時停止は[2026-11-02の後続記録](archive/PROCESS_LOOPBACK_FOLLOWUP_2026-11-02.md)を参照する。
+停止後の学習値保持、実素材の声用途、Chrome音声子プロセス終了後の確認は[2026-11-03の修正・検証記録](archive/PROCESS_INPUT_LEARNING_RETENTION_2026-11-03.md)を参照する。
 明示runnerは`scripts/verify_process_material_nr.py`。PythonのNumPy・SoundFile、Node.js、インストール済みChrome、既存probe、未使用のCABLE Inputと別の原音用出力を必要とする。`--engine`、`--probe`、`--material`、`--raw-endpoint`、`--output-endpoint`、新規の`--output-dir`を指定する。物理マイクを開かず、通常のアプリ設定を使用しない。
 許諾済み配信のNR比較は[素材評価手順](NR_MATERIAL_EVALUATION_2026-11-02.md)を使う。
 `export_same_input_noise_candidates`は素材評価専用のignored試験で、`AURALYN_NR_EVALUATION_INPUT`へ絶対パスのfloat32ステレオWAV（最大10秒）、`AURALYN_NR_EVALUATION_OUTPUT`へ未作成の絶対パスを指定して明示実行する。
@@ -245,12 +250,12 @@ Auralynには「未保存の印」の表示はないため、#465の完了条件
 DSPの初回処理・resetをpanic=abortで計測する手順は[DSP_ABORT_VERIFICATION.md](DSP_ABORT_VERIFICATION.md)を参照する。
 検証用featureを明示したexampleだけを実行し、音声デバイスやストリームを起動しない。
 
-割当回数の検査とは分離した、実機ストリームなしの時間・保持メモリ比較は[DSP_RELEASE_PERFORMANCE.md](DSP_RELEASE_PERFORMANCE.md)を参照する。
+割当回数の検査とは分離した、実機ストリームなしの時間・保持メモリ比較は[DSP_RELEASE_PERFORMANCE.md](archive/DSP_RELEASE_PERFORMANCE.md)を参照する。
 性能比較のexampleでは検証用featureを有効にしない。
 
 ### OTTエディタの回帰確認
 
-OTT 1.37 / Windows 11 x64 / 96 DPIで、InitDll未実行時に要求サイズが4×4となり、背景・ノブ画像・ロゴが欠ける症状を再現した。詳細は [OTT_EDITOR_FIX.md](OTT_EDITOR_FIX.md)。
+OTT 1.37 / Windows 11 x64 / 96 DPIで、InitDll未実行時に要求サイズが4×4となり、背景・ノブ画像・ロゴが欠ける症状を再現した。詳細は [OTT_EDITOR_FIX.md](archive/OTT_EDITOR_FIX.md)。
 再確認では最新ソースからビルドしたaudio_engineを使用し、ビルド中にコピーされる古い配布sidecarを実行しない。
 
 - 音声ストリームを開始せずOTTを追加・表示し、310×440の内容全体、背景・ノブ・ロゴ・数値を確認する。

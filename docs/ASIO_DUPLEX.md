@@ -16,6 +16,13 @@ WASAPIではDeviceを統一せず、この追加ID問い合わせも行わない
 固定依存の根拠は `cpal-0.17.3/src/host/asio/device.rs` のDevice／Clone・Devices::next、`asio-sys-0.2.6/src/bindings/mod.rs` のload_driverである。
 ASIO列挙はDeviceごとにstream状態を作り、同名Driverの内部だけを再利用する。DeviceのCloneはそれらのArcも共有する。
 
+## 一覧と開始の境界
+
+機器の一覧では、ASIOの登録名だけから項目を作り、ドライバーを読み込まない（`audio_engine/devices.rs` の `registered_asio_devices`、`bin/audio_engine.rs` の `--scan`）。
+能力は未取得のまま返す。チャンネル数の0とバッファ範囲の空は「未取得」で、「使えない」ではない。稼働中の機器は、実際に取得した能力で補う。
+開始するときも、選んだ登録名・IDのドライバーだけを読み込む。
+入力と出力の両方を構築し終えてから `play` する。構築の途中で `ASIOStart` → `ASIOStop` → `ASIOStart` を起こさないためである。
+
 ## 選択rateと能力の根拠
 
 出力rateは既存のoutput_config選択方針で決め、ASIOでは入力configにもそのrateを設定する。
