@@ -1,6 +1,6 @@
 # ゲーセン配信の作業テスト（#72 V-01）
 
-準備日: 2026-11-02。対象方針は [優先順位の見直し](STRATEGY_REVISION_2026-11.md)、評価方法は [評価軸](EVALUATION_CRITERIA.md)。本書は実施手順であり、被験者による結果はまだない。記録には [空のテンプレート](templates/arcade-task-test-v01.md) を使う。
+準備日: 2026-11-02。対象方針は [優先順位の見直し](archive/STRATEGY_REVISION_2026-11.md)、評価方法は [評価軸](EVALUATION_CRITERIA.md)。本書は実施手順であり、被験者による結果はまだない。記録には [空のテンプレート](templates/arcade-task-test-v01.md) を使う。
 
 ## 目的と対象者
 

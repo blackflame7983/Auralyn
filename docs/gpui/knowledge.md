@@ -1,7 +1,7 @@
 # GPUI の知見
 
 GPUI で画面を書くときに、`src-gpui/`（右の列の試作から始めた GPUI 版）で確かめた書き方と落とし穴。
-理由つきの決定は [decisions.md](decisions.md)、合否の証拠は [gpui-prototype-checklist.md](../plans/gpui-prototype-checklist.md) にある。
+理由つきの決定は [decisions.md](decisions.md)、合否の証拠は [gpui-prototype-checklist.md](../archive/plans/gpui-prototype-checklist.md) にある。
 ここに書いた内容も、使う版（`AGENTS.md` の基準）が変わったら依存クレートのソースで確かめ直す。
 
 ## 版
