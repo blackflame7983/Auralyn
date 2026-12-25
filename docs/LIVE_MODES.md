@@ -38,6 +38,17 @@ snapshotにはHost epoch、running、revision／acceptedRevision／completedRevi
 OBSの新入口は `obs://live-scene-changed {sceneName,connectionGeneration,sequence}`。`obs_live_scene_status` は接続状態と現在の世代・連番だけをローカル取得し、currentScene取得や音声操作をしない。`obs://live-scene-invalidated` は購読終了を知らせる。routerは明示enable時点のbaseline以降の最新実eventだけを受理し、世代・連番とmode intentの両方を照合する。旧 `obs://scene-changed` は互換保持するが、新routerと既存同名preset連動は排他にする。
 
 
+### 内容で参照するVST（`mode-profile-snapshots`）
+
+歌／雑談に関連付けたVSTは、ふつうはプロファイルの名前と、登録したときの内容の識別子（SHA-256）で参照する。
+`live_modes.json` の参照に `snapshot` があるときは、名前ではなく `mode-profile-snapshots/<識別子>.json` の内容を読む（`audio/mode_vst.rs` の `load_bound_plugins`、`bundle/live_configuration.rs` の `read_snapshot`）。
+
+- `snapshot` は `revision` と同じ64桁の16進でなければ、定義ごと拒否する。
+- 読んだ内容から識別子を計算し直し、`revision` と違えば「登録時と異なります」と拒否する。読めない・大きすぎる・台数の上限を超える場合も拒否し、別のプロファイルで代わりにしない。
+- 同じ名前のプロファイルを後から編集しても、`snapshot` のある参照には反映しない。
+
+このフォルダーへ書く製品の処理は今は無い（2026-12-23 に確認）。旧版が残した参照を読むための契約である。
+
 ## 保護操作の順序と復元予約
 
 `arm` と `disarm` も歌／雑談指定と同じ `intent:{clientId,sequence,expectedEpoch}` を必須とする。Hostはensure前後のepochを照合し、内部Engine epochへ置換した後もEngine側でepoch／順番を検証する。初回idleのarmは入出力の明示状態を先に検証し、未設定ならengineを起動せず拒否する。

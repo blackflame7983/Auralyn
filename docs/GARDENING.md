@@ -15,7 +15,7 @@ npm run verify -- --changed
 
 | コマンド | 対象 |
 | --- | --- |
-| `npm run verify -- --static` | 設定指紋、Python、Rust抑制・RT検査適用、検査器の負例試験、用語、制御文字（全ファイル） |
+| `npm run verify -- --static` | 設定指紋、Python、Rust抑制・RT検査適用、検査器の負例試験、用語、文書のリンク切れ、制御文字（全ファイル） |
 | `npm run verify -- --changed` | staticと同じ検査。制御文字は未コミット・新規ファイルだけ |
 | `npm run verify -- --full` | staticと、`scripts/*.test.cjs` のスクリプト試験 |
 | `npm run verify -- --static --rust` | staticと、容量・他ビルド確認、直下の Rust fmt、Clippy全target（ワークスペース全体、`-D warnings`）、auralyn-core・auralyn-ui-model の試験、`vst-host` の試験（lib・bins・tests。理由つき ignore を除く）、`auralyn-gpui` の試験（Windows） |
@@ -51,6 +51,10 @@ Rustは`await_holding_lock`をdenyし、`gain_ramp`・`comparison`の製品処�
 禁止リストは全呼出し先を解析するRT安全証明ではない。間接的な確保・プラグイン内部・実機driverは別途検証する。
 試験の `#[ignore]` は `#[ignore = "理由"]` の形だけを許す。`auralyn-ui-model` は、`Cargo.lock` の依存をたどって GPUI（`gpui` で始まるクレート）に届かないことを確かめる。
 指示文書（`AGENTS.md`、`.gemini/GEMINI.md`、`.cursor/rules/`、`.agents/skills/`、`phase-delegation`）には、モデル名・撤去済みの道具（Tauri、ESLint など）・旧い置き場所（`.agent/`、`codex/`）を書かない。モデルの分担は利用者メモリに置く。
+文書のリンクは `scripts/gardening/links.mjs` が、どのモードでも全部の対象で調べる。対象は `docs/`（`docs/archive/` を含む）、直下の文書、`src-gpui/README.md`、`.agents/`、`user-docs/`、`.claude/skills/` のうち自前の `PROVENANCE.md` と `phase-delegation/SKILL.md`。リンク先のファイルかフォルダーがリポジトリに無ければ失敗にする（大文字と小文字も区別し、Git が無視するファイルは無いものとして扱う）。定義の無い参照（`[文字][名前]`）も失敗にする。
+次の形は見ない：コードブロックとコードの中、外部 URL（`//` で始まるものと `file:` を含む）、見出し（`#…`）の有無、リンクにせず名前だけで書いたパス、`<video>` などほかのタグ、ファイル名の後ろに付いた余分な `/`、拡張子が大文字の文書（`.MD`）の中身、リストの中で閉じ忘れた囲いより後。
+コードはバッククォートか囲い（```` ``` ````）で書く。字下げだけのコード、`<pre>`、HTML コメントの中は本文として調べるので、リンクに見える文字があると失敗になる。
+`.claude/skills/` のほかの文書と `third_party/` は、リンクの検査の対象外にする。外から写したもので、写していない元のリポジトリのファイルを指すリンクが残り、直すと元との差分が増えて更新のときに照合しにくくなるためである。
 コメントの内容は検査していない。数学・仕様・公開API・`SAFETY:`・ライセンスは残し、コードの言い換えや古い説明はレビューで取り除く。
 
 ## エージェントの実行前後の検査
@@ -73,7 +77,7 @@ Rustは`await_holding_lock`をdenyし、`gain_ramp`・`comparison`の製品処�
 
 `.github/CODEOWNERS`はガード変更のレビュー先を指定する。実際の強制にはGitHub側で必須チェックとCode Ownerレビューを保護する設定が必要である。
 同じ書込権限を持つ実行者は検査器と指紋の両方を変更できるため、指紋だけを敵対的改ざんへの防壁とは扱わない。GitHub設定の変更は対象と影響を示し、明示承認を得て行う。
-2026-11-17の設定確認と、承認後に必須CIを適用した記録は[整備後の確認](proposals/gardening-follow-up.md)を参照する。
+2026-11-17の設定確認と、承認後に必須CIを適用した記録は[整備後の確認](archive/proposals/gardening-follow-up.md)を参照する。
 
 ## UI・非同期フローを確認する
 

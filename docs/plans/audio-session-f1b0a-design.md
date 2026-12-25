@@ -3,9 +3,9 @@
 状態：設計（第5版）。独立レビュー（第5回）で**条件つきで実装に進めてよい**と判定された。条件は 9章。第1版（`402d64a8`）・第2版（`46dabd08`）への独立レビュー（2回 BLOCK）のあと、Gemini 4 Neon の助言と、利用者の決定 J-22・J-23 を受けて直した。
 
 前提の文書：
-- 今の事実：`audio-session-f1b0-inventory.md`（以下「洗い出し」）。
+- 今の事実：`docs/archive/plans/audio-session-f1b0-inventory.md`（以下「洗い出し」）。
 - 変わる挙動：`audio-session-f1b0-changes.md`（C1〜C5・N1〜N3、J-17・J-18）。
-- 方式：`audio-session-f1b0-options.md` の 7章（第4の案、J-19・J-20）。
+- 方式：`docs/archive/plans/audio-session-f1b0-options.md` の 7章（第4の案、J-19・J-20）。
 
 ## 0. 分け方（J-22）
 
