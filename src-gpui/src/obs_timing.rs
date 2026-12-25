@@ -10,15 +10,14 @@ use auralyn_ui_model::obs_timing::{
     result_offset, Blocked, Comparison, Direction, Form, Missing, Role, MAX_NOTE_CHARS,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Selectable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use vst_host_lib::obs_setup::{TimingMetadata, TimingTargets};
 
 use crate::color;
+use crate::control::{Button, Checkbox, Input};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::obs::OnOrder;
 use crate::obs_link::{Order, Setup, Timing};

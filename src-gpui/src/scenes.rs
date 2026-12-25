@@ -6,14 +6,13 @@ use std::rc::Rc;
 
 use auralyn_ui_model::scene_routing::{Issue, Routing, Strategy};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::control::{Button, Checkbox, Input};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, choices, note};
 use crate::scene_file;

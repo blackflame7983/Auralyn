@@ -51,6 +51,7 @@ pub mod keys {
     pub const STATUS_RUNNING: &str = "device.engine";
     pub const START: &str = "home.startAudio";
     pub const STARTING: &str = "home.starting";
+    pub const LAUNCHING: &str = "home.launching";
     pub const START_FAILED: &str = "home.startFailed";
     pub const STOP: &str = "band.stopAudio";
     pub const STOP_SHORT: &str = "gpuiShell.stopShort";
@@ -163,6 +164,7 @@ pub mod keys {
     pub const VST_SEARCH: &str = "pluginBrowser.searchPlaceholder";
     pub const VST_SCANNING: &str = "pluginBrowser.scanning";
     pub const VST_REFRESH: &str = "pluginBrowser.refresh";
+    pub const VST_LOADING: &str = "rack.loading";
     pub const VST_EMPTY: &str = "rack.empty.title";
     pub const VST_EMPTY_SCOPE: &str = "rack.empty.scope";
     pub const VST_OFF: &str = "vst.off";
@@ -828,6 +830,7 @@ pub mod keys {
     pub const MUSIC_VOICEMEETER_INSERT: &str = "gpuiShell.musicVoicemeeterInsert";
     pub const REASON_SCENE_STRATEGY: &str = "gpuiShell.reasonSceneStrategy";
     pub const REASON_RECOVERY_WAIT: &str = "gpuiShell.reasonRecoveryWait";
+    pub const REASON_RECOVERY_LAUNCHING: &str = "gpuiShell.reasonRecoveryLaunching";
     pub const VST_MUTED_BAND: &str = "gpuiShell.vstMutedBand";
     pub const VST_MUTED_OPEN: &str = "gpuiShell.vstMutedOpen";
     pub const FLOW_MUSIC: &str = "gpuiShell.flowMusic";
@@ -1048,7 +1051,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1034] = [
+    pub static ALL: [&str; 1037] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1110,6 +1113,7 @@ pub mod keys {
         APP_KEYS_VALUE,
         REASON_SCENE_STRATEGY,
         REASON_RECOVERY_WAIT,
+        REASON_RECOVERY_LAUNCHING,
         REASON_CONFIRM,
         REASON_MIX_DEVICE,
         REASON_MIX_CHANNELS,
@@ -1251,6 +1255,7 @@ pub mod keys {
         STATUS_RUNNING,
         START,
         STARTING,
+        LAUNCHING,
         START_FAILED,
         STOP,
         STOPPING,
@@ -1362,6 +1367,7 @@ pub mod keys {
         VST_SEARCH,
         VST_SCANNING,
         VST_REFRESH,
+        VST_LOADING,
         VST_EMPTY,
         VST_EMPTY_SCOPE,
         VST_OFF,

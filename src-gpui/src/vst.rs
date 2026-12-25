@@ -3,23 +3,24 @@
 //! 並びと VST の中の設定は、エンジンが変わるたびに保存する（`engine/slots.rs`）。プリセットは音づくりの `presets`。テンプレートは、まだこの画面に無い。
 //! 追加の候補はお気に入り（`favorite_file`）を先頭にし、選んだ候補の詳細を畳んで出す。お気に入りは並びの行の ★ で足す・外す。読み込めなかった VST は1つずつ調べ直せる。
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use auralyn_ui_model::rack::{self, Candidate, Scan, ScanResult};
+use auralyn_ui_model::rack::{self, Candidate, Rack, Scan, ScanResult, Vacant};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::select::{SearchableVec, Select, SelectItem, SelectState};
+use gpui_kit::component::select::{SearchableVec, SelectItem, SelectState};
 use gpui_kit::component::slider::SliderEvent;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Select, Switch};
 use crate::engine::{Command, Slot};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, disclosure, note, Fold, Level, OnCommand, Unfold};
@@ -47,7 +48,7 @@ impl SelectItem for Choice {
     }
 }
 
-pub type Choices = SelectState<SearchableVec<Choice>>;
+type Choices = SelectState<SearchableVec<Choice>>;
 
 /// 並びへの操作を、どの並びへの命令にするか（声用の並びと、ミックス後の VST で同じ部品を使う）。
 #[derive(Clone, Copy)]
@@ -140,29 +141,148 @@ impl Gains {
     }
 }
 
-/// 候補を選ぶ欄（検索できる）。
-pub fn new_catalog<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Entity<Choices> {
-    cx.new(|cx| SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true))
+/// 候補を選ぶ欄（検索できる）。一覧は候補の名前が読める幅まで、欄より広く開く（#1075）。
+pub struct Catalog {
+    state: Entity<Choices>,
+    /// いちばん長い候補の行の幅。
+    content: Pixels,
+    /// 前の描画で測った、欄と、欄を置いた行の幅。
+    field: Rc<Cell<Pixels>>,
+    row: Rc<Cell<Pixels>>,
 }
 
-/// 候補を入れ替える。選んでいた候補が新しい並びにもあれば、選んだまま残す。
-pub fn fill_catalog(
-    catalog: &Entity<Choices>,
-    candidates: &[Candidate],
-    favorites: &[String],
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let choices = SearchableVec::new(
-        candidates
+/// 一覧の行で、候補の名前のほかに要る幅（gpui-component 0.11.0：一覧の枠線と余白、行の左右の余白、選んだ印）。
+const CHOICE_EDGES: Pixels = px(52.);
+
+impl Catalog {
+    pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
+        Self {
+            state: cx.new(|cx| {
+                SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true)
+            }),
+            content: px(0.),
+            field: Rc::default(),
+            row: Rc::default(),
+        }
+    }
+
+    /// 候補を入れ替える。選んでいた候補が新しい並びにもあれば、選んだまま残す。
+    pub fn fill(
+        &mut self,
+        candidates: &[Candidate],
+        favorites: &[String],
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let choices: Vec<_> = candidates
             .iter()
             .map(|candidate| Choice {
                 candidate: candidate.clone(),
                 favorite: rack::is_favorite(favorites, &candidate.path),
             })
-            .collect::<Vec<_>>(),
-    );
-    catalog.update(cx, |state, cx| state.set_items(choices, window, cx));
+            .collect();
+        // 一覧の行の字は `text_sm`（0.875rem）。
+        let size = window.rem_size() * 0.875;
+        let face = font(cx.theme().font_family.clone());
+        let widest = choices
+            .iter()
+            .map(|choice| {
+                // 1行に並べる字に改行は渡せない（VST の名前は外から来る）。
+                let title: SharedString = choice.title().replace(['\r', '\n'], " ").into();
+                let run = TextRun {
+                    len: title.len(),
+                    font: face.clone(),
+                    color: color::foreground(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window
+                    .text_system()
+                    .shape_line(title, size, &[run], None)
+                    .width
+            })
+            .fold(px(0.), Pixels::max);
+        self.content = widest + CHOICE_EDGES;
+        self.state.update(cx, |state, cx| {
+            state.set_items(SearchableVec::new(choices), window, cx)
+        });
+    }
+
+    /// 選んでいる候補。
+    pub fn chosen(&self, cx: &App) -> Option<Candidate> {
+        self.state.read(cx).selected_value().cloned()
+    }
+
+    /// 欄と「追加」を並べる行。折り返せる。`picker` はこの行に置く。
+    pub fn row(&self) -> Div {
+        div()
+            .relative()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(measure(&self.row))
+    }
+
+    /// 選ぶ欄。`prompt` は選ぶ前の文と検索の欄の文、`name` は読み上げの名前。
+    pub fn picker(&self, prompt: &'static str, name: &'static str, disabled: bool) -> Div {
+        let width = rack::menu_width(
+            self.content.as_f32(),
+            self.field.get().as_f32(),
+            self.row.get().as_f32(),
+        );
+        div()
+            .relative()
+            .flex_1()
+            .min_w(color::width("flex-min"))
+            .child(measure(&self.field))
+            .child(
+                Select::new(&self.state)
+                    .placeholder(prompt)
+                    .search_placeholder(prompt)
+                    .accessibility_label(name)
+                    .when_some(width, |this, width| this.menu_width(px(width)))
+                    .disabled(disabled),
+            )
+    }
+
+    /// 「追加」を押したときの処理：選んだ候補を渡し、欄を空に戻す。
+    /// 空にすると「追加」は押せなくなるので、キーで押したときはフォーカスを欄へ戻す。
+    pub fn on_add(
+        &self,
+        add: impl Fn(Candidate, &mut App) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        let state = self.state.clone();
+        move |_, window, cx| {
+            let Some(candidate) = state.read(cx).selected_value().cloned() else {
+                return;
+            };
+            state.update(cx, |state, cx| {
+                state.set_selected_index(None, window, cx);
+                if window.last_input_was_keyboard() {
+                    state.focus(window, cx);
+                }
+                cx.notify();
+            });
+            add(candidate, cx);
+        }
+    }
+}
+
+/// 親の幅を測って覚える（描かない）。一覧の幅は描く前に決めるので、測った幅が変わったら次の描画でやり直す。
+fn measure(width: &Rc<Cell<Pixels>>) -> impl IntoElement {
+    let width = width.clone();
+    canvas(
+        move |bounds, window, _| {
+            if width.replace(bounds.size.width) != bounds.size.width {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
 }
 
 /// 並びの一覧。
@@ -189,10 +309,18 @@ pub fn list(rack: &[Slot], gains: &Gains, look: Look<'_>, send: OnCommand) -> im
         }))
 }
 
+/// 並びに枠が無いときの文。読み終える前に「まだありません」と言わない。
+fn vacant_title(vacant: Vacant) -> &'static str {
+    match vacant {
+        Vacant::Loading => keys::VST_LOADING,
+        Vacant::Empty => keys::VST_EMPTY,
+    }
+}
+
 pub struct VstPage {
-    rack: Vec<Slot>,
+    rack: Rack<Slot>,
     gains: Gains,
-    catalog: Entity<Choices>,
+    catalog: Catalog,
     scan: Scan,
     /// 直前のスキャンで読み込めなかった VST。
     failures: Vec<rack::ScanFailure>,
@@ -206,9 +334,9 @@ pub type OnOpenPlugins = Rc<dyn Fn(&mut Window, &mut App)>;
 impl VstPage {
     pub fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
-            rack: Vec::new(),
+            rack: Rack::Loading,
             gains: Gains::default(),
-            catalog: new_catalog(window, cx),
+            catalog: Catalog::new(window, cx),
             scan: Scan::NotYet,
             failures: Vec::new(),
             details: Fold::default(),
@@ -239,22 +367,27 @@ impl VstPage {
         send: fn(&mut V, Command),
     ) {
         self.gains.sync(&rack, VOICE, window, cx, send);
-        self.rack = rack;
+        self.rack = Rack::Listed(rack);
     }
 
-    /// 通している VST の数と、並びの数。
-    pub fn counts(&self) -> (usize, usize) {
-        let passing = self
-            .rack
+    /// 通している VST の数と、並びの数。並びをまだ読み終えていなければ `None`。
+    pub fn counts(&self) -> Option<(usize, usize)> {
+        (self.rack.vacant() != Some(Vacant::Loading))
+            .then(|| (self.passing_count(), self.rack.slots().len()))
+    }
+
+    /// 通している VST の数。読み終える前は 0 なので、数を見せるときは [`Self::counts`] を使う。
+    pub fn passing_count(&self) -> usize {
+        self.rack
+            .slots()
             .iter()
             .filter(|slot| slot.loaded && slot.enabled)
-            .count();
-        (passing, self.rack.len())
+            .count()
     }
 
     /// 音を消している VST がある。
     pub fn silenced(&self) -> bool {
-        self.rack.iter().any(Slot::silenced)
+        self.rack.slots().iter().any(Slot::silenced)
     }
 
     /// スキャンの結果が届いた（候補は `refill` で入れる）。
@@ -269,18 +402,19 @@ impl VstPage {
 
     /// 候補を並べ直す（スキャン中かどうかは変えない）。
     pub fn refill(
-        &self,
+        &mut self,
         candidates: &[Candidate],
         favorites: &[String],
         window: &mut Window,
         cx: &mut App,
     ) {
-        fill_catalog(&self.catalog, candidates, favorites, window, cx);
+        self.catalog.fill(candidates, favorites, window, cx);
     }
 
     /// その ID の VST が、読めていて音を通す設定になっている。
     pub fn passing(&self, id: &str) -> bool {
         self.rack
+            .slots()
             .iter()
             .any(|slot| slot.id == id && slot.loaded && slot.enabled)
     }
@@ -313,11 +447,12 @@ impl VstPage {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .when(self.rack.is_empty(), |this| {
-                    this.child(note(core(lang, keys::VST_EMPTY)))
+                .when_some(self.rack.vacant(), |this, vacant| {
+                    this.child(note(core(lang, vacant_title(vacant))))
                 })
                 .children(
                     self.rack
+                        .slots()
                         .iter()
                         .enumerate()
                         .map(|(index, slot)| quick_row(index, slot, lang, send.clone())),
@@ -341,7 +476,7 @@ impl VstPage {
         on_open_plugins: Option<OnOpenPlugins>,
     ) -> impl IntoElement {
         let scanning = self.scanning();
-        let chosen = self.catalog.read(cx).selected_value().cloned();
+        let chosen = self.catalog.chosen(cx);
         let favoriting = Favoriting {
             favorites,
             on_toggle: Rc::new(on_favorite),
@@ -387,35 +522,27 @@ impl VstPage {
                 ))
         });
         let compact_scan = on_open_plugins.is_some();
-        let has_missing = self.rack.iter().any(|slot| !slot.loaded);
+        let has_missing = self.rack.slots().iter().any(|slot| !slot.loaded);
         let failure_count = self.failures.len();
         crate::part::panel()
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w(color::width("flex-min")).child(
-                            Select::new(&self.catalog)
-                                .placeholder(core(lang, keys::VST_SEARCH))
-                                .search_placeholder(core(lang, keys::VST_SEARCH))
-                                .accessibility_label(core(lang, keys::VST_ADD))
-                                .disabled(scanning),
-                        ),
-                    )
+                self.catalog
+                    .row()
+                    .child(self.catalog.picker(
+                        core(lang, keys::VST_SEARCH),
+                        core(lang, keys::VST_ADD),
+                        scanning,
+                    ))
                     .child({
                         let send = send.clone();
                         Button::new("vst-add")
                             .label(core(lang, keys::VST_ADD))
                             .primary()
-                            .disabled(chosen.is_none())
-                            .on_click(move |_, _, cx| {
-                                if let Some(candidate) = chosen.clone() {
-                                    send(Command::AddPlugin(candidate), cx);
-                                }
-                            })
+                            // 探している間は欄も使えないので、欄へ戻すフォーカス（`on_add`）の行き先が無い。
+                            .disabled(scanning || chosen.is_none())
+                            .on_click(self.catalog.on_add(move |candidate, cx| {
+                                send(Command::AddPlugin(candidate), cx)
+                            }))
                     })
                     .when(compact_scan, |this| {
                         let send = send.clone();
@@ -479,15 +606,17 @@ impl VstPage {
             })
             .children(details)
             .map(|this| {
-                if self.rack.is_empty() {
+                if let Some(vacant) = self.rack.vacant() {
                     this.child(
                         Empty::new().header(
                             EmptyHeader::new()
-                                .title(EmptyTitle::new().child(core(lang, keys::VST_EMPTY)))
-                                .description(
-                                    EmptyDescription::new()
-                                        .child(core(lang, keys::VST_EMPTY_SCOPE)),
-                                ),
+                                .title(EmptyTitle::new().child(core(lang, vacant_title(vacant))))
+                                .when(vacant == Vacant::Empty, |this| {
+                                    this.description(
+                                        EmptyDescription::new()
+                                            .child(core(lang, keys::VST_EMPTY_SCOPE)),
+                                    )
+                                }),
                         ),
                     )
                 } else {
@@ -497,7 +626,7 @@ impl VstPage {
                         lang,
                         favoriting: Some(&favoriting),
                     };
-                    this.child(list(&self.rack, &self.gains, look, send))
+                    this.child(list(self.rack.slots(), &self.gains, look, send))
                 }
             })
     }
@@ -526,7 +655,7 @@ impl VstPage {
                         this.child(note(core(lang, keys::VST_SCANNING)))
                     }),
             )
-            .when(self.rack.iter().any(|slot| !slot.loaded), |this| {
+            .when(self.rack.slots().iter().any(|slot| !slot.loaded), |this| {
                 this.child(
                     div()
                         .flex()
@@ -1273,9 +1402,32 @@ fn confirm_remove(
 #[cfg(test)]
 mod tests {
     // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
-    use super::failure_reason;
+    use super::{failure_reason, vacant_title};
+    use crate::color;
     use crate::i18n::keys;
+    use auralyn_ui_model::rack::Vacant;
     use vst_host_lib::vst_host::catalog::FailureKind;
+
+    /// 2列になったばかりの幅の並びの行に、溝の最小幅と値が入らないと、右へはみ出す（#1074）。
+    #[test]
+    fn the_narrowest_rack_row_fits_the_volume_slider() {
+        /// 区画の枠線と、枠の左右の余白（`px_3`）。
+        const PANEL_BORDER: f32 = 1.;
+        const SLOT_PADDING: f32 = 12.;
+        let edges = color::space("inset").as_f32() + PANEL_BORDER + SLOT_PADDING;
+        let row = color::width("column").as_f32() - 2. * edges - super::INDENT;
+        assert!(
+            crate::part::LEVEL_ROW_MIN <= row,
+            "{} > {row}",
+            crate::part::LEVEL_ROW_MIN
+        );
+    }
+
+    #[test]
+    fn a_rack_still_loading_does_not_say_there_are_no_vsts() {
+        assert_eq!(vacant_title(Vacant::Loading), keys::VST_LOADING);
+        assert_eq!(vacant_title(Vacant::Empty), keys::VST_EMPTY);
+    }
 
     #[test]
     fn every_failure_kind_has_its_own_text_and_keeps_the_detail() {

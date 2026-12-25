@@ -27,13 +27,14 @@ use auralyn_ui_model::known_good::{
 };
 use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
 use crate::connect::{app_hint, channel_hint, music_start, trial_hint, RestartNote};
+use crate::control::Button;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::known_good_file;
 use crate::part::{card, note, noted, panel};

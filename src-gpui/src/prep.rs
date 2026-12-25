@@ -12,13 +12,13 @@ use auralyn_ui_model::preparation::{
 };
 use auralyn_ui_model::settings::Section;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::control::{Button, Checkbox, Input};
 use crate::engine::{Command, Observation};
 use crate::i18n::{core, keys, Lang};
 use crate::part::{choices, note, Card, Fold};

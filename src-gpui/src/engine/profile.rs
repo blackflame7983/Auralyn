@@ -203,7 +203,9 @@ impl Control {
             });
         }
         // 声も接続設定は含めないため、`capture_current_profile`（接続込みの検査）を通さずランタイム統計から組み立てる。
-        let stats = self.host.get_engine_runtime_stats()?;
+        let Some(stats) = self.engine_stats()? else {
+            anyhow::bail!("音声エンジンが止まり、今の音づくりを読めません。落ちる VST があれば外し、音声を開始できてから、もう一度お試しください");
+        };
         let noise_control = presets::ProfileNoiseControl {
             enabled: stats.noise_reduction_enabled,
             mode: stats.noise_reduction_mode,
@@ -786,6 +788,46 @@ mod tests {
         control.apply_profile("B", false);
         assert!(received.try_iter().next().is_none());
         assert_eq!(backup_states(&control), ["B"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// エンジンがいないときに読める初期値で、保存してあるプリセットと最後に読めた音づくりを上書きしない（#1103）。
+    #[test]
+    fn a_voice_preset_is_not_saved_from_the_defaults_of_a_missing_engine() {
+        let (mut control, received, root) = control("no-engine", Purpose::Voice);
+        let kept = voice_preset("Talk");
+        presets::save_preset(&control.config_dir, "Talk", &kept).unwrap();
+        control.overwrite_profile("Talk");
+        control.save_profile("New", true);
+        assert_eq!(
+            presets::load_preset(&control.config_dir, "Talk").unwrap(),
+            kept
+        );
+        assert!(presets::load_preset(&control.config_dir, "New").is_err());
+        assert!(control.order.names.is_empty());
+        let failed: Vec<_> = received
+            .try_iter()
+            .filter_map(|notice| match notice {
+                Notice::Failed { command, .. } => Some(command),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(failed, ["overwrite_profile", "save_profile"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_last_sound_is_kept_when_the_engine_is_missing() {
+        let (mut control, _received, root) = control("keep-sound", Purpose::Voice);
+        control.read_sound();
+        let last = control.sound.unwrap().with(Change::Strength(0.3));
+        control.sound = Some(last);
+        // 落ちた知らせが来ないまま、子がいなくなった。
+        control.reread_and_save_sound();
+        assert_eq!(control.sound, Some(last));
+        let saved = std::fs::read_to_string(control.config_dir.join(SOUND_FILE)).unwrap();
+        let saved = serde_json::from_str::<serde_json::Value>(&saved).unwrap();
+        assert_eq!(saved["strength"], serde_json::json!(last.strength));
         let _ = std::fs::remove_dir_all(&root);
     }
 

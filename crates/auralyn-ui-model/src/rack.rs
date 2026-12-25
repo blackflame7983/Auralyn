@@ -23,6 +23,38 @@ pub struct ScanFailure {
     pub reason: String,
 }
 
+/// 画面に出す VST の並び。エンジンが保存した並びを読み終えて届けるまでは、空でなく「まだ読んでいない」。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rack<T> {
+    Loading,
+    Listed(Vec<T>),
+}
+
+/// 並びに枠が無い理由。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Vacant {
+    Loading,
+    Empty,
+}
+
+impl<T> Rack<T> {
+    /// 届いている枠。まだ読んでいない間は空なので、「無い」と伝える前に [`Rack::vacant`] を見る。
+    pub fn slots(&self) -> &[T] {
+        match self {
+            Rack::Loading => &[],
+            Rack::Listed(slots) => slots,
+        }
+    }
+
+    /// 枠が無ければ、その理由。
+    pub fn vacant(&self) -> Option<Vacant> {
+        match self {
+            Rack::Loading => Some(Vacant::Loading),
+            Rack::Listed(slots) => slots.is_empty().then_some(Vacant::Empty),
+        }
+    }
+}
+
 /// VST を探した様子。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scan {
@@ -248,6 +280,12 @@ pub fn candidate_title(candidate: &Candidate, favorite: bool) -> String {
     }
 }
 
+/// 候補の一覧の幅。中身（`content`）に合わせ、入力欄（`field`）より狭くせず、欄を置いた行（`row`）より広げない。
+/// 欄をまだ測っていなければ `None`（部品に任せる）。
+pub fn menu_width(content: f32, field: f32, row: f32) -> Option<f32> {
+    (field > 0.0).then(|| content.min(row).max(field))
+}
+
 /// VST ごとの音量の上限（200%）。
 pub const MAX_GAIN: f32 = 2.0;
 
@@ -269,6 +307,16 @@ pub fn silences(loaded: bool, enabled: bool, muted: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_widens_to_its_names_within_the_row() {
+        assert_eq!(menu_width(300.0, 200.0, 400.0), Some(300.0));
+        // 短い名前だけなら欄と同じ幅、長すぎる名前は行の幅で止める。
+        assert_eq!(menu_width(120.0, 200.0, 400.0), Some(200.0));
+        assert_eq!(menu_width(900.0, 200.0, 400.0), Some(400.0));
+        // 欄を測る前は部品に任せる。
+        assert_eq!(menu_width(300.0, 0.0, 0.0), None);
+    }
 
     #[test]
     fn only_a_loaded_enabled_muted_slot_silences() {
@@ -529,5 +577,16 @@ mod tests {
         assert_eq!(reordered(&items, 2, 0), Some(vec!["b", "a"]));
         assert_eq!(reordered(&items, 0, 2), Some(vec!["b", "a"]));
         assert_eq!(reordered(&items, 0, 0), None);
+    }
+
+    #[test]
+    fn a_rack_that_has_not_arrived_is_not_called_empty() {
+        let loading = Rack::<u8>::Loading;
+        assert_eq!(loading.vacant(), Some(Vacant::Loading));
+        assert!(loading.slots().is_empty());
+        assert_eq!(Rack::<u8>::Listed(vec![]).vacant(), Some(Vacant::Empty));
+        let listed = Rack::Listed(vec![1, 2]);
+        assert_eq!(listed.vacant(), None);
+        assert_eq!(listed.slots(), [1, 2]);
     }
 }

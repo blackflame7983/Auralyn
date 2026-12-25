@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::select::{SearchableVec, SelectEvent};
 use gpui_kit::component::slider::SliderEvent;
@@ -32,6 +32,7 @@ use crate::connect_assist::{
     AssistAction, AssistTick, ConnectAssist, RouteKey, StartContext, VerifyContext,
 };
 use crate::connect_map;
+use crate::control::Button;
 use crate::desktop::{self, Action, Desktop};
 use crate::engine::{
     Command, Engine, Listen, MixAction, ModeAction, Notice, PostAction, ProfileFile, StartWith,
@@ -1046,7 +1047,8 @@ impl MainView {
                     message.allow_missing = true;
                 }
             }
-            Notice::Ready => self.advance(SessionEvent::Stopped),
+            Notice::Ready => self.advance(SessionEvent::Ready),
+            Notice::Starting => self.advance(SessionEvent::StartRequested),
             Notice::ChangeFailed(failure) => {
                 self.setup_goal = None;
                 self.change.finish();
@@ -1512,7 +1514,7 @@ impl MainView {
                 self.running_since.get_or_insert_with(Instant::now);
             }
             Phase::Stopped | Phase::Unconfigured => self.running_since = None,
-            Phase::Starting | Phase::Stopping => {}
+            Phase::Launching | Phase::Starting | Phase::Stopping => {}
         }
         match (was_running, self.phase.running()) {
             (false, true) => {
@@ -1884,7 +1886,8 @@ impl MainView {
         let held = |stage: chain::Stage| stage.held(now).filter(|_| running);
         // まだ読めていない段は、OFF と見せずに「—」にする（`home::unread_or`）。
         let [noise_on, effects_on, peak_on] = self.sound.stages_on();
-        let (passing, total) = self.vst.counts();
+        let vst_counts = self.vst.counts();
+        let vst_passing = vst_counts.is_some_and(|(passing, _)| passing > 0);
         let [noise, effects, vst, peak] = home::STAGE_KEYS;
         let stage = |id, icon, key, on: Option<bool>, reading: chain::Stage, part| home::Stage {
             id,
@@ -1916,8 +1919,8 @@ impl MainView {
                 id: "path-vst",
                 icon: IconName::Puzzle,
                 name: core(lang, vst),
-                on: passing > 0,
-                value: Some(format!("{passing}/{total}").into()),
+                on: vst_passing,
+                value: vst_counts.map(|(passing, total)| format!("{passing}/{total}").into()),
                 gauge: None,
                 goto: home::Goto::Vst,
             },
@@ -1945,7 +1948,8 @@ impl MainView {
     fn render_music_path(&self, lang: Lang, entity: Entity<Self>) -> impl IntoElement {
         let running = self.phase.running();
         let bypassed = self.bypassed && running;
-        let (passing, total) = self.vst.counts();
+        let vst_counts = self.vst.counts();
+        let vst_passing = vst_counts.is_some_and(|(passing, _)| passing > 0);
         let [_, _, peak_on] = self.sound.stages_on();
         let reading = self.reductions.peak;
         let held = reading.held(Instant::now()).filter(|_| running);
@@ -1955,12 +1959,12 @@ impl MainView {
                 id: "path-vst",
                 icon: IconName::Puzzle,
                 name: core(lang, vst),
-                on: passing > 0 && !bypassed,
-                value: Some(if bypassed {
-                    core(lang, keys::MUSIC_PATH_BYPASSED).into()
+                on: vst_passing && !bypassed,
+                value: if bypassed {
+                    Some(core(lang, keys::MUSIC_PATH_BYPASSED).into())
                 } else {
-                    format!("{passing}/{total}").into()
-                }),
+                    vst_counts.map(|(passing, total)| format!("{passing}/{total}").into())
+                },
                 gauge: None,
                 goto: home::MusicGoto::Vst,
             },
@@ -2445,7 +2449,7 @@ impl MainView {
                 phase: self.buffer_trial.phase(),
                 can_isolate_vst: self.phase == Phase::Running
                     && !self.bypassed
-                    && self.vst.counts().0 > 0,
+                    && self.vst.passing_count() > 0,
                 locked: self.modes.armed(),
             },
             &self.trial_fold,
@@ -2959,7 +2963,7 @@ impl MainView {
             sample_rate_hz,
             current_buffer_size,
             buffer_size_range,
-            active_vst_count: self.vst.counts().0,
+            active_vst_count: self.vst.passing_count(),
             compare_bypassed: self.bypassed && running,
             max_jitter_us: stats.max_jitter_us,
             total_glitches: stats.glitches,
@@ -3060,7 +3064,7 @@ impl MainView {
             .map(|id| EndpointId::from_device_id(id, Some(&host)));
         let output_gain_zero = self.output_gain.value(cx) <= 0.0;
         let compare_bypassed = self.bypassed && running;
-        let (active_vst_count, _) = self.vst.counts();
+        let active_vst_count = self.vst.counts().map(|(passing, _)| passing);
         let pass_through_answer = self.connect_assist.pass_through_answer();
 
         let active_input = ActiveRouteInput {
@@ -3894,7 +3898,7 @@ impl Render for MainView {
                                             exit,
                                             lang,
                                             self.music,
-                                            self.start_phase().can_start(),
+                                            recovery::wait_reason(self.start_phase()),
                                             {
                                                 let entity = entity.clone();
                                                 move |choice, _, cx| {
@@ -4232,6 +4236,7 @@ fn message_banner(
                 .border_color(color::warning().opacity(color::opacity("edge")))
                 .bg(color::notice())
                 .shadow_md()
+                .when(live, |this| this.child(crate::control::cover()))
                 .child(Icon::new(IconName::TriangleAlert).text_color(color::warning()))
                 .child(
                     div()

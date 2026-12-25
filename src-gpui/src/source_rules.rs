@@ -50,6 +50,135 @@ fn outside_part(found: impl Fn(&str) -> bool) -> Vec<String> {
         .collect()
 }
 
+/// 自前で作る押せる部品（`role(Role::Button)` の `div`）は、どれも `part::focus_ring` でフォーカスの位置を見せる。
+/// 地を薄く塗るだけだと、Tab で移った先が見えない（#1071、DESIGN 7）。
+#[test]
+fn every_custom_button_shows_its_focus() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&src, &mut files);
+    let (mut buttons, mut marks) = (0, 0);
+    for path in files
+        .iter()
+        .filter(|path| !path.ends_with("source_rules.rs"))
+    {
+        let text = fs::read_to_string(path).expect("src を読めません");
+        // 部品ごとの組み立て（`role` から次の `role(Role::Button)` の手前まで）に、印がちょうど1つあること。
+        for part in text.split("role(Role::Button)").skip(1) {
+            buttons += 1;
+            assert_eq!(
+                part.matches(".focus_visible(").count(),
+                1,
+                "{}: 押せる部品に .focus_visible(|style| part::focus_ring(style, ..)) を1つ付けてください",
+                path.display()
+            );
+        }
+        // 後から付けた `focus_visible` は前の印を丸ごと置き換えるので、使う側での上書きも許さない。
+        for mark in text.split(".focus_visible(").skip(1) {
+            marks += 1;
+            assert!(
+                mark.lines()
+                    .next()
+                    .unwrap_or_default()
+                    .contains("focus_ring("),
+                "{}: focus_visible には part::focus_ring を使ってください",
+                path.display()
+            );
+        }
+    }
+    assert!(buttons >= 4, "押せる部品を見つけられません（{buttons}）");
+    assert_eq!(
+        marks, buttons,
+        "focus_visible は部品の定義に1つだけ付けてください"
+    );
+}
+
+/// 押せる部品は `control` の型を使う。gpui-kit の部品を直に置くと、キーで隠れた部品へ移ってもページが送られない（#1093）。
+#[test]
+fn controls_come_from_the_control_module() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    sources(&src, &mut files);
+    let controls = [
+        ("button", "Button"),
+        ("switch", "Switch"),
+        ("checkbox", "Checkbox"),
+        ("input", "Input"),
+        ("select", "Select"),
+    ];
+    for path in files
+        .iter()
+        .filter(|path| !path.ends_with("control.rs") && !path.ends_with("source_rules.rs"))
+    {
+        let text = fs::read_to_string(path).expect("src を読めません");
+        for (module, name) in controls {
+            for used in text.split(&format!("{module}::")).skip(1) {
+                // `button::Button` なら名前1つ、`button::{Button, …}` なら波かっこの中。
+                let items = match used.strip_prefix('{') {
+                    Some(list) => list.split('}').next(),
+                    None => used.split(|c: char| !c.is_alphanumeric()).next(),
+                }
+                .unwrap_or_default();
+                let direct = items
+                    .split(|c: char| !c.is_alphanumeric() && c != '_')
+                    .any(|item| item == name);
+                assert!(
+                    !direct,
+                    "{}: {name} は crate::control から使ってください",
+                    path.display()
+                );
+            }
+        }
+        // 自前の押せる部品は `div` を `revealed` で包んでから組み立てる。
+        for (before, _) in text
+            .match_indices("Role::Button)")
+            .map(|(at, _)| text.split_at(at))
+        {
+            let start = before.rfind("div()").unwrap_or_default();
+            assert!(
+                before[..start].ends_with("revealed("),
+                "{}: 押せる部品は control::revealed で包んでください",
+                path.display()
+            );
+        }
+    }
+}
+
+/// 緊急ミュートの字の色は1か所で決め、子の行で上書きしない。ミュート中は `color::emergency_ink` にする。
+/// 比は `color` の試験 `the_muted_button_text_reads_in_every_theme` が守る（#1094）。
+#[test]
+fn the_emergency_mute_sets_its_text_color_once() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view/safety.rs");
+    let text = fs::read_to_string(path).expect("safety.rs を読めません");
+    let (_, rest) = text
+        .split_once("fn render_mute(")
+        .expect("render_mute がありません");
+    let (body, _) = rest
+        .split_once("fn render_input(")
+        .expect("render_input がありません");
+    assert_eq!(body.matches(".text_color(").count(), 1);
+    assert!(body.contains(".text_color(text)"));
+    assert!(body.contains("(color::emergency_ink(), color::emergency_ink())"));
+}
+
+/// 帯の文字を半分に薄めない（#1072）。薄めてよいのは、読ませない経過時間の印だけ。
+/// 切り替えに失敗した札は、外側の文字色でなくボタンの種類で注意の色にする（#1073）。
+#[test]
+fn the_band_keeps_its_text_readable() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell.rs");
+    let text = fs::read_to_string(path).expect("shell.rs を読めません");
+    let (_, rest) = text
+        .split_once(".id(\"band-route\")")
+        .expect("経路がありません");
+    let (route, _) = rest.split_once("}),").expect("経路の終わりがありません");
+    assert!(
+        !route.contains("opacity("),
+        "経路の文字を薄めないでください"
+    );
+    assert_eq!(text.matches("opacity(\"half\")").count(), 1);
+    assert!(text.contains(".when(failed, |this| this.warning())"));
+}
+
 /// 量を変える操作は `part::Level` だけが作る。数を打つ欄・ダブルクリックで既定へ戻す・
 /// 動かしている間はエンジンの値でつまみを動かさない、を画面ごとに作り分けない（G4、#1014）。
 #[test]

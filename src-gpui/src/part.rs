@@ -9,8 +9,8 @@ use auralyn_ui_model::slider::Gesture;
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{transition, transition_with_status, MotionStatus, Presence, Transition};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Escape, Input};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::Escape;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -22,6 +22,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{follow_focus, revealed, Button, Input, Revealed};
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
 
@@ -79,6 +80,23 @@ impl Fold {
     }
 }
 
+/// 自前の押せる部品のフォーカスの印。縁の内側に 2px の枠を描く（DESIGN 7）。`focus_visible` に渡す。
+/// `ring` は主色。主色が地に埋もれる部品（ミュート中の緊急ミュート）だけ、別の色を渡す。
+/// 枠線の太さではなく内側の影で描き、印が出ても大きさと並びを変えない。影は中を塗らないので、地が透ける部品にも使える。
+/// 影は丸ごと置き換わるので、もとの影を残す部品は `keep` に渡す。
+pub fn focus_ring(style: StyleRefinement, ring: Hsla, keep: Option<BoxShadow>) -> StyleRefinement {
+    let inner = BoxShadow {
+        color: ring,
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: true,
+    };
+    style
+        .border_color(ring)
+        .shadow(keep.into_iter().chain([inner]).collect())
+}
+
 /// 押すと開け閉めする行。行のどこを押しても（Enter・Space でも）開閉し、`content` の右に ∨/∧ を出す。
 /// 読み上げは `label` と開閉の状態。見えている値は、使う側が `aria_description` に入れる（`aria_label` があると中の文は読まれない）。
 /// 中に押せる部品を置くときは、`Card` の ⓘ・右の部品のように押し始めを止め、押しても開閉しないようにする。
@@ -89,11 +107,10 @@ pub fn disclosure(
     label: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
-) -> Stateful<Div> {
+) -> Revealed<Stateful<Div>> {
     let head = fold.head(cx);
     let fold = fold.clone();
-    div()
-        .id(id)
+    revealed(div().id(id))
         .role(Role::Button)
         .aria_label(label)
         .aria_expanded(open)
@@ -102,8 +119,11 @@ pub fn disclosure(
         .flex()
         .items_center()
         .gap_3()
+        // フォーカスの枠が中の文に重ならないよう、並びを変えずに外へ 4px 広げる。
+        .p_1()
+        .m(rems(-0.25))
         .rounded(px(color::radius("control")))
-        .focus_visible(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
+        .focus_visible(|style| focus_ring(style, color::primary(), None))
         .on_click(move |_, window, _| {
             fold.set(!open);
             window.refresh();
@@ -651,23 +671,28 @@ pub fn gauge(amount_db: Option<f32>) -> Div {
     let Some(amount_db) = amount_db else {
         return div().w_full().h(px(GAUGE_HEIGHT));
     };
-    gauge_bar(amount_db, px(GAUGE_HEIGHT)).children(chain::GAUGE_TICKS_DB.map(|db| {
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(relative(chain::gauge_position(db)))
-            .w(px(1.))
-            .bg(color::card())
-    }))
+    gauge_bar(amount_db, px(GAUGE_HEIGHT), &chain::GAUGE_TICKS_DB)
 }
 
 /// 声の通り道の段の値の下に置く細いゲージ。目盛りは引かない。
 pub fn mini_gauge(amount_db: f32) -> Div {
-    gauge_bar(amount_db, px(MINI_GAUGE_HEIGHT))
+    gauge_bar(amount_db, px(MINI_GAUGE_HEIGHT), &[])
 }
 
-fn gauge_bar(amount_db: f32, height: Pixels) -> Div {
+/// 目盛りは、溝の上では薄い線、塗りの上では切れ目に見せる（どちらも 3:1 以上、#1079）。溝の線を塗りの下に敷き、
+/// 切れ目を塗りの中に入れて塗りの幅で切るので、塗りの端が目盛りに重なる間も消えない。
+fn gauge_bar(amount_db: f32, height: Pixels, ticks: &[f32]) -> Div {
+    let filled = chain::gauge_position(amount_db);
+    let tick = |at: f32, color: Hsla| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(at))
+            .w(px(1.))
+            .bg(color)
+    };
+    let places = ticks.iter().map(|db| chain::gauge_position(*db));
     div()
         .relative()
         .w_full()
@@ -675,14 +700,21 @@ fn gauge_bar(amount_db: f32, height: Pixels) -> Div {
         .rounded_full()
         .overflow_hidden()
         .bg(color::well())
+        .children(places.clone().map(|at| tick(at, color::muted())))
         .child(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .left_0()
-                .w(relative(chain::gauge_position(amount_db)))
-                .bg(color::aurora_teal()),
+                .w(relative(filled))
+                .overflow_hidden()
+                .bg(color::aurora_teal())
+                .children(
+                    places
+                        .filter(|at| *at < filled)
+                        .map(|at| tick(at / filled, color::card())),
+                ),
         )
 }
 
@@ -782,7 +814,7 @@ pub fn choices<T: Copy + PartialEq + 'static>(
 ) -> impl IntoElement {
     let values: Vec<T> = options.iter().map(|(value, _)| *value).collect();
     let id: SharedString = id.into();
-    RadioGroup::vertical(id)
+    let group = RadioGroup::vertical(id)
         .selected_index(values.iter().position(|value| current == Some(*value)))
         .children(
             options
@@ -794,7 +826,8 @@ pub fn choices<T: Copy + PartialEq + 'static>(
             if let Some(value) = values.get(*index) {
                 on_pick(*value, window, cx);
             }
-        })
+        });
+    revealed(group)
 }
 
 /// どれか1つを選ぶ（短い語の選択肢）。つながった切り替えにして、押すと動くボタンと見分ける。
@@ -804,7 +837,7 @@ pub fn segment<T: Copy + PartialEq + 'static>(
     options: &[(T, &'static str)],
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Segment {
     let options = options
         .iter()
         .map(|(value, label)| (*value, SharedString::from(core(lang, label))))
@@ -818,7 +851,7 @@ pub fn segment_of<T: Copy + PartialEq + 'static>(
     options: impl IntoIterator<Item = (T, SharedString)>,
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Segment {
     segment_when(
         id,
         options
@@ -836,7 +869,7 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
     options: impl IntoIterator<Item = (T, SharedString, bool)>,
     current: Option<T>,
     on_pick: impl Fn(T, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Segment {
     let on_pick = Rc::new(on_pick);
     let mut selected = None;
     let buttons = options
@@ -862,6 +895,7 @@ pub fn segment_when<T: Copy + PartialEq + 'static>(
         id: id.into(),
         buttons,
         selected,
+        held: false,
     }
 }
 
@@ -888,10 +922,19 @@ pub(crate) fn segment_colors(theme: &gpui_kit::component::Theme) -> [Hsla; 3] {
 /// 印の位置はボタンを描いたあとに測り（左端のボタンからの相対）、次の描画で置く。測る前（初めの1枚）は、
 /// ボタン自身の選んだ地で描く。動きを減らす設定では、印はすぐ移る。
 #[derive(IntoElement)]
-struct Segment {
+pub struct Segment {
     id: SharedString,
     buttons: Vec<Button>,
     selected: Option<usize>,
+    held: bool,
+}
+
+impl Segment {
+    /// その処理が OFF で、選んでもまだ音に効かない間。選んだ印の線を主色にしない（#784）。
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
 }
 
 impl RenderOnce for Segment {
@@ -919,6 +962,7 @@ impl RenderOnce for Segment {
         let theme = cx.theme();
         let radius = theme.radius;
         let [track, chosen, bar] = segment_colors(theme);
+        let bar = if self.held { color::muted() } else { bar };
         div()
             .on_children_prepainted(move |bounds, window, cx| {
                 // 下の層の後ろにあるボタンだけを、左端のボタンからの相対で覚える。変わったら描き直して印を合わせる。
@@ -991,14 +1035,16 @@ impl RenderOnce for Segment {
 }
 
 /// 押すと音を戻す・原因を開く、注意の札（出力のミュート・VST のミュート）。キーでも押せる。
-pub fn alert_pill(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    div()
-        .id(id)
+pub fn alert_pill(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+) -> Revealed<Stateful<Div>> {
+    revealed(div().id(id))
         .role(Role::Button)
         .focusable()
         .tab_stop(true)
         .cursor_pointer()
-        .focus_visible(|style| style.border_color(color::primary()))
+        .focus_visible(|style| focus_ring(style, color::primary(), None))
         .hover(|style| style.bg(color::warning().opacity(color::opacity("tint"))))
         .flex_none()
         .px_1p5()
@@ -1061,6 +1107,7 @@ pub fn why(id: impl Into<ElementId>, reason: impl Into<SharedString>) -> Statefu
 
 /// 縦に送る領域。`area` は id を持つ中身で、送り位置は `handle` が覚える。
 /// 下に続きがあるときだけ、下端にうすいフェードと動かない下向きの山形を重ねる（DESIGN 10.3、#1001）。
+/// キーで隠れた部品へ移ったら、見える所まで送る（`control::follow_focus`、#1093）。
 /// フェードは押せず、下の操作の邪魔をしない。`behind` は領域の背景の色。
 pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div {
     let more_below = |handle: &ScrollHandle| {
@@ -1073,12 +1120,13 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
     div()
         .relative()
         .min_h_0()
-        .child(
+        .child(follow_focus(
+            handle,
             area.size_full()
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
                 .track_scroll(handle),
-        )
+        ))
         // 送れる量は描くたびの配置で決まる。窓の大きさや中身が変わって印と食い違ったら、次の描画でやり直す。
         .child({
             let handle = handle.clone();
@@ -1100,7 +1148,7 @@ pub fn scroll_y(handle: &ScrollHandle, area: Stateful<Div>, behind: Hsla) -> Div
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(px(40.))
+                    .h(px(auralyn_ui_model::scroll::FADE))
                     .flex()
                     .justify_center()
                     .items_end()
@@ -1128,6 +1176,7 @@ thread_local! {
 /// 描画の始め（`MainView::render`）に呼ぶ。前の描画で、動かしている途中のつまみを描かなかったら
 /// （区画を畳む・画面を移る・表示が替わる・使えなくなる）、今の値で離したことにする（`finish`）。
 pub fn begin_pass(window: &mut Window, cx: &mut App) {
+    crate::control::begin_pass();
     finish(GESTURE.with_borrow_mut(Gesture::begin_pass), window, cx);
 }
 
@@ -1245,6 +1294,7 @@ impl Level {
             show,
             label: None,
             disabled: false,
+            held: false,
             trailing: None,
             stacked: false,
         }
@@ -1261,6 +1311,7 @@ pub struct LevelRow {
     show: fn(f32) -> String,
     label: Option<SharedString>,
     disabled: bool,
+    held: bool,
     trailing: Option<AnyElement>,
     stacked: bool,
 }
@@ -1277,6 +1328,12 @@ impl LevelRow {
         self
     }
 
+    /// その処理が OFF で、値がまだ音に効かない間。塗りを主色にしない（動かせるかは変えない。#784）。
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
+
     /// 行の右端に置く部品（`mute` など）。
     pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
         self.trailing = Some(trailing.into_any_element());
@@ -1290,6 +1347,13 @@ impl LevelRow {
     }
 }
 
+/// 1行の形で、溝に残す最小の幅と、値の欄の幅。
+const MIN_TRACK: f32 = 120.;
+const VALUE_WIDTH: f32 = 64.;
+/// 溝と値を並べるのに要る幅（間は `gap_3` の 12px）。これより狭い所に置くと右へはみ出す。
+#[cfg(test)]
+pub(crate) const LEVEL_ROW_MIN: f32 = MIN_TRACK + 12. + VALUE_WIDTH;
+
 impl RenderOnce for LevelRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
@@ -1299,6 +1363,7 @@ impl RenderOnce for LevelRow {
             show,
             label,
             disabled,
+            held,
             trailing,
             stacked,
         } = self;
@@ -1312,7 +1377,7 @@ impl RenderOnce for LevelRow {
                     }
                 }
             })
-            .child(slider(&level, disabled, named.clone(), cx));
+            .child(slider(&level, disabled, held, named.clone(), cx));
         let value_box = value_box(&level, lang, named.clone(), show(value), disabled, cx);
         if stacked {
             return div()
@@ -1364,16 +1429,36 @@ impl RenderOnce for LevelRow {
                 .child(slider)
                 .into_any_element();
         }
+        // 名前の右に溝の最小幅が残らない幅では、名前を上の行へ回す（溝が細ると細かく動かせない。#1074）。
+        // それでも入らない幅（2列になったばかりの VST の行）では、右端の部品を下の行の右へ回す。
+        // 溝・値・右端の部品は `flex_auto`（元の幅が中身の幅）にし、名前を先に、右端の部品をあとに回す。
         div()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_x_3()
             .when_some(label, |this, label| {
-                this.child(div().flex_none().text_sm().child(label))
+                this.child(div().flex_none().max_w_full().text_sm().child(label))
             })
-            .child(div().flex_1().child(slider))
-            .child(value_box.w(px(64.)).h(px(24.)).text_sm())
-            .children(trailing)
+            .child(
+                div()
+                    .flex_auto()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_3()
+                    .gap_y_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(div().flex_1().min_w(px(MIN_TRACK)).child(slider))
+                            .child(value_box.w(px(VALUE_WIDTH)).h(px(24.)).text_sm()),
+                    )
+                    .children(trailing.map(|trailing| div().flex_none().ml_auto().child(trailing))),
+            )
             .into_any_element()
     }
 }
@@ -1398,29 +1483,26 @@ fn value_box(
             None => {
                 let state = level.state.clone();
                 let back = level.focus.clone();
-                div()
-                    .id(ElementId::NamedInteger(
-                        "slider-value".into(),
-                        level.state.entity_id().as_u64(),
-                    ))
-                    .px_1()
-                    .rounded_sm()
-                    .when(!disabled, |this| {
-                        let open = shown.clone();
-                        this.role(Role::Button)
-                            .aria_label(core_with(lang, keys::TYPE_VALUE, &[("name", &named)]))
-                            .track_focus(&level.focus)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
-                            .focus_visible(|style| {
-                                style.bg(color::muted().opacity(color::opacity("tint")))
-                            })
-                            .on_click(move |_, window, cx| {
-                                crate::value_edit::open(&state, &back, open.clone(), window, cx)
-                            })
-                    })
-                    .child(shown)
-                    .into_any_element()
+                revealed(div().id(ElementId::NamedInteger(
+                    "slider-value".into(),
+                    level.state.entity_id().as_u64(),
+                )))
+                .px_1()
+                .rounded_sm()
+                .when(!disabled, |this| {
+                    let open = shown.clone();
+                    this.role(Role::Button)
+                        .aria_label(core_with(lang, keys::TYPE_VALUE, &[("name", &named)]))
+                        .track_focus(&level.focus)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(color::muted().opacity(color::opacity("tint"))))
+                        .focus_visible(|style| focus_ring(style, color::primary(), None))
+                        .on_click(move |_, window, cx| {
+                            crate::value_edit::open(&state, &back, open.clone(), window, cx)
+                        })
+                })
+                .child(shown)
+                .into_any_element()
             }
         },
     )
@@ -1472,7 +1554,13 @@ pub fn mute(id: impl Into<ElementId>, lang: Lang, muted: bool, what: Muting) -> 
 /// 横のスライダーに、既定の値の目印と、起点から今の値までの塗りを足す（#988）。範囲と今の値は状態から読む。
 /// 部品は左端から塗るので、その溝と塗りを透明にし、溝・塗り・目印を下に描く。起点は `slider::origin`（0 をまたぐ範囲は 0）。
 /// 目盛りは均等（部品の Linear）とする。
-fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl IntoElement {
+fn slider(
+    level: &Level,
+    disabled: bool,
+    held: bool,
+    label: SharedString,
+    cx: &App,
+) -> impl IntoElement {
     use auralyn_ui_model::slider::{fill, fraction};
     // 使える状態で描いたつまみだけが、離したことを受ける（使えないと Slider はマウスを離したことを聞かない）。
     if !disabled {
@@ -1510,7 +1598,11 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
                                 .left(relative(from))
                                 .w(relative(to - from))
                                 .rounded_full()
-                                .bg(color::primary()),
+                                .bg(if held {
+                                    color::muted()
+                                } else {
+                                    color::primary()
+                                }),
                         )
                         .child(
                             div()
@@ -1525,7 +1617,7 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
                         ),
                 ),
         )
-        .child(
+        .child(revealed(
             Slider::new(&level.state)
                 .horizontal()
                 .disabled(disabled)
@@ -1533,7 +1625,7 @@ fn slider(level: &Level, disabled: bool, label: SharedString, cx: &App) -> impl 
                 // 外周が消えるので、塗りと見分けられる文字の色でつまみを塗る。
                 .text_color(color::foreground())
                 .accessibility_label(label),
-        )
+        ))
 }
 
 #[cfg(test)]

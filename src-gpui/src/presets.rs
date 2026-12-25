@@ -7,9 +7,8 @@ use std::rc::Rc;
 
 use auralyn_ui_model::profile::{self, Entry, ImportIssue, NameIssue};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
@@ -17,6 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Checkbox, Input};
 use crate::engine::{Command, ProfileFile};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note, open_file, save_as, OnCommand};

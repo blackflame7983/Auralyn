@@ -10,15 +10,14 @@ use auralyn_ui_model::voice_check::{
     self, Envelope, Listening, Playback, Recording, Source, State, Wave,
 };
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::select::{Select, SelectState};
-use gpui_kit::component::switch::Switch;
+use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::select::SelectState;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::{Button, Checkbox, Select, Switch};
 use crate::engine::{Command, Listen};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note, paragraphs, pulse, save_as, shift, with_hint, OnCommand};

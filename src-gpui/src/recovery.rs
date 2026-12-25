@@ -4,22 +4,32 @@
 use std::rc::Rc;
 
 use auralyn_ui_model::recovery::{Choice, Exit, Summary, VstOp};
+use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::Disableable as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::color;
+use crate::control::Button;
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{card, note};
 
-/// `stopped` でなければ（始め直している途中など）ボタンを押せない。
+/// 再開の方法を選べない理由（文言のキー）。止まっていれば選べる。
+pub fn wait_reason(phase: Phase) -> Option<&'static str> {
+    match phase {
+        Phase::Launching => Some(keys::REASON_RECOVERY_LAUNCHING),
+        phase if phase.can_start() => None,
+        _ => Some(keys::REASON_RECOVERY_WAIT),
+    }
+}
+
+/// `wait` があれば（起動の準備中・始め直している途中）、ボタンを押せなくし、その理由を添える。
 pub fn render(
     exit: &Exit,
     lang: Lang,
     music: bool,
-    stopped: bool,
+    wait: Option<&'static str>,
     on_choice: impl Fn(Choice, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     let on_choice = Rc::new(on_choice);
@@ -29,7 +39,7 @@ pub fn render(
         let on_choice = on_choice.clone();
         let button = Button::new(SharedString::from(format!("recovery-{index}")))
             .label(core(lang, label(&choice, exit.is_device())))
-            .disabled(!stopped);
+            .disabled(wait.is_some());
         let button = if index == 0 {
             button.primary()
         } else {
@@ -64,22 +74,11 @@ pub fn render(
                     suspect.path
                 ))
             }))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children(buttons)
-                    .when(!stopped, |this| {
-                        this.child(
-                            crate::part::why(
-                                "recovery-why",
-                                core(lang, keys::REASON_RECOVERY_WAIT),
-                            )
-                            .self_center(),
-                        )
-                    }),
-            )
+            .child(div().flex().flex_wrap().gap_2().children(buttons).children(
+                wait.map(|reason| {
+                    crate::part::why("recovery-why", core(lang, reason)).self_center()
+                }),
+            ))
             .child(note(core(
                 lang,
                 if music {
