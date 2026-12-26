@@ -76,6 +76,8 @@ impl super::AudioHost {
 pub(crate) struct Notifier {
     emitter: std::sync::Mutex<Option<AudioEmitter>>,
     order: std::sync::Mutex<()>,
+    /// いま出している列が知らせる、自分から終わった子の世代。その列の外では 0（`order` の下で書く）。
+    exited: Arc<AtomicU64>,
     /// 試験用：chain_if が順序のロックを取る直前に着いた回数。
     #[cfg(test)]
     arrivals: std::sync::atomic::AtomicUsize,
@@ -110,6 +112,19 @@ impl Notifier {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    /// 子が自分から終わった知らせの列。出している間だけ、受け口がその子の世代を読める。
+    pub(crate) fn exit_chain(&self, generation: u64, f: impl FnOnce(&Chain<'_>)) {
+        self.chain(|chain| {
+            self.exited.store(generation, Ordering::SeqCst);
+            f(chain);
+            self.exited.store(0, Ordering::SeqCst);
+        });
+    }
+
+    pub(crate) fn exited(&self) -> Arc<AtomicU64> {
+        self.exited.clone()
     }
 
     /// 通知の列を、間に別の通知を入れずに出す。

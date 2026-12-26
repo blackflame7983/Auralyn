@@ -46,18 +46,63 @@ impl Control {
     /// 開始のあとと、VST を足す前に呼ぶ（足すと子が起き、落ちる前の並びが消えたままになる）。
     /// 復旧で選んだ `hold` の VST は読まずに並びへ残す。
     pub(super) fn recover(&mut self) {
-        if !self.exited.swap(false, Ordering::SeqCst) {
-            return;
+        let current = self.current_child();
+        self.recover_into(current);
+    }
+
+    /// 動いている今の子の世代。落ちていれば `None`。
+    pub(super) fn current_child(&self) -> Option<u64> {
+        (!self.child_gone()).then(|| self.host.engine_generation())
+    }
+
+    /// `current` は動いている今の子（`None` なら落ちていて、全部を次の子に読む）。
+    pub(super) fn recover_into(&mut self, current: Option<u64>) {
+        // 復旧で「再開」を選んだときは、除いた VST のほかの「読めていない」枠も読み直す。
+        let retry = std::mem::take(&mut self.retry_missing)
+            && self.rack.iter().any(|slot| {
+                !slot.loaded
+                    && !self
+                        .hold
+                        .as_ref()
+                        .is_some_and(|h| h.holds(&slot.path, slot.class_id.as_deref()))
+            });
+        if !retry && !self.needs_refill() {
+            // 落ちた知らせが来ないまま子が替わっていたら、音づくりだけは全部そろえる（#1106）。
+            return self.refill_sound();
+        }
+        // もう次の子が動いていれば、その子に読んである枠はそのままにし、前の子に残した枠だけを読む（二重に読み込まない）。
+        // 生きていると見た直後に届いた終了の印は、消さずに残す。
+        if current.is_none() {
+            self.exited.store(false, Ordering::SeqCst);
+            self.refilled = self.host.engine_generation();
         }
         // 読み直した状態は、かけた構成どおりとは限らないので、次の適用で退避し直す。
-        self.applied_preset = None;
+        if !self.applied_part {
+            self.applied_preset = None;
+        }
         // 落ちる前に届いていた窓の中の設定も残し、読み直しに使う。
         self.keep_editor_states();
         let old = std::mem::take(&mut self.rack);
         self.renamed = old.iter().map(|slot| slot.id.clone()).collect();
         let hold = self.hold.take();
+        // 動いている子に読み足す途中でその子が落ちたら、残りは読まずに復旧の選び方を待つ（`reload_missing` と同じ）。
+        let mut cut = false;
         for slot in old {
-            if hold
+            cut = cut || current.is_some_and(|child| self.current_child() != Some(child));
+            if cut {
+                self.rack.push(slot);
+                continue;
+            }
+            // 動いている子の「読めていない」枠は、頼まれなければ読まない（落とした VST や、復旧で除いた VST かもしれない）。
+            if current.is_some_and(|child| {
+                if slot.loaded {
+                    slot.child == child
+                } else {
+                    !retry
+                }
+            }) {
+                self.rack.push(slot);
+            } else if hold
                 .as_ref()
                 .is_some_and(|h| h.holds(&slot.path, slot.class_id.as_deref()))
             {
@@ -72,8 +117,15 @@ impl Control {
                 self.restore(slot.request());
             }
         }
+        if current.is_some_and(|child| self.current_child() != Some(child)) {
+            // 音づくりを送ると次の子を起こすので、並びだけを知らせる。
+            return self.send_rack();
+        }
+        if current.is_some() {
+            self.match_order();
+        }
         // 新しい子の音づくりは既定値で始まるので、落ちる前の設定を送り直す。
-        if let Some(sound) = self.sound {
+        if let Some(sound) = self.sound.filter(|_| self.sound_held != sound::Held::Guess) {
             self.apply_sound(sound, None);
         } else {
             // 起動時に落ちて、まだ一度も読めていない。
@@ -88,7 +140,7 @@ impl Control {
         let ids: Vec<String> = self.rack.iter().map(|slot| slot.id.clone()).collect();
         for index in 0..self.rack.len() {
             let slot = &self.rack[index];
-            if !slot.loaded || !hold.holds(&slot.path, slot.class_id.as_deref()) {
+            if !self.lives(slot) || !hold.holds(&slot.path, slot.class_id.as_deref()) {
                 continue;
             }
             if let Err(e) = self.host.remove_plugin(&slot.id) {
@@ -110,6 +162,66 @@ impl Control {
         format!("missing-{}", self.placeholders)
     }
 
+    /// 今の子が落ちている（次の命令は空の子を起こす）。前の子の遅れた知らせでは真にならない。
+    pub(super) fn child_gone(&self) -> bool {
+        let child = self.host.engine_generation();
+        self.exited.load(Ordering::SeqCst)
+            || (child > 0 && self.dead.load(Ordering::SeqCst) >= child)
+    }
+
+    /// 今の子が、並びの VST を全部は持っていない（落ちた・次の子に替わった）。
+    pub(super) fn needs_refill(&self) -> bool {
+        let child = self.host.engine_generation();
+        self.child_gone() && (self.exited.load(Ordering::SeqCst) || self.refilled < child)
+            || self
+                .rack
+                .iter()
+                .any(|slot| slot.loaded && slot.child != child)
+    }
+
+    /// 今の子が、この枠の VST を持っている。
+    fn lives(&self, slot: &Slot) -> bool {
+        slot.loaded && !self.child_gone() && slot.child == self.host.engine_generation()
+    }
+
+    /// この枠を読んだ子は、もういない（落ちた知らせが来ないまま替わったときも）。
+    fn buried(&self, slot: &Slot) -> bool {
+        slot.child == NO_CHILD
+            || (slot.child > 0
+                && (slot.child != self.host.engine_generation()
+                    || self.dead.load(Ordering::SeqCst) >= slot.child))
+    }
+
+    /// 世代の分からない終了（期限切れなど）は、次の子に読む前に、読んである枠を「前の子のもの」にして片づける。
+    /// 印を残したまま次の子に読むと、その枠まで読み直して二重になる。
+    fn settle_exit(&mut self) {
+        if self.exited.swap(false, Ordering::SeqCst) {
+            self.exits += 1;
+            for slot in &mut self.rack {
+                slot.child = NO_CHILD;
+            }
+        }
+    }
+
+    /// 子は読んだ VST を末尾に足すので、子の中の順を並びに合わせる。
+    fn match_order(&mut self) {
+        if self.needs_refill() {
+            return;
+        }
+        let order: Vec<String> = self
+            .rack
+            .iter()
+            .filter(|slot| slot.loaded)
+            .map(|slot| slot.id.clone())
+            .collect();
+        if order.is_empty() {
+            return;
+        }
+        if let Err(e) = self.host.reorder_plugins(order) {
+            self.fail("reorder_plugins", e);
+        }
+    }
+
     /// 1つ読む。返すのは ID・名前・種類。音量は並びに入れるとき（`restore`）にそろえてある。
     /// `startup` は、音声の開始より前の復元（`restore_saved`）だけ真にする（遅い VST を長く待つ）。
     fn reload(
@@ -117,6 +229,7 @@ impl Control {
         request: RestorePluginRequest,
         startup: bool,
     ) -> anyhow::Result<(String, String, Option<String>)> {
+        self.settle_exit();
         let class_id = request.class_id.clone();
         let plugin = if startup {
             self.host.restore_plugin_at_startup(request)?
@@ -128,9 +241,13 @@ impl Control {
 
     /// 読めていない VST を、同じ位置のまま読み直す。読めたら子の中の順を並びに合わせる。
     pub(super) fn reload_missing(&mut self) {
-        // 子が落ちていたら、読み直し（`recover`）が読めていない枠も含めて全部読むので、それで終わり。
-        if self.exited.load(Ordering::SeqCst) {
-            return self.recover();
+        if self.needs_refill() {
+            // 子が落ちていたら、読み直し（`recover`）が読めていない枠も含めて全部読むので、それで終わり。
+            let all = self.child_gone();
+            self.recover();
+            if all || self.needs_refill() {
+                return;
+            }
         }
         let ids: Vec<String> = self.rack.iter().map(|slot| slot.id.clone()).collect();
         let mut reloaded = false;
@@ -144,6 +261,7 @@ impl Control {
                     slot.id = id;
                     slot.name = name;
                     slot.loaded = true;
+                    slot.child = self.host.engine_generation();
                     slot.class_id = class_id;
                     reloaded = true;
                 }
@@ -151,22 +269,13 @@ impl Control {
             }
             // 読んだ VST で子が落ちたら、ここで止める（続けて読むと新しい子が起き、あとの読み直しと二重になる）。
             // 並びは次の操作か開始のときに `recover` が読み直す。
-            if self.exited.load(Ordering::SeqCst) {
+            if self.child_gone() || self.needs_refill() {
                 break;
             }
         }
         self.renamed = ids;
-        if reloaded && !self.exited.load(Ordering::SeqCst) {
-            // 子は読んだ VST を末尾に足すので、並びの順へ戻す。
-            let order = self
-                .rack
-                .iter()
-                .filter(|slot| slot.loaded)
-                .map(|slot| slot.id.clone())
-                .collect();
-            if let Err(e) = self.host.reorder_plugins(order) {
-                self.fail("reorder_plugins", e);
-            }
+        if reloaded {
+            self.match_order();
         }
         self.changed();
     }
@@ -197,6 +306,7 @@ impl Control {
             muted: request.muted,
             gain: request.gain,
             loaded,
+            child: self.host.engine_generation(),
             path: request.path,
             class_id,
             state: request.state,
@@ -213,6 +323,7 @@ impl Control {
                 muted: false,
                 gain: 1.0,
                 loaded: true,
+                child: self.host.engine_generation(),
                 path: binary,
                 class_id,
                 state: None,
@@ -279,7 +390,7 @@ impl Control {
         mut query: impl FnMut(&mut AudioHost, &str) -> anyhow::Result<String>,
     ) -> anyhow::Result<()> {
         // 子が落ちていたら聞かない（聞いても失敗する）。各枠は最後に保存した設定のまま残す。
-        if self.exited.load(Ordering::SeqCst) {
+        if self.child_gone() {
             return Ok(());
         }
         let mut taken = Vec::new();
@@ -287,7 +398,8 @@ impl Control {
             // 問い合わせは VST ごとに待つので、合間に緊急ミュートを効かせる。
             self.apply_urgent_mute();
             let slot = &self.rack[index];
-            if keeps_saved_state(slot.loaded) {
+            // 落ちた子に読んであった枠も、次の子は持っていないので同じ。
+            if keeps_saved_state(slot.loaded) || self.buried(slot) {
                 continue;
             }
             match query(&mut self.host, &slot.id) {
@@ -384,6 +496,7 @@ impl Control {
             return None;
         };
         log::info!("VST3 を読み込む: {binary}");
+        self.settle_exit();
         match self.host.load_plugin(binary, class_id) {
             Ok(plugin) => Some((
                 plugin.id,
@@ -412,7 +525,7 @@ impl Control {
             return;
         };
         // 子が落ちていたら、子に聞かずに並びから外す（落ちる原因の VST を、音を出さずに外せるように）。
-        let result = if self.rack[index].loaded && !self.exited.load(Ordering::SeqCst) {
+        let result = if self.lives(&self.rack[index]) {
             // 画面の ID は読み直す前のものかもしれないので、同じ位置の今の ID で頼む。
             let id = self.rack[index].id.clone();
             self.host.remove_plugin(&id)
@@ -660,6 +773,7 @@ mod tests {
             muted: false,
             gain: 1.0,
             loaded: false,
+            child: 0,
             path: "C:/VST3/Comp.vst3".into(),
             class_id: None,
             state: Some("kept".into()),

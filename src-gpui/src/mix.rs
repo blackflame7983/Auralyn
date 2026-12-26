@@ -19,7 +19,9 @@ use crate::color;
 use crate::control::{Button, Checkbox, Input, Select, Switch};
 use crate::engine::{Command, MixAction};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{action, card, note, percent, with_hint, Card, Fold, Level, Muting, OnCommand};
+use crate::part::{
+    action, card, note, percent, unread, with_hint, Card, Fold, Level, Muting, OnCommand,
+};
 use crate::prep::{Goto, OnGoto};
 
 type Names = SelectState<Vec<SharedString>>;
@@ -55,6 +57,10 @@ pub struct MixPanel {
     mix: Option<Mix>,
     /// 最後に読めなかった理由（次に読めたら消す）。
     read_failed: Option<String>,
+    /// 「状態を更新」を押して、結果を待っている。
+    rereading: Rc<Cell<bool>>,
+    /// 「状態を更新」のフォーカス。読めるとボタンが消えるので、見出しへ移すために持つ。
+    reread_focus: FocusHandle,
     /// 最後の操作が断られた理由（次の操作が通るまで残す）。
     failed: Option<String>,
     devices: Vec<DeviceChoice>,
@@ -134,6 +140,8 @@ impl MixPanel {
         Self {
             mix: None,
             read_failed: None,
+            rereading: Rc::default(),
+            reread_focus: cx.focus_handle(),
             failed: None,
             devices: Vec::new(),
             apps: Vec::new(),
@@ -195,9 +203,14 @@ impl MixPanel {
         }
     }
 
-    /// オケを適用中か（ミックス後の VST を有効にする前提）。
+    /// オケを適用中か。読めない間は、最後に読めた値。
     pub fn active(&self) -> bool {
         self.mix.as_ref().is_some_and(|m| m.active.is_some())
+    }
+
+    /// 今の状態を読めているときだけ、オケを適用中か（ミックス後の VST を有効にする前提）。
+    pub fn confirmed_active(&self) -> Option<bool> {
+        (self.mix.is_some() && self.read_failed.is_none()).then(|| self.active())
     }
 
     /// 使っている・使うつもりで残っている（適用中か保存済み）か、知らせることがある。音楽鑑賞のホームで出すかの判断。
@@ -223,9 +236,13 @@ impl MixPanel {
         window: &mut Window,
         cx: &mut App,
     ) {
+        self.rereading.set(false);
         match result {
             Ok(mix) => {
                 self.read_failed = None;
+                if self.reread_focus.is_focused(window) {
+                    self.fold.focus_head(window, cx);
+                }
                 if let Some(levels) = mix.levels {
                     // 動かしている間に読み直しても、つまみを戻さない。
                     self.voice_gain.sync(levels.voice_gain * 100., window, cx);
@@ -413,6 +430,21 @@ impl MixPanel {
         })
     }
 
+    /// 状態を読み直すボタン。結果を待つ間は重ねて頼ませない。
+    fn reread(&self, lang: Lang, send: OnCommand) -> Button {
+        let rereading = self.rereading.clone();
+        Button::new("mix-reread")
+            .label(core(lang, keys::MODES_REFRESH))
+            .outline()
+            .track_focus(&self.reread_focus)
+            .loading(rereading.get())
+            .on_click(move |_, window, cx| {
+                rereading.set(true);
+                window.refresh();
+                send(Command::Mix(MixAction::Read), cx)
+            })
+    }
+
     /// `output_ready` は配信用の出力を選び、処理を分けてあること（`None` はまだ読めていない）。
     pub fn render(
         &self,
@@ -422,15 +454,16 @@ impl MixPanel {
         send: OnCommand,
         goto: OnGoto,
     ) -> impl IntoElement {
-        let Some(mix) = self.mix.as_ref() else {
+        // 読み直せなかった間は、前に読めた値を今の状態として見せず、それを前提にする操作もさせない。
+        let Some(mix) = self.mix.as_ref().filter(|_| self.read_failed.is_none()) else {
             return card(
                 core(lang, keys::MIX_TITLE),
                 div(),
-                div().flex().flex_col().gap_2().when_some(
+                unread(
+                    "mix-unread",
+                    lang,
                     self.read_failed.clone(),
-                    |this, message| {
-                        this.child(div().text_sm().text_color(color::warning()).child(message))
-                    },
+                    self.reread(lang, send),
                 ),
             )
             .icon(IconName::Music)
@@ -483,8 +516,7 @@ impl MixPanel {
             None => core(lang, keys::POST_OFF).to_owned(),
         };
         // 注意・失敗が出ている間は畳まない（見えないと気づけない）。
-        let attention = self.read_failed.is_some()
-            || self.failed.is_some()
+        let attention = self.failed.is_some()
             || self.apps_failed.is_some()
             || mix.error.is_some()
             || mix.failed
@@ -518,7 +550,6 @@ impl MixPanel {
                 })
                 .children(
                     [
-                        self.read_failed.clone(),
                         self.failed.clone(),
                         mix.error.clone(),
                         self.apps_failed.clone(),
