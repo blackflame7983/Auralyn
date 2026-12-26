@@ -470,6 +470,7 @@
   "band.quitHelp": "The window’s close button hides Auralyn in the tray, and the audio keeps running.",
   "band.stopFailed": "Could not stop Auralyn’s audio.",
   "shell.safetyColumn": "Live controls",
+  "shell.processingDetails": "Processing details",
   "shell.compareOn": "VST off (noise reduction and voice shaping unchanged)",
   "shell.unknown": "Audio status is unavailable",
   "shell.stopped": "Audio stopped",
