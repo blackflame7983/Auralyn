@@ -36,7 +36,7 @@ pub enum Goto {
     Connect,
     /// 音づくりの中の行き先。
     Sound(Part),
-    /// 設定の中の行き先（OBS 連携・困ったとき）。
+    /// 設定の区切り（OBS 連携）か、ヘルプ。
     Settings(Section),
 }
 
