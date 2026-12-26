@@ -345,6 +345,7 @@ pub mod keys {
     pub const LIVE_TITLE: &str = "liveOutput.title";
     pub const LIVE_SCOPE: &str = "liveOutput.scope";
     pub const LIVE_REFRESH: &str = "liveOutput.refresh";
+    pub const STATE_LOADING: &str = "gpuiShell.stateLoading";
     pub const LIVE_DEVICE: &str = "liveOutput.device";
     pub const LIVE_OFF: &str = "liveOutput.disabled";
     pub const LIVE_MISSING: &str = "liveOutput.missing";
@@ -434,6 +435,7 @@ pub mod keys {
     pub const HELP_TROUBLE: &str = "help.section.trouble";
     pub const HELP_DOCS: &str = "help.readMore";
     pub const HELP_MORE: &str = "help.learnMore";
+    pub const HELP_OPENS_BROWSER: &str = "gpuiShell.opensBrowser";
     pub const HELP_TERMS: &str = "help.section.terms";
     pub const GUIDE_OBS: &str = "gpuiShell.guideObs";
     pub const GUIDE_CALL: &str = "gpuiShell.guideCall";
@@ -1052,7 +1054,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1038] = [
+    pub static ALL: [&str; 1040] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1548,6 +1550,7 @@ pub mod keys {
         LIVE_TITLE,
         LIVE_SCOPE,
         LIVE_REFRESH,
+        STATE_LOADING,
         LIVE_DEVICE,
         LIVE_OFF,
         LIVE_MISSING,
@@ -1637,6 +1640,7 @@ pub mod keys {
         HELP_TROUBLE,
         HELP_DOCS,
         HELP_MORE,
+        HELP_OPENS_BROWSER,
         HELP_TERMS,
         GUIDE_OBS,
         GUIDE_CALL,

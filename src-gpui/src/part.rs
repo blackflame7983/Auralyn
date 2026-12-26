@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use auralyn_ui_model::slider::Gesture;
+use auralyn_ui_model::unread::Unread;
 use auralyn_ui_model::{chain, number};
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{transition, transition_with_status, MotionStatus, Presence, Transition};
@@ -44,6 +45,8 @@ pub struct Card {
     result: Option<(SharedString, bool)>,
     trailing: Option<AnyElement>,
     fold: Option<Fold>,
+    /// 畳ませない間の開閉。見出しがそのフォーカスの行き先を受け継ぐ（`Fold::focus_head`）。
+    held: Option<Fold>,
     open_by_default: bool,
     body: AnyElement,
 }
@@ -64,6 +67,11 @@ impl Fold {
         self.head
             .get_or_init(|| cx.focus_handle().tab_stop(true))
             .clone()
+    }
+
+    /// 見出しの行へフォーカスを移す（中の押した部品が、結果が届いて消えるとき）。
+    pub fn focus_head(&self, window: &mut Window, cx: &mut App) {
+        self.head(cx).focus(window, cx);
     }
 
     /// 既定で畳む区画が、いま開いているか。
@@ -108,7 +116,8 @@ pub fn disclosure(
     content: impl IntoElement,
     cx: &App,
 ) -> Revealed<Stateful<Div>> {
-    let head = fold.head(cx);
+    // 畳ませない間の見出し（`Card::held`）が Tab で止めない設定にするので、戻す（設定は同じハンドルで共有される）。
+    let head = fold.head(cx).tab_stop(true);
     let fold = fold.clone();
     revealed(div().id(id))
         .role(Role::Button)
@@ -143,7 +152,8 @@ pub fn disclosure(
 /// 伸び縮みさせる（DESIGN 5.6 の「高さを動かさない」の、この部品だけの例外）。
 /// 閉じている途中に開き直すと、今の高さから折り返す（`transition` が残りの時間を縮める）。
 /// 中身の自然な高さは、開き終えて止まっている間も描くたびに測って覚え、閉じ始めの1枚目からその高さで切り取る。
-/// 動いている間だけ切り取り、開き終えたら中身をそのまま置く（中身の高さが変わってもすぐ追う）。閉じ終えたら描かない。
+/// 動いている間だけ切り取り、開き終えたら中身をそのまま置く（中身の高さが変わってもすぐ追う）。閉じ終えたら描かない
+/// （動きなしで閉じたときだけ、フォーカスを見出しへ戻すために高さ 0 で1枚描く）。
 /// 見出しとの間 `gap` は中身の上に含め、閉じ終える前に間だけが残らないようにする。動きを減らす設定では、
 /// `transition_with_status` がすぐ行き先を返すので、すぐ開く・閉じる。
 #[derive(IntoElement)]
@@ -188,7 +198,7 @@ impl RenderOnce for Unfold {
         // 閉じていく中身は描き続けるので、Tab の順からは外れない（gpui-pre は描いた部品の tab stop を外す口を持たない）。
         // 閉じる間だけ中身の入れ物にフォーカスを追わせ（Tab では止まらない）、前の1枚で中にフォーカスがあれば見出しへ戻す。
         // 止まっている間は追わせない（空いた所を押すと入れ物にフォーカスが移り、読み上げに名前の無い部品が増える）ので、
-        // 閉じ始めは2枚目で戻し、動きを減らす設定ですぐ閉じたときは戻せない。
+        // 閉じ始めは2枚目で戻す。動きを減らす設定ですぐ閉じたときも、高さ 0 で1枚だけ描いて追わせ、次の1枚で戻す。
         let inside = window
             .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
             .read(cx)
@@ -198,7 +208,13 @@ impl RenderOnce for Unfold {
             // 描いている間の focus は描き直しを頼まないので、見出しのフォーカスの印を次の1枚で描く。
             window.request_animation_frame();
         }
-        if !self.open && !moving {
+        let drawn = window.use_keyed_state((self.id.clone(), "drawn"), cx, |_, _| false);
+        let farewell = !self.open && !moving && *drawn.read(cx);
+        // 動いて閉じたときは、動いている間に戻してある。見えない中身を Tab の順に残さないよう、閉じ終えたら描かない。
+        drawn.update(cx, |drawn, _| *drawn = self.open);
+        if farewell {
+            window.request_animation_frame();
+        } else if !self.open && !moving {
             return Empty.into_any_element();
         }
         // gpui-base の `MotionReveal` は自分の要素の状態にしか高さを持たず、止まっている間の普通の `div` では
@@ -213,7 +229,7 @@ impl RenderOnce for Unfold {
                 }
             })
             .id(self.id)
-            .when(moving, |this| {
+            .when(moving || farewell, |this| {
                 this.h(height * shown.value).overflow_hidden()
             })
             .when(!self.open, |this| this.track_focus(&inside))
@@ -313,6 +329,7 @@ impl Card {
             result: None,
             trailing: None,
             fold: None,
+            held: None,
             open_by_default: false,
             body: body.into_any_element(),
         }
@@ -333,6 +350,7 @@ impl Card {
     /// `attention`（注意・失敗が出ている）の間は畳まずに開いたままにし、開閉もさせない。
     pub fn fold(mut self, fold: &Fold, attention: bool) -> Self {
         self.fold = (!attention).then(|| fold.clone());
+        self.held = attention.then(|| fold.clone());
         self
     }
 
@@ -427,6 +445,10 @@ impl RenderOnce for Card {
                             .aria_level(2)
                             .aria_label(title)
                             .font_weight(FontWeight::SEMIBOLD)
+                            // 開閉させない間も、移したフォーカスを失わない。押せないので Tab では止めず、枠も付けない（次の Tab はここから進む）。
+                            .when_some(self.held.as_ref(), |this, fold| {
+                                this.track_focus(&fold.head(cx).tab_stop(false))
+                            })
                             .child(title),
                     )
                     .when_some(self.hint, |this, (lang, text)| {
@@ -724,6 +746,35 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
         .text_sm()
         .text_color(color::muted())
         .child(text.into())
+}
+
+/// 状態をまだ一度も読めていないカードの中身。読み込み中と、読めなかった（理由と読み直しのボタン）を分ける。
+pub fn unread(id: &'static str, lang: Lang, failed: Option<String>, retry: Button) -> Div {
+    let body = div().flex().flex_col().items_start().gap_2();
+    match Unread::of(failed) {
+        Unread::Loading => body.child(loading(id, lang)),
+        Unread::Failed(message) => body
+            .child(
+                div()
+                    .id((id, 1usize))
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .text_sm()
+                    .text_color(color::warning())
+                    .child(message),
+            )
+            .child(retry),
+    }
+}
+
+/// まだ一度も読めていない状態を待っている間の1行。読み上げにも載せる。
+pub fn loading(id: &'static str, lang: Lang) -> impl IntoElement {
+    let text = core(lang, keys::STATE_LOADING);
+    div()
+        .id((id, 0usize))
+        .role(Role::Status)
+        .aria_label(text)
+        .child(note(text))
 }
 
 /// ボタンと、その横の1行（押せない理由、または押すと起きること）。狭い窓では下へ折り返す。

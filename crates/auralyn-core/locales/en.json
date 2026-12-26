@@ -920,6 +920,8 @@
   "gpuiShell.copySceneSave": "Save",
   "gpuiShell.copySourceAsio": "App audio is available only with WASAPI.",
   "gpuiShell.copyMixReload": "Restore saved settings",
+  "gpuiShell.stateLoading": "Loading status…",
+  "gpuiShell.opensBrowser": "Opens in your browser",
   "gpuiShell.copyRecoveryEmpty": "Resume without VSTs",
   "gpuiShell.copyRecoveryDeviceStop": "Keep stopped",
   "gpuiShell.copyPrepExternalChanged": "Check again",

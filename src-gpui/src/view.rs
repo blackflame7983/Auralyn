@@ -4111,7 +4111,7 @@ impl Render for MainView {
                                                 .child(
                                                     self.post.render(
                                                         lang,
-                                                        self.mix.active(),
+                                                        self.mix.confirmed_active(),
                                                         !self.start_phase().can_start(),
                                                         self.vst.scanning(),
                                                         cx,

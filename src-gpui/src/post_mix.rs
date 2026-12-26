@@ -4,7 +4,7 @@
 //! 並びと VST の中の設定は「保存」で保存する（起動し直したあとは「保存した VST を復元」で読み込む）。
 //! 保存が読めないときは「保存設定を復旧する」で、今の保存を脇へ保管して無効にする。
 
-use auralyn_ui_model::post_mix::{Block, PostMix};
+use auralyn_ui_model::post_mix::PostMix;
 use auralyn_ui_model::rack::Candidate;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
@@ -16,7 +16,7 @@ use crate::color;
 use crate::control::{Button, Switch};
 use crate::engine::{Command, PostAction, Slot, Witness};
 use crate::i18n::{core, keys, Lang};
-use crate::part::{card, note, Card, Fold, OnCommand};
+use crate::part::{card, note, unread, Card, Fold, OnCommand};
 use crate::vst::{self, Catalog, Gains, Look, Ops};
 
 const OPS: Ops = Ops {
@@ -42,6 +42,8 @@ pub struct PostMixPanel {
     catalog: Catalog,
     /// 普段は畳んでおき、配信 VST を有効にしたら開く。
     fold: Fold,
+    /// 「状態を更新」のフォーカス。読めるとボタンが消えるので、見出しへ移す。
+    reread_focus: FocusHandle,
 }
 
 impl PostMixPanel {
@@ -54,6 +56,7 @@ impl PostMixPanel {
             gains: Gains::default(),
             catalog: Catalog::new(window, cx),
             fold: Fold::default(),
+            reread_focus: cx.focus_handle(),
         }
     }
 
@@ -68,6 +71,9 @@ impl PostMixPanel {
         match result {
             Ok((post, rack)) => {
                 self.read_failed = None;
+                if self.reread_focus.is_focused(window) {
+                    self.fold.focus_head(window, cx);
+                }
                 self.gains.sync(&rack, OPS, window, cx, send);
                 if post.enabled && !self.post.as_ref().is_some_and(|p| p.enabled) {
                     self.fold.set(true);
@@ -109,11 +115,11 @@ impl PostMixPanel {
         self.catalog.fill(candidates, favorites, window, cx);
     }
 
-    /// `mix_active` はオケを適用中、`audio_running` は音声が止まっていない、`scanning` は VST の候補を探している。
+    /// `mix_active` はオケを適用中（`None` は確かめられていない。理由は配信ミックスに出ている）、`audio_running` は音声が止まっていない、`scanning` は VST の候補を探している。
     pub fn render(
         &self,
         lang: Lang,
-        mix_active: bool,
+        mix_active: Option<bool>,
         audio_running: bool,
         scanning: bool,
         cx: &App,
@@ -125,16 +131,21 @@ impl PostMixPanel {
             .flatten()
             .map(warning);
         let Some(post) = self.post.as_ref() else {
+            let retry = Button::new("post-reread")
+                .label(core(lang, keys::MODES_REFRESH))
+                .outline()
+                .track_focus(&self.reread_focus)
+                .on_click(move |_, _, cx| send(Command::PostMix(PostAction::Read, None), cx));
             return card(
                 core(lang, keys::POST_TITLE),
                 div(),
-                div().flex().flex_col().gap_2().children(warnings),
+                unread("post-unread", lang, self.read_failed.clone(), retry),
             )
             .icon(IconName::SlidersHorizontal)
             .hint(lang, core(lang, keys::POST_SCOPE))
             .into_any_element();
         };
-        let block = post.enable_block(mix_active, audio_running);
+        let block = post.enable_block(mix_active == Some(true), audio_running);
         // 保存・読み直し・復元は並び全体を扱うので、動かしている途中のつまみを先に離したことにする（`part::finish_moving`）。
         // その確定は `Release` の購読が送り、購読は今の処理のあとで呼ばれるので、こちらも `defer` でその後ろに並べる
         // （保存が確定より先に届くと、離していない値を保存し、そのあとに確定が来る）。
@@ -220,7 +231,7 @@ impl PostMixPanel {
                             send(Command::PostMix(PostAction::Enable(*checked), None), cx)
                         })
                 })
-                .when(block == Some(Block::NeedsMix) && !post.enabled, |this| {
+                .when(mix_active == Some(false) && !post.enabled, |this| {
                     this.child(note(core(lang, keys::POST_NEEDS_MIX)))
                 })
                 .child(
