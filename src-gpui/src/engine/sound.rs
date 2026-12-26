@@ -3,11 +3,97 @@
 use super::output::peak_config;
 use super::*;
 
+/// 覚えている音づくり（`Control::sound`）を、どの子が全部持っているか（#1106）。
+/// 子は初期値で始まるので、替わったあとに変えた区画だけを送ると、残りが初期値のまま保存される。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Held {
+    /// まだ本物の子から読んでいない（子がいないときの初期値を含む）。次に読めた値を採る。
+    #[default]
+    Guess,
+    /// `Guess` に利用者の変更を足して、この世代の子が受け付けた。その子から読めた値を採るが、
+    /// 読む前に替わったら次の子へ送り直す。
+    Touched(u64),
+    /// 送りたい音づくりがあるが、全部を受け取った子がいない。
+    Pending,
+    /// この世代の子。
+    By(u64),
+}
+
+impl Held {
+    /// 今の子（`generation`）から読んだ値を採ってよい・変わった区画だけを送ってよい。
+    fn fits(self, generation: u64) -> bool {
+        match self {
+            Held::Guess => true,
+            Held::Touched(child) | Held::By(child) => child == generation,
+            Held::Pending => false,
+        }
+    }
+
+    fn is_guess(self) -> bool {
+        matches!(self, Held::Guess | Held::Touched(_))
+    }
+}
+
+/// 音づくりを送る。`whole` なら全部の区画、そうでなければ変わった区画だけ（子が替わっていたら全部）。
+/// 送る途中で子が替わったら、前半の区画は前の子に消えているので、もう一度だけ全部を送る。
+/// 返すのは、送ったあとの `Held` と、最後の回に断られた操作。
+fn deliver<T, F>(
+    host: &mut T,
+    held: Held,
+    whole: bool,
+    generation: impl Fn(&T) -> u64,
+    mut send: impl FnMut(&mut T, bool) -> Vec<F>,
+) -> (Held, Vec<F>) {
+    let mut failures = Vec::new();
+    for again in [false, true] {
+        let child = generation(host);
+        let whole = whole || again || !held.fits(child);
+        failures = send(host, whole);
+        let replaced = matches!(held, Held::Touched(_)) && generation(host) != child;
+        if !whole && held.is_guess() && !replaced {
+            let held = if failures.is_empty() {
+                // 子がいなければ、送ったときに起きた子が受け取っている。
+                Held::Touched(generation(host))
+            } else {
+                held
+            };
+            return (held, failures);
+        }
+        if generation(host) == child {
+            let held = if whole && failures.is_empty() {
+                Held::By(child)
+            } else if held == Held::By(child) {
+                held
+            } else {
+                Held::Pending
+            };
+            return (held, failures);
+        }
+    }
+    (Held::Pending, failures)
+}
+
 impl Control {
+    /// 今の子から読む音づくりは、覚えている設定を全部受け取ったあとの値か。
+    pub(super) fn sound_is_held(&self) -> bool {
+        self.sound_held.fits(self.host.engine_generation())
+    }
+
+    /// 落ちた知らせが来ないまま子が替わっていたら、覚えている音づくりを全部送る。子がいなければ起こさない。
+    pub(super) fn refill_sound(&mut self) {
+        // 読むだけの操作からも来るので、子が生きて答えるときだけ送る（送ると、終わった子の次を起こしてしまう）。
+        if self.sound_is_held() || !matches!(self.engine_stats(), Ok(Some(_))) {
+            return;
+        }
+        if let Some(sound) = self.sound {
+            self.apply_sound(sound, None);
+        }
+    }
+
     /// エンジンの統計から音づくりの設定を読み、画面へ送る。子が落ちていたら、最後に読んだ値を送る。
     /// 読むだけで並びを読み直すと、落ちる VST で何度も落ち、復旧の方法を選ぶ間も止まった知らせが続く（#1091）。
     pub(super) fn read_sound(&mut self) {
-        if self.exited.load(Ordering::SeqCst) {
+        if self.child_gone() || self.needs_refill() {
             if let Some(sound) = self.sound {
                 let _ = self.notices.send(Notice::Sound(sound));
             }
@@ -73,6 +159,7 @@ impl Control {
                 Some((last, last.noise_mode.is_none()))
             }
             Ok((stats, _)) => {
+                let read = stats.is_some();
                 let stats = stats.unwrap_or_default();
                 let (singing, reverb, deesser) = self.builtin_values();
                 let sound = Sound {
@@ -88,8 +175,15 @@ impl Control {
                     deesser,
                 }
                 .normalized();
-                self.sound = Some(sound);
                 let _ = self.notices.send(Notice::Sound(sound));
+                if !self.sound_is_held() {
+                    // 送り直しも断られた。画面には今鳴っている値を出し、覚えている設定は残す。
+                    return None;
+                }
+                self.sound = Some(sound);
+                if read {
+                    self.sound_held = Held::By(self.host.engine_generation());
+                }
                 Some((sound, stats.noise_reduction_mode.is_empty()))
             }
             Err(e) => {
@@ -313,6 +407,27 @@ impl Control {
         next: Sound,
         before: Option<Sound>,
     ) -> Vec<(&'static str, anyhow::Error)> {
+        let (held, failures) = deliver(
+            self,
+            self.sound_held,
+            before.is_none(),
+            |control| control.host.engine_generation(),
+            |control, whole| control.send_sections(next, before.filter(|_| !whole)),
+        );
+        self.sound_held = held;
+        // 前の値を知らない（起動時の復元が断られた）ときも持つ。既定値より保存した値のほうが正しい。
+        if failures.is_empty() || self.sound.is_none() {
+            self.sound = Some(next);
+        }
+        failures
+    }
+
+    /// `before` と違う区画（`None` なら両方）を1回送り、断られた操作を返す。
+    fn send_sections(
+        &mut self,
+        next: Sound,
+        before: Option<Sound>,
+    ) -> Vec<(&'static str, anyhow::Error)> {
         let mut failures = Vec::new();
         // 種類が分からない（エンジンが知らない名前を返した）ときは送らない。種類を「弱」に書き換えないため。
         if let Some(mode) = next
@@ -361,10 +476,6 @@ impl Control {
             if let Err(e) = result {
                 failures.push(("set_built_in_effects", e));
             }
-        }
-        // 前の値を知らない（起動時の復元が断られた）ときも持つ。既定値より保存した値のほうが正しい。
-        if failures.is_empty() || self.sound.is_none() {
-            self.sound = Some(next);
         }
         failures
     }
@@ -514,6 +625,104 @@ fn limit_command(limit: Limit) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 子の代わり。`dies` 回目の送信（1から）のあとで、初期値だけの次の子に替わる。
+    struct Fake {
+        generation: u64,
+        dies: Vec<usize>,
+        sent: Vec<bool>,
+    }
+
+    fn give(held: Held, whole: bool, dies: &[usize], refuse: bool) -> (Held, usize, Vec<bool>) {
+        let mut fake = Fake {
+            generation: 2,
+            dies: dies.to_vec(),
+            sent: Vec::new(),
+        };
+        let (held, failures) = deliver(
+            &mut fake,
+            held,
+            whole,
+            |fake| fake.generation,
+            |fake, whole| {
+                fake.sent.push(whole);
+                if fake.dies.contains(&fake.sent.len()) {
+                    fake.generation += 1;
+                }
+                if refuse {
+                    vec!["refused"]
+                } else {
+                    Vec::new()
+                }
+            },
+        );
+        (held, failures.len(), fake.sent)
+    }
+
+    /// 送る途中で子が替わったら、残りだけでなく全部を送り直す。替わり続けたら、そろったことにしない（#1106）。
+    #[test]
+    fn a_child_replaced_while_sending_gets_every_section_again() {
+        let whole = [true, true];
+        assert_eq!(
+            give(Held::By(1), true, &[1], false),
+            (Held::By(3), 0, whole.to_vec())
+        );
+        assert_eq!(
+            give(Held::By(2), false, &[1], false),
+            (Held::By(3), 0, vec![false, true])
+        );
+        assert_eq!(
+            give(Held::By(2), false, &[1, 2], false),
+            (Held::Pending, 0, vec![false, true])
+        );
+    }
+
+    /// 落ちた知らせなしで替わった子には、1つの区画だけを変えるときも全部を送る（#1106）。
+    #[test]
+    fn a_change_after_a_silent_replacement_sends_every_section() {
+        assert_eq!(
+            give(Held::By(1), false, &[], false),
+            (Held::By(2), 0, vec![true])
+        );
+        assert_eq!(
+            give(Held::By(2), false, &[], false),
+            (Held::By(2), 0, vec![false])
+        );
+        // 断られたら、その子の値は採らない。同じ子への変更が断られただけなら、前の値がそろったまま。
+        assert_eq!(
+            give(Held::By(1), false, &[], true),
+            (Held::Pending, 1, vec![true])
+        );
+        assert_eq!(
+            give(Held::By(2), false, &[], true),
+            (Held::By(2), 1, vec![false])
+        );
+        // まだ本物の子から読んでいない初期値では、子の設定を上書きしない。受け付けた変更は、読む前に落ちても失わない。
+        assert_eq!(
+            give(Held::Guess, false, &[1], false),
+            (Held::Touched(3), 0, vec![false])
+        );
+        assert_eq!(
+            give(Held::Guess, false, &[], true),
+            (Held::Guess, 1, vec![false])
+        );
+        assert_eq!(
+            give(Held::Touched(2), true, &[], false),
+            (Held::By(2), 0, vec![true])
+        );
+        // 変更を受け付けた子が知らせなしで替わっていたら、次の子へは全部を送る。
+        assert_eq!(
+            give(Held::Touched(1), false, &[], false),
+            (Held::By(2), 0, vec![true])
+        );
+        // 送っている間に替わったら、前の変更を受け取っていないので、全部を送り直す。
+        assert_eq!(
+            give(Held::Touched(2), false, &[1], false),
+            (Held::By(3), 0, vec![false, true])
+        );
+        assert!(Held::Guess.fits(2) && Held::Touched(2).fits(2) && Held::By(2).fits(2));
+        assert!(!Held::Touched(1).fits(2) && !Held::By(1).fits(2) && !Held::Pending.fits(2));
+    }
 
     #[test]
     fn defaults_match_the_engine() {

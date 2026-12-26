@@ -8,7 +8,7 @@
 
 - 機能の数ではなく、同じ作業・同じ条件での結果で比べる。
 - 各軸を「基本品質」と「差別化」に分ける。基本品質は満たして当然の水準で、欠けると他の長所を打ち消す。差別化は勝ちに行く軸で、改善の優先度を決める材料にする。
-- 公開資料からの比較と実測での比較を分けて記録する。競合を実機で動かしていない軸は「資料比較」と明記し、性能優位の根拠にしない（[競合比較と改善順序](COMPETITOR_STRATEGY_2026-10.md)と同じ扱い）。
+- 公開資料からの比較と実測での比較を分けて記録する。競合を実機で動かしていない軸は「資料比較」と明記し、性能優位の根拠にしない（[競合比較と改善順序](archive/COMPETITOR_STRATEGY_2026-10.md)と同じ扱い）。
 - 自動テストの合格を、実機・聴感・長時間の合格として扱わない（[テスト計画書](TESTING.md)の層の区別に従う）。
 
 ## 比較対象
@@ -85,7 +85,7 @@ Tauri本体・sidecar・WebView2子プロセスの**合計**で測る。sidecar�
 | B-5 | 長時間でのメモリ増加 | 定量 | 4〜8時間の連続運転でprivate bytesの推移を見る | 増加が頭打ちになる | 実測可能 |
 | B-6 | インストールサイズ・ディスク使用量 | 定量 | インストーラー、展開後、設定・キャッシュの合計 | 記録のみ | 実測可能 |
 
-既存の道具：[ネイティブ性能の比較](NATIVE_PERFORMANCE_COMPARE.md)はsidecar単体のCPUとprivate bytesを測る。`scripts/measure-release-trial.ps1` は、HostのPIDを指定するとHostと子孫プロセス（WebView2を含む）のCPU・private bytes・working setを一定間隔で記録し、B-1・B-2・B-5に使える。PR #209以降は `scripts/native_audio_probe.py --tree <HOST_PID>` でもHost全体を測れる（[ネイティブ性能の比較](NATIVE_PERFORMANCE_COMPARE.md)）。B-3（GPU）とB-4（音が届くまでの時間）は測定手段がまだない。過去の測定は[DSPのリリース性能](DSP_RELEASE_PERFORMANCE.md)を参照する。
+既存の道具：[ネイティブ性能の比較](NATIVE_PERFORMANCE_COMPARE.md)はsidecar単体のCPUとprivate bytesを測る。`scripts/measure-release-trial.ps1` は、HostのPIDを指定するとHostと子孫プロセス（WebView2を含む）のCPU・private bytes・working setを一定間隔で記録し、B-1・B-2・B-5に使える。PR #209以降は `scripts/native_audio_probe.py --tree <HOST_PID>` でもHost全体を測れる（[ネイティブ性能の比較](NATIVE_PERFORMANCE_COMPARE.md)）。B-3（GPU）とB-4（音が届くまでの時間）は測定手段がまだない。過去の測定は[DSPのリリース性能](archive/DSP_RELEASE_PERFORMANCE.md)を参照する。
 
 ## C. 安定性・堅牢性
 
@@ -98,7 +98,7 @@ Tauri本体・sidecar・WebView2子プロセスの**合計**で測る。sidecar�
 | C-5 | 設定の保護と復元 | 合否 | 設定ファイル破損、一時利用の後、復元の途中失敗から元の状態に戻るか | 保存済みの原本が失われない |
 | C-6 | 誤送出の防止 | 合否 | 開始・切替・クラッシュ時に、意図しない大音量や生音が配信へ出ないか | 出ない |
 
-C-1はVSTごとのプロセス隔離ではなく、エンジン停止で送信も止まる。「落ちない」ではなく「影響範囲と復旧」で評価する。関連文書：[配信のライフサイクル](BROADCAST_LIFECYCLE.md)、[エンジン起動の検証](AUDIO_ENGINE_STARTUP_VERIFICATION.md)、[DSP中断の検証](DSP_ABORT_VERIFICATION.md)。
+C-1はVSTごとのプロセス隔離ではなく、エンジン停止で送信も止まる。「落ちない」ではなく「影響範囲と復旧」で評価する。関連文書：[配信のライフサイクル](BROADCAST_LIFECYCLE.md)、[エンジン起動の検証](archive/AUDIO_ENGINE_STARTUP_VERIFICATION.md)、[DSP中断の検証](DSP_ABORT_VERIFICATION.md)。
 
 ## D. バックエンドの設計・コード品質
 
@@ -113,7 +113,7 @@ C-1はVSTごとのプロセス隔離ではなく、エンジン停止で送信�
 | D-5 | 依存の健全性 | 定量 | 既知の脆弱性、メジャー更新の遅れ（[依存更新の判断](DEPENDENCY_MAINTENANCE.md)に従う） |
 | D-6 | ビルドの再現性 | 合否 | クリーン環境で[ビルド手順](BUILD_GUIDE.md)どおりに同じ成果物を作れるか |
 
-関連文書：[RT割当の削減](RT_ALLOCATION_REDUCTION.md)、[コーディング規約](CODING_GUIDELINES.md)。
+関連文書：[RT割当の削減](archive/RT_ALLOCATION_REDUCTION.md)、[コーディング規約](CODING_GUIDELINES.md)。
 
 ## E. フロントエンド・UX
 
@@ -131,7 +131,7 @@ C-1はVSTごとのプロセス隔離ではなく、エンジン停止で送信�
 | E-8 | アクセシビリティ | 合否 | キーボードだけで主要作業ができるか、コントラスト、スクリーンリーダー | 実測可能 |
 | E-9 | 文言のわかりやすさ | 主観 | 内部用語が出ていないか、エラー時に次の手順が分かるか | 資料比較 |
 
-関連文書：[UI/UX監査](UI_UX_AUDIT_2026-10-27.md)、[準備導線の検証](PREPARATION_FLOW_VERIFICATION.md)、[アクセシビリティ手動確認](ACCESSIBILITY_MANUAL_CHECK.md)、[文言の指針](COPY_GUIDELINES.md)、[デザイン](DESIGN.md)。E-1〜E-4は評価者の人数と経験（配信経験、VST経験）を記録する。
+関連文書：[UI/UX監査](archive/UI_UX_AUDIT_2026-10-27.md)、[準備導線の検証](archive/PREPARATION_FLOW_VERIFICATION.md)、[アクセシビリティ手動確認](ACCESSIBILITY_MANUAL_CHECK.md)、[文言の指針](COPY_GUIDELINES.md)、[デザイン](DESIGN.md)。E-1〜E-4は評価者の人数と経験（配信経験、VST経験）を記録する。
 
 ## F. 互換性・導入の手間
 
@@ -222,4 +222,4 @@ F-3は構造上、OBS内で完結する製品が有利。手数の差を記録�
 2. 評価条件（環境・構成・入力信号・VSTの固定リスト）を記録する。
 3. 測定手段のない指標（B-3のGPU、B-4の音が届くまでの時間、A-1の全通過時間など）の道具を用意する。
 4. Auralynを先に測り、同じ条件で比較先を測る。実機で測れない比較先は資料比較として分けて記録する。
-5. 結果は確認日・コミット・試行回数・ばらつきと合わせて別の記録に残し、本書には結果を書き込まない。初回の記録は[2026-11-01の評価結果](EVALUATION_2026-11-01.md)。
+5. 結果は確認日・コミット・試行回数・ばらつきと合わせて別の記録に残し、本書には結果を書き込まない。初回の記録は[2026-11-01の評価結果](archive/EVALUATION_2026-11-01.md)。

@@ -552,6 +552,7 @@ pub mod keys {
     pub const RECOVERY_TITLE: &str = "recovery.title";
     pub const RECOVERY_DESCRIPTION: &str = "recovery.description";
     pub const RECOVERY_DEVICE_DESCRIPTION: &str = "recovery.deviceDescription";
+    pub const RECOVERY_DEVICE_OR_VST_DESCRIPTION: &str = "recovery.deviceOrVstDescription";
     pub const RECOVERY_PENDING: &str = "recovery.pending";
     pub const RECOVERY_EXCLUDE: &str = "recovery.exclude";
     pub const RECOVERY_RELOAD: &str = "recovery.reload";
@@ -1053,7 +1054,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1039] = [
+    pub static ALL: [&str; 1040] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1729,6 +1730,7 @@ pub mod keys {
         RECOVERY_TITLE,
         RECOVERY_DESCRIPTION,
         RECOVERY_DEVICE_DESCRIPTION,
+        RECOVERY_DEVICE_OR_VST_DESCRIPTION,
         RECOVERY_PENDING,
         RECOVERY_EXCLUDE,
         RECOVERY_RELOAD,

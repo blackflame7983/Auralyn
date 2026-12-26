@@ -8,7 +8,7 @@
 
 利用者の指定により物理ループバック配線と発声は行っていない。アプリ内の往復測定を、この外部実測の代わりにはしていない。
 ASIO・WASAPIの起動、実callback長、処理frameの進行、録音内容を確認したが、物理的な往復遅延や段別の信号通過時間の基準値は未取得である。
-詳しい条件と結果は [実機確認記録](verification/issues-210-216-20261101.md) を参照する。
+詳しい条件と結果は [実機確認記録](archive/verification/issues-210-216-20261101.md) を参照する。
 
 96kHzのASIOで64／128／256／512frameを要求したところ、Creative Sound Blaster ASIOは384frame、Voicemeeter Insert Virtual ASIOは512frameで開始し、callback診断もそれぞれ384／512frameだった。
 Creativeの384frame指定も含む計9回の開始とframe進行を確認した。

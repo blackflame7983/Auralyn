@@ -6,7 +6,7 @@
 - 受信側は別リポジトリ [Auralyn-OBS](https://github.com/blackflame7983/Auralyn-OBS) に実装されている。Windows x64・OBS Studio 32.2.2専用の試作で、ソース名は「Auralyn PCM（試作）」。実機検証の条件と残件は同リポジトリの [README](https://github.com/blackflame7983/Auralyn-OBS/blob/main/README.md) と [配布準備](https://github.com/blackflame7983/Auralyn-OBS/blob/main/docs/DISTRIBUTION_READINESS.md) を参照する。
 - [公開Release](https://github.com/blackflame7983/Auralyn-OBS/releases)・インストーラーはまだない。配布の準備と実機・聴感等の受入は継続中で、仮想ケーブル不要という製品表示はまだ行わない。
 
-以下は2026-11-02時点の設計案であり、実装・対応版・検証結果の正本ではない。試作では通信方式、rate、補間方式やライセンスなどがこの案と異なる。現行の詳細は上記リポジトリと本体の該当ブランチを確認する。方針は [優先順位の見直し](STRATEGY_REVISION_2026-11.md)、本体の配布条件は [ソース配布](../SOURCE-DISTRIBUTION.md)と [リリース計画](RELEASE_PLAN.md)。
+以下は2026-11-02時点の設計案であり、実装・対応版・検証結果の正本ではない。試作では通信方式、rate、補間方式やライセンスなどがこの案と異なる。現行の詳細は上記リポジトリと本体の該当ブランチを確認する。方針は [優先順位の見直し](archive/STRATEGY_REVISION_2026-11.md)、本体の配布条件は [ソース配布](../SOURCE-DISTRIBUTION.md)と [リリース計画](RELEASE_PLAN.md)。
 
 ## 構成と責任
 

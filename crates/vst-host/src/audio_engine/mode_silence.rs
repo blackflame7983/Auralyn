@@ -264,6 +264,10 @@ mod tests {
     fn fade481_mode_silence_fades_before_hold_and_resumes_only_after_drain() {
         use crate::audio_engine::stop_fade::{StopFade, StopFadeRt, MAIN as FADE_MAIN};
         let fade = Arc::new(StopFade::default());
+        // 音を下げるスレッドが負荷で 100ms 以上遅れると、上限で先へ進み、下げる前に保留になる（製品では意図どおり）。
+        fade.patience
+            .set(std::time::Duration::from_secs(30))
+            .unwrap();
         let mut controller = Controller::default();
         controller.configure_fade(
             fade.clone(),

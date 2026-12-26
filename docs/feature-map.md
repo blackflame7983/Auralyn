@@ -1,7 +1,7 @@
 # 機能から実装と検証を探す
 
 画面は `src-gpui/`（GPUI Kit）。左のレールの行き先は `src-gpui/src/shell.rs` の `Page`。声はホーム・音づくり・VST・接続・設定。音楽鑑賞はホーム・エフェクト・設定（接続は設定のタブ、VST はエフェクトの中）。
-画面は描くだけにし、振る舞いの規則は `crates/auralyn-ui-model/`、音声とエンジンの操作は `crates/vst-host/` に置く。エンジンの命令は `src-gpui/src/engine/` の専用のスレッドで受付順に実行する。
+画面は描くだけにし、振る舞いの規則は `crates/auralyn-ui-model/`、音声とエンジンの操作は `crates/vst-host/` に置く。エンジンの命令は `src-gpui/src/engine/` の専用のスレッドで受付順に実行する。全体の構成図とプロセスの境界は [ARCHITECTURE](ARCHITECTURE.md)。
 
 | 利用者の機能 | 行き先 | 画面（`src-gpui/src/`） | 規則（`crates/auralyn-ui-model/src/`） | 中核（`crates/vst-host/src/`） |
 | --- | --- | --- | --- | --- |

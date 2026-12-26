@@ -17,9 +17,20 @@ pub(crate) struct StopFade {
     acks: [AtomicU64; OUTPUTS],
     // mode_silenceだけは、既存の排出確認が終わった後に同じstreamを再開する。
     resumed: AtomicU64,
+    /// 試験で、上限の切れ方でなく順序だけを確かめるときに長くする（負荷で別スレッドが遅れても落ちないように）。
+    #[cfg(test)]
+    pub(crate) patience: std::sync::OnceLock<Duration>,
 }
 
 impl StopFade {
+    fn timeout(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(patience) = self.patience.get() {
+            return *patience;
+        }
+        TIMEOUT
+    }
+
     pub(crate) fn request(&self) -> u64 {
         self.request.fetch_add(1, Ordering::AcqRel) + 1
     }
@@ -36,7 +47,7 @@ impl StopFade {
             return;
         }
         let generation = self.request();
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = Instant::now() + self.timeout();
         while !self.acknowledged(roles, generation) && !failed.load(Ordering::Acquire) {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {

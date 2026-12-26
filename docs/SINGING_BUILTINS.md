@@ -1,6 +1,6 @@
 # 歌向け内蔵処理の設計・検証境界
 
-Issue #34 の設計。2026-10-23時点では実装・検証を進めているため、この文書だけを完了の証拠にしない。実行結果は [ISSUE_BACKLOG_PROGRESS.md](ISSUE_BACKLOG_PROGRESS.md) に記録する。
+Issue #34 の設計。2026-10-23時点では実装・検証を進めているため、この文書だけを完了の証拠にしない。実行結果は [ISSUE_BACKLOG_PROGRESS.md](archive/ISSUE_BACKLOG_PROGRESS.md) に記録する。
 
 ## 操作と処理
 
