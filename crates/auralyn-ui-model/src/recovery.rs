@@ -15,6 +15,46 @@ pub struct Exit {
     pub output: Option<String>,
     /// 機器を開く途中（`false`）か、始めた直後（`true`）か。
     pub settling: bool,
+    /// 落ちた子の世代。分からなければ `None`。
+    pub engine: Option<u64>,
+    /// 落ちたとき、音を通す VST が並びにあった。
+    pub with_vst: bool,
+}
+
+/// 知らせを受けた子の世代。開始と終了の知らせは別のスレッドから届くので、順が入れ替わる（#1102）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Engines {
+    started: Option<u64>,
+    exited: Option<u64>,
+}
+
+impl Engines {
+    /// 開始の知らせを受けるか。もう落ちた子のものなら受けない。
+    /// `unknown` は、世代の分からない子が落ちて復旧の途中であること。そのときは、
+    /// 始め直して結果を待っている（`starting`）間に届いたものだけを新しい開始とみなす。
+    pub fn start(&mut self, engine: u64, unknown: bool, starting: bool) -> bool {
+        if self.exited.is_some_and(|exited| exited >= engine) || (unknown && !starting) {
+            return false;
+        }
+        self.started = Some(engine);
+        true
+    }
+
+    /// 終了の知らせを受けるか。最後に始まった子・落ちた子より前の子のものなら受けない。
+    pub fn exit(&mut self, engine: Option<u64>) -> bool {
+        let Some(engine) = engine else {
+            return true;
+        };
+        if self
+            .started
+            .max(self.exited)
+            .is_some_and(|last| engine < last)
+        {
+            return false;
+        }
+        self.exited = Some(engine);
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -142,6 +182,11 @@ impl Exit {
         self.cause == Cause::Device
     }
 
+    /// 音声を始めた直後に落ち、VST も音を処理していた。機器と VST のどちらが原因かは分からない（#857）。
+    pub fn device_or_vst(&self) -> bool {
+        self.is_device() && self.settling && self.with_vst
+    }
+
     /// 原因の候補の VST。機器のときは、残っている VST を候補にしない。
     pub fn suspect(&self) -> Option<Suspect> {
         if self.cause != Cause::Vst {
@@ -186,7 +231,16 @@ impl Exit {
     }
 
     /// 出す選択肢。機器のときは機器を開かずに止めておくのをすすめる。
+    /// VST かもしれないときは、どちらが原因かを確かめられる「VST なし」をすすめる。
     pub fn choices(&self) -> Vec<Choice> {
+        if self.device_or_vst() {
+            return vec![
+                Choice::Empty,
+                Choice::KeepStopped,
+                Choice::ChooseDevice,
+                Choice::Reload,
+            ];
+        }
         if self.is_device() {
             return vec![
                 Choice::KeepStopped,
@@ -285,6 +339,73 @@ mod tests {
             unnamed.summary(),
             Summary::DeviceOpening(Some("ASIO".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_crash_right_after_starting_with_vsts_offers_to_start_without_them_first() {
+        let exit = Exit {
+            cause: Cause::Device,
+            settling: true,
+            with_vst: true,
+            ..Exit::default()
+        };
+        assert!(exit.device_or_vst());
+        assert_eq!(
+            exit.choices(),
+            [
+                Choice::Empty,
+                Choice::KeepStopped,
+                Choice::ChooseDevice,
+                Choice::Reload
+            ]
+        );
+        // VST がないとき・機器を開く途中は、これまでどおり機器の案内。
+        for exit in [
+            Exit {
+                with_vst: false,
+                ..exit.clone()
+            },
+            Exit {
+                settling: false,
+                ..exit
+            },
+        ] {
+            assert!(!exit.device_or_vst());
+            assert_eq!(exit.choices()[0], Choice::KeepStopped);
+        }
+    }
+
+    /// 再開の途中で待機中の古い子が落ちても、次の子の開始は実行中になる。落ちた子の開始は捨てる（#1102）。
+    #[test]
+    fn only_a_start_of_the_exited_engine_is_outdated() {
+        use crate::session::{Event, Phase};
+        let mut old = Engines::default();
+        assert!(old.exit(Some(4)));
+        let phase = Phase::Stopped
+            .next(Event::StartRequested)
+            .next(Event::Stopped);
+        assert_eq!(phase, Phase::Stopped);
+        assert!({ old }.start(5, false, phase == Phase::Starting));
+        assert_eq!(phase.next(Event::Started), Phase::Running);
+        assert!(!old.start(4, false, false) && !old.start(4, false, true));
+        // 新しい子の開始より遅れて届いた、古い子の終了。
+        let mut new = Engines::default();
+        assert!(new.start(5, false, true));
+        assert!(!new.exit(Some(4)) && new.exit(Some(5)));
+        // 世代が分からないとき。
+        let mut unknown = Engines::default();
+        assert!(!unknown.start(5, true, false) && unknown.start(5, true, true));
+        assert!(unknown.exit(None));
+    }
+
+    /// 続けて2つの子が落ち、知らせの順が入れ替わっても、落ちた子の開始で「実行中」にしない。
+    #[test]
+    fn a_late_exit_does_not_hide_the_exit_of_a_newer_engine() {
+        let mut engines = Engines::default();
+        assert!(engines.exit(Some(5)));
+        assert!(!engines.exit(Some(4)));
+        assert!(!engines.start(5, false, true));
+        assert!(engines.start(6, false, true));
     }
 
     #[test]

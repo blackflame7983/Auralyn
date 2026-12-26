@@ -80,7 +80,7 @@ use auralyn_ui_model::music::{home_focus, should_auto_start, AuroraState, AutoSt
 use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
-use auralyn_ui_model::recovery::{Choice, Exit};
+use auralyn_ui_model::recovery::{Choice, Engines, Exit};
 use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
@@ -259,6 +259,8 @@ pub struct MainView {
     setup: SetupPanel,
     /// 音声エンジンが落ちて、まだ始め直していない。ホームに復旧のカードを出す。
     recovery: Option<Exit>,
+    /// 最後に始まった・落ちた音声の子の世代。
+    engines: Engines,
     /// 設定の画面の稼働統計。`None` は読めていない・読めなかった。
     stats: Option<Stats>,
     mix_stats: diagnostics::Mix,
@@ -700,6 +702,7 @@ impl MainView {
             first_run: false,
             setup,
             recovery: None,
+            engines: Engines::default(),
             stats: None,
             mix_stats: diagnostics::Mix::default(),
             diag_fold: Default::default(),
@@ -1122,10 +1125,15 @@ impl MainView {
                 observation,
                 confirm,
             } => self.prep.apply(observation, confirm),
-            // 落ちたあと、まだ始め直していないのに届いた開始は、落ちる前の開始の知らせ（落ちた知らせと別のスレッドから届く）。
-            Notice::Started { .. }
-                if self.recovery.is_some() && !matches!(self.phase, Phase::Starting) => {}
+            // 落ちた子の開始の知らせが、落ちた知らせよりあとに届いた（別のスレッドから届く）。
+            Notice::Started { engine, .. }
+                if !self.engines.start(
+                    engine,
+                    self.recovery.as_ref().is_some_and(|e| e.engine.is_none()),
+                    matches!(self.phase, Phase::Starting),
+                ) => {}
             Notice::Started {
+                engine: _,
                 input,
                 output,
                 connection,
@@ -1225,7 +1233,16 @@ impl MainView {
                     recovery: Some(Recovery::Resume),
                 });
             }
-            Notice::EngineExited(exit) => {
+            // 始め直す前の子の終了が、新しい子の開始よりあとに届いた。音は流れている。
+            // 開始のときにまだ知らせが無く、並びを読み直していないことがあるので、そろえてもらう。
+            Notice::EngineExited(exit) if !self.engines.exit(exit.engine) => {
+                // 新しい子も落ちていれば、復旧の選び方を待つ。
+                if self.recovery.is_none() {
+                    self.send(Command::Refill)
+                }
+            }
+            Notice::EngineExited(mut exit) => {
+                exit.with_vst = !self.bypassed && self.vst.passing_count() > 0;
                 self.applying_preset = false;
                 self.audio_stopped();
                 self.recovery = Some(exit);
@@ -4094,7 +4111,7 @@ impl Render for MainView {
                                                 .child(
                                                     self.post.render(
                                                         lang,
-                                                        self.mix.active(),
+                                                        self.mix.confirmed_active(),
                                                         !self.start_phase().can_start(),
                                                         self.vst.scanning(),
                                                         cx,

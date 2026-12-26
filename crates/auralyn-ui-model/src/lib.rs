@@ -37,4 +37,5 @@ pub mod shortcuts;
 pub mod slider;
 pub mod sound;
 pub mod typed;
+pub mod unread;
 pub mod voice_check;

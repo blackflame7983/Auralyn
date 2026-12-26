@@ -45,6 +45,7 @@ try {
     node('rust-policy', 'scripts/gardening/rust.mjs');
     run('guard-tests', process.execPath, ['--test', ...fs.readdirSync('scripts/gardening').filter(file => file.endsWith('.test.mjs')).map(file => `scripts/gardening/${file}`)]);
     node('terms', 'scripts/check-ui-terms.cjs');
+    node('links', 'scripts/gardening/links.mjs');
     const changedOnly = !args.includes('--full') && !args.includes('--static');
     node('control-chars', 'scripts/check-control-chars.cjs', ...(changedOnly ? ['--files', ...changed()] : []));
     if (args.includes('--full')) {

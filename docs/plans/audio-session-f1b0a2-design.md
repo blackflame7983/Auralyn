@@ -3,7 +3,7 @@
 状態：設計（第2版）。Gemini 4 Neon のレビュー（条件つきで進めてよい）の条件を 8章のとおり反映した。
 
 前提の文書：
-- 今の事実：`audio-session-f1b0a2-inventory.md`（以下「洗い出し」。2add03ed で照合済み）と、判断の要る3点の確認（Sol、2026-11-22）。
+- 今の事実：`docs/archive/plans/audio-session-f1b0a2-inventory.md`（以下「洗い出し」。2add03ed で照合済み）と、判断の要る3点の確認（Sol、2026-11-22）。
 - 土台：`audio-session-f1b0a-design.md`（F1b-0a-1。2章の3つの責務、2.4 の EOF の順、10章、11章の既知の狭い競合）。
 - 決定：J-17（C3）、J-18、J-23（命令の種類での期限）、J-25（試聴の破棄の前処理がある命令は B）。
 

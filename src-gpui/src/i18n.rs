@@ -318,6 +318,7 @@ pub mod keys {
     pub const VERSION: &str = "settings.AudioSettingsModal.138";
 
     pub const SAFETY_COLUMN: &str = "shell.safetyColumn";
+    pub const PROCESSING_DETAILS: &str = "shell.processingDetails";
     pub const EMERGENCY: &str = "header.emergency";
     pub const MUTE_ON: &str = "header.muteOn";
     pub const MUTED_SHORT: &str = "header.muted";
@@ -345,6 +346,7 @@ pub mod keys {
     pub const LIVE_TITLE: &str = "liveOutput.title";
     pub const LIVE_SCOPE: &str = "liveOutput.scope";
     pub const LIVE_REFRESH: &str = "liveOutput.refresh";
+    pub const STATE_LOADING: &str = "gpuiShell.stateLoading";
     pub const LIVE_DEVICE: &str = "liveOutput.device";
     pub const LIVE_OFF: &str = "liveOutput.disabled";
     pub const LIVE_MISSING: &str = "liveOutput.missing";
@@ -434,6 +436,7 @@ pub mod keys {
     pub const HELP_TROUBLE: &str = "help.section.trouble";
     pub const HELP_DOCS: &str = "help.readMore";
     pub const HELP_MORE: &str = "help.learnMore";
+    pub const HELP_OPENS_BROWSER: &str = "gpuiShell.opensBrowser";
     pub const HELP_TERMS: &str = "help.section.terms";
     pub const GUIDE_OBS: &str = "gpuiShell.guideObs";
     pub const GUIDE_CALL: &str = "gpuiShell.guideCall";
@@ -550,6 +553,7 @@ pub mod keys {
     pub const RECOVERY_TITLE: &str = "recovery.title";
     pub const RECOVERY_DESCRIPTION: &str = "recovery.description";
     pub const RECOVERY_DEVICE_DESCRIPTION: &str = "recovery.deviceDescription";
+    pub const RECOVERY_DEVICE_OR_VST_DESCRIPTION: &str = "recovery.deviceOrVstDescription";
     pub const RECOVERY_PENDING: &str = "recovery.pending";
     pub const RECOVERY_EXCLUDE: &str = "recovery.exclude";
     pub const RECOVERY_RELOAD: &str = "recovery.reload";
@@ -1051,7 +1055,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1037] = [
+    pub static ALL: [&str; 1041] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1520,6 +1524,7 @@ pub mod keys {
         UNAVAILABLE,
         VERSION,
         SAFETY_COLUMN,
+        PROCESSING_DETAILS,
         EMERGENCY,
         MUTE_ON,
         MUTED_SHORT,
@@ -1547,6 +1552,7 @@ pub mod keys {
         LIVE_TITLE,
         LIVE_SCOPE,
         LIVE_REFRESH,
+        STATE_LOADING,
         LIVE_DEVICE,
         LIVE_OFF,
         LIVE_MISSING,
@@ -1636,6 +1642,7 @@ pub mod keys {
         HELP_TROUBLE,
         HELP_DOCS,
         HELP_MORE,
+        HELP_OPENS_BROWSER,
         HELP_TERMS,
         GUIDE_OBS,
         GUIDE_CALL,
@@ -1725,6 +1732,7 @@ pub mod keys {
         RECOVERY_TITLE,
         RECOVERY_DESCRIPTION,
         RECOVERY_DEVICE_DESCRIPTION,
+        RECOVERY_DEVICE_OR_VST_DESCRIPTION,
         RECOVERY_PENDING,
         RECOVERY_EXCLUDE,
         RECOVERY_RELOAD,

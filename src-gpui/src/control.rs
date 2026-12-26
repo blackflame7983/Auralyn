@@ -52,6 +52,7 @@ impl Button {
         fn on_click(handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static);
         fn outline();
         fn loading(loading: bool);
+        fn track_focus(handle: &FocusHandle);
         fn toggled(toggled: bool);
         fn dropdown_caret(caret: bool);
     }

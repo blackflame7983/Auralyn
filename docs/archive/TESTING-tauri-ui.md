@@ -72,7 +72,7 @@
 
 ## 用途に合わせた表示
 
-表示と保存の契約は [USAGE_DISPLAY.md](../USAGE_DISPLAY.md) を参照する。
+表示と保存の契約は [USAGE_DISPLAY.md](USAGE_DISPLAY.md) を参照する。
 
 - 初回の両方の表示選択が、適用成功・明示スキップで保存され、中断・失敗では以前の表示を変えない。
 - 既存のかんたん／詳細表示を保持し、通常画面・上の帯・セットアップの変更を同期する。
@@ -323,18 +323,18 @@ Win32で強制表示する末尾の復帰は実際のトレイクリックの受
 
 製品UIと分離した検証exampleを`process-loopback-probe` featureでビルドする。
 取得・取消・対象終了・録音の保護と、原音の二重再生を防ぐ経路の合否を別々に扱う。
-コマンドと実機確認の境界は[段階0の記録](../PROCESS_LOOPBACK_STAGE0.md)を参照する。
+コマンドと実機確認の境界は[段階0の記録](PROCESS_LOOPBACK_STAGE0.md)を参照する。
 単体試験は`crates/vst-host`で`cargo test --locked --example process_loopback_probe --features process-loopback-probe`。
 実機runnerの実行は音声ストリームを開始するため、通常の自動テストへ追加しない。
 既存runnerの`single_endpoint_gate`は、アプリのセッションミュート／音量ゼロを使った当初の同一再生先での試験である。別再生先への割当てや出力デバイス側のミュートは実行しない。
-[見直した計画](../plans/PROCESS_LOOPBACK_AND_MIXING.md)では、別再生先での原音抑止と取得の両立、使えない環境での仮想ケーブル入力を追加の検証対象にする。
+[見直した計画](plans/PROCESS_LOOPBACK_AND_MIXING.md)では、別再生先での原音抑止と取得の両立、使えない環境での仮想ケーブル入力を追加の検証対象にする。
 原音が耳へ届かず、加工後の本人用出力は聴けること、他アプリが混入しないこと、切断時の挙動と元の設定への戻し方を記録する。未加工／加工後の比較は一つの返し経路で行う。
 SGMの説明書や既存runnerの成功を新経路の実機合格へ読み替えない。追加の別再生先試験は `scripts/verify_process_loopback_route.py` で明示実行し、出力デバイス側のミュートと復元を確認する。
 
 
 ## プロセス単独入力の段階1
 
-実装と確認範囲は[段階1の記録](../PROCESS_LOOPBACK_STAGE1.md)を参照する。
+実装と確認範囲は[段階1の記録](PROCESS_LOOPBACK_STAGE1.md)を参照する。
 Rustは `cargo test --locked --all-targets --features process-loopback-probe` と同条件のClippy（`-- -D warnings`）、フロントはVitest・TypeScript・Viteで確認する。
 `e2e/browser/process-input.spec.ts` はIPCモックで、候補選択、保存時に機器入力と候補IDを混同しないこと、再選択、音楽鑑賞の用途を保ったままの機器入力への明示切替と狭い画面を確認する。入力の用途は使い道で決まり、接続のページでは別に選ばない（#723）。
 `ProcessInputPanel.test.tsx` は一覧更新の非同期応答中に古い下書きへ戻さず、同じアプリの再生先変更では出力先だけを再選択することを確認する。
@@ -351,7 +351,7 @@ Chrome・VLCと実VSTによる連続試験は `scripts/verify_process_app_soak.p
 長時間の本人用出力はEngineの全体ミュートを使う。処理の稼働と聴感を同じ合否にしない。
 監視JSONのWindowsでの読み取り競合は再試行し、表示用snapshotの競合だけで運転を止めず、`samples.jsonl`へ詳細を追記する。
 自動試験で扱うミュートは所有するguardで復元し、通常のWindows既定・返し用出力の設定を保持する。
-条件・警告・最終結果は[Chrome・VLCの確認記録](../PROCESS_LOOPBACK_ACCEPTANCE_2026-11-02.md)、利用者の聴感確認は[試聴手順](../PROCESS_LOOPBACK_AUDITION.md)に分ける。
+条件・警告・最終結果は[Chrome・VLCの確認記録](PROCESS_LOOPBACK_ACCEPTANCE_2026-11-02.md)、利用者の聴感確認は[試聴手順](PROCESS_LOOPBACK_AUDITION.md)に分ける。
 
 ## 原音比較の切替fade
 
@@ -362,7 +362,7 @@ Chrome・VLCと実VSTによる連続試験は `scripts/verify_process_app_soak.p
 
 ## 未保存設定の退避と手動復帰（Issue #221）
 
-[復帰範囲の契約](../UNSAVED_RUNTIME_RESTORE.md)と[先行対応の記録](../UNSAVED_RUNTIME_ACCEPTANCE_2026-11-03.md)を参照する。
+[復帰範囲の契約](UNSAVED_RUNTIME_RESTORE.md)と[先行対応の記録](UNSAVED_RUNTIME_ACCEPTANCE_2026-11-03.md)を参照する。
 Rust全対象・probeとClippy、全Vitest、TypeScript、Viteに加え、`e2e/browser/temporary-runtime.spec.ts` を実行する。
 退避なしの従来操作、範囲を変えた後の再確認、拒否時の保存値保持、未完了原本を成功表示しないことを確認する。
 
@@ -385,7 +385,7 @@ TEMP/TMPを子プロセスごと隔離し、通常の一時領域・既定機器
 
 ## 分離出力を含む配信状態（Issue #222の先行対応）
 
-[保存・復帰の契約と実機確認の境界](../OUTPUT_CONFIGURATION_RESTORE.md)を参照する。
+[保存・復帰の契約と実機確認の境界](OUTPUT_CONFIGURATION_RESTORE.md)を参照する。
 Rust全対象・probeとClippy、Vitest、TypeScript、Viteを確認し、`e2e/browser/output-configuration.spec.ts` で900×600の明示保存、両枝の差分、再起動案内と適用ボタンへの到達を確認する。
 原本・旧schema、機器ID、出力ファイルの外部編集、現在の自分用処理、初期化済み音量の遅い再送を別の条件として検証する。
 
@@ -395,18 +395,18 @@ CABLE Output入力、Voicemeeter Inputへの返しとCABLE Inputへの配信用�
 同じ所有アプリの再試験だけに `--reuse-owned-app` を使い、復旧待ちを解除しても原本ファイルは残す。
 通常の自動テストには音声開始を含めず、独立した実機経路・聴感・ASIO・V-04の合格は別に記録する。
 
-歌／雑談を含むschema 3は、同じrunnerへ`--live-modes`を付け、[モード保存・復帰の契約](../LIVE_MODE_STATE_RESTORE.md)を確認する。
+歌／雑談を含むschema 3は、同じrunnerへ`--live-modes`を付け、[モード保存・復帰の契約](LIVE_MODE_STATE_RESTORE.md)を確認する。
 通常プロファイルを後編集した後の実UI保存・復帰、歌／雑談の選択と空ラックのUndo、関連VST欠落、モード定義の外部編集を扱う。
 復帰中のStop・ミュートで中断と原本保持を確認し、手動復旧後に再適用する。
 最後に専用Hostを終了・再起動し、明示開始後の通常モード操作で、専用保存先の関連VSTが両モードへ適用されることを確認する。
 新しい証拠領域を毎回使い、過去の失敗や原本は置換しない。全体ミュートを維持し、聴感受入とは分ける。
 
-プロセス単独入力のschema 4は、同じrunnerの`--process-input`で[保存・復帰の契約](../PROCESS_STATE_RESTORE.md)を確認する。
+プロセス単独入力のschema 4は、同じrunnerの`--process-input`で[保存・復帰の契約](PROCESS_STATE_RESTORE.md)を確認する。
 所有するテスト再生プロセスだけを使い、未使用のCABLE Inputを原音用に一時ミュートし、必ず元へ戻す。
 実UIで保存・差分・復帰し、PIDの非保存、終了したプロセスの拒否、再起動した同じアプリの明示再選択、用途の不一致を確認する。
 Stop・VST読込失敗・Host再起動後の手動復旧と、声／音楽の用途を分けて扱う。通常の再生アプリや物理マイクは操作しない。
 
-一時利用前の拡張退避は[共通契約](../EXTENDED_TEMPORARY_RESTORE.md)に従う。
+一時利用前の拡張退避は[共通契約](EXTENDED_TEMPORARY_RESTORE.md)に従う。
 `verify-unsaved-runtime-native.mjs`に`--split-modes`を付け、分離出力と関連VST付きの歌モードを退避し、通常設定の保持と明示復帰を確認する。
 この構成では仮想ケーブルの入出力を同時に使うため、ミュート解除のケースは実行しない。従来の単独出力のrunnerでは解除時の復帰拒否も確認する。
 `verify-output-configuration-native.mjs --process-input`には、音楽用途のプロセス入力を退避して一時利用へ移り、アプリを起動し直した後に通常設定側で明示再選択して復帰するケースを含める。
@@ -420,7 +420,7 @@ runtime 1とruntime 2、原本schemaとの一致、機器IDの後編集、原本
 
 ## 配信ミックスのUI（Issue #234〜#254）
 
-[対応と確認記録](../UI_MIXING_ACCEPTANCE_2026-11-03.md)を参照する。
+[対応と確認記録](UI_MIXING_ACCEPTANCE_2026-11-03.md)を参照する。
 `e2e/browser/mixing.spec.ts` はオケを開かない配信VSTの入口、自動取得、音量・ミュートの連続操作、失敗時の実値表示、キーボード並べ替え、日英と150%を確認する。
 DOM試験は編集内容の保持、revisionの競合、遅い応答、入力ペア、保存範囲の要求互換、専用差分表、診断を扱う。
 
