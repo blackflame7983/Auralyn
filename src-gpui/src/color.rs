@@ -1,4 +1,4 @@
-//! 色は `design/tokens.json`（`auralyn-core` が埋め込んで読む）の、選んでいるテーマから取る。値をここで書かない。
+//! 色は `crates/auralyn-core/tokens.json`（`auralyn-core` が埋め込んで読む）の、選んでいるテーマから取る。値をここで書かない。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -175,7 +175,7 @@ fn token(name: &str) -> Hsla {
 fn token_in(name: &str, theme: Theme) -> Hsla {
     let color = tokens()
         .color(name, theme)
-        .unwrap_or_else(|| panic!("design/tokens.json に色 {name} がありません"));
+        .unwrap_or_else(|| panic!("crates/auralyn-core/tokens.json に色 {name} がありません"));
     rgb(u32::from_be_bytes([0, color.r, color.g, color.b])).into()
 }
 
@@ -265,11 +265,11 @@ pub fn aurora_fill(opacity: f32) -> Background {
     )
 }
 
-/// 角丸（px）。値は `design/tokens.json` の `radius` から取る。
+/// 角丸（px）。値は `crates/auralyn-core/tokens.json` の `radius` から取る。
 pub fn radius(name: &str) -> f32 {
     tokens()
         .radius(name)
-        .unwrap_or_else(|| panic!("design/tokens.json に角丸 {name} がありません"))
+        .unwrap_or_else(|| panic!("crates/auralyn-core/tokens.json に角丸 {name} がありません"))
 }
 
 /// 余白（px）。値は `tokens.json` の `space` から取る。
