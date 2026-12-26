@@ -15,18 +15,17 @@ pub enum Section {
     Connect,
     Plugins,
     System,
-    /// 左のレールの「ヘルプ」（F1）で開く。
+    /// 左のレールの「ヘルプ」（F1）で開く。設定の子でもタブでもない、独立した行き先（#996）。
     Help,
 }
 
 impl Section {
     /// 声の子の列。
-    pub const VOICE: [Section; 5] = [
+    pub const VOICE: [Section; 4] = [
         Section::Appearance,
         Section::Obs,
         Section::Shortcuts,
         Section::System,
-        Section::Help,
     ];
 
     /// 音楽鑑賞の上部のタブ。
@@ -72,15 +71,14 @@ mod tests {
     }
 
     #[test]
-    fn voice_settings_keep_their_list_and_open_on_appearance() {
+    fn voice_settings_open_on_appearance_and_keep_help_out_of_the_list() {
         assert_eq!(
             Section::VOICE,
             [
                 Section::Appearance,
                 Section::Obs,
                 Section::Shortcuts,
-                Section::System,
-                Section::Help
+                Section::System
             ]
         );
         assert_eq!(Section::first(false), Section::Appearance);

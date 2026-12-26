@@ -349,7 +349,7 @@ impl PrepPanel {
                         Goto::Sound(Part::Check),
                         keys::PREP_ACK_LOCAL,
                     ),
-                    // OBS へ送るなら OBS 連携、通話アプリなどは困ったとき（つなぎ方の案内）へ。
+                    // OBS へ送るなら OBS 連携、通話アプリなどはヘルプの「困ったとき」（つなぎ方の案内）へ。
                     Stage::Receiver => (
                         keys::PREP_CHECK_RECEIVER,
                         Goto::Settings(if usage == Some(Usage::Obs) {

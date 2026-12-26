@@ -3717,6 +3717,8 @@ impl Render for MainView {
         // 音楽鑑賞は子の列を出さない。エフェクトは上部の「音の通り道＋プリセット」、設定は上部のタブで選ぶ。
         let children = match self.page {
             Page::Sound | Page::Settings if self.music => None,
+            // ヘルプは設定の子ではない。レールと子の列で、今の場所を2つ示さない（#996）。
+            Page::Settings if help => None,
             Page::Sound => Some(shell::Children {
                 labels: Part::ALL.map(|p| core(lang, p.label())).to_vec(),
                 selected: index_of(&Part::ALL, self.sound_part),
@@ -3879,8 +3881,8 @@ impl Render for MainView {
                 })
             })
         });
-        let (page_label, page_title) = if music_settings && help {
-            let help = core(lang, keys::RAIL_HELP);
+        let (page_label, page_title) = if help {
+            let help = core(lang, settings::label(Section::Help));
             (help, Some(help))
         } else {
             (
