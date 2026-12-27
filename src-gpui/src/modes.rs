@@ -11,7 +11,7 @@ use crate::color;
 use crate::control::Button;
 use crate::engine::{Command, ModeAction};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{note, OnCommand};
+use crate::part::{failed, note, OnCommand};
 
 #[derive(Default)]
 pub struct ModesPanel {
@@ -79,10 +79,12 @@ impl ModesPanel {
         let body = div().flex().flex_col().gap_2();
         let body = match &self.read_error {
             Some(error) => body
-                .child(warning(format!(
-                    "{} {error}",
-                    core(lang, keys::MODES_STATE_FAILED)
-                )))
+                .child(failed(
+                    "modes-read-failed",
+                    lang,
+                    core(lang, keys::MODES_STATE_FAILED),
+                    Some(error),
+                ))
                 .child(refresh(lang, send.clone())),
             None => body,
         };
@@ -101,17 +103,17 @@ impl ModesPanel {
         };
         body.when_some(status, |this, status| this.child(note(status)))
             .when_some(modes.transaction.as_ref(), |this, transaction| {
-                this.child(warning(core(
+                let key = if transaction.busy() {
+                    keys::MODES_TRANSACTION_RUNNING
+                } else {
+                    keys::MODES_TRANSACTION_FAILED
+                };
+                this.child(failed(
+                    "modes-transaction",
                     lang,
-                    if transaction.busy() {
-                        keys::MODES_TRANSACTION_RUNNING
-                    } else {
-                        keys::MODES_TRANSACTION_FAILED
-                    },
-                )))
-                .when_some(transaction.error.clone(), |this, error| {
-                    this.child(note(error))
-                })
+                    core(lang, key),
+                    transaction.error.as_deref(),
+                ))
             })
             .when(modes.recoverable(), |this| {
                 let send = send.clone();
@@ -126,14 +128,21 @@ impl ModesPanel {
                     ),
                 )
             })
-            .when_some(modes.error.clone(), |this, error| {
-                this.child(warning(error))
+            .when_some(modes.error.as_deref(), |this, raw| {
+                this.child(failed(
+                    "modes-saved-failed",
+                    lang,
+                    core(lang, keys::MODES_STATE_FAILED),
+                    Some(raw),
+                ))
             })
-            .when_some(self.failed.clone(), |this, error| {
-                this.child(warning(format!(
-                    "{} {error}",
-                    core(lang, keys::MODES_FAILED)
-                )))
+            .when_some(self.failed.as_deref(), |this, raw| {
+                this.child(failed(
+                    "modes-failed",
+                    lang,
+                    core(lang, keys::MODES_FAILED),
+                    Some(raw),
+                ))
                 .child(refresh(lang, send.clone()))
             })
     }
@@ -205,11 +214,4 @@ fn refresh(lang: Lang, send: OnCommand) -> impl IntoElement {
             .small()
             .on_click(move |_, _, cx| send(Command::Modes(ModeAction::Read), cx)),
     )
-}
-
-fn warning(text: impl Into<SharedString>) -> impl IntoElement {
-    div()
-        .text_sm()
-        .text_color(color::warning())
-        .child(text.into())
 }

@@ -410,11 +410,12 @@ impl TimingPanel {
         let targets = match targets {
             Ok(targets) => targets,
             Err(message) => {
-                return div().child(note(format!(
-                    "{} {}",
+                return div().child(crate::part::failed(
+                    "obs-timing-failed",
+                    lang,
                     core(lang, keys::OBS_TIMING_FAILURE),
-                    crate::obs_text::original(lang, message)
-                )));
+                    Some(message),
+                ));
             }
         };
         let mut status = core(
@@ -433,8 +434,12 @@ impl TimingPanel {
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().text_sm().child(status))
-            .child(note(crate::obs_text::original(lang, &targets.message)))
+            .child(crate::part::with_hint(
+                "obs-timing-status",
+                lang,
+                crate::obs_text::original(lang, &targets.message),
+                status,
+            ))
             .when(targets.supported && !targets.targets.is_empty(), |this| {
                 this.child(div().text_sm().child(core(lang, keys::OBS_TIMING_TARGET)))
                     .child(div().flex().flex_col().gap_1().children(

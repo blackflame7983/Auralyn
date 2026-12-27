@@ -505,7 +505,7 @@ pub enum Notice {
         command: &'static str,
         message: String,
     },
-    /// 開始に失敗した。
+    /// 開始に失敗した。中身はエンジンの原文で、画面が原因を見分ける（`start_failure`）。
     NotStarted(String),
     /// 音楽の再生元と出力先が同じ仮想ケーブルなので、開始も始め直しもしなかった（`loops`）。
     CableLoop,
@@ -1542,7 +1542,7 @@ impl Control {
                 })
             }
             Err(err) => {
-                let err = vst_host_lib::audio::localize_audio_error(err.to_string());
+                let err = format!("{err:#}");
                 log::warn!("バッファ試行を開始できません: {err}");
                 self.restore_original(trial_id, original, !recycled_once)?;
                 Err(err)
@@ -1570,7 +1570,7 @@ impl Control {
                 Ok(())
             }
             Err(e) => {
-                let message = vst_host_lib::audio::localize_audio_error(e.to_string());
+                let message = format!("{e:#}");
                 self.active_trial = Some(ActiveTrial { trial_id, original });
                 let _ = self.notices.send(Notice::NotStarted(message.clone()));
                 Err(message)
@@ -1685,9 +1685,7 @@ impl Control {
         self.scan = None;
         self.playing = result.is_ok();
         if let Err(e) = result {
-            let _ = self.notices.send(Notice::NotStarted(
-                vst_host_lib::audio::localize_audio_error(e.to_string()),
-            ));
+            let _ = self.notices.send(Notice::NotStarted(format!("{e:#}")));
             return;
         }
         let config = self.host.get_state().config;

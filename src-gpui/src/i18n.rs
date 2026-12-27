@@ -52,7 +52,19 @@ pub mod keys {
     pub const START: &str = "home.startAudio";
     pub const STARTING: &str = "home.starting";
     pub const LAUNCHING: &str = "home.launching";
-    pub const START_FAILED: &str = "home.startFailed";
+    pub const START_NOT_FOUND: &str = "failure.start.notFound";
+    pub const START_CANNOT_OPEN: &str = "failure.start.cannotOpen";
+    pub const START_UNSUPPORTED: &str = "failure.start.unsupported";
+    pub const START_DENIED: &str = "failure.start.denied";
+    pub const START_NO_INPUT: &str = "failure.start.noInput";
+    pub const START_APP: &str = "failure.start.app";
+    pub const START_ENGINE_SILENT: &str = "failure.start.engineSilent";
+    pub const START_ENGINE_STUCK: &str = "failure.start.engineStuck";
+    pub const START_OTHER: &str = "failure.start.other";
+    pub const FAILED_READ: &str = "failure.read";
+    pub const FAILED_APPS: &str = "failure.apps";
+    pub const FAILED_MIX_SAVED: &str = "failure.mixSaved";
+    pub const FAILED_LISTEN: &str = "failure.listen";
     pub const STOP: &str = "band.stopAudio";
     pub const STOP_SHORT: &str = "gpuiShell.stopShort";
     pub const STOPPING: &str = "band.stopping";
@@ -1055,7 +1067,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1041] = [
+    pub static ALL: [&str; 1053] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1260,7 +1272,19 @@ pub mod keys {
         START,
         STARTING,
         LAUNCHING,
-        START_FAILED,
+        START_NOT_FOUND,
+        START_CANNOT_OPEN,
+        START_UNSUPPORTED,
+        START_DENIED,
+        START_NO_INPUT,
+        START_APP,
+        START_ENGINE_SILENT,
+        START_ENGINE_STUCK,
+        START_OTHER,
+        FAILED_READ,
+        FAILED_APPS,
+        FAILED_MIX_SAVED,
+        FAILED_LISTEN,
         STOP,
         STOPPING,
         STOP_FAILED,

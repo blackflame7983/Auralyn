@@ -139,7 +139,8 @@ impl Changes {
                 this.child(note(core(lang, keys::OBS_SETUP_NEEDS_OBS)))
             })
             .when_some(self.error.as_ref(), |this, (op, message)| {
-                this.child(note(failure(lang, *op, message)))
+                let (text, raw) = failure(lang, *op, message);
+                this.child(crate::part::failed("obs-setup-failed", lang, text, raw))
             })
             .when_some(self.plan.as_ref(), |this, plan| {
                 this.child(self.render_plan(lang, plan, blocked, &on))
@@ -391,10 +392,10 @@ fn change(lang: Lang, c: &Change, result: Option<String>) -> impl IntoElement {
         )
 }
 
-/// 失敗の表示。ホストの文は訳さず、原文として後ろに付ける。
-fn failure(lang: Lang, op: Op, message: &str) -> String {
+/// 失敗の表示。1つ目が本文、2つ目が ⓘ に置くホストの原文（訳さない）。
+fn failure(lang: Lang, op: Op, message: &str) -> (String, Option<&str>) {
     if message == vst_host_lib::obs_setup::HISTORY_FULL {
-        return core(lang, keys::OBS_SETUP_HISTORY_FULL).to_string();
+        return (core(lang, keys::OBS_SETUP_HISTORY_FULL).to_string(), None);
     }
     let (failed, next) = match op {
         Op::Preview => (keys::OBS_SETUP_PREVIEW_FAILED, keys::OBS_SETUP_PREVIEW_NEXT),
@@ -411,6 +412,5 @@ fn failure(lang: Lang, op: Op, message: &str) -> String {
             ("refresh", &core(lang, keys::OBS_SETUP_REFRESH)),
         ],
     );
-    let original = obs_text::original(lang, message);
-    format!("{} {next} {original}", core(lang, failed))
+    (format!("{} {next}", core(lang, failed)), Some(message))
 }

@@ -22,7 +22,7 @@ use crate::color;
 use crate::control::{Button, Select};
 use crate::engine::StartWith;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{hint, note, shift, with_hint, Fold, Unfold};
+use crate::part::{failed, hint, note, shift, with_hint, Fold, Unfold};
 
 type Choices = SelectState<Vec<SharedString>>;
 /// 機器の選択欄。機器の多い環境でも探せるよう、名前で絞り込める（#990）。値は名前で引くので、絞り込んでも選んだ機器はずれない。
@@ -1193,8 +1193,13 @@ impl ConnectPage {
                     .small()
                     .on_click(move |_, window, cx| on_apps(window, cx)),
             ))
-            .when_some(self.apps_failed.clone(), |this, error| {
-                this.child(div().text_sm().text_color(color::warning()).child(error))
+            .when_some(self.apps_failed.as_deref(), |this, raw| {
+                this.child(failed(
+                    "connect-apps-failed",
+                    lang,
+                    core(lang, keys::FAILED_APPS),
+                    Some(raw),
+                ))
             })
             .child(field(
                 core(lang, keys::APP_RAW),

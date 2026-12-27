@@ -67,6 +67,8 @@ pub type OnEdit = Rc<dyn Fn(Edit, &mut Window, &mut App)>;
 /// 結果の1行。`warning` は断った・登録できなかったとき。
 struct Message {
     text: String,
+    /// 失敗の原文（ⓘ に置く）。
+    raw: Option<String>,
     warning: bool,
     /// 一覧から選んで出た結果（一覧のカードに出す）。
     list: bool,
@@ -204,6 +206,7 @@ impl Hotkeys {
                     Err(refusal) => {
                         self.message = Some(Message {
                             text: refusal_text(lang, refusal),
+                            raw: None,
                             warning: true,
                             list: false,
                         })
@@ -242,6 +245,7 @@ impl Hotkeys {
                     Err(refusal) => {
                         self.message = Some(Message {
                             text: refusal_text(lang, refusal),
+                            raw: None,
                             warning: true,
                             list: true,
                         })
@@ -263,7 +267,8 @@ impl Hotkeys {
         let name = action_label(&action, lang);
         self.message = Some(match desktop.apply(bindings) {
             Err(error) => Message {
-                text: format!("{}: {error}", core(lang, keys::HOTKEY_SAVE_FAILED)),
+                text: core(lang, keys::HOTKEY_SAVE_FAILED).to_owned(),
+                raw: Some(error),
                 warning: true,
                 list,
             },
@@ -274,6 +279,7 @@ impl Hotkeys {
             {
                 None => Message {
                     text: core_with(lang, keys::HOTKEY_REMOVED, &[("action", &name)]),
+                    raw: None,
                     warning: false,
                     list,
                 },
@@ -281,10 +287,8 @@ impl Hotkeys {
                     let keys_label = shortcuts::label(&saved.binding.shortcut);
                     match &saved.error {
                         Some(error) => Message {
-                            text: format!(
-                                "{keys_label}: {}: {error}",
-                                core(lang, keys::UNAVAILABLE)
-                            ),
+                            text: format!("{keys_label}: {}", core(lang, keys::UNAVAILABLE)),
+                            raw: Some(error.clone()),
                             warning: true,
                             list,
                         },
@@ -294,6 +298,7 @@ impl Hotkeys {
                                 keys::HOTKEY_SET,
                                 &[("action", &name), ("keys", &keys_label)],
                             ),
+                            raw: None,
                             warning: false,
                             list,
                         },
@@ -308,8 +313,10 @@ impl Hotkeys {
     pub fn render(&self, lang: Lang, desktop: &Desktop, on: OnEdit) -> impl IntoElement {
         let error = desktop.shortcuts_error.as_deref();
         let status = match (self.message.as_ref().filter(|m| !m.list), &self.capturing) {
-            (Some(message), _) => Some((message.text.clone(), message.warning)),
-            (None, Some(_)) => Some((core(lang, keys::HOTKEY_HINT).to_owned(), false)),
+            (Some(message), _) => {
+                Some((message.text.clone(), message.warning, message.raw.clone()))
+            }
+            (None, Some(_)) => Some((core(lang, keys::HOTKEY_HINT).to_owned(), false, None)),
             (None, None) => None,
         };
         let body = div()
@@ -326,10 +333,12 @@ impl Hotkeys {
                 })
             })
             .when_some(error, |this, error| {
-                this.child(div().text_sm().text_color(color::warning()).child(format!(
-                    "{}: {error}",
-                    core(lang, keys::SHORTCUTS_UNREADABLE)
-                )))
+                this.child(crate::part::failed(
+                    "shortcuts-unreadable",
+                    lang,
+                    core(lang, keys::SHORTCUTS_UNREADABLE),
+                    Some(error),
+                ))
             })
             .children(self.actions.iter().map(|action| {
                 let saved = desktop
@@ -340,7 +349,10 @@ impl Hotkeys {
             }));
         card(core(lang, keys::SETTINGS_SHORTCUTS), div(), body)
             .icon(IconName::Keyboard)
-            .when_some(status, |this, (text, warning)| this.result(text, warning))
+            .when_some(status, |this, (text, warning, raw)| {
+                this.result(text, warning)
+                    .when_some(raw, |this, raw| this.result_raw(lang, raw))
+            })
     }
 
     /// 一覧から選ぶ（操作・修飾キー・キー）。押して取れないキーの代わり。普段は畳む。
@@ -387,6 +399,7 @@ impl Hotkeys {
             .fold(&self.list, false)
             .when_some(status, |this, message| {
                 this.result(message.text.clone(), message.warning)
+                    .when_some(message.raw.clone(), |this, raw| this.result_raw(lang, raw))
             })
     }
 
@@ -417,7 +430,11 @@ impl Hotkeys {
                     .w(px(16.))
                     .text_color(color::warning())
                     .when_some(failed, |this, failed| {
-                        let text = format!("{}: {failed}", core(lang, keys::UNAVAILABLE));
+                        let text = format!(
+                            "{}\n{}",
+                            core(lang, keys::UNAVAILABLE),
+                            crate::obs_text::original(lang, &failed)
+                        );
                         this.child(Icon::new(IconName::TriangleAlert).small())
                             .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
                     }),

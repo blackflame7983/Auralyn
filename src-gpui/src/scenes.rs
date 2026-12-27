@@ -273,12 +273,20 @@ impl ScenePanel {
                 ),
             )
             .when_some(self.done.as_ref(), |this, done| {
-                this.child(note(match done {
-                    Saved::Done => core(lang, keys::SCENE_SAVED).to_string(),
-                    Saved::Names => core(lang, keys::SCENE_NAMES).to_string(),
-                    Saved::Preset => core(lang, keys::SCENE_PRESET_MISSING).to_string(),
-                    Saved::Failed(e) => format!("{} {e}", core(lang, keys::SCENE_SAVE_FAILED)),
-                }))
+                let key = match done {
+                    Saved::Done => keys::SCENE_SAVED,
+                    Saved::Names => keys::SCENE_NAMES,
+                    Saved::Preset => keys::SCENE_PRESET_MISSING,
+                    Saved::Failed(raw) => {
+                        return this.child(crate::part::failed(
+                            "scene-save-failed",
+                            lang,
+                            core(lang, keys::SCENE_SAVE_FAILED),
+                            Some(raw),
+                        ))
+                    }
+                };
+                this.child(note(core(lang, key)))
             });
         card(core(lang, keys::SCENE_TITLE), div(), body)
             .icon(IconName::Layers)

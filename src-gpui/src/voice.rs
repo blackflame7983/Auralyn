@@ -293,14 +293,14 @@ impl VoicePanel {
                     self.listen_failed
                         .as_ref()
                         .filter(|_| recording.can_save(running)),
-                    |this, message| {
+                    |this, raw| {
                         let retry = self.retry.clone();
-                        this.child(
-                            div()
-                                .text_sm()
-                                .text_color(color::warning())
-                                .child(message.clone()),
-                        )
+                        this.child(crate::part::failed(
+                            "listen-failed",
+                            lang,
+                            core(lang, keys::FAILED_LISTEN),
+                            Some(raw),
+                        ))
                         .child(
                             Button::new("listen-retry")
                                 .label(core(lang, keys::LISTEN_RETRY))
@@ -502,8 +502,13 @@ impl VoicePanel {
                 }
             })
             .child(div().text_sm().child(status))
-            .when_some(failed, |this, message| {
-                this.child(div().text_sm().text_color(color::warning()).child(message))
+            .when_some(failed, |this, raw| {
+                this.child(crate::part::failed(
+                    "listen-stopped",
+                    lang,
+                    core(lang, keys::FAILED_LISTEN),
+                    Some(&raw),
+                ))
             })
     }
 }
