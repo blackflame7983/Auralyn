@@ -36,7 +36,7 @@ pub enum Goto {
     Connect,
     /// 音づくりの中の行き先。
     Sound(Part),
-    /// 設定の中の行き先（OBS 連携・困ったとき）。
+    /// 設定の区切り（OBS 連携）か、ヘルプ。
     Settings(Section),
 }
 
@@ -349,7 +349,7 @@ impl PrepPanel {
                         Goto::Sound(Part::Check),
                         keys::PREP_ACK_LOCAL,
                     ),
-                    // OBS へ送るなら OBS 連携、通話アプリなどは困ったとき（つなぎ方の案内）へ。
+                    // OBS へ送るなら OBS 連携、通話アプリなどはヘルプの「困ったとき」（つなぎ方の案内）へ。
                     Stage::Receiver => (
                         keys::PREP_CHECK_RECEIVER,
                         Goto::Settings(if usage == Some(Usage::Obs) {

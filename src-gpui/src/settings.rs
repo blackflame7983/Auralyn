@@ -36,7 +36,7 @@ pub fn label(section: Section) -> &'static str {
         Section::Obs => keys::SETTINGS_OBS,
         Section::Shortcuts => keys::SETTINGS_SHORTCUTS,
         Section::System => keys::SETTINGS_SYSTEM,
-        Section::Help => keys::HELP_TROUBLE,
+        Section::Help => keys::RAIL_HELP,
         Section::Connect => keys::RAIL_CONNECT,
         Section::Plugins => keys::PLUGINS_TITLE,
     }

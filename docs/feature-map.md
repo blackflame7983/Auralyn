@@ -17,7 +17,7 @@
 | ボイスチェック（録音・試聴） | 音づくり | `voice.rs` | `voice_check.rs` | `audio_engine/` |
 | OBS連携・シーン | 設定 | `obs.rs`、`obs_link.rs`、`obs_changes.rs`、`obs_text.rs`、`obs_timing.rs`、`scenes.rs`、`scene_file.rs` | `obs.rs`、`obs_timing.rs`、`scene_routing.rs` | `obs.rs`、`obs_setup/`、`obs_credentials.rs` |
 | 外観・言語・ショートカット・トレイ・演出 | 声は設定の外観・ホットキー・システム。音楽鑑賞は設定の一般 | `settings.rs`、`theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`desktop.rs`、`typeface.rs`、`color.rs` | `settings.rs`（区切りの並び）、`shortcuts.rs`、`music.rs` | `desktop_integration.rs` |
-| 使い方 | 左のレールのヘルプ（F1）。声は設定の「困ったとき」 | `settings.rs` | `docs.rs`（`user-docs/`） | — |
+| 使い方 | 左のレールのヘルプ（F1） | `settings.rs` | `docs.rs`（`user-docs/`） | — |
 | 日英の文言・色 | 全画面 | `i18n.rs`、`color.rs` | — | 文言は `crates/auralyn-core/locales/`、色は `crates/auralyn-core/tokens.json` |
 
 規則は `cargo test -p auralyn-ui-model`、中核は `crates/vst-host` の `cargo test --locked --lib <対象名>`、まとめては `npm run verify -- --static --rust`。表は探す入口であり、そのファイルの試験の成功だけで機能全体を合格にしない。
@@ -78,7 +78,7 @@
 | ボイスチェック | 声 | 改善 | 音づくり。最大10秒録り、加工前と加工後を WAV にし、配信に乗らない出力で聴く。失敗理由を残す | 利用者が WAV を書く。録音状態の設定ファイルはモジュールに無い | `voice_check.rs`。中核 `audio_engine/voice_check.rs` | 解析と候補の比較は無い。録音試聴の音量補正（`voice_check_preview.rs`）とは条件が違う。実録音は未実施 |
 | OBS とシーン | 声 | 継続利用 | 設定の OBS。接続と、シーンに応じた切り替え | `gpui_scene_routing.json`。資格情報は `obs-credentials.dpapi` | `obs.rs`、`obs_timing.rs`、`scene_routing.rs`、`scene_file.rs`。中核 `obs.rs` | 接続の成功と、受け側への到達は別。実 OBS は未確認 |
 | ホットキーとトレイ | 共通 | 継続利用 | 声は設定のショートカットとシステム、音楽鑑賞のトレイの状態は設定の一般。キー取得中の Esc は取得の中止。窓の閉じる操作はトレイへ隠し、音は止めない | `shortcuts.json` | `shortcuts.rs`、`desktop.rs` | OS への登録失敗は実機未確認。専用の Stream Deck は開発保留 |
-| 外観・言語・使い方 | 共通 | 継続利用 | 声は設定の外観と「困ったとき」。音楽鑑賞は設定の一般（オーロラと波形の演出の ON/OFF も）と、左のレールのヘルプ。同じ切り替えはホームの舞台の「演出」でもできる | `gpui_theme.json`。`gpui_locale.json`（無ければ `display-locale.json` を読むだけ。そこへは書かない）。演出は共通の `gpui_visuals.json` | `theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`docs.rs`、`i18n.rs` | 日英・狭い窓は初回設定と接続を中心に確認。読み上げは未実施 |
+| 外観・言語・使い方 | 共通 | 継続利用 | 声は設定の外観と、左のレールのヘルプ。音楽鑑賞は設定の一般（オーロラと波形の演出の ON/OFF も）と、左のレールのヘルプ。同じ切り替えはホームの舞台の「演出」でもできる | `gpui_theme.json`。`gpui_locale.json`（無ければ `display-locale.json` を読むだけ。そこへは書かない）。演出は共通の `gpui_visuals.json` | `theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`docs.rs`、`i18n.rs` | 日英・狭い窓は初回設定と接続を中心に確認。読み上げは未実施 |
 
 用途別のファイルは `workspaces/music` と `workspaces/voice` に置く。共通の `gpui_usage_devices.json` は接続候補の履歴。起動時の音声の自動開始は共通の `gpui_autostart.json`（はじめ OFF）。用途変更後は停止している。起動直後は、音楽鑑賞で自動開始を入れ、前回の機器が使えるときだけ始まる。[保存と復元](features/presets.md)を参照。
 

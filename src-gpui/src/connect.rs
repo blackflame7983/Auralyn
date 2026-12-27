@@ -1125,7 +1125,6 @@ impl ConnectPage {
             .flex()
             .flex_col()
             .child(
-                // 行全体を押せる枠にする（右端の小さな印だけでは押せる所に見えない）。キーでも開け閉めできる。
                 crate::part::disclosure(
                     "connect-advanced",
                     &self.advanced,
@@ -1150,13 +1149,7 @@ impl ConnectPage {
                         ),
                     cx,
                 )
-                .aria_description(summary)
-                .m_0()
-                .px_3()
-                .py_2()
-                .border_1()
-                .border_color(color::control_border())
-                .hover(|style| style.bg(color::track())),
+                .aria_description(summary),
             )
             // 開閉の行との間（1rem）は `Unfold` が中身の上に持つ。
             .child(Unfold::new(

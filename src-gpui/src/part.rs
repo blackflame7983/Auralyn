@@ -62,7 +62,7 @@ pub struct Fold {
 }
 
 impl Fold {
-    /// 見出しの行（`disclosure`）のフォーカス。初めて描くときに作る。
+    /// 見出しの行（`fold_line`）のフォーカス。初めて描くときに作る。
     fn head(&self, cx: &App) -> FocusHandle {
         self.head
             .get_or_init(|| cx.focus_handle().tab_stop(true))
@@ -108,7 +108,7 @@ pub fn focus_ring(style: StyleRefinement, ring: Hsla, keep: Option<BoxShadow>) -
 /// 押すと開け閉めする行。行のどこを押しても（Enter・Space でも）開閉し、`content` の右に ∨/∧ を出す。
 /// 読み上げは `label` と開閉の状態。見えている値は、使う側が `aria_description` に入れる（`aria_label` があると中の文は読まれない）。
 /// 中に押せる部品を置くときは、`Card` の ⓘ・右の部品のように押し始めを止め、押しても開閉しないようにする。
-pub fn disclosure(
+fn fold_line(
     id: impl Into<ElementId>,
     fold: &Fold,
     open: bool,
@@ -146,6 +146,25 @@ pub fn disclosure(
             })
             .text_color(color::muted()),
         )
+}
+
+/// カードの中と右の列の、押すと開け閉めする行（`fold_line`）。カードの見出し（`Card::fold`）は枠なし、この行は枠つきにする（#1081）。
+/// 枠は右端の小さな印だけでは押せる所に見えないため。使う側では枠を足し引きしない。
+pub fn disclosure(
+    id: impl Into<ElementId>,
+    fold: &Fold,
+    open: bool,
+    label: impl Into<SharedString>,
+    content: impl IntoElement,
+    cx: &App,
+) -> Revealed<Stateful<Div>> {
+    fold_line(id, fold, open, label, content, cx)
+        .m_0()
+        .px_3()
+        .py_2()
+        .border_1()
+        .border_color(color::control_border())
+        .hover(|style| style.bg(color::track()))
 }
 
 /// 畳む区画の中身。開くときは `motion.open`、閉じるときは `motion.close` で、中身の高さを測って切り取りながら
@@ -346,7 +365,7 @@ impl Card {
         self
     }
 
-    /// 見出しの行を押すと中身を畳めるようにする（`disclosure`）。畳んでいる間も見出し・要約・右の部品は出す。
+    /// 見出しの行を押すと中身を畳めるようにする（`fold_line`）。畳んでいる間も見出し・要約・右の部品は出す。
     /// `attention`（注意・失敗が出ている）の間は畳まずに開いたままにし、開閉もさせない。
     pub fn fold(mut self, fold: &Fold, attention: bool) -> Self {
         self.fold = (!attention).then(|| fold.clone());
@@ -460,7 +479,7 @@ impl RenderOnce for Card {
             )
             .children(right);
         let head = match (&self.fold, open) {
-            (Some(fold), Some(open)) => disclosure(
+            (Some(fold), Some(open)) => fold_line(
                 SharedString::from(format!("{title}-fold")),
                 fold,
                 open,
