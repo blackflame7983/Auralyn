@@ -10,12 +10,16 @@ pub enum StartFailure {
     CannotOpen,
     /// サンプルレート・バッファ・形式が機器に合わない。
     Unsupported,
+    /// ASIO の音声形式に対応していない。接続方式を WASAPI に変えると使える。
+    AsioFormat,
     /// Windows か、ほかのアプリの排他で拒否された。
     Denied,
     /// 入力機器から音が届かない。
     NoInput,
     /// 選んだアプリの音を取り込めない。
     App,
+    /// アプリの元の音の出力先が使えない（自分用と同じ・ミュートしていない）。
+    AppRoute,
     /// 音声エンジンが応えない・落ちた。始め直せる。
     EngineSilent,
     /// 音声エンジンを終了できない。アプリの再起動が要る。
@@ -66,13 +70,24 @@ const ENGINE: &[(StartFailure, &[&str])] = &[
     (
         StartFailure::NotFound,
         &[
-            "Input device not found",
-            "Output device not found",
             "No default input device",
             "No default output device",
             "機器のIDを確認できません",
             "機器の識別情報が不正です",
         ],
+    ),
+    (
+        StartFailure::AppRoute,
+        &[
+            "原音の出力先を本人用とは別にし",
+            "原音用と本人用の出力先を分けてください",
+            "原音の出力先が再生機器ではありません",
+            "原音用の出力先が使えないか、ミュートが解除されました",
+        ],
+    ),
+    (
+        StartFailure::AsioFormat,
+        &["は未対応です。接続方式をWASAPIに変更してください"],
     ),
     (
         StartFailure::Unsupported,
@@ -81,7 +96,6 @@ const ENGINE: &[(StartFailure, &[&str])] = &[
             "無効なパラメータが指定されました",
             "Hz は範囲外です",
             "サンプルは範囲外です",
-            "は未対応です。接続方式をWASAPIに変更してください",
             "の対応を確認できません",
         ],
     ),
@@ -95,6 +109,9 @@ const ENGINE: &[(StartFailure, &[&str])] = &[
         ],
     ),
 ];
+
+/// 機器の名前が後ろに付く文。名前がほかの目印と同じ語を含んでも取り違えないよう、最初に見る。
+const NAMED: &[&str] = &["Input device not found: ", "Output device not found: "];
 
 /// Windows と音声ライブラリの文の目印（エンジンのソースには無い）。小文字にして比べる。
 /// 機器を開けない文に包まれて届くので、`ENGINE` より先に見る。
@@ -121,6 +138,9 @@ const PLATFORM: &[(StartFailure, &[&str])] = &[
 impl StartFailure {
     /// エンジンの文から見分ける。
     pub fn of(raw: &str) -> Self {
+        if NAMED.iter().any(|start| raw.contains(start)) {
+            return Self::NotFound;
+        }
         let lower = raw.to_lowercase();
         let found = |table: &[(Self, &[&str])], text: &str| {
             table
@@ -139,8 +159,10 @@ impl StartFailure {
             Self::NotFound
             | Self::CannotOpen
             | Self::Unsupported
+            | Self::AsioFormat
             | Self::NoInput
             | Self::App
+            | Self::AppRoute
             | Self::Other => true,
             Self::Denied | Self::EngineSilent | Self::EngineStuck | Self::Locked => false,
         }
@@ -152,7 +174,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// `tests` フォルダーを除いた Rust のソースを、1つの文字列にする。
+    /// 実際に返す文だけを見るため、`tests` フォルダー・ファイルの末尾の試験・コメントの行を除いて、1つの文字列にする。
     fn read(dir: &Path, all: &mut String) {
         for entry in std::fs::read_dir(dir).expect("エンジンのソースを読めません") {
             let path = entry.expect("エンジンのソースを読めません").path();
@@ -161,7 +183,13 @@ mod tests {
                     read(&path, all);
                 }
             } else if path.extension().is_some_and(|ext| ext == "rs") {
-                all.push_str(&std::fs::read_to_string(&path).expect("ソースを読めません"));
+                let text = std::fs::read_to_string(&path).expect("ソースを読めません");
+                let text = text.replace('\r', "");
+                let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap_or("");
+                for line in code.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                    all.push_str(line);
+                    all.push('\n');
+                }
             }
         }
     }
@@ -173,6 +201,12 @@ mod tests {
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../vst-host/src"),
             &mut source,
         );
+        for start in NAMED {
+            assert!(
+                source.contains(start),
+                "エンジンの文が変わりました: {start}"
+            );
+        }
         for (kind, markers) in ENGINE {
             for marker in *markers {
                 assert!(
@@ -210,6 +244,18 @@ mod tests {
             (
                 "音声設定で起動中のアプリを選び直してください",
                 StartFailure::App,
+            ),
+            (
+                "Output device not found: Access Denied",
+                StartFailure::NotFound,
+            ),
+            (
+                "ASIO出力の音声形式 I24 は未対応です。接続方式をWASAPIに変更してください。",
+                StartFailure::AsioFormat,
+            ),
+            (
+                "原音の出力先を本人用とは別にし、その出力デバイスをミュートしてください。使えない場合は仮想ケーブルを選んでください",
+                StartFailure::AppRoute,
             ),
             ("Engine Crashed/Exited", StartFailure::EngineSilent),
             (

@@ -118,11 +118,13 @@ struct Message {
 }
 
 /// 開始に失敗した原因の1文（原因と、次にすること）。
-fn start_failure(cause: StartFailure) -> &'static str {
+pub(crate) fn start_failure(cause: StartFailure) -> &'static str {
     match cause {
         StartFailure::NotFound => keys::START_NOT_FOUND,
         StartFailure::CannotOpen => keys::START_CANNOT_OPEN,
         StartFailure::Unsupported => keys::START_UNSUPPORTED,
+        StartFailure::AsioFormat => keys::START_ASIO_FORMAT,
+        StartFailure::AppRoute => keys::START_APP_ROUTE,
         StartFailure::Denied => keys::START_DENIED,
         StartFailure::NoInput => keys::START_NO_INPUT,
         StartFailure::App => keys::START_APP,

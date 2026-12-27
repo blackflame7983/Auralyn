@@ -576,6 +576,15 @@ pub fn hint(
     lang: Lang,
     text: impl Into<SharedString>,
 ) -> impl IntoElement {
+    named_hint(id, core(lang, keys::HELP_MORE), text)
+}
+
+/// 読み上げの名前を指定した ⓘ（同じ画面に並ぶ失敗を、名前で区別する）。
+fn named_hint(
+    id: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+) -> impl IntoElement {
     let id = id.into();
     let text = text.into();
     Popover::new(id.clone())
@@ -584,9 +593,18 @@ pub fn hint(
                 .ghost()
                 .xsmall()
                 .icon(IconName::Info)
-                .accessibility_label(core(lang, keys::HELP_MORE)),
+                .accessibility_label(name),
         )
-        .child(div().max_w(px(HINT_WIDTH)).text_sm().child(text))
+        .child(
+            // 文字列だけでは読み上げの節にならない。
+            div()
+                .id(SharedString::from(format!("{id}-body")))
+                .role(Role::Note)
+                .aria_label(text.clone())
+                .max_w(px(HINT_WIDTH))
+                .text_sm()
+                .child(text),
+        )
 }
 
 /// ページの題名（文字の4段の一番上、20px）。区画の見出し（`Card`）より1段上の見出しにする。
@@ -796,6 +814,7 @@ pub fn failed(
 ) -> Div {
     let id = id.into();
     let text = text.into();
+    let more = format!("{}: {text}", core(lang, keys::HELP_MORE));
     div()
         .flex()
         .items_center()
@@ -811,9 +830,9 @@ pub fn failed(
                 .child(text),
         )
         .when_some(raw.filter(|raw| !raw.is_empty()), |this, raw| {
-            this.child(div().flex_none().child(hint(
+            this.child(div().flex_none().child(named_hint(
                 id,
-                lang,
+                more,
                 crate::obs_text::original(lang, raw),
             )))
         })

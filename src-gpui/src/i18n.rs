@@ -60,6 +60,8 @@ pub mod keys {
     pub const START_APP: &str = "failure.start.app";
     pub const START_ENGINE_SILENT: &str = "failure.start.engineSilent";
     pub const START_ENGINE_STUCK: &str = "failure.start.engineStuck";
+    pub const START_ASIO_FORMAT: &str = "failure.start.asioFormat";
+    pub const START_APP_ROUTE: &str = "failure.start.appRoute";
     pub const START_OTHER: &str = "failure.start.other";
     pub const FAILED_READ: &str = "failure.read";
     pub const FAILED_APPS: &str = "failure.apps";
@@ -1067,7 +1069,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1053] = [
+    pub static ALL: [&str; 1055] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1280,6 +1282,8 @@ pub mod keys {
         START_APP,
         START_ENGINE_SILENT,
         START_ENGINE_STUCK,
+        START_ASIO_FORMAT,
+        START_APP_ROUTE,
         START_OTHER,
         FAILED_READ,
         FAILED_APPS,

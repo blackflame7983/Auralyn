@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
 use auralyn_ui_model::settings::Section;
+use auralyn_ui_model::start_failure::StartFailure;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
@@ -693,6 +694,7 @@ pub fn buffer_trial(
                 );
         }
         TrialPhase::StartFailed { message } => {
+            let cause = StartFailure::of(message);
             box_el = box_el
                 .child(crate::part::failed(
                     "music-trial-failed",
@@ -700,6 +702,10 @@ pub fn buffer_trial(
                     core(lang, keys::MUSIC_TRIAL_FAILED),
                     Some(message),
                 ))
+                // 見分けられた原因だけ、直し方を添える。
+                .when(cause != StartFailure::Other, |this| {
+                    this.child(note(core(lang, crate::view::start_failure(cause))))
+                })
                 .child(
                     div().flex().flex_wrap().gap_1p5().child(
                         Button::new("music-trial-failed-dismiss")

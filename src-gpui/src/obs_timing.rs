@@ -434,12 +434,12 @@ impl TimingPanel {
             .flex()
             .flex_col()
             .gap_2()
-            .child(crate::part::with_hint(
-                "obs-timing-status",
-                lang,
-                crate::obs_text::original(lang, &targets.message),
-                status,
-            ))
+            // 使えるときのホストの文は、下の見出しと説明にあるので出さない。
+            .child(if targets.supported {
+                div().text_sm().child(status)
+            } else {
+                crate::part::failed("obs-timing-status", lang, status, Some(&targets.message))
+            })
             .when(targets.supported && !targets.targets.is_empty(), |this| {
                 this.child(div().text_sm().child(core(lang, keys::OBS_TIMING_TARGET)))
                     .child(div().flex().flex_col().gap_1().children(

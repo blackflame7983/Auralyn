@@ -41,12 +41,20 @@ const DETAIL_CODES: [&str; 28] = [
 
 /// 説明文。訳せたら訳した文、訳せなければ原文。原文も出すコードなら後ろに付ける。
 pub fn render(lang: Lang, ui: &UiText) -> String {
+    match parts(lang, ui) {
+        (summary, Some(raw)) => format!("{summary} — {}", original(lang, raw)),
+        (summary, None) => summary,
+    }
+}
+
+/// `render` の本文と、ⓘ に置く原文を分けたもの。
+pub fn parts(lang: Lang, ui: &UiText) -> (String, Option<&str>) {
     match translate(lang, ui) {
-        Some(summary) if DETAIL_CODES.contains(&ui.code) => {
-            format!("{summary} — {}", original(lang, &ui.fallback_ja))
+        Some(summary) => {
+            let raw = DETAIL_CODES.contains(&ui.code).then_some(&*ui.fallback_ja);
+            (summary, raw)
         }
-        Some(summary) => summary,
-        None => original(lang, &ui.fallback_ja),
+        None => (original(lang, &ui.fallback_ja), None),
     }
 }
 

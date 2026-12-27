@@ -20,6 +20,7 @@ use auralyn_ui_model::profile::{import_name, Entry as ProfileEntry, ImportIssue}
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::Hold;
 use auralyn_ui_model::sound::{Change, DeEsser, NoiseMode, Preset, Reverb, Singing, Sound};
+use auralyn_ui_model::start_failure::StartFailure;
 use auralyn_ui_model::voice_check::{
     Device as ListenDevice, Envelope, Listening, Playback, Recording, Source as VoiceSource,
     State as VoiceState, MAX_MS,
@@ -1355,7 +1356,9 @@ impl Control {
         let result = result.map(|_| ());
         // アプリの音声は、この起動の中で選んだアプリならホストが覚えている同じアプリで再開する。
         // 起動し直したあとは候補が無いので、選び直してもらう（既定のマイクにも替えない）。
-        if let (Some(name), Err(e)) = (app, &result) {
+        // 出力先やエンジンなどアプリのほかの原因は、ふつうの開始の失敗として知らせる。
+        let reselect = |e: &anyhow::Error| StartFailure::of(&format!("{e:#}")) == StartFailure::App;
+        if let (Some(name), Some(e)) = (app, result.as_ref().err().filter(|e| reselect(e))) {
             log::warn!("保存したアプリの音声で再開できません: {e}");
             let _ = self.notices.send(Notice::AppNotResumed(name));
             return;
