@@ -25,6 +25,10 @@ pub struct Stats {
     pub burned: u32,
     pub max_jitter_us: u64,
     pub glitches: u64,
+    /// VST が申告した遅延とノイズ低減の計算上の遅延の小計（サンプル）と、その周波数で換算した長さ（µs）。
+    /// 機器・バッファ・OBS の分は含まず、測った値でもない（docs/LATENCY_MEASUREMENTS.md）。
+    /// 止まっているか、申告を読めない VST があれば `None`（0 と見せない。`added_delay`）。
+    pub added_delay: Option<(u32, u64)>,
     pub health: Option<Health>,
 }
 
@@ -33,6 +37,19 @@ impl Stats {
     pub fn jitter(&self) -> String {
         format!("{:.2} ms", self.max_jitter_us as f64 / 1000.0)
     }
+
+    /// 加工で増える遅延の表示（「12.3 ms（592 samples）」の、ms と samples）。
+    pub fn added_delay(&self) -> Option<(String, u32)> {
+        self.added_delay
+            .map(|(samples, us)| (format!("{:.1}", us as f64 / 1000.0), samples))
+    }
+}
+
+/// `Stats::added_delay` にする値。エンジンの小計は、止まっている間も前の設定から計算し、
+/// 申告を読めない VST を 0 と数えるので、動いていて VST の小計（`vst`）が全部読めているときだけ使う。
+pub fn added_delay(running: bool, vst: Option<u32>, total: (u32, f64)) -> Option<(u32, u64)> {
+    let (samples, ms) = total;
+    (running && vst.is_some()).then(|| (samples, (ms * 1000.0).round() as u64))
 }
 
 /// 配信ミックス（オケ・配信音を仕上げる VST）の診断。
@@ -83,5 +100,24 @@ mod tests {
             ..Stats::default()
         };
         assert_eq!(stats.jitter(), "1.23 ms");
+    }
+
+    #[test]
+    fn added_delay_is_shown_in_tenths_of_a_millisecond_with_samples() {
+        let stats = Stats {
+            added_delay: Some((592, 12_333)),
+            ..Stats::default()
+        };
+        assert_eq!(stats.added_delay(), Some(("12.3".to_owned(), 592)));
+        assert_eq!(Stats::default().added_delay(), None);
+    }
+
+    #[test]
+    fn a_stopped_engine_or_an_unread_vst_is_not_shown_as_no_delay() {
+        let total = (592, 12.333);
+        assert_eq!(added_delay(true, Some(112), total), Some((592, 12_333)));
+        assert_eq!(added_delay(true, Some(0), (0, 0.0)), Some((0, 0)));
+        assert_eq!(added_delay(false, Some(112), total), None);
+        assert_eq!(added_delay(true, None, total), None);
     }
 }

@@ -25,7 +25,7 @@ use crate::color;
 use crate::control::{Button, Switch};
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, noted, segment, segment_of, with_hint, Fold, OnCommand};
+use crate::part::{card, note, noted, paragraphs, segment, segment_of, with_hint, Fold, OnCommand};
 
 const LANGS: [(Lang, &str); 2] = [(Lang::Ja, "日本語"), (Lang::En, "English")];
 
@@ -301,6 +301,20 @@ pub fn diagnostics(
                 keys::DIAG_BURNED,
                 value(|s| s.burned.to_string()),
             ))
+            .child(row(
+                lang,
+                keys::DIAG_ADDED_DELAY,
+                stats.and_then(Stats::added_delay).map_or_else(
+                    || "-".to_owned(),
+                    |(ms, samples)| {
+                        core_with(
+                            lang,
+                            keys::DIAG_ADDED_DELAY_VALUE,
+                            &[("ms", &ms), ("samples", &samples)],
+                        )
+                    },
+                ),
+            ))
             .child(row(lang, keys::DIAG_JITTER, value(Stats::jitter)))
             .child(row(
                 lang,
@@ -335,7 +349,10 @@ pub fn diagnostics(
             }),
     )
     .icon(IconName::Stethoscope)
-    .hint(lang, core(lang, keys::DIAG_RECENT_NOTE))
+    .hint(
+        lang,
+        paragraphs(lang, &[keys::DIAG_ADDED_DELAY_NOTE, keys::DIAG_RECENT_NOTE]),
+    )
     .when_some(fold, |card, fold| {
         card.fold(fold, warns)
             .when_some(summary, |card, text| card.summary(text))
