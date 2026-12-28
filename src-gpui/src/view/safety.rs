@@ -165,7 +165,8 @@ impl MainView {
                     .flex_wrap()
                     .items_center()
                     .gap_x_2()
-                    .min_h(px(22.))
+                    // 押せる札（`alert_pill`）の高さ。音の大きさで札と一言が替わっても、下の行を動かさない。
+                    .min_h(px(24.))
                     .child(heading(core(lang, keys::OUTPUT_HEADING)))
                     .map(|this| match tag {
                         // 押すと音を戻す入口。1回で変えるのはミュートか音量の片方だけ。
