@@ -259,7 +259,7 @@ pub struct BufferTrialPanel<'a> {
 pub type OnTrialAction = Rc<dyn Fn(TrialAction, &mut Window, &mut App)>;
 
 /// 診断：稼働統計。`stats` が `None` なら読めなかった（音声が止まっているときは、すべて 0 として読める）。
-/// 普段は畳んでおき、直近の音切れの警告があるときだけ開く。
+/// 普段は畳んでおき、直近の音切れの警告があるときと、右の列の「音声処理の詳細」から来たときに開く。
 pub fn diagnostics(
     lang: Lang,
     stats: Option<&Stats>,
