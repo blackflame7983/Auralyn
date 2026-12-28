@@ -56,9 +56,9 @@ Zodのメジャーoverride、Jimpの旧版への変更、Rust変更、署名付�
 
 | 項目 | 内容 |
 | --- | --- |
-| 対象 | [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724)（`zbus` 5.13.2、中程度、2026-12-26 付）。知らないヘッダーを持つメッセージで D-Bus の接続が切れる |
+| 対象 | [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724)（`zbus` 5.13.2、中程度、2026-12-26 付）。知らないヘッダー項目を持つメッセージを受けると、D-Bus の接続からの読み取りが止まり、呼び出しに応答できなくなる |
 | 影響の根拠 | Windows 版の依存に入っていない。`cargo tree --locked --target x86_64-pc-windows-msvc -i zbus --workspace` が何も出さないことを 2026-12-28 に確認した |
-| 理由 | 直っている版は 6.9.0 以上だけ。`zbus` 5 系を求める Linux 用の部品のうち、`accesskit_unix` は最新版 0.24.2 でも `^5.19` を求める |
+| 理由 | 直っている版は 6.9.0 以上だけ。`zbus` 5 系を求める Linux・FreeBSD 用の部品のうち、`accesskit_unix` は最新版 0.24.2 でも `^5.19` を求める |
 | 担当 | リポジトリの所有者（[#1118](https://github.com/blackflame7983/Auralyn/issues/1118)） |
 | 期限 | 2027-01-31。それまでに外せないときは、上の `cargo tree` で確かめ直し、期限を決め直して記録する |
 | 外す条件 | 上流が `zbus` 6.9 以上へ移り、GPUI Kit の版で使えるようになったとき |
