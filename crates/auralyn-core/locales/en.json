@@ -979,7 +979,7 @@
   "gpuiShell.connectAdvanced": "Quality and latency",
   "gpuiShell.obsChangesCard": "OBS settings",
   "gpuiShell.reasonLocked": "Unavailable while locked",
-  "gpuiShell.muteFailed": "Auralyn may not be muted. Mute your microphone in your streaming or call app first.",
+  "gpuiShell.muteFailed": "Auralyn may not be muted. Use mute in your streaming or call app first.",
   "gpuiShell.muteFailedMusic": "Auralyn may not be muted. Mute the sound in Windows volume first.",
   "gpuiShell.reasonNoVst": "Turn on a VST to use this",
   "gpuiShell.presetNameNeeded": "Enter a name to save",
