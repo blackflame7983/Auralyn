@@ -77,7 +77,7 @@ impl ThemedColor {
 pub struct Tokens {
     pub source: String,
     pub themes: Vec<Theme>,
-    /// 名前は役割で付ける（例：`primary`、`card-foreground`）。
+    /// 名前は役割で付ける（例：`primary`、`muted-foreground`）。
     pub colors: BTreeMap<String, ThemedColor>,
     /// 角丸（px）。
     pub radius: BTreeMap<String, f32>,
