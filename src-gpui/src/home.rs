@@ -33,9 +33,11 @@ const TIP_ALPHA: f32 = 0.9;
 /// 目盛りの数字の欄の幅と、数字の行の高さ（12px の字を目盛りの線の高さに中央でそろえる）。
 const SCALE_WIDTH: f32 = 24.;
 const SCALE_LINE: f32 = 12.;
-/// 数字を付ける目盛り（dBFS）。−6 の線は 0 の線と 2.4px しか離れず数字が重なるので、
-/// 線と適正の帯の上端で示し、数字は付けない。
-const LABELED_DB: [f32; 3] = [0., -30., -60.];
+/// 数字を付ける目盛り（dBFS）。間の −6・−30 は、数字が縦に詰まって読めないので（#1076）、
+/// 線と適正の帯の上下の端で示す。
+const LABELED_DB: [f32; 2] = [0., -60.];
+/// 適正の帯の上下の端の線の不透明度。数字の代わりに範囲を示すので、塗りより濃くする。
+const BAND_EDGE_ALPHA: f32 = 0.5;
 /// 波形の片側の高さの上限（段の半分に対する割合）。
 const WAVE_SPAN: f32 = 0.92;
 /// 声の通り道の段の高さ。値の1行と、下げた量の細いゲージと、名前の2行分。
@@ -291,6 +293,12 @@ fn paint_wave(
                     // 主色ではなくオーロラの緑の薄い塗り（ゲーミングで蛍光の赤紫にしない）。
                     color::aurora_green().opacity(BAND_ALPHA),
                 ));
+                for edge in edges {
+                    window.paint_quad(fill(
+                        Bounds::new(point(bounds.origin.x, edge), size(width, px(1.))),
+                        color::aurora_green().opacity(BAND_EDGE_ALPHA),
+                    ));
+                }
             }
         }
         let mut fill = PathBuilder::fill();

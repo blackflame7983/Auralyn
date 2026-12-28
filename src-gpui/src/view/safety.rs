@@ -147,6 +147,8 @@ impl MainView {
         let stopped = self.output.state() == MeterState::Stopped;
         let volume_zero = self.output_gain.value(cx) == 0.0;
         let tag = meter::output_tag(self.muted, volume_zero, &self.output);
+        let [.., peak_on] = self.sound.stages_on();
+        let offers_peak = meter::offers_peak_control(tag, peak_on);
         // 札の字と、ツールチップ・読み上げの文。札の字は読み上げの文に含める。
         let restore = meter::output_restore(self.muted, volume_zero).map(|restore| {
             let (label, hint) = match restore {
@@ -201,6 +203,32 @@ impl MainView {
                                     .ml_auto(),
                                 )
                             })
+                        }
+                        // 押すと「大きな音を抑える」を開く。札の字が見出しの一言を兼ね、行の並びは変えない。
+                        Some(OutputTag::Verdict(_)) if offers_peak => {
+                            let hint = core_with(
+                                lang,
+                                keys::LEVEL_HIGH_FIX,
+                                &[
+                                    ("volume", &core(lang, keys::OUTPUT_VOLUME)),
+                                    ("peak", &core(lang, keys::PEAK_TITLE)),
+                                ],
+                            );
+                            this.child(
+                                crate::part::alert_pill(
+                                    "output-too-loud",
+                                    core(lang, keys::LEVEL_HIGH),
+                                )
+                                .aria_label(hint.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(hint.clone()).build(window, cx)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_sound_part(Part::Peak);
+                                    cx.notify();
+                                }))
+                                .ml_auto(),
+                            )
                         }
                         Some(OutputTag::Verdict(verdict)) => {
                             let (text, dot) = match verdict {

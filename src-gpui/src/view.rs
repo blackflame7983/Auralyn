@@ -2176,11 +2176,17 @@ impl MainView {
                 None,
             ),
             crate::part::stack()
-                .child(self.vst.render_scan(lang, send.clone()))
-                .child(
-                    self.scan_folders
-                        .render(lang, false, self.vst.scanning(), send.clone()),
+                .children(
+                    self.vst
+                        .render_reload_missing(lang, send.clone())
+                        .map(|body| crate::part::panel().child(body)),
                 )
+                .child(self.scan_folders.render(
+                    lang,
+                    Some(self.vst.render_refresh(lang, send.clone())),
+                    self.vst.scanning(),
+                    send.clone(),
+                ))
                 .children(self.vst.render_failures(lang, send)),
         )
         .into_any_element()
@@ -2559,7 +2565,7 @@ impl MainView {
                 crate::part::stack()
                     .child(
                         self.scan_folders
-                            .render(lang, true, self.vst.scanning(), send.clone()),
+                            .render(lang, None, self.vst.scanning(), send.clone()),
                     )
                     .child(settings::plugins(lang, true, self.cleared.as_ref(), send)),
             )
