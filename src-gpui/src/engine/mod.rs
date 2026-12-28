@@ -1981,6 +1981,10 @@ impl Control {
                     burned: s.burned_library_count,
                     max_jitter_us: s.max_jitter_us,
                     glitches: s.glitch_count,
+                    added_delay: (
+                        s.total_chain_latency_samples,
+                        (s.total_chain_latency_ms * 1000.0).round() as u64,
+                    ),
                     health: s.processing_health.map(|h| Health {
                         recent_late: h.recent_late,
                         recent_underflow: h.recent_underflow,

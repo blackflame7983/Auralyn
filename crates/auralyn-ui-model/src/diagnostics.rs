@@ -25,6 +25,9 @@ pub struct Stats {
     pub burned: u32,
     pub max_jitter_us: u64,
     pub glitches: u64,
+    /// VST が申告した遅延とノイズ低減の計算上の遅延の小計（サンプル）と、その周波数で換算した長さ（µs）。
+    /// 機器・バッファ・OBS の分は含まず、測った値でもない（docs/LATENCY_MEASUREMENTS.md）。
+    pub added_delay: (u32, u64),
     pub health: Option<Health>,
 }
 
@@ -32,6 +35,12 @@ impl Stats {
     /// 最大ジッターの表示（「1.23 ms」）。
     pub fn jitter(&self) -> String {
         format!("{:.2} ms", self.max_jitter_us as f64 / 1000.0)
+    }
+
+    /// 加工で増える遅延の表示（「12.3 ms（592 samples）」の、ms と samples）。
+    pub fn added_delay(&self) -> (String, u32) {
+        let (samples, us) = self.added_delay;
+        (format!("{:.1}", us as f64 / 1000.0), samples)
     }
 }
 
@@ -83,5 +92,15 @@ mod tests {
             ..Stats::default()
         };
         assert_eq!(stats.jitter(), "1.23 ms");
+    }
+
+    #[test]
+    fn added_delay_is_shown_in_tenths_of_a_millisecond_with_samples() {
+        let stats = Stats {
+            added_delay: (592, 12_333),
+            ..Stats::default()
+        };
+        assert_eq!(stats.added_delay(), ("12.3".to_owned(), 592));
+        assert_eq!(Stats::default().added_delay(), ("0.0".to_owned(), 0));
     }
 }

@@ -162,6 +162,9 @@ pub mod keys {
     pub const DIAG_GLITCHES: &str = "settings.AudioSettingsModal.176";
     pub const DIAG_RECENT_LABEL: &str = "master.recentAnomaliesLabel";
     pub const DIAG_RECENT: &str = "master.recentAnomalies";
+    pub const DIAG_ADDED_DELAY: &str = "gpuiShell.addedDelay";
+    pub const DIAG_ADDED_DELAY_VALUE: &str = "gpuiShell.addedDelayValue";
+    pub const DIAG_ADDED_DELAY_NOTE: &str = "gpuiShell.addedDelayNote";
     pub const DIAG_RECENT_NOTE: &str = "master.recentAnomaliesNote";
     pub const DIAG_RECENT_HIGH: &str = "master.recentAnomaliesHigh";
     pub const PLUGINS_TITLE: &str = "settings.AudioSettingsModal.179";
@@ -1070,7 +1073,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1056] = [
+    pub static ALL: [&str; 1059] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1384,6 +1387,9 @@ pub mod keys {
         DIAG_GLITCHES,
         DIAG_RECENT_LABEL,
         DIAG_RECENT,
+        DIAG_ADDED_DELAY,
+        DIAG_ADDED_DELAY_VALUE,
+        DIAG_ADDED_DELAY_NOTE,
         DIAG_RECENT_NOTE,
         DIAG_RECENT_HIGH,
         PLUGINS_TITLE,
