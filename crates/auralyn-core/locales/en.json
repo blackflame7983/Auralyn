@@ -913,7 +913,7 @@
   "gpuiShell.bufferMs": "about {ms} ms",
   "gpuiShell.addedDelay": "Delay added by processing",
   "gpuiShell.addedDelayValue": "about {ms} ms ({samples} samples)",
-  "gpuiShell.addedDelayNote": "“Delay added by processing” is an estimate: the delay your VSTs report plus the calculated delay of noise reduction. It leaves out your devices, the buffer and OBS, and it is not a measurement.",
+  "gpuiShell.addedDelayNote": "“Delay added by processing” is an estimate: the delay your active VSTs report, plus one frame (about 10 ms) while noise reduction is on. VSTs are left out while they are bypassed. It does not include your devices, the buffer or OBS, and it is not a measurement. It shows “-” while audio is stopped or when a VST’s delay cannot be read.",
   "gpuiShell.setupsApplied": "Switched to “{name}”",
   "gpuiShell.setupsRestored": "Restored the previous state",
   "gpuiShell.unmute": "Unmute",

@@ -913,7 +913,7 @@
   "gpuiShell.bufferMs": "約{ms} ms",
   "gpuiShell.addedDelay": "加工で増える遅延",
   "gpuiShell.addedDelayValue": "約{ms} ms（{samples} サンプル）",
-  "gpuiShell.addedDelayNote": "「加工で増える遅延」は、VSTが申告した遅延とノイズ低減の計算上の遅延を足した目安です。機器やバッファ、OBS の遅れは含まず、測った値ではありません。",
+  "gpuiShell.addedDelayNote": "「加工で増える遅延」は、有効なVSTが申告した遅延と、ノイズ低減が ON のときの1フレーム分（約10 ms）を足した目安です。VSTを外して比較している間は、VSTの分を含みません。機器やバッファ、OBS の遅れは含まず、測った値ではありません。音声が止まっているときと、申告を読めないVSTがあるときは「-」になります。",
   "gpuiShell.setupsApplied": "「{name}」に切り替えました",
   "gpuiShell.setupsRestored": "直前の状態に戻しました",
   "gpuiShell.unmute": "ミュートを解除",

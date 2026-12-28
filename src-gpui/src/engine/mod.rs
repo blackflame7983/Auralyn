@@ -1981,9 +1981,15 @@ impl Control {
                     burned: s.burned_library_count,
                     max_jitter_us: s.max_jitter_us,
                     glitches: s.glitch_count,
-                    added_delay: (
-                        s.total_chain_latency_samples,
-                        (s.total_chain_latency_ms * 1000.0).round() as u64,
+                    added_delay: diagnostics::added_delay(
+                        s.latency_metadata
+                            .as_ref()
+                            .is_some_and(|l| l.stream_running),
+                        s.latency_metadata
+                            .as_ref()
+                            .and_then(|l| l.stage_breakdown.as_ref())
+                            .and_then(|stages| stages.vst_known_subtotal_samples),
+                        (s.total_chain_latency_samples, s.total_chain_latency_ms),
                     ),
                     health: s.processing_health.map(|h| Health {
                         recent_late: h.recent_late,

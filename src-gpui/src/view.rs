@@ -1324,6 +1324,10 @@ impl MainView {
                     self.buffer_trial.on_conditions_changed();
                 }
                 self.bypassed = bypassed;
+                // 診断情報の「加工で増える遅延」は VST を外すと変わるので、出している間は読み直す。
+                if self.page == Page::Settings && self.settings_section == Section::System {
+                    self.engine.send(Command::ReadStats);
+                }
             }
             Notice::Rack(rack) => {
                 self.vst.set_rack(rack, window, cx, Self::send);

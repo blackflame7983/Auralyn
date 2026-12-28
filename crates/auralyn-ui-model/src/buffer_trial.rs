@@ -700,7 +700,7 @@ mod tests {
             burned: 0,
             max_jitter_us: 2_000,
             glitches,
-            added_delay: (0, 0),
+            added_delay: None,
             health: Some(Health {
                 recent_late: late,
                 recent_underflow: underflow,

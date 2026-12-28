@@ -304,10 +304,9 @@ pub fn diagnostics(
             .child(row(
                 lang,
                 keys::DIAG_ADDED_DELAY,
-                stats.map_or_else(
+                stats.and_then(Stats::added_delay).map_or_else(
                     || "-".to_owned(),
-                    |s| {
-                        let (ms, samples) = s.added_delay();
+                    |(ms, samples)| {
                         core_with(
                             lang,
                             keys::DIAG_ADDED_DELAY_VALUE,
