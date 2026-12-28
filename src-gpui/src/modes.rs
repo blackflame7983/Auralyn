@@ -161,6 +161,9 @@ pub fn switching_label(lang: Lang, name: &str) -> String {
     core_with(lang, keys::MODES_SWITCHING, &[("mode", &name)])
 }
 
+/// 操作ロックの下の文の1行の高さ。
+const NOTE_LINE: f32 = 16.;
+
 /// 操作ロック。ロック中は機器や VST の構成を変えられない（停止・緊急ミュートは使える）。説明はツールチップに出す。
 fn protect(modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
     let armed = modes.armed;
@@ -176,14 +179,8 @@ fn protect(modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
     );
     let usable = modes.can_protect();
     let button = Button::new("mode-protect")
-        .label(core(
-            lang,
-            if armed {
-                keys::MODES_PROTECTING
-            } else {
-                keys::MODES_PROTECT
-            },
-        ))
+        // 名前は固定し、状態は選択の見た目・錠の絵・読み上げ・下の行で示す（DESIGN 3.1）。
+        .label(core(lang, keys::MODES_PROTECT))
         .icon(if armed {
             IconName::Lock
         } else {
@@ -192,18 +189,30 @@ fn protect(modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
         .outline()
         .w_full()
         .selected(armed)
+        .toggled(armed)
         .disabled(!usable)
         .tooltip(hint)
         .on_click(move |_, _, cx| send(Command::Modes(ModeAction::Protect(!armed)), cx));
     // 押せないときはフォーカスが届かずツールチップも読めないので、理由を文で残す。
+    let below = if armed {
+        Some(core(lang, keys::MODES_PROTECTING))
+    } else {
+        (!usable).then_some(hint)
+    };
     div()
         .flex()
         .flex_col()
         .gap_1()
         .child(button)
-        .when(!usable, |this| {
-            this.child(div().text_xs().text_color(color::muted()).child(hint))
-        })
+        // 文が無いときも1行ぶん空けておき、ロックのたびに下のボタンを動かさない（DESIGN 2.7）。
+        .child(
+            div()
+                .min_h(px(NOTE_LINE))
+                .line_height(px(NOTE_LINE))
+                .text_xs()
+                .text_color(color::muted())
+                .children(below),
+        )
 }
 
 fn refresh(lang: Lang, send: OnCommand) -> impl IntoElement {

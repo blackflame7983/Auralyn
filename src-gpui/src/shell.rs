@@ -436,7 +436,8 @@ pub fn band(
                 .when(primary, |this| this.primary())
                 .when(!primary, |this| this.outline())
                 .when(phase == Phase::Running, |this| {
-                    this.tooltip(core(lang, keys::STOP))
+                    this.accessibility_label(core(lang, keys::STOP_NAMED))
+                        .tooltip(core(lang, keys::STOP))
                 })
                 .loading(phase.busy())
                 .disabled(phase.busy())

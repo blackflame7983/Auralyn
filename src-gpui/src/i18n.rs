@@ -46,6 +46,8 @@ pub mod keys {
     pub const RAIL_SETTINGS: &str = "rail.settings";
     pub const RAIL_HELP: &str = "rail.help";
     pub const BAND_LABEL: &str = "band.label";
+    /// 帯の「停止」の読み上げの名前。見える名前をそのまま含める。
+    pub const STOP_NAMED: &str = "band.stopNamed";
     pub const STATUS_UNCONFIGURED: &str = "shell.unconfigured";
     pub const STATUS_STOPPED: &str = "shell.stopped";
     pub const STATUS_RUNNING: &str = "device.engine";
@@ -1073,7 +1075,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1059] = [
+    pub static ALL: [&str; 1060] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1272,6 +1274,7 @@ pub mod keys {
         RAIL_CONNECT_NAME,
         RAIL_SETTINGS,
         BAND_LABEL,
+        STOP_NAMED,
         STATUS_UNCONFIGURED,
         STATUS_STOPPED,
         STATUS_RUNNING,

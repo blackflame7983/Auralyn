@@ -2,7 +2,7 @@
 title: "Troubleshooting"
 description: "Find checks and a next action for each symptom."
 order: 7
-uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Plugin management", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit", "Start audio", "Switch to music listening", "Switch to streaming & calls", "Start audio on launch", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Some plug-ins could not load. Retry or remove them on the Effects page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects", "Reduce dropouts", "Try without saving", "Advanced settings"]
+uiLabels: ["Emergency mute", "Output volume", "Running", "Unmute", "At 0%: reset to 100%", "Output", "Microphone", "Playback source", "Connection", "Check the connection", "Check at the destination", "Destination input or source name", "Diagnostics", "Settings", "System", "Plugin management", "Buffer size", "Quality and latency", "Apply changes", "Bypass VST", "VST", "Rescan", "Folders to search", "Not loaded", "Reload not-loaded VSTs", "Stop", "Stop Auralyn’s audio", "Quit Auralyn", "Start audio", "Switch to music listening", "Switch to streaming & calls", "Start audio on launch", "Couldn’t open settings", "Retry", "Back up broken files and continue", "Some plug-ins could not load. Retry or remove them on the VST page.", "Some plug-ins could not load. Retry or remove them on the Effects page.", "Open VST page", "Start without missing plug-ins", "VSTs that couldn’t load", "Turn off this VST", "Audio was interrupted. Check your device connection, then resume.", "Resume", "Effects", "Open Effects", "Reduce dropouts", "Try without saving", "Advanced settings"]
 ---
 
 ## Settings will not open {#settings-open}
@@ -58,7 +58,7 @@ Use the OBS test tone only when it cannot reach streams, recordings or calls.
 
 ## Audio keeps running after you close the window {#still-running}
 
-When the notification area icon is available, closing the window hides Auralyn in the tray, and the audio keeps running. To stop it, press “Stop” on the top band (hovering shows “Stop Auralyn’s audio”). To quit the app, choose “Quit” from the notification area icon. To silence the sound while Auralyn keeps running, use “Emergency mute”.
+When the notification area icon is available, closing the window hides Auralyn in the tray, and the audio keeps running. To stop it, press “Stop” on the top band (hovering shows “Stop Auralyn’s audio”). To quit the app, choose “Quit Auralyn” from the notification area icon. To silence the sound while Auralyn keeps running, use “Emergency mute”.
 
 ## Related pages {#related}
 
