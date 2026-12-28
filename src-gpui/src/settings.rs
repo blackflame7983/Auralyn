@@ -259,11 +259,11 @@ pub struct BufferTrialPanel<'a> {
 pub type OnTrialAction = Rc<dyn Fn(TrialAction, &mut Window, &mut App)>;
 
 /// 診断：稼働統計。`stats` が `None` なら読めなかった（音声が止まっているときは、すべて 0 として読める）。
-/// `fold` が `Some`（音楽鑑賞）のときは普段畳んでおき、直近の音切れの警告があるときだけ開く。
+/// 普段は畳んでおき、直近の音切れの警告があるときと、右の列の「音声処理の詳細」から来たときに開く。
 pub fn diagnostics(
     lang: Lang,
     stats: Option<&Stats>,
-    fold: Option<&Fold>,
+    fold: &Fold,
     send: OnCommand,
 ) -> impl IntoElement {
     let value = |read: fn(&Stats) -> String| stats.map_or_else(|| "-".to_owned(), read);
@@ -353,10 +353,8 @@ pub fn diagnostics(
         lang,
         paragraphs(lang, &[keys::DIAG_ADDED_DELAY_NOTE, keys::DIAG_RECENT_NOTE]),
     )
-    .when_some(fold, |card, fold| {
-        card.fold(fold, warns)
-            .when_some(summary, |card, text| card.summary(text))
-    })
+    .fold(fold, warns)
+    .when_some(summary, |card, text| card.summary(text))
 }
 
 /// 音切れの改善：1段大きいバッファを、保存せずに試す（音楽鑑賞の設定＞接続）。

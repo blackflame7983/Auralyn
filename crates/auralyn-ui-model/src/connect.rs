@@ -513,7 +513,34 @@ fn first_input(
     if keeps_unsaved(purpose, saved) && !shares_device(host) {
         return None;
     }
-    restored_device(inputs, saved, true)
+    let row = restored_device(inputs, saved, true)?;
+    // この方式で覚えた接続が無い声では、機器を持たない汎用の ASIO ドライバーを、専用のものより先に勧めない（#463）。
+    // ASIO には OS の既定が無く、cpal は先頭を既定と答えるので、既定の印は見ない。
+    // 音楽は、再生音を受ける Voicemeeter を使うことが多いので替えない。
+    let guessed = saved.is_none_or(|saved| saved.host != host);
+    if guessed && purpose == Purpose::Voice && shares_device(host) {
+        let dedicated = inputs.iter().position(|d| !is_generic_asio(&d.name));
+        return dedicated.or(Some(row));
+    }
+    Some(row)
+}
+
+/// 特定の機器のものでない ASIO ドライバーか。名前で見分ける（一覧から隠さず、最初に選ぶのを後回しにするだけ）。
+fn is_generic_asio(name: &str) -> bool {
+    const GENERIC: [&str; 6] = [
+        "realtekasio",
+        "asio4all",
+        "flexasio",
+        "genericlowlatency",
+        "asio2wasapi",
+        "voicemeeter",
+    ];
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    GENERIC.iter().any(|generic| name.contains(generic))
 }
 
 /// 入力にするアプリの音声。`route` はアプリが音を出している出力先（原音の出力先）。
@@ -1363,6 +1390,66 @@ mod tests {
             picks.refresh(true, &more[..2], "ASIO", MUSIC, None),
             (None, None)
         );
+    }
+
+    #[test]
+    fn a_first_voice_setup_prefers_a_dedicated_asio_driver() {
+        let list = |names: &[&str]| -> Vec<Device> {
+            names
+                .iter()
+                .map(|name| device("ASIO", name, true, false))
+                .collect()
+        };
+        let pick = |names: &[&str], purpose, saved: Option<&Saved>| {
+            let devices = list(names);
+            first_input(&of_host(&devices, "ASIO", true), "ASIO", purpose, saved)
+        };
+        let mixed = ["ASIO4ALL v2", "Realtek ASIO", "Roland Rubix ASIO", "Yamaha"];
+        assert_eq!(pick(&mixed, Purpose::Voice, None), Some(2));
+        // 汎用しか無ければ、これまでどおり先頭を選ぶ。
+        assert_eq!(pick(&mixed[..2], Purpose::Voice, None), Some(0));
+        assert_eq!(pick(&mixed, MUSIC, None), Some(0));
+        // 覚えた接続の汎用ドライバーは、そのまま使う。
+        let saved = Saved {
+            host: "ASIO".into(),
+            input: Some("Realtek ASIO".into()),
+            ..Saved::default()
+        };
+        assert_eq!(pick(&mixed, Purpose::Voice, Some(&saved)), Some(1));
+        // ほかの方式だけを覚えているときも、ASIO は初めてなので専用のものを選ぶ。
+        let wasapi = Saved {
+            host: "WASAPI".into(),
+            ..Saved::default()
+        };
+        assert_eq!(pick(&mixed, Purpose::Voice, Some(&wasapi)), Some(2));
+        // 一覧の先頭に付く既定の印には従わない。
+        let mut devices = list(&mixed);
+        devices[0].is_default = true;
+        let inputs = of_host(&devices, "ASIO", true);
+        assert_eq!(first_input(&inputs, "ASIO", Purpose::Voice, None), Some(2));
+    }
+
+    #[test]
+    fn generic_asio_drivers_are_told_by_name() {
+        for name in [
+            "Realtek ASIO",
+            "realtek asio",
+            "ASIO4ALL v2",
+            "FlexASIO",
+            "Generic Low Latency ASIO Driver",
+            "ASIO2WASAPI",
+            "Voicemeeter Insert Virtual ASIO",
+        ] {
+            assert!(is_generic_asio(name), "{name}");
+        }
+        for name in [
+            "Roland Rubix ASIO",
+            "Focusrite USB ASIO",
+            "Yamaha Steinberg USB ASIO",
+            "Creative Sound Blaster ASIO",
+        ] {
+            assert!(!is_generic_asio(name), "{name}");
+        }
     }
 
     #[test]

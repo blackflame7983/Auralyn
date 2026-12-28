@@ -378,6 +378,8 @@ impl MainView {
                         .small()
                         .w_full()
                         .on_click(cx.listener(|this, _, _, cx| {
+                            // 見たいのは診断情報なので、畳んでいても開いて見せる。
+                            this.diag_fold.set(true);
                             this.open_settings(Section::System);
                             cx.notify();
                         })),

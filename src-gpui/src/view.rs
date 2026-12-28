@@ -101,7 +101,7 @@ const MOTION_POLL: Duration = Duration::from_secs(1);
 const ENV_DIAG_POLL: Duration = Duration::from_secs(3);
 /// バッファ段階試行の計測中に稼働統計を読み直す間隔。
 const TRIAL_STATS_POLL: Duration = Duration::from_secs(2);
-/// 音楽鑑賞の通常稼働中に音切れ警告を監視する間隔（M5）。
+/// 音切れの警告を監視する間隔。音楽鑑賞は稼働中ずっと（M5）、声は「システム」を開いている間だけ。
 const STABILITY_WATCH_POLL: Duration = Duration::from_secs(30);
 /// 右の列の幅。
 pub(crate) const SAFETY_COLUMN_WIDTH: f32 = 212.;
@@ -949,6 +949,14 @@ impl MainView {
                     self.stability_watch_polled = now;
                     self.engine.send(Command::ReadStats);
                 }
+            } else if self.phase == Phase::Running
+                && self.page == Page::Settings
+                && self.settings_section == Section::System
+                && self.stability_watch_polled.elapsed() >= STABILITY_WATCH_POLL
+            {
+                // 声の診断情報は普段は畳んである。開いている間に音切れが増えたら開くよう、ここでも読み直す。
+                self.stability_watch_polled = now;
+                self.engine.send(Command::ReadStats);
             }
         } else if self.music {
             self.connect_assist.tick(AssistTick {
@@ -2675,12 +2683,8 @@ impl MainView {
                     .into_any_element()
             }
             Section::System => {
-                let diagnostics = settings::diagnostics(
-                    lang,
-                    self.stats.as_ref(),
-                    self.music.then_some(&self.diag_fold),
-                    send.clone(),
-                );
+                let diagnostics =
+                    settings::diagnostics(lang, self.stats.as_ref(), &self.diag_fold, send.clone());
                 let mix_diagnostics =
                     || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
                 if self.music {
