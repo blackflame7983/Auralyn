@@ -2,7 +2,6 @@
 
 use super::*;
 use auralyn_ui_model::meter::OutputRestore;
-use auralyn_ui_model::session::CompareBlocker;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::Selectable as _;
 
@@ -62,7 +61,22 @@ impl MainView {
                 this.press_emergency();
                 cx.notify();
             }))
-            .child(core(lang, keys::EMERGENCY))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    // 声はマイクを、音楽は再生音を止める。
+                    .child(
+                        Icon::new(if self.music {
+                            IconName::VolumeX
+                        } else {
+                            IconName::MicOff
+                        })
+                        .small(),
+                    )
+                    .child(core(lang, keys::EMERGENCY)),
+            )
             .when(muted, |this| {
                 this.child(
                     div()
@@ -304,10 +318,12 @@ impl MainView {
     fn render_compare(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let bypassed = self.bypassed;
-        let blocker = compare_blocker(!bypassed, self.phase == Phase::Running, self.modes.armed())
+        let blocker = self
+            .compare_unavailable(!bypassed)
             .map(|blocker| match blocker {
                 CompareBlocker::Stopped => keys::REASON_START_AUDIO,
                 CompareBlocker::Locked => keys::REASON_LOCKED,
+                CompareBlocker::NoVst => keys::REASON_NO_VST,
             });
         div()
             .flex()
@@ -356,7 +372,10 @@ impl MainView {
             .child(self.render_mute(cx))
             .child(self.render_input(cx))
             .child(self.render_output(cx))
-            .child(self.render_compare(cx))
+            // 初回の設定を終えるまでは、比べるものが無い。
+            .when(!self.first_run || self.bypassed, |this| {
+                this.child(self.render_compare(cx))
+            })
             // 「操作をロック」（本番保護）は配信・通話向けのため、音楽鑑賞ではロック中でない限り出さない。
             .when(!self.music || self.modes.armed(), |this| {
                 this.children(self.modes.render_lock(lang, {
@@ -543,6 +562,7 @@ mod tests {
                 keys::COMPARE_ON,
                 keys::REASON_START_AUDIO,
                 keys::REASON_LOCKED,
+                keys::REASON_NO_VST,
             ] {
                 let text = core(lang, key);
                 // 行の終わりには、次の行へ送った語（日本語は、行頭に置けない字と送った2字まで）の空きが残りうる。

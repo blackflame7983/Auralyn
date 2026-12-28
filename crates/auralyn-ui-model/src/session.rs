@@ -94,6 +94,24 @@ pub fn elapsed_label(seconds: u64) -> String {
 pub enum CompareBlocker {
     Stopped,
     Locked,
+    /// 通している VST が無いので、外しても音が変わらない。
+    NoVst,
+}
+
+/// 画面から比較を `bypass` にできない理由。`passing` は通している VST の数（並びを読み終えていなければ `None`）。
+pub fn compare_unavailable(
+    bypass: bool,
+    running: bool,
+    locked: bool,
+    passing: Option<usize>,
+) -> Option<CompareBlocker> {
+    compare_blocker(bypass, running, locked)
+        .or_else(|| (bypass && passing == Some(0)).then_some(CompareBlocker::NoVst))
+}
+
+/// 比較中に、比べる VST が無くなったか。並びを読み終えていない間は、無くなったと決めつけない。
+pub fn compare_is_over(bypassed: bool, running: bool, passing: Option<usize>) -> bool {
+    bypassed && running && passing == Some(0)
 }
 
 /// 比較を `bypass` にできない理由。戻す（効果を戻す）のはいつでもできる。
@@ -120,6 +138,29 @@ mod tests {
         assert_eq!(elapsed_label(59), "0:00:59");
         assert_eq!(elapsed_label(3_661), "1:01:01");
         assert_eq!(elapsed_label(36_000), "10:00:00");
+    }
+
+    #[test]
+    fn compare_needs_a_vst_that_is_on() {
+        assert_eq!(compare_unavailable(true, true, false, Some(1)), None);
+        assert_eq!(
+            compare_unavailable(true, true, false, Some(0)),
+            Some(CompareBlocker::NoVst)
+        );
+        // 読み終えていない並びを 0 件と決めつけない。
+        assert_eq!(compare_unavailable(true, true, false, None), None);
+        // 止まっている・ロック中の理由を先に出す。戻すのはいつでもできる。
+        assert_eq!(
+            compare_unavailable(true, false, false, Some(0)),
+            Some(CompareBlocker::Stopped)
+        );
+        assert_eq!(compare_unavailable(false, true, true, Some(0)), None);
+
+        assert!(compare_is_over(true, true, Some(0)));
+        assert!(!compare_is_over(true, true, Some(1)));
+        assert!(!compare_is_over(true, true, None));
+        assert!(!compare_is_over(true, false, Some(0)));
+        assert!(!compare_is_over(false, true, Some(0)));
     }
 
     #[test]

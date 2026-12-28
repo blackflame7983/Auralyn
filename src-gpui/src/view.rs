@@ -81,7 +81,10 @@ use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Engines, Exit};
-use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
+use auralyn_ui_model::session::{
+    compare_is_over, compare_unavailable, elapsed_label, CompareBlocker, Event as SessionEvent,
+    Phase,
+};
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
@@ -1348,6 +1351,11 @@ impl MainView {
                     }
                 }
                 self.resort_catalog(window, cx);
+                // 比べる VST が無くなったら、比較を終える（外したままだと、次に ON にした VST が効かない）。
+                let running = self.phase == Phase::Running;
+                if compare_is_over(self.bypassed, running, self.passing()) {
+                    self.engine.send(Command::SetBypass(false));
+                }
             }
             Notice::Sound(sound) => self.sound.set(sound, window, cx),
             Notice::Peak {
@@ -1535,6 +1543,9 @@ impl MainView {
                 if command == "apply_profile" {
                     self.applying_preset = false;
                 }
+                if command == crate::engine::MUTE_ON {
+                    return self.mute_failed(&message);
+                }
                 self.presets.forget_done();
                 let key = if self.modes.armed() {
                     keys::MODES_LOCKED
@@ -1625,6 +1636,21 @@ impl MainView {
         self.say(text);
         if let Some(message) = &mut self.message {
             message.detail = Some(crate::obs_text::original(self.lang, raw));
+        }
+    }
+
+    /// ミュートを入れられなかった。急ぎで入れたときは先に「ミュート中」と出しているので、それも取り消す
+    /// （もう一度押すと、解除ではなくミュートを頼む）。
+    fn mute_failed(&mut self, raw: &str) {
+        self.muted = false;
+        let key = if self.music {
+            keys::MUTE_FAILED_MUSIC
+        } else {
+            keys::MUTE_FAILED
+        };
+        self.say_failed(core(self.lang, key), raw);
+        if let Some(message) = &mut self.message {
+            message.connect = true;
         }
     }
 
@@ -3095,7 +3121,7 @@ impl MainView {
                 }
             }
             settings::TrialAction::IsolateVst => {
-                if self.phase == Phase::Running && !self.bypassed && !self.modes.armed() {
+                if !self.bypassed && self.compare_unavailable(true).is_none() {
                     self.send(Command::SetBypass(true));
                 }
             }
@@ -3544,6 +3570,17 @@ impl MainView {
         self.muted = true;
     }
 
+    /// 通している VST の数（並びを読み終えていなければ `None`）。
+    fn passing(&self) -> Option<usize> {
+        self.vst.counts().map(|(passing, _)| passing)
+    }
+
+    /// 比較を `bypass` にできない理由。
+    fn compare_unavailable(&self, bypass: bool) -> Option<CompareBlocker> {
+        let running = self.phase == Phase::Running;
+        compare_unavailable(bypass, running, self.modes.armed(), self.passing())
+    }
+
     /// 緊急ミュートのボタン。使い道の切り替えやバッファ試行の再起動中では入れる操作を急ぎで送る（H6）。
     fn press_emergency(&mut self) {
         if !self.muted && self.buffer_trial.is_transitioning() {
@@ -3587,7 +3624,7 @@ impl MainView {
                     _ => !self.bypassed,
                 };
                 let running = self.phase == Phase::Running;
-                if running && compare_blocker(bypass, running, self.modes.armed()).is_none() {
+                if running && self.compare_unavailable(bypass).is_none() {
                     self.engine.send(Command::SetBypass(bypass));
                 }
             }
@@ -3797,13 +3834,10 @@ impl Render for MainView {
             )
         });
         // 周波数の札（「 [44/48/96 kHz]」）は帯に収まらず機器名が切れるので外す。
-        let route_of = |input: &str, output: &str| -> SharedString {
-            format!(
-                "{} → {}",
-                auralyn_ui_model::music::without_rate(input),
-                auralyn_ui_model::music::without_rate(output)
-            )
-            .into()
+        let route_of = |input: &str, output: &str| {
+            [input, output].map(|name| {
+                SharedString::from(auralyn_ui_model::music::without_rate(name).to_string())
+            })
         };
         // 止まっている間は、開始で使う保存した経路を出す（流れている経路と見分けて薄くする）。
         let route = if self.phase.running() {

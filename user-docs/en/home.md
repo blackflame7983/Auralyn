@@ -71,7 +71,7 @@ Use “Output volume” to adjust the level. To stop the sound immediately, use 
 
 While muted, “Unmute” appears next to “Output”. Press it to unmute without changing the volume. If the volume is 0%, the output stays silent. Raise “Output volume” gradually to start quietly. Choose “At 0%: reset to 100%” only if you want full volume. Switching uses does not unmute.
 
-“Bypass VST” bypasses only external VSTs. Noise reduction and voice shaping continue. You can turn bypass off at any time, but you cannot turn it on while audio is stopped or controls are locked.
+“Bypass VST” bypasses only external VSTs. Noise reduction and voice shaping continue. You can turn bypass off at any time, but you cannot turn it on while audio is stopped, controls are locked, or no VST is on. If no VST is left on while comparing, bypass ends.
 
 Press “Lock controls” to stop device and VST setup changes; “Locked” then appears below the button. While locked, Stop and “Emergency mute” stay available. Press it again to unlock. You cannot lock while audio is stopped.
 

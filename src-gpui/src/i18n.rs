@@ -613,6 +613,8 @@ pub mod keys {
     pub const OBS_USE_SAVED: &str = "obs.useSavedPassword";
     pub const OBS_FORGET: &str = "obs.forgetPassword";
     pub const OBS_SAVED_UNREADABLE: &str = "obs.credentialsUnavailable";
+    pub const OBS_STATE_FAILED: &str = "gpuiShell.obsStateFailed";
+    pub const OBS_STATE_UNKNOWN: &str = "gpuiShell.obsStateUnknown";
     pub const OBS_CHECKING: &str = "settings.ObsConnectionSettings.288";
     pub const OBS_CONNECTING: &str = "settings.ObsConnectionSettings.289";
     pub const OBS_CONNECT: &str = "settings.ObsConnectionSettings.290";
@@ -853,6 +855,10 @@ pub mod keys {
     pub const REASON_TIMING_TRACK: &str = "gpuiShell.reasonTimingTrack";
     pub const REASON_TIMING_NOTE: &str = "gpuiShell.reasonTimingNote";
     pub const REASON_TIMING_TARGET: &str = "gpuiShell.reasonTimingTarget";
+    pub const MUTE_FAILED: &str = "gpuiShell.muteFailed";
+    pub const MUTE_FAILED_MUSIC: &str = "gpuiShell.muteFailedMusic";
+    pub const REASON_NO_VST: &str = "gpuiShell.reasonNoVst";
+    pub const PRESET_NAME_NEEDED: &str = "gpuiShell.presetNameNeeded";
     pub const REASON_LOCKED: &str = "gpuiShell.reasonLocked";
     pub const REASON_CABLE_LOOP: &str = "gpuiShell.reasonCableLoop";
     pub const CABLE_LOOP_STOPPED: &str = "gpuiShell.cableLoopStopped";
@@ -1081,7 +1087,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1066] = [
+    pub static ALL: [&str; 1072] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1161,6 +1167,10 @@ pub mod keys {
         REASON_TIMING_TRACK,
         REASON_TIMING_NOTE,
         REASON_TIMING_TARGET,
+        MUTE_FAILED,
+        MUTE_FAILED_MUSIC,
+        REASON_NO_VST,
+        PRESET_NAME_NEEDED,
         REASON_LOCKED,
         REASON_CABLE_LOOP,
         CABLE_LOOP_STOPPED,
@@ -1257,6 +1267,8 @@ pub mod keys {
         OBS_USE_SAVED,
         OBS_FORGET,
         OBS_SAVED_UNREADABLE,
+        OBS_STATE_FAILED,
+        OBS_STATE_UNKNOWN,
         OBS_CHECKING,
         OBS_CONNECTING,
         OBS_CONNECT,

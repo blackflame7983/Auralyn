@@ -27,6 +27,8 @@ icon_assets!(
         Radio,
         Headphones,
         MicVocal,
+        MicOff,
+        VolumeX,
         Layers,
         FolderSearch,
         Languages,

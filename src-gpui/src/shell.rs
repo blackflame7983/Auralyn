@@ -300,12 +300,12 @@ pub fn subnav(
         ))
 }
 
-/// 帯の入出力の機器名。
+/// 帯の入出力の機器名（入力・出力）。
 pub enum Route {
     /// 音が流れている経路。
-    Flowing(SharedString),
+    Flowing([SharedString; 2]),
     /// 止まっている間の、開始で使う経路。薄く出す。
-    Next(SharedString),
+    Next([SharedString; 2]),
 }
 
 /// 中央の先頭の帯。状態の札、経過時間（音声が動いている間だけ渡す。場所は常に取る）、歌・雑談や操作ロックの札、入出力の機器名、開始・停止のボタン。
@@ -400,21 +400,30 @@ pub fn band(
                 .id("band-route")
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .overflow_hidden()
+                .flex()
                 .text_sm()
                 .text_color(color::muted())
-                // 細い窓では切れるので、ツールチップで全部を出す。
+                // 細い窓では切れるので、ツールチップで全部を出す。どこへ出しているかが残るよう、入力から先に省く。
                 .when_some(route, |this, route| {
-                    let (route, full) = match route {
-                        Route::Flowing(route) => (route.clone(), route),
-                        Route::Next(route) => {
-                            let full: SharedString =
-                                core_with(lang, keys::BAND_NEXT_ROUTE, &[("route", &route)]).into();
-                            (route, full)
-                        }
+                    let whole = |[input, output]: &[SharedString; 2]| format!("{input} → {output}");
+                    let (full, [input, output]) = match route {
+                        Route::Flowing(route) => (whole(&route), route),
+                        Route::Next(route) => (
+                            core_with(lang, keys::BAND_NEXT_ROUTE, &[("route", &whole(&route))]),
+                            route,
+                        ),
                     };
+                    let full = SharedString::from(full);
                     this.aria_label(full.clone())
-                        .child(route)
+                        .child(div().min_w_0().truncate().child(input))
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w_full()
+                                .truncate()
+                                .child(format!("\u{a0}→ {output}")),
+                        )
                         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                 }),
         )

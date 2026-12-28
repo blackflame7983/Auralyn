@@ -888,10 +888,10 @@ fn cancel(rows: &Rc<RefCell<RowState>>, index: usize, lang: Lang) -> Button {
         })
 }
 
-/// 何も書いていないうちは理由を出さない（保存のボタンが押せないだけ）。
+/// 名前を使えない理由。何も書いていないときも、「保存」を押せるようにする方法を出す。
 fn issue_text(issue: NameIssue, lang: Lang) -> Option<String> {
     match issue {
-        NameIssue::Empty => None,
+        NameIssue::Empty => Some(core(lang, keys::PRESET_NAME_NEEDED).to_owned()),
         NameIssue::Exists => Some(core(lang, keys::SETUPS_EXISTS).to_owned()),
         NameIssue::TooLong => Some(limit(lang, keys::SETUPS_TOO_LONG, profile::MAX_NAME_CHARS)),
         NameIssue::Full => Some(limit(lang, keys::SETUPS_FULL, profile::MAX_PRESETS)),

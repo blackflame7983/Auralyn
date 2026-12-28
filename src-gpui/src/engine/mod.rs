@@ -882,6 +882,9 @@ impl Engine {
     }
 }
 
+/// ミュートを入れるのに失敗したときの `Notice::Failed` の名前。解除の失敗と分け、別の手段を先に案内する。
+pub const MUTE_ON: &str = "set_global_mute_on";
+
 /// 中核の出来事の受け口（`auralyn_core::event::EventSink`）。名前・本文・順序はそのまま。
 /// reader などのスレッドから同期で呼ばれるので、待たずに戻る。
 struct Sink {
@@ -1880,7 +1883,10 @@ impl Control {
                 // `Stop` しても `active_trial` は解除しない（直後の `leave` で未確定構成を保存しないため）。
                 return self.stop();
             }
-            Command::SetMute(active) => ("set_global_mute", self.change_mute(active)),
+            Command::SetMute(active) => {
+                let name = if active { MUTE_ON } else { "set_global_mute" };
+                (name, self.change_mute(active))
+            }
             Command::SetBypass(active) => {
                 let result = self.host.set_global_bypass(active);
                 if result.is_ok() {
