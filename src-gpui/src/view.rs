@@ -2675,12 +2675,8 @@ impl MainView {
                     .into_any_element()
             }
             Section::System => {
-                let diagnostics = settings::diagnostics(
-                    lang,
-                    self.stats.as_ref(),
-                    self.music.then_some(&self.diag_fold),
-                    send.clone(),
-                );
+                let diagnostics =
+                    settings::diagnostics(lang, self.stats.as_ref(), &self.diag_fold, send.clone());
                 let mix_diagnostics =
                     || settings::mix_diagnostics(lang, &self.mix_stats, &self.mix_diag_fold);
                 if self.music {
