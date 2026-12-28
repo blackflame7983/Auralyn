@@ -42,12 +42,13 @@ impl Launch {
         let changed = place.clone();
         cx.observe_window_display(window, move |_, window, cx| changed.note(window, cx))
             .detach();
+        this.auto(window, cx);
+        // 終了の知らせは登録した順に呼ばれる。VST などの設定の保存（`open`）を待たせないよう、窓の置き方は後に書く。
         App::on_app_quit(cx, move |_| {
             place.save(&dir);
             async {}
         })
         .detach();
-        this.auto(window, cx);
         this
     }
 

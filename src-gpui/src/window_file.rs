@@ -74,7 +74,15 @@ pub fn open_at(
     let missing = same.is_none();
     let display = same.or_else(|| cx.primary_display())?;
     let origin = display.bounds().origin;
-    let area = from_origin(display.visible_bounds(), origin);
+    // GPUI は枠を `WINDOWPLACEMENT` の座標で読み書きする。その座標は、画面の左上ではなく作業領域（タスクバーを除いた所）の
+    // 左上から測るので、上や左にタスクバーがあっても、使える所の左上を 0 とする。
+    let usable = display.visible_bounds().size;
+    let area = Rect {
+        x: 0.,
+        y: 0.,
+        width: usable.width.as_f32(),
+        height: usable.height.as_f32(),
+    };
     let rect = if missing {
         window_place::centered(saved.rect, area, min, FRAME)
     } else {
