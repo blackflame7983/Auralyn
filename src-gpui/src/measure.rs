@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use auralyn_ui_model::measurement::{Action, Measurement, Quality, State};
+use auralyn_ui_model::measurement::{Action, Advice, Measurement, Quality, State};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,7 +12,7 @@ use gpui_kit::*;
 use crate::color;
 use crate::control::{Button, Checkbox};
 use crate::engine::Command;
-use crate::i18n::{core, keys, Lang};
+use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{note, with_hint, OnCommand};
 
 #[derive(Default)]
@@ -46,7 +46,8 @@ impl MeasurePanel {
             .map(|m| Command::Measure(Action::Cancel(m.take.clone())))
     }
 
-    pub fn render(&self, lang: Lang, send: OnCommand) -> impl IntoElement {
+    /// `venue` は「会場」のとき。薦める抑え方は「測定値で調整」だけが使うので、結果の文を替える。
+    pub fn render(&self, lang: Lang, venue: bool, send: OnCommand) -> impl IntoElement {
         let reading = self.reading.as_ref();
         let status = match reading {
             Some(m) => {
@@ -104,6 +105,16 @@ impl MeasurePanel {
                     )),
             )
             .child(div().text_sm().child(status))
+            .children(reading.and_then(Measurement::finding).map(|finding| {
+                let key = if venue {
+                    keys::MEASURE_FINDING_VENUE
+                } else {
+                    advice_key(finding.advice)
+                };
+                // 負の数は、ほかの dB の値と同じ記号（−）で書く。
+                let db = finding.level_db.to_string().replace('-', "−");
+                div().text_sm().child(core_with(lang, key, &[("db", &db)]))
+            }))
             .children(reading.into_iter().flat_map(|m| &m.quality).map(|&q| {
                 div()
                     .text_sm()
@@ -147,6 +158,15 @@ fn state_key(state: State) -> &'static str {
         State::Approved => keys::MEASURE_APPROVED,
         State::Invalid => keys::MEASURE_INVALID,
         State::Stale => keys::MEASURE_STALE,
+    }
+}
+
+fn advice_key(advice: Advice) -> &'static str {
+    match advice {
+        Advice::Light => keys::MEASURE_FINDING_LIGHT,
+        Advice::Medium => keys::MEASURE_FINDING_MEDIUM,
+        Advice::Strong => keys::MEASURE_FINDING_STRONG,
+        Advice::Strongest => keys::MEASURE_FINDING_STRONGEST,
     }
 }
 

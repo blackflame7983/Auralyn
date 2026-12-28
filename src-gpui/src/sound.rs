@@ -347,7 +347,11 @@ impl SoundPage {
                                                 .flex_col()
                                                 .gap_2()
                                                 .child(note(core(lang, means)))
-                                                .child(self.measure.render(lang, send.clone())),
+                                                .child(self.measure.render(
+                                                    lang,
+                                                    current.noise_mode == Some(NoiseMode::Venue),
+                                                    send.clone(),
+                                                )),
                                         ))
                                     },
                                 )
