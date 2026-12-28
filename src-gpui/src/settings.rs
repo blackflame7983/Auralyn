@@ -172,10 +172,9 @@ pub fn visuals(
             .checked(enabled)
             .accessibility_label(core(lang, keys::VISUALS_TITLE))
             .on_click(move |on, window, cx| on_toggle(*on, window, cx)),
-        div(),
+        note(core(lang, keys::VISUALS_NOTE)),
     )
     .icon(IconName::Sparkles)
-    .hint(lang, core(lang, keys::VISUALS_NOTE))
 }
 
 /// 音楽鑑賞で起動したときに、音声を自動で始めるか（はじめは OFF）。条件の補記は `ⓘ` に収める。

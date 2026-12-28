@@ -24,7 +24,7 @@ use crate::i18n::{core, core_with, keys, Lang};
 use crate::obs_changes::Changes;
 use crate::obs_link::{ObsLink, Order, Reply, Setup, SetupDone};
 use crate::obs_timing::TimingPanel;
-use crate::part::{card, note, paragraphs, with_hint};
+use crate::part::{card, note, with_hint};
 
 /// 画面からの OBS の命令の送り口（`MainView` が受けて描き直す）。
 pub type OnOrder = Rc<dyn Fn(Order, &mut App)>;
@@ -319,6 +319,10 @@ impl ObsPanel {
                 .flex()
                 .flex_col()
                 .gap_3()
+                // つなぐ前に OBS 側で要ること。つながったら用は済んでいる。
+                .when(state != State::Connected, |this| {
+                    this.child(note(core(lang, keys::OBS_SERVER)))
+                })
                 .child(
                     div()
                         .flex()
@@ -438,10 +442,7 @@ impl ObsPanel {
                 .child(note(core(lang, keys::OBS_NEEDS))),
         )
         .icon(IconName::Cast)
-        .hint(
-            lang,
-            paragraphs(lang, &[keys::OBS_SERVER, keys::OBS_PASSWORD_SCOPE]),
-        );
+        .hint(lang, core(lang, keys::OBS_PASSWORD_SCOPE));
         let changes = card(
             core(lang, keys::OBS_CHANGES_CARD),
             div(),

@@ -222,7 +222,6 @@ impl PresetsPanel {
                 ),
         )
         .icon(IconName::ListMusic)
-        .hint(lang, core(lang, keys::MUSIC_SOUND_HINT))
     }
 
     /// 音づくりの「プリセット」。`current` はかかっているプリセット、`status` は切り替えの様子と復旧（`ModesPanel`）。
@@ -270,6 +269,10 @@ impl PresetsPanel {
                             this.child(note(core(lang, keys::SETUPS_EMPTY)))
                         }),
                 )
+                // 切り替えると音が途切れることは、押す前に見えるようにする。
+                .when(!self.music && !shown.is_empty(), |this| {
+                    this.child(note(core(lang, keys::MODES_GAP)))
+                })
                 .child(self.render_save(lang, cx, send.clone()))
                 .child(
                     div()
@@ -313,17 +316,9 @@ impl PresetsPanel {
                 ),
         )
         .icon(IconName::Layers)
-        .hint(
-            lang,
-            core(
-                lang,
-                if self.music {
-                    keys::MUSIC_SOUND_HINT
-                } else {
-                    keys::MODES_HINT
-                },
-            ),
-        )
+        .when(!self.music, |this| {
+            this.hint(lang, core(lang, keys::MODES_HINT))
+        })
         // 適用・保存・読み込みの結果は、行を空けておかず見出しの下に出す（断ったときは注意の色）。
         .when_some(self.done.as_ref(), |this, done| {
             this.result(

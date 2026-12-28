@@ -146,7 +146,6 @@ impl PostMixPanel {
                 unread("post-unread", lang, self.read_failed.clone(), retry),
             )
             .icon(IconName::SlidersHorizontal)
-            .hint(lang, core(lang, keys::POST_SCOPE))
             .into_any_element();
         };
         let block = post.enable_block(mix_active == Some(true), audio_running);
@@ -178,6 +177,7 @@ impl PostMixPanel {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(note(core(lang, keys::POST_SCOPE)))
                 .child(
                     div()
                         .flex()
@@ -300,7 +300,6 @@ impl PostMixPanel {
                 ),
         )
         .icon(IconName::SlidersHorizontal)
-        .hint(lang, core(lang, keys::POST_SCOPE))
         // 畳んでいても、掛けているかは見出しの横で分かる。
         .summary(core(
             lang,

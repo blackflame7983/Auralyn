@@ -467,7 +467,6 @@ impl MixPanel {
                 ),
             )
             .icon(IconName::Music)
-            .hint(lang, core(lang, keys::MIX_LEAD))
             .into_any_element();
         };
         let chosen = self.chosen(cx);
@@ -528,6 +527,7 @@ impl MixPanel {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(note(core(lang, keys::MIX_LEAD)))
                 .when(output_ready == Some(false), |this| {
                     this.child(warning(core(lang, keys::MIX_NEED_OUTPUT).to_owned()))
                         .child(
@@ -737,7 +737,6 @@ impl MixPanel {
                 ),
         )
         .icon(IconName::Music)
-        .hint(lang, core(lang, keys::MIX_LEAD))
         .summary(summary)
         .fold(&self.fold, attention)
         .into_any_element()

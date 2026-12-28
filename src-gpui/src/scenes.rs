@@ -164,6 +164,7 @@ impl ScenePanel {
             .flex()
             .flex_col()
             .gap_2()
+            .child(note(core(lang, keys::SCENE_LEAD)))
             .child(choices(
                 "scene-strategy",
                 lang,
@@ -288,8 +289,6 @@ impl ScenePanel {
                 };
                 this.child(note(core(lang, key)))
             });
-        card(core(lang, keys::SCENE_TITLE), div(), body)
-            .icon(IconName::Layers)
-            .hint(lang, core(lang, keys::SCENE_LEAD))
+        card(core(lang, keys::SCENE_TITLE), div(), body).icon(IconName::Layers)
     }
 }

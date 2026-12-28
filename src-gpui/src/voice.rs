@@ -20,7 +20,7 @@ use crate::color;
 use crate::control::{Button, Checkbox, Select, Switch};
 use crate::engine::{Command, Listen};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, paragraphs, pulse, save_as, shift, with_hint, OnCommand};
+use crate::part::{card, note, pulse, save_as, shift, with_hint, OnCommand};
 
 type Names = SelectState<Vec<SharedString>>;
 
@@ -201,6 +201,7 @@ impl VoicePanel {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(note(core(lang, keys::VOICE_LEAD)))
                 .when(!running, |this| {
                     this.child(note(core(lang, keys::VOICE_NEEDS_AUDIO)))
                 })
@@ -314,10 +315,7 @@ impl VoicePanel {
                 ),
         )
         .icon(IconName::Headphones)
-        .hint(
-            lang,
-            paragraphs(lang, &[keys::VOICE_LEAD, keys::VOICE_SCOPE]),
-        )
+        .hint(lang, core(lang, keys::VOICE_SCOPE))
     }
 
     fn render_listen(
