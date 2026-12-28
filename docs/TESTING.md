@@ -108,7 +108,7 @@ cargo test --locked --lib audio::post_mix::life_tests
 実アプリ（実 sidecar）で確かめる手順（自動にしていない。必要なときだけ手で行い、結果を PR に記録する）：
 
 1. アプリを起動して音声を開始する。`Get-Process AuralynHost,audio_engine` で、sidecar が1つ動いていることを確かめる。
-2. 通常の終了（トレイの「終了」）の後、`Get-Process audio_engine` が空になることを確かめる。
+2. 通常の終了（トレイの「Auralyn を終了」）の後、`Get-Process audio_engine` が空になることを確かめる。
 3. もう一度起動して音声を開始し、`Stop-Process -Name AuralynHost -Force` で親だけを強制終了する。数秒以内に `audio_engine` が残らないことを確かめる。
 4. 更新・アンインストールが子の残りで妨げられた場合は、Windows を再起動してから再試行する（J-15）。
 

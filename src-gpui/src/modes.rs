@@ -176,14 +176,8 @@ fn protect(modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
     );
     let usable = modes.can_protect();
     let button = Button::new("mode-protect")
-        .label(core(
-            lang,
-            if armed {
-                keys::MODES_PROTECTING
-            } else {
-                keys::MODES_PROTECT
-            },
-        ))
+        // 名前は固定し、状態は選択の見た目・錠の絵・読み上げ・下の行で示す（DESIGN 3.1）。
+        .label(core(lang, keys::MODES_PROTECT))
         .icon(if armed {
             IconName::Lock
         } else {
@@ -192,17 +186,23 @@ fn protect(modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
         .outline()
         .w_full()
         .selected(armed)
+        .toggled(armed)
         .disabled(!usable)
         .tooltip(hint)
         .on_click(move |_, _, cx| send(Command::Modes(ModeAction::Protect(!armed)), cx));
     // 押せないときはフォーカスが届かずツールチップも読めないので、理由を文で残す。
+    let below = if armed {
+        Some(core(lang, keys::MODES_PROTECTING))
+    } else {
+        (!usable).then_some(hint)
+    };
     div()
         .flex()
         .flex_col()
         .gap_1()
         .child(button)
-        .when(!usable, |this| {
-            this.child(div().text_xs().text_color(color::muted()).child(hint))
+        .when_some(below, |this, text| {
+            this.child(div().text_xs().text_color(color::muted()).child(text))
         })
 }
 

@@ -56,7 +56,7 @@ impl Launch {
         let (lang, root) = (self.lang, self.root.clone());
         let view = cx.new(|cx| view::MainView::new(engine, lang, root, window, cx));
         view::MainView::handle_keys(&view, cx);
-        // 保存は終わり方（トレイの「終了」・窓を閉じる・Windows のサインアウトやシャットダウン）によらず、終了の直前に1回だけ行う。
+        // 保存は終わり方（トレイの「Auralyn を終了」・窓を閉じる・Windows のサインアウトやシャットダウン）によらず、終了の直前に1回だけ行う。
         // 窓を閉じるとこの画面は先に破棄されるので、アプリ側が画面を持つ。
         let saved = view.clone();
         App::on_app_quit(cx, move |cx| {
