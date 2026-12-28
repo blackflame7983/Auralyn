@@ -757,6 +757,7 @@
   "home.levelLow": "小さめ",
   "home.levelOk": "適正",
   "home.levelHigh": "大きすぎ",
+  "home.levelHighFix": "大きすぎ：「{volume}」を下げてください。急な大きな音だけが気になるときは、押すと「{peak}」を開けます。",
   "home.peakLabel": "ピーク",
   "home.outputPeak": "出力のピーク",
   "home.outputPeakStopped": "出力のピーク（音声停止中）",

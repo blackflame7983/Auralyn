@@ -345,6 +345,7 @@ pub mod keys {
     pub const OUTPUT_PEAK: &str = "home.outputPeak";
     pub const OUTPUT_PEAK_STOPPED: &str = "home.outputPeakStopped";
     pub const LEVEL_HIGH: &str = "home.levelHigh";
+    pub const LEVEL_HIGH_FIX: &str = "home.levelHighFix";
     pub const LEVEL_LOW: &str = "home.levelLow";
     pub const LEVEL_OK: &str = "home.levelOk";
     pub const COMPARE: &str = "header.compare";
@@ -1069,7 +1070,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1055] = [
+    pub static ALL: [&str; 1056] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1565,6 +1566,7 @@ pub mod keys {
         OUTPUT_PEAK,
         OUTPUT_PEAK_STOPPED,
         LEVEL_HIGH,
+        LEVEL_HIGH_FIX,
         LEVEL_LOW,
         LEVEL_OK,
         COMPARE,

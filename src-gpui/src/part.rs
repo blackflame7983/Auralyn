@@ -1413,6 +1413,11 @@ impl Level {
         });
     }
 
+    /// 値のボタンへフォーカスを移す（隣の押せる部品が、押す前に消えるとき）。
+    pub fn focus_value(&self, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
+    }
+
     /// 1行の形。`named` は読み上げの名前、`show` は値の書き方（`percent`・`whole`・`tenth`）。
     pub fn row(
         &self,

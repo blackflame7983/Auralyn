@@ -239,6 +239,8 @@ pub struct MainView {
     /// 音楽鑑賞で「再生元の音量」（VST 前の入力音量）を畳んでおく開閉状態。
     input_gain_fold: crate::part::Fold,
     output_gain: crate::part::Level,
+    /// 「大きすぎ」の札のフォーカス（`keep_output_focus`）。
+    too_loud_focus: FocusHandle,
     /// 表示言語を保存するフォルダ。
     config_dir: PathBuf,
     /// 音楽鑑賞の非同期環境観測ワーカー（UI スレッドをブロックしない）。
@@ -692,6 +694,7 @@ impl MainView {
             input_gain,
             input_gain_fold,
             output_gain,
+            too_loud_focus: cx.focus_handle().tab_stop(true),
             candidates: Vec::new(),
             recent: crate::recent_file::load(&config_dir),
             resort: false,
@@ -2176,11 +2179,17 @@ impl MainView {
                 None,
             ),
             crate::part::stack()
-                .child(self.vst.render_scan(lang, send.clone()))
-                .child(
-                    self.scan_folders
-                        .render(lang, false, self.vst.scanning(), send.clone()),
+                .children(
+                    self.vst
+                        .render_reload_missing(lang, send.clone())
+                        .map(|body| crate::part::panel().child(body)),
                 )
+                .child(self.scan_folders.render(
+                    lang,
+                    Some(self.vst.render_refresh(lang, send.clone())),
+                    self.vst.scanning(),
+                    send.clone(),
+                ))
                 .children(self.vst.render_failures(lang, send)),
         )
         .into_any_element()
@@ -2559,7 +2568,7 @@ impl MainView {
                 crate::part::stack()
                     .child(
                         self.scan_folders
-                            .render(lang, true, self.vst.scanning(), send.clone()),
+                            .render(lang, None, self.vst.scanning(), send.clone()),
                     )
                     .child(settings::plugins(lang, true, self.cleared.as_ref(), send)),
             )
@@ -3653,6 +3662,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_output_focus(window, cx);
         let started = self.frame_stats.is_some().then(Instant::now);
         // スライダー（`part::Level` の行）はどれも、この描画の中で描く（画面の Entity はこれだけで、使い回し（`cached`）もしない）。
         crate::part::begin_pass(window, cx);

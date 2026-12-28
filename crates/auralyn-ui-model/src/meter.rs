@@ -208,6 +208,12 @@ pub fn output_restore(muted: bool, volume_zero: bool) -> Option<OutputRestore> {
     }
 }
 
+/// 「大きすぎ」の札を、「大きな音を抑える」への入口にするか。`peak_on` は、その処理が ON か（読めていなければ `None`）。
+/// ON なら残る対処は札のすぐ下の出力音量なので、入口を出さない。読めていない間も、OFF と決めつけない。
+pub fn offers_peak_control(tag: Option<OutputTag>, peak_on: Option<bool>) -> bool {
+    tag == Some(OutputTag::Verdict(Verdict::High)) && peak_on == Some(false)
+}
+
 /// 保持が切れたピークを `elapsed` 秒ぶん下げる。目盛りの下端より下は 0 にする。
 fn release(peak: f32, elapsed: f32) -> f32 {
     let db = to_dbfs(peak) - PEAK_RELEASE_DB_PER_SEC * elapsed;
@@ -481,6 +487,22 @@ mod tests {
             Some(OutputTag::Verdict(Verdict::High))
         );
         assert_eq!(output_tag(false, false, &Meter::stopped(now)), None);
+    }
+
+    #[test]
+    fn peak_control_is_offered_only_when_too_loud_and_known_to_be_off() {
+        let high = Some(OutputTag::Verdict(Verdict::High));
+        assert!(offers_peak_control(high, Some(false)));
+        assert!(!offers_peak_control(high, Some(true)));
+        assert!(!offers_peak_control(high, None));
+        for tag in [
+            None,
+            Some(OutputTag::Muted),
+            Some(OutputTag::Verdict(Verdict::Ok)),
+            Some(OutputTag::Verdict(Verdict::Low)),
+        ] {
+            assert!(!offers_peak_control(tag, Some(false)), "{tag:?}");
+        }
     }
 
     #[test]

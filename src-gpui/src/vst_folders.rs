@@ -142,8 +142,16 @@ impl ScanFolders {
             })
     }
 
-    /// `busy` はスキャン中（変えられない）。音楽鑑賞では畳まずに開いておき、Windows の選択画面からも足せる。
-    pub fn render(&self, lang: Lang, music: bool, busy: bool, send: OnCommand) -> impl IntoElement {
+    /// `busy` はスキャン中（変えられない）。`refresh` は見出しの行に置く「探し直す」（声の VST のページ）。
+    /// 音楽鑑賞では「探し直す」が左の列にあるので渡さず（`None`）、畳まずに開いておき、Windows の選択画面からも足せる。
+    pub fn render(
+        &self,
+        lang: Lang,
+        refresh: Option<Button>,
+        busy: bool,
+        send: OnCommand,
+    ) -> impl IntoElement {
+        let music = refresh.is_none();
         let folders = self.store.folders.borrow();
         let has_issue = folders.list.iter().any(|path| self.issue(path).is_some());
         let count = STANDARD.len() + folders.list.len();
@@ -153,13 +161,15 @@ impl ScanFolders {
         )
         .icon(IconName::FolderSearch)
         .hint(lang, core(lang, keys::SCAN_FOLDERS_HINT))
-        .summary(core_with(
-            lang,
-            keys::SCAN_FOLDER_COUNT,
-            &[("count", &count)],
-        ))
-        .when(!music, |card| {
-            card.fold(&self.fold, false).open_by_default(has_issue)
+        .summary(if busy && !music {
+            core(lang, keys::VST_SCANNING).to_string()
+        } else {
+            core_with(lang, keys::SCAN_FOLDER_COUNT, &[("count", &count)])
+        })
+        .when_some(refresh, |card, refresh| {
+            card.trailing(refresh)
+                .fold(&self.fold, false)
+                .open_by_default(has_issue)
         })
     }
 

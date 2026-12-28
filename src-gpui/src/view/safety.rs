@@ -142,11 +142,25 @@ impl MainView {
             })
     }
 
+    /// 「大きすぎ」を、「大きな音を抑える」を開く札にするか。状態の読み直しに失敗している間は、前に読めた OFF で決めない。
+    fn offers_peak(&self, cx: &App) -> bool {
+        let tag = meter::output_tag(self.muted, self.output_gain.value(cx) == 0.0, &self.output);
+        meter::offers_peak_control(tag, self.sound.peak_reading())
+    }
+
+    /// 音が下がって札が消えるとき、札にあったフォーカスを、すぐ下の出力音量へ渡す（次の Tab が先頭から始まらないように）。
+    pub(super) fn keep_output_focus(&self, window: &mut Window, cx: &mut App) {
+        if self.too_loud_focus.is_focused(window) && !self.offers_peak(cx) {
+            self.output_gain.focus_value(window, cx);
+        }
+    }
+
     fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let stopped = self.output.state() == MeterState::Stopped;
         let volume_zero = self.output_gain.value(cx) == 0.0;
         let tag = meter::output_tag(self.muted, volume_zero, &self.output);
+        let offers_peak = self.offers_peak(cx);
         // 札の字と、ツールチップ・読み上げの文。札の字は読み上げの文に含める。
         let restore = meter::output_restore(self.muted, volume_zero).map(|restore| {
             let (label, hint) = match restore {
@@ -163,7 +177,8 @@ impl MainView {
                     .flex_wrap()
                     .items_center()
                     .gap_x_2()
-                    .min_h(px(22.))
+                    // 押せる札（`alert_pill`）の高さ。音の大きさで札と一言が替わっても、下の行を動かさない。
+                    .min_h(px(26.))
                     .child(heading(core(lang, keys::OUTPUT_HEADING)))
                     .map(|this| match tag {
                         // 押すと音を戻す入口。1回で変えるのはミュートか音量の片方だけ。
@@ -201,6 +216,33 @@ impl MainView {
                                     .ml_auto(),
                                 )
                             })
+                        }
+                        // 押すと「大きな音を抑える」を開く。札の字が見出しの一言を兼ね、行の並びは変えない。
+                        Some(OutputTag::Verdict(_)) if offers_peak => {
+                            let hint = core_with(
+                                lang,
+                                keys::LEVEL_HIGH_FIX,
+                                &[
+                                    ("volume", &core(lang, keys::OUTPUT_VOLUME)),
+                                    ("peak", &core(lang, keys::PEAK_TITLE)),
+                                ],
+                            );
+                            this.child(
+                                crate::part::alert_pill(
+                                    "output-too-loud",
+                                    core(lang, keys::LEVEL_HIGH),
+                                )
+                                .track_focus(&self.too_loud_focus)
+                                .aria_label(hint.clone())
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(hint.clone()).build(window, cx)
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_sound_part(Part::Peak);
+                                    cx.notify();
+                                }))
+                                .ml_auto(),
+                            )
                         }
                         Some(OutputTag::Verdict(verdict)) => {
                             let (text, dot) = match verdict {

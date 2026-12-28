@@ -631,7 +631,19 @@ impl VstPage {
             })
     }
 
-    /// 候補を探し直す・その様子・読めていない VST を読み直す（声は VST のページの右の先頭、音楽鑑賞はプラグイン管理の先頭）。
+    /// 候補を探し直すボタン。声では「探すフォルダー」の見出しの行、音楽鑑賞ではプラグイン管理の先頭に置く。
+    pub fn render_refresh(&self, lang: Lang, send: OnCommand) -> Button {
+        let scanning = self.scanning();
+        Button::new("vst-refresh")
+            .label(core(lang, keys::VST_REFRESH))
+            .outline()
+            .small()
+            .loading(scanning)
+            .disabled(scanning)
+            .on_click(move |_, _, cx| send(Command::ScanPlugins, cx))
+    }
+
+    /// 音楽鑑賞のプラグイン管理の先頭：候補を探し直す・その様子・読めていない VST の読み直し。
     pub fn render_scan(&self, lang: Lang, send: OnCommand) -> Div {
         let scanning = self.scanning();
         crate::part::panel()
@@ -641,37 +653,31 @@ impl VstPage {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child({
-                        let send = send.clone();
-                        Button::new("vst-refresh")
-                            .label(core(lang, keys::VST_REFRESH))
-                            .outline()
-                            .small()
-                            .loading(scanning)
-                            .disabled(scanning)
-                            .on_click(move |_, _, cx| send(Command::ScanPlugins, cx))
-                    })
+                    .child(self.render_refresh(lang, send.clone()))
                     .when(scanning, |this| {
                         this.child(note(core(lang, keys::VST_SCANNING)))
                     }),
             )
-            .when(self.rack.slots().iter().any(|slot| !slot.loaded), |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_1p5()
-                        .child(
-                            Button::new("vst-reload-missing")
-                                .label(core(lang, keys::VST_RELOAD_MISSING))
-                                .outline()
-                                .small()
-                                .on_click(move |_, _, cx| send(Command::ReloadMissing, cx)),
-                        )
-                        .child(note(core(lang, keys::VST_RELOAD_MISSING_HINT))),
+            .children(self.render_reload_missing(lang, send))
+    }
+
+    /// 読めていない VST の読み直し。読めていない VST が無ければ出さない。
+    pub fn render_reload_missing(&self, lang: Lang, send: OnCommand) -> Option<Div> {
+        self.rack.slots().iter().any(|slot| !slot.loaded).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_1p5()
+                .child(
+                    Button::new("vst-reload-missing")
+                        .label(core(lang, keys::VST_RELOAD_MISSING))
+                        .outline()
+                        .small()
+                        .on_click(move |_, _, cx| send(Command::ReloadMissing, cx)),
                 )
-            })
+                .child(note(core(lang, keys::VST_RELOAD_MISSING_HINT)))
+        })
     }
 
     /// 探し終えたあとの次の1手（音楽鑑賞のプラグイン管理）。`found` は見つかった候補の数、

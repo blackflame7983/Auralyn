@@ -196,6 +196,11 @@ impl SoundPage {
         ]
     }
 
+    /// 大きな音を抑えるの、いま読めている ON/OFF。読み直しに失敗している間は `None`（`stages_on` は前の値を残す）。
+    pub fn peak_reading(&self) -> Option<bool> {
+        self.peak.reading().map(|peak| peak.enabled)
+    }
+
     /// ノイズ低減と声を守るが ON か（エンジンが話している間に抑制を弱める条件の設定の側、`chain::guard`）。
     pub fn guards_voice(&self) -> bool {
         self.current

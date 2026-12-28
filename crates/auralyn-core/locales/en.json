@@ -754,6 +754,7 @@
   "home.levelLow": "A bit low",
   "home.levelOk": "In range",
   "home.levelHigh": "Too loud",
+  "home.levelHighFix": "Too loud: turn down “{volume}”. If only sudden loud sounds are the problem, select this to open “{peak}”.",
   "home.peakLabel": "Peak",
   "home.outputPeak": "Output peak",
   "home.outputPeakStopped": "Output peak (audio stopped)",
