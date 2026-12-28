@@ -412,14 +412,25 @@ impl ObsPanel {
                     this.child(note(core(lang, keys::OBS_EDIT_HINT)))
                 })
                 .when_some(self.unavailable.as_ref(), |this, message| {
-                    this.child(note(format!("{} {message}", core(lang, keys::OBS_FAILED))))
+                    this.child(crate::part::failed(
+                        "obs-unavailable",
+                        lang,
+                        core(lang, keys::OBS_FAILED),
+                        Some(message),
+                    ))
                 })
                 .when_some(self.error.as_ref(), |this, (connect, message)| {
-                    this.child(note(if *connect {
-                        format!("{} {message}", core(lang, keys::OBS_FAILED))
+                    let key = if *connect {
+                        keys::OBS_FAILED
                     } else {
-                        message.clone()
-                    }))
+                        keys::ACTION_FAILED
+                    };
+                    this.child(crate::part::failed(
+                        "obs-failed",
+                        lang,
+                        core(lang, key),
+                        Some(message),
+                    ))
                 })
                 .when(state == State::Connected, |this| {
                     this.child(self.render_reach(lang, on.clone()))
@@ -519,11 +530,12 @@ impl ObsPanel {
                 this.child(div().text_sm().child(verdict))
             })
             .when_some(self.reach_error.as_ref(), |this, message| {
-                this.child(note(format!(
-                    "{} {}",
+                this.child(crate::part::failed(
+                    "obs-reach-failed",
+                    lang,
                     core(lang, keys::OBS_REACH_FAILED),
-                    crate::obs_text::original(lang, message)
-                )))
+                    Some(message),
+                ))
             })
     }
 }

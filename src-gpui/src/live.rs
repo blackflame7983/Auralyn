@@ -15,7 +15,6 @@ use gpui_kit::component::{Disableable as _, IndexPath};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::color;
 use crate::control::{Button, Checkbox, Select};
 use crate::engine::Command;
 use crate::i18n::{core, keys, Lang};
@@ -261,6 +260,11 @@ impl LivePanel {
                 .small()
                 .on_click(move |_, _, cx| send(Command::LiveOutput(None), cx))
         };
+        let leftover = self
+            .live
+            .as_ref()
+            .filter(|live| live.verdict() != Verdict::Failed)
+            .and_then(|live| live.error.clone());
         Card::new(
             core(lang, keys::LIVE_TITLE),
             div()
@@ -278,22 +282,25 @@ impl LivePanel {
                         Verdict::Inactive => (keys::LIVE_INACTIVE, false),
                         Verdict::Failed => (keys::LIVE_FAILED, true),
                     };
-                    this.child(
-                        div()
-                            .text_sm()
-                            .when(warn, |this| this.text_color(color::warning()))
-                            .child(core(lang, text)),
-                    )
+                    this.child(if warn {
+                        let raw = self.live.as_ref().and_then(|l| l.error.as_deref());
+                        crate::part::failed("live-stopped", lang, core(lang, text), raw)
+                    } else {
+                        div().text_sm().child(core(lang, text))
+                    })
                 })
                 .children(
                     [
-                        self.failed.clone(),
-                        self.save_failed.clone(),
-                        self.live.as_ref().and_then(|l| l.error.clone()),
+                        ("live-read-failed", keys::FAILED_READ, &self.failed),
+                        ("live-save-failed", keys::ACTION_FAILED, &self.save_failed),
+                        // 分けていない（`Off`）ときに残った理由。失敗のときは上の1行が持つ。
+                        ("live-error", keys::FAILED_READ, &leftover),
                     ]
                     .into_iter()
-                    .flatten()
-                    .map(|message| div().text_sm().text_color(color::warning()).child(message)),
+                    .filter_map(|(id, key, raw)| {
+                        let raw = raw.as_deref()?;
+                        Some(crate::part::failed(id, lang, core(lang, key), Some(raw)))
+                    }),
                 )
                 .when_some(draft, |this, draft| {
                     let monitor_muted = draft.monitor_muted;

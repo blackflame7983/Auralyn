@@ -550,13 +550,15 @@ impl MixPanel {
                 })
                 .children(
                     [
-                        self.failed.clone(),
-                        mix.error.clone(),
-                        self.apps_failed.clone(),
+                        ("mix-failed", keys::ACTION_FAILED, &self.failed),
+                        ("mix-saved-failed", keys::FAILED_MIX_SAVED, &mix.error),
+                        ("mix-apps-failed", keys::FAILED_APPS, &self.apps_failed),
                     ]
                     .into_iter()
-                    .flatten()
-                    .map(warning),
+                    .filter_map(|(id, key, raw)| {
+                        let raw = raw.as_deref()?;
+                        Some(crate::part::failed(id, lang, core(lang, key), Some(raw)))
+                    }),
                 )
                 // 保存が読めない・書き換えられたときは、読み直すまで変えられない。
                 .when(mix.error.is_some(), |this| {

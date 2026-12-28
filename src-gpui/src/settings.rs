@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 
 use auralyn_ui_model::docs::{self, Guide, Term, Trouble};
 use auralyn_ui_model::settings::Section;
+use auralyn_ui_model::start_failure::StartFailure;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
@@ -203,15 +204,10 @@ fn status(lang: Lang, name: &'static str, error: Option<&str>) -> impl IntoEleme
         .gap_3()
         .text_sm()
         .child(div().flex_none().child(core(lang, name)))
-        .child(
-            div()
-                .min_w_0()
-                .when(error.is_some(), |this| this.text_color(color::warning()))
-                .child(match error {
-                    Some(error) => format!("{}: {error}", core(lang, keys::UNAVAILABLE)),
-                    None => core(lang, keys::READY).to_owned(),
-                }),
-        )
+        .child(match error {
+            Some(raw) => crate::part::failed(name, lang, core(lang, keys::UNAVAILABLE), Some(raw)),
+            None => div().min_w_0().child(core(lang, keys::READY)),
+        })
 }
 
 /// 画面の中のキー（#985）。変えられないので一覧だけ。
@@ -576,11 +572,12 @@ pub fn buffer_trial(
             ..
         } => {
             if let TrialPhase::CommitFailed { message, .. } = panel.phase {
-                box_el = box_el.child(note(core_with(
+                box_el = box_el.child(crate::part::failed(
+                    "music-trial-commit-failed",
                     lang,
-                    keys::MUSIC_TRIAL_COMMIT_FAILED,
-                    &[("reason", message)],
-                )));
+                    core(lang, keys::MUSIC_TRIAL_COMMIT_FAILED),
+                    Some(message),
+                ));
             }
             let verdict_key = match verdict {
                 TrialVerdict::Improved => keys::MUSIC_TRIAL_VERDICT_IMPROVED,
@@ -678,11 +675,12 @@ pub fn buffer_trial(
         }
         TrialPhase::RollbackFailed { message, .. } => {
             box_el = box_el
-                .child(note(core_with(
+                .child(crate::part::failed(
+                    "music-trial-rollback-failed",
                     lang,
-                    keys::MUSIC_TRIAL_ROLLBACK_FAILED,
-                    &[("reason", message)],
-                )))
+                    core(lang, keys::MUSIC_TRIAL_ROLLBACK_FAILED),
+                    Some(message),
+                ))
                 .child(
                     div().flex().flex_wrap().gap_1p5().child(
                         Button::new("music-trial-retry-rollback")
@@ -696,12 +694,18 @@ pub fn buffer_trial(
                 );
         }
         TrialPhase::StartFailed { message } => {
+            let cause = StartFailure::of(message);
             box_el = box_el
-                .child(note(core_with(
+                .child(crate::part::failed(
+                    "music-trial-failed",
                     lang,
-                    keys::MUSIC_TRIAL_FAILED,
-                    &[("reason", message)],
-                )))
+                    core(lang, keys::MUSIC_TRIAL_FAILED),
+                    Some(message),
+                ))
+                // 見分けられた原因だけ、直し方を添える。
+                .when(cause != StartFailure::Other, |this| {
+                    this.child(note(core(lang, crate::view::start_failure(cause))))
+                })
                 .child(
                     div().flex().flex_wrap().gap_1p5().child(
                         Button::new("music-trial-failed-dismiss")
@@ -854,11 +858,14 @@ pub fn plugins(
                         }),
                 ),
             )
-            .when_some(cleared, |this, done| {
-                this.child(note(match done {
-                    Ok(()) => core(lang, keys::EXCL_DONE).to_owned(),
-                    Err(e) => format!("{} {e}", core(lang, keys::EXCL_FAILED)),
-                }))
+            .when_some(cleared, |this, done| match done {
+                Ok(()) => this.child(note(core(lang, keys::EXCL_DONE))),
+                Err(raw) => this.child(crate::part::failed(
+                    "exclusions-failed",
+                    lang,
+                    core(lang, keys::EXCL_FAILED),
+                    Some(raw),
+                )),
             }),
     )
     .icon(IconName::Puzzle)

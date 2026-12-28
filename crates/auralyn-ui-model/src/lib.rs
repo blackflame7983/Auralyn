@@ -36,6 +36,7 @@ pub mod setup;
 pub mod shortcuts;
 pub mod slider;
 pub mod sound;
+pub mod start_failure;
 pub mod typed;
 pub mod unread;
 pub mod voice_check;

@@ -43,6 +43,7 @@ pub struct Card {
     hint: Option<(Lang, SharedString)>,
     summary: Option<SharedString>,
     result: Option<(SharedString, bool)>,
+    result_raw: Option<(Lang, String)>,
     trailing: Option<AnyElement>,
     fold: Option<Fold>,
     /// 畳ませない間の開閉。見出しがそのフォーカスの行き先を受け継ぐ（`Fold::focus_head`）。
@@ -346,6 +347,7 @@ impl Card {
             hint: None,
             summary: None,
             result: None,
+            result_raw: None,
             trailing: None,
             fold: None,
             held: None,
@@ -389,6 +391,12 @@ impl Card {
     /// `warning`（断った理由・失敗）は注意の色にする。
     pub fn result(mut self, text: impl Into<SharedString>, warning: bool) -> Self {
         self.result = Some((text.into(), warning));
+        self
+    }
+
+    /// 結果の文の後ろの ⓘ に置く原文（`failed` と同じ扱い）。
+    pub fn result_raw(mut self, lang: Lang, raw: impl Into<String>) -> Self {
+        self.result_raw = Some((lang, raw.into()));
         self
     }
 
@@ -497,15 +505,26 @@ impl RenderOnce for Card {
             .into_any_element(),
             _ => header.into_any_element(),
         };
+        let raw = self.result_raw;
         let result = self.result.map(|(text, warning)| {
             div()
+                .flex()
+                .items_center()
+                .gap_1()
                 .text_sm()
                 .text_color(if warning {
                     color::warning()
                 } else {
                     color::muted()
                 })
-                .child(text)
+                .child(div().min_w_0().child(text))
+                .when_some(raw, |this, (lang, raw)| {
+                    this.child(div().flex_none().child(hint(
+                        format!("{title}-result"),
+                        lang,
+                        crate::obs_text::original(lang, &raw),
+                    )))
+                })
         });
         panel()
             // 結果は開閉の行の外に置き（押しても畳まない）、畳んでいる間も見出しの下に出す。
@@ -557,6 +576,15 @@ pub fn hint(
     lang: Lang,
     text: impl Into<SharedString>,
 ) -> impl IntoElement {
+    named_hint(id, core(lang, keys::HELP_MORE), text)
+}
+
+/// 読み上げの名前を指定した ⓘ（同じ画面に並ぶ失敗を、名前で区別する）。
+fn named_hint(
+    id: impl Into<SharedString>,
+    name: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+) -> impl IntoElement {
     let id = id.into();
     let text = text.into();
     Popover::new(id.clone())
@@ -565,9 +593,18 @@ pub fn hint(
                 .ghost()
                 .xsmall()
                 .icon(IconName::Info)
-                .accessibility_label(core(lang, keys::HELP_MORE)),
+                .accessibility_label(name),
         )
-        .child(div().max_w(px(HINT_WIDTH)).text_sm().child(text))
+        .child(
+            // 文字列だけでは読み上げの節にならない。
+            div()
+                .id(SharedString::from(format!("{id}-body")))
+                .role(Role::Note)
+                .aria_label(text.clone())
+                .max_w(px(HINT_WIDTH))
+                .text_sm()
+                .child(text),
+        )
 }
 
 /// ページの題名（文字の4段の一番上、20px）。区画の見出し（`Card`）より1段上の見出しにする。
@@ -767,21 +804,47 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
-/// 状態をまだ一度も読めていないカードの中身。読み込み中と、読めなかった（理由と読み直しのボタン）を分ける。
-pub fn unread(id: &'static str, lang: Lang, failed: Option<String>, retry: Button) -> Div {
+/// 失敗の1行。本文は表示言語の決まった文にし、`raw`（エンジンや OS の原文。訳さない）は ⓘ の奥に置く（#833）。
+/// 原文を本文へつなげると、英語の表示でも日本語が出る。読み上げにも本文だけを載せる。
+pub fn failed(
+    id: impl Into<SharedString>,
+    lang: Lang,
+    text: impl Into<SharedString>,
+    raw: Option<&str>,
+) -> Div {
+    let id = id.into();
+    let text = text.into();
+    let more = format!("{}: {text}", core(lang, keys::HELP_MORE));
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_sm()
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-text")))
+                .role(Role::Status)
+                .aria_label(text.clone())
+                .min_w_0()
+                .text_color(color::warning())
+                .child(text),
+        )
+        .when_some(raw.filter(|raw| !raw.is_empty()), |this, raw| {
+            this.child(div().flex_none().child(named_hint(
+                id,
+                more,
+                crate::obs_text::original(lang, raw),
+            )))
+        })
+}
+
+/// 状態をまだ一度も読めていないカードの中身。読み込み中と、読めなかった（原文と読み直しのボタン）を分ける。
+pub fn unread(id: &'static str, lang: Lang, error: Option<String>, retry: Button) -> Div {
     let body = div().flex().flex_col().items_start().gap_2();
-    match Unread::of(failed) {
+    match Unread::of(error) {
         Unread::Loading => body.child(loading(id, lang)),
-        Unread::Failed(message) => body
-            .child(
-                div()
-                    .id((id, 1usize))
-                    .role(Role::Status)
-                    .aria_label(message.clone())
-                    .text_sm()
-                    .text_color(color::warning())
-                    .child(message),
-            )
+        Unread::Failed(raw) => body
+            .child(failed(id, lang, core(lang, keys::FAILED_READ), Some(&raw)))
             .child(retry),
     }
 }

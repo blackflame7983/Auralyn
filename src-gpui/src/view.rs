@@ -85,6 +85,7 @@ use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as Session
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
+use auralyn_ui_model::start_failure::StartFailure;
 
 mod safety;
 
@@ -114,6 +115,24 @@ struct Message {
     connect: bool,
     allow_missing: bool,
     recovery: Option<Recovery>,
+}
+
+/// 開始に失敗した原因の1文（原因と、次にすること）。
+pub(crate) fn start_failure(cause: StartFailure) -> &'static str {
+    match cause {
+        StartFailure::NotFound => keys::START_NOT_FOUND,
+        StartFailure::CannotOpen => keys::START_CANNOT_OPEN,
+        StartFailure::Unsupported => keys::START_UNSUPPORTED,
+        StartFailure::AsioFormat => keys::START_ASIO_FORMAT,
+        StartFailure::AppRoute => keys::START_APP_ROUTE,
+        StartFailure::Denied => keys::START_DENIED,
+        StartFailure::NoInput => keys::START_NO_INPUT,
+        StartFailure::App => keys::START_APP,
+        StartFailure::EngineSilent => keys::START_ENGINE_SILENT,
+        StartFailure::EngineStuck => keys::START_ENGINE_STUCK,
+        StartFailure::Locked => keys::MODES_LOCKED,
+        StartFailure::Other => keys::START_OTHER,
+    }
 }
 
 /// お知らせに添える立て直しの操作。
@@ -561,25 +580,22 @@ impl MainView {
             }
         }
         let message = match &desktop.shortcuts_error {
-            Some(error) => Some(format!(
-                "{}: {error}",
-                core(lang, keys::SHORTCUTS_UNREADABLE)
+            Some(error) => Some((
+                keys::SHORTCUTS_UNREADABLE,
+                Some(crate::obs_text::original(lang, error)),
             )),
             None => desktop.shortcut_failed().then(|| {
-                core(
-                    lang,
-                    if music {
-                        keys::HOTKEY_FAILED_MUSIC
-                    } else {
-                        keys::HOTKEY_FAILED
-                    },
-                )
-                .to_owned()
+                let key = if music {
+                    keys::HOTKEY_FAILED_MUSIC
+                } else {
+                    keys::HOTKEY_FAILED
+                };
+                (key, None)
             }),
         }
-        .map(|text| Message {
-            text,
-            detail: None,
+        .map(|(key, detail)| Message {
+            text: core(lang, key).to_owned(),
+            detail,
             connect: false,
             allow_missing: false,
             recovery: None,
@@ -1063,17 +1079,21 @@ impl MainView {
                         SessionEvent::StartFailed
                     });
                 }
-                let failed =
-                    |reason: &str| format!("{} {reason}", core(self.lang, keys::WORKSPACE_FAILED));
                 let text = match failure {
-                    SwitchFailure::Busy => failed(core(self.lang, keys::WORKSPACE_FAILED_BUSY)),
+                    SwitchFailure::Busy => format!(
+                        "{} {}",
+                        core(self.lang, keys::WORKSPACE_FAILED),
+                        core(self.lang, keys::WORKSPACE_FAILED_BUSY)
+                    ),
                     SwitchFailure::StopFailed => {
                         core(self.lang, keys::WORKSPACE_FAILED_STOP).to_owned()
                     }
                     SwitchFailure::PurposeMismatch => {
                         core(self.lang, keys::WORKSPACE_PURPOSE_MISMATCH).to_owned()
                     }
-                    SwitchFailure::Detail(detail) => failed(&detail),
+                    SwitchFailure::Detail(raw) => {
+                        return self.say_failed(core(self.lang, keys::WORKSPACE_FAILED), &raw)
+                    }
                 };
                 self.say(text);
             }
@@ -1227,7 +1247,7 @@ impl MainView {
                 self.audio_stopped();
                 self.message = Some(Message {
                     text: core(self.lang, keys::WORKSPACE_STREAM_ERROR).to_owned(),
-                    detail: Some(message),
+                    detail: Some(crate::obs_text::original(self.lang, &message)),
                     connect: true,
                     allow_missing: false,
                     recovery: Some(Recovery::Resume),
@@ -1259,7 +1279,13 @@ impl MainView {
             // 開始・停止に失敗したときも、ホストがミックス後の VST を止めて捨てていることがあるので読み直す。
             Notice::NotStarted(message) => {
                 self.restarting = false;
-                self.fail(SessionEvent::StartFailed, keys::START_FAILED, message);
+                log::warn!("音声を開始できません: {message}");
+                let cause = StartFailure::of(&message);
+                let raw = crate::obs_text::original(self.lang, &message);
+                self.fail(SessionEvent::StartFailed, start_failure(cause), raw);
+                if let Some(shown) = &mut self.message {
+                    shown.connect = cause.fixed_in_connect();
+                }
                 self.reread_mix();
                 if self.music {
                     self.refresh_environment(false);
@@ -1276,7 +1302,8 @@ impl MainView {
                 }
             }
             Notice::StopFailed(message) => {
-                self.fail(SessionEvent::StopFailed, keys::STOP_FAILED, message);
+                let raw = crate::obs_text::original(self.lang, &message);
+                self.fail(SessionEvent::StopFailed, keys::STOP_FAILED, raw);
                 self.reread_mix();
             }
             Notice::Unconfigured => {
@@ -1415,7 +1442,7 @@ impl MainView {
             Notice::Catalog(Err(message)) => {
                 self.vst.scan_failed();
                 log::warn!("scan_plugins: {message}");
-                self.say(format!("{} {message}", core(self.lang, keys::SCAN_FAILED)));
+                self.say_failed(core(self.lang, keys::SCAN_FAILED), &message);
             }
             Notice::Devices {
                 devices,
@@ -1478,7 +1505,7 @@ impl MainView {
                 let passing = self.vst.passing(&id);
                 self.message = Some(Message {
                     text: core_with(self.lang, keys::VST_EDITOR_FAILED, &[("name", &name)]),
-                    detail: Some(message),
+                    detail: Some(crate::obs_text::original(self.lang, &message)),
                     connect: false,
                     allow_missing: false,
                     recovery: Some(Recovery::Editor(passing.then_some(id))),
@@ -1494,11 +1521,12 @@ impl MainView {
                     self.applying_preset = false;
                 }
                 self.presets.forget_done();
-                self.say(if self.modes.armed() {
-                    core(self.lang, keys::MODES_LOCKED).to_owned()
+                let key = if self.modes.armed() {
+                    keys::MODES_LOCKED
                 } else {
-                    format!("{} {message}", core(self.lang, keys::ACTION_FAILED))
-                });
+                    keys::ACTION_FAILED
+                };
+                self.say_failed(core(self.lang, key), &message);
             }
         }
     }
@@ -1577,6 +1605,14 @@ impl MainView {
         });
     }
 
+    /// 失敗のお知らせ。`raw`（エンジンや OS の原文）は訳さず ⓘ の奥に置く。
+    fn say_failed(&mut self, text: &str, raw: &str) {
+        self.say(text);
+        if let Some(message) = &mut self.message {
+            message.detail = Some(crate::obs_text::original(self.lang, raw));
+        }
+    }
+
     /// お知らせを利用者が閉じた。そのお知らせから始める操作も取り下げる。
     fn close_message(&mut self) {
         self.message = None;
@@ -1590,10 +1626,7 @@ impl MainView {
         }
         let result = self.desktop.borrow_mut().apply(bindings);
         if let Err(e) = result {
-            self.say(format!(
-                "{}: {e}",
-                core(self.lang, keys::HOTKEY_SAVE_FAILED)
-            ));
+            self.say_failed(core(self.lang, keys::HOTKEY_SAVE_FAILED), &e);
         }
     }
 
@@ -3597,7 +3630,7 @@ impl MainView {
             }
             Err(e) => {
                 log::warn!("{failed}: {e}");
-                self.say(format!("{} {e}", core(self.lang, failed)));
+                self.say_failed(core(self.lang, failed), &e.to_string());
             }
         }
     }

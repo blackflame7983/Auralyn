@@ -125,11 +125,15 @@ impl PostMixPanel {
         cx: &App,
         send: OnCommand,
     ) -> impl IntoElement {
-        let warning = |text: String| div().text_sm().text_color(color::warning()).child(text);
-        let warnings = [self.read_failed.clone(), self.failed.clone()]
-            .into_iter()
-            .flatten()
-            .map(warning);
+        let warnings = [
+            ("post-read-failed", keys::FAILED_READ, &self.read_failed),
+            ("post-failed", keys::ACTION_FAILED, &self.failed),
+        ]
+        .into_iter()
+        .filter_map(|(id, key, raw)| {
+            let raw = raw.as_deref()?;
+            Some(crate::part::failed(id, lang, core(lang, key), Some(raw)))
+        });
         let Some(post) = self.post.as_ref() else {
             let retry = Button::new("post-reread")
                 .label(core(lang, keys::MODES_REFRESH))
@@ -189,8 +193,12 @@ impl PostMixPanel {
                 )
                 .children(warnings)
                 .when(post.failed || post.error.is_some(), |this| {
-                    this.child(warning(core(lang, keys::POST_ERROR).to_owned()))
-                        .when_some(post.error.clone(), |this, error| this.child(note(error)))
+                    this.child(crate::part::failed(
+                        "post-error",
+                        lang,
+                        core(lang, keys::POST_ERROR),
+                        post.error.as_deref(),
+                    ))
                 })
                 // 保存が読めないと、読み直しも保存もできない。今の保存を脇へ保管して無効にする。
                 .when(post.error.is_some(), |this| {

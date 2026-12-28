@@ -136,8 +136,12 @@ impl Render for Launch {
                 this.child(core(lang, keys::WORKSPACE_IMPORT))
             })
             .when_some(self.error.clone(), |this, error| {
-                this.child(core(lang, keys::WORKSPACE_ERROR))
-                    .child(div().text_color(color::muted()).child(error))
+                this.child(crate::part::failed(
+                    "launch-failed",
+                    lang,
+                    core(lang, keys::WORKSPACE_ERROR),
+                    Some(&error),
+                ))
             })
             .child(
                 div()

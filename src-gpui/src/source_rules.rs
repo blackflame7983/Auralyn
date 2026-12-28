@@ -204,6 +204,37 @@ fn only_part_draws_fold_chevrons() {
     );
 }
 
+/// エンジンや OS の原文は訳さないので、画面の文へつなげず `part::failed` の ⓘ に置く（#833）。
+/// 字句で見る：`format!(` から次の `;` か 6 行までに、原文らしい差し込み（`{error}` など）と `core(` があれば、つなげているとみなす。
+#[test]
+fn raw_errors_are_not_joined_to_translated_text() {
+    const RAW: [&str; 7] = [
+        "{e}",
+        "{e:#}",
+        "{error}",
+        "{error:#}",
+        "{message}",
+        "{reason}",
+        "{raw}",
+    ];
+    let offenders = outside_part(|text| {
+        text.split("format!(").skip(1).any(|rest| {
+            let near: String = rest
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .lines()
+                .take(6)
+                .collect();
+            near.contains("core(") && RAW.iter().any(|raw| near.contains(raw))
+        })
+    });
+    assert!(
+        offenders.is_empty(),
+        "原文は part::failed に渡してください: {offenders:?}"
+    );
+}
+
 /// ミュートの切り替えは `part::mute` だけが作る（G5、#1014）。
 /// 字句で見る：`Switch`・`Checkbox`・`Button` を作る所から、最初の `.on_click(`・`;` か 15 行までに
 /// `mute` の語（ID・文言の鍵・状態）があれば、ミュートの切り替えとみなす。

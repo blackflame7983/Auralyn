@@ -139,7 +139,8 @@ impl Changes {
                 this.child(note(core(lang, keys::OBS_SETUP_NEEDS_OBS)))
             })
             .when_some(self.error.as_ref(), |this, (op, message)| {
-                this.child(note(failure(lang, *op, message)))
+                let (text, raw) = failure(lang, *op, message);
+                this.child(crate::part::failed("obs-setup-failed", lang, text, raw))
             })
             .when_some(self.plan.as_ref(), |this, plan| {
                 this.child(self.render_plan(lang, plan, blocked, &on))
@@ -179,7 +180,11 @@ impl Changes {
                         this.child(div().text_sm().child(core(lang, keys::OBS_SETUP_NOTHING)))
                     })
                 } else {
-                    this.children(plan.changes.iter().map(|c| change(lang, c, None)))
+                    this.children(
+                        plan.changes
+                            .iter()
+                            .map(|c| change(lang, String::new(), c, None)),
+                    )
                 }
             })
             .child(
@@ -288,11 +293,11 @@ impl Changes {
                                 .filter(|entries| entries.len() == h.results.len())
                                 .and_then(|entries| entries.get(i))
                             {
-                                Some(entry) => obs_text::render(lang, &entry.text),
-                                None => h.results[i].clone(),
+                                Some(entry) => obs_text::parts(lang, &entry.text),
+                                None => (obs_text::original(lang, &h.results[i]), None),
                             }
                         });
-                        change(lang, c, result)
+                        change(lang, format!("obs-change-{}-{i}", h.id), c, result)
                     }))
                     .child(
                         div()
@@ -359,7 +364,13 @@ impl Changes {
 }
 
 /// 1つの変更：「ソース：項目（— 結果）」と「前 → 後」。
-fn change(lang: Lang, c: &Change, result: Option<String>) -> impl IntoElement {
+/// `result` は結果の文と、ⓘ に置く原文。
+fn change(
+    lang: Lang,
+    id: String,
+    c: &Change,
+    result: Option<(String, Option<&str>)>,
+) -> impl IntoElement {
     let label = c
         .label_text
         .as_ref()
@@ -380,10 +391,17 @@ fn change(lang: Lang, c: &Change, result: Option<String>) -> impl IntoElement {
         .flex()
         .flex_col()
         .text_sm()
-        .child(div().font_weight(FontWeight::MEDIUM).child(match result {
-            Some(result) => format!("{}：{label} — {result}", c.source),
-            None => format!("{}：{label}", c.source),
-        }))
+        .child({
+            let (text, raw) = match result {
+                Some((result, raw)) => (format!("{}：{label} — {result}", c.source), raw),
+                None => (format!("{}：{label}", c.source), None),
+            };
+            let line = div().font_weight(FontWeight::MEDIUM).child(text);
+            match raw {
+                Some(raw) => crate::part::with_hint(id, lang, obs_text::original(lang, raw), line),
+                None => line,
+            }
+        })
         .child(
             div()
                 .text_color(crate::color::muted())
@@ -391,10 +409,10 @@ fn change(lang: Lang, c: &Change, result: Option<String>) -> impl IntoElement {
         )
 }
 
-/// 失敗の表示。ホストの文は訳さず、原文として後ろに付ける。
-fn failure(lang: Lang, op: Op, message: &str) -> String {
+/// 失敗の表示。1つ目が本文、2つ目が ⓘ に置くホストの原文（訳さない）。
+fn failure(lang: Lang, op: Op, message: &str) -> (String, Option<&str>) {
     if message == vst_host_lib::obs_setup::HISTORY_FULL {
-        return core(lang, keys::OBS_SETUP_HISTORY_FULL).to_string();
+        return (core(lang, keys::OBS_SETUP_HISTORY_FULL).to_string(), None);
     }
     let (failed, next) = match op {
         Op::Preview => (keys::OBS_SETUP_PREVIEW_FAILED, keys::OBS_SETUP_PREVIEW_NEXT),
@@ -411,6 +429,5 @@ fn failure(lang: Lang, op: Op, message: &str) -> String {
             ("refresh", &core(lang, keys::OBS_SETUP_REFRESH)),
         ],
     );
-    let original = obs_text::original(lang, message);
-    format!("{} {next} {original}", core(lang, failed))
+    (format!("{} {next}", core(lang, failed)), Some(message))
 }

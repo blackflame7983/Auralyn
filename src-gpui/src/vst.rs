@@ -777,7 +777,7 @@ impl VstPage {
                             this.child(crate::part::hint(
                                 format!("vst-failure-{index}"),
                                 lang,
-                                detail.to_owned(),
+                                crate::obs_text::original(lang, detail),
                             ))
                         }),
                 )
