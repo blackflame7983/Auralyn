@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 use crate::control::Button;
 use crate::i18n::{core, keys, Lang};
-use crate::{color, desktop, engine, view, workspace};
+use crate::{color, desktop, engine, view, window_file, workspace};
 
 pub struct Launch {
     root: PathBuf,
@@ -33,6 +33,20 @@ impl Launch {
             error: None,
             failed: None,
         };
+        // 窓の置き方は動くたびに控え、終わり方によらず終了の直前に書く（窓はそのとき先に閉じていることがある）。
+        let place = window_file::Tracker::default();
+        let (moved, dir) = (place.clone(), this.root.clone());
+        cx.observe_window_bounds(window, move |_, window, cx| moved.note(window, cx))
+            .detach();
+        // 別の画面へ移ったことは、位置の知らせより後に届く。画面が決まってからもう一度控える。
+        let changed = place.clone();
+        cx.observe_window_display(window, move |_, window, cx| changed.note(window, cx))
+            .detach();
+        App::on_app_quit(cx, move |_| {
+            place.save(&dir);
+            async {}
+        })
+        .detach();
         this.auto(window, cx);
         this
     }

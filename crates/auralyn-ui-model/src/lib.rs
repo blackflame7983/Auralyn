@@ -40,3 +40,4 @@ pub mod start_failure;
 pub mod typed;
 pub mod unread;
 pub mod voice_check;
+pub mod window_place;

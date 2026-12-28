@@ -80,7 +80,7 @@
 | ホットキーとトレイ | 共通 | 継続利用 | 声は設定のショートカットとシステム、音楽鑑賞のトレイの状態は設定の一般。キー取得中の Esc は取得の中止。窓の閉じる操作はトレイへ隠し、音は止めない | `shortcuts.json` | `shortcuts.rs`、`desktop.rs` | OS への登録失敗は実機未確認。専用の Stream Deck は開発保留 |
 | 外観・言語・使い方 | 共通 | 継続利用 | 声は設定の外観と、左のレールのヘルプ。音楽鑑賞は設定の一般（オーロラと波形の演出の ON/OFF も）と、左のレールのヘルプ。同じ切り替えはホームの舞台の「演出」でもできる | `gpui_theme.json`。`gpui_locale.json`（無ければ `display-locale.json` を読むだけ。そこへは書かない）。演出は共通の `gpui_visuals.json` | `theme_file.rs`、`locale_file.rs`、`visuals_file.rs`、`docs.rs`、`i18n.rs` | 日英・狭い窓は初回設定と接続を中心に確認。読み上げは未実施 |
 
-用途別のファイルは `workspaces/music` と `workspaces/voice` に置く。共通の `gpui_usage_devices.json` は接続候補の履歴。起動時の音声の自動開始は共通の `gpui_autostart.json`（はじめ OFF）。用途変更後は停止している。起動直後は、音楽鑑賞で自動開始を入れ、前回の機器が使えるときだけ始まる。[保存と復元](features/presets.md)を参照。
+用途別のファイルは `workspaces/music` と `workspaces/voice` に置く。共通の `gpui_usage_devices.json` は接続候補の履歴。起動時の音声の自動開始は共通の `gpui_autostart.json`（はじめ OFF）。窓の位置・大きさ・最大化は共通の `gpui_window.json` に、終了の直前に書く。用途変更後は停止している。起動直後は、音楽鑑賞で自動開始を入れ、前回の機器が使えるときだけ始まる。[保存と復元](features/presets.md)を参照。
 
 未確認は、実機と実音声、聴感、長時間、実音声を伴う再起動後の音量とピーク、自動ゲインの履歴の寿命、プリセットの全フィールド、OBS と配信先への到達。
 

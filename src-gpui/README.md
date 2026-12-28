@@ -15,6 +15,7 @@ Auralyn の画面（GPUI Kit）。窓の外枠（左のレール・先頭の帯�
 | `src/connect.rs` | 接続の画面。接続方式・マイク・出力先・周波数・バッファを選び、その機器で開始する（開始できると設定が保存される）。最初に選ぶ項目は `auralyn-ui-model` の `connect` |
 | `src/settings.rs` | 設定の画面。表示言語（日本語・English）と、Windows との連携（トレイ）が使えるかと、版。グローバルショートカットの変更は `src/hotkeys.rs`（行ごとに「変更」でキーを待ち、押したら保存して登録し直す）。診断（稼働統計：開いたときと「統計を更新」で読む）と、読み込みを止めた VST のリセット（確認の窓あり）。規則は `auralyn-ui-model` の `diagnostics` |
 | `src/locale_file.rs` | 表示言語の保存（`gpui_locale.json`）。無ければ以前の `display-locale.json` を読むだけ |
+| `src/window_file.rs` | 窓の位置・大きさ・最大化の保存（`gpui_window.json`）。戻し方の規則は `auralyn-ui-model` の `window_place` |
 | `src/sound.rs` | 音づくりの画面。ノイズ低減（ON/OFF・弱／強・環境に合わせる（測定値・会場）・抑制の強さ・声を守る）と「声を整える」（ON/OFF・種類・整え具合）と、大きな音を抑える（ON/OFF・天井・復帰時間。アプリの中だけで持つ）。値の読み方は `auralyn-ui-model` の `sound`、保存は `engine/sound.rs` の `gpui_sound.json` |
 | `src/measure.rs` | 周囲の音の測定（3秒測る・中止・話していないと確かめて採用）。測定値・会場のときに音づくりの詳細に出す。規則は `auralyn-ui-model` の `measurement` |
 | `src/setups.rs` | 保存した構成（`presets/`）。選んで適用・直前の状態に戻す・名前を付けて保存・削除・ファイルへ書き出す／ファイルから読み込む。VST の並び・ノイズ低減・声を整える設定だけで、接続は変えない。規則は `auralyn-ui-model` の `profile` |
