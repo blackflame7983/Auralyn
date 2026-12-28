@@ -142,13 +142,25 @@ impl MainView {
             })
     }
 
+    /// 「大きすぎ」を、「大きな音を抑える」を開く札にするか。状態の読み直しに失敗している間は、前に読めた OFF で決めない。
+    fn offers_peak(&self, cx: &App) -> bool {
+        let tag = meter::output_tag(self.muted, self.output_gain.value(cx) == 0.0, &self.output);
+        meter::offers_peak_control(tag, self.sound.peak_reading())
+    }
+
+    /// 音が下がって札が消えるとき、札にあったフォーカスを、すぐ下の出力音量へ渡す（次の Tab が先頭から始まらないように）。
+    pub(super) fn keep_output_focus(&self, window: &mut Window, cx: &mut App) {
+        if self.too_loud_focus.is_focused(window) && !self.offers_peak(cx) {
+            self.output_gain.focus_value(window, cx);
+        }
+    }
+
     fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let stopped = self.output.state() == MeterState::Stopped;
         let volume_zero = self.output_gain.value(cx) == 0.0;
         let tag = meter::output_tag(self.muted, volume_zero, &self.output);
-        let [.., peak_on] = self.sound.stages_on();
-        let offers_peak = meter::offers_peak_control(tag, peak_on);
+        let offers_peak = self.offers_peak(cx);
         // 札の字と、ツールチップ・読み上げの文。札の字は読み上げの文に含める。
         let restore = meter::output_restore(self.muted, volume_zero).map(|restore| {
             let (label, hint) = match restore {
@@ -220,6 +232,7 @@ impl MainView {
                                     "output-too-loud",
                                     core(lang, keys::LEVEL_HIGH),
                                 )
+                                .track_focus(&self.too_loud_focus)
                                 .aria_label(hint.clone())
                                 .tooltip(move |window, cx| {
                                     Tooltip::new(hint.clone()).build(window, cx)
