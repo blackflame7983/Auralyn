@@ -71,13 +71,15 @@ pub fn open_at(
         .displays()
         .into_iter()
         .find(|display| id(display.as_ref()).as_ref() == Some(&saved.display));
-    let (display, place): (_, fn(Rect, Rect, (f32, f32), f32) -> Rect) = match same {
-        Some(display) => (display, window_place::fit),
-        None => (cx.primary_display()?, window_place::centered),
-    };
+    let missing = same.is_none();
+    let display = same.or_else(|| cx.primary_display())?;
     let origin = display.bounds().origin;
     let area = from_origin(display.visible_bounds(), origin);
-    let rect = place(saved.rect, area, min, FRAME);
+    let rect = if missing {
+        window_place::centered(saved.rect, area, min, FRAME)
+    } else {
+        window_place::fit(saved.rect, area, min, FRAME)
+    };
     let bounds = Bounds::new(
         origin + point(px(rect.x), px(rect.y)),
         size(px(rect.width), px(rect.height)),
@@ -139,7 +141,8 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // `super::*` は `gpui_kit::*` の `test` 属性まで持ち込むので、使う物だけを入れる。
+    use super::{parse, to_text, Place, Rect};
 
     #[test]
     fn reads_what_it_writes() {
