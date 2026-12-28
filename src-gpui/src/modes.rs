@@ -161,6 +161,9 @@ pub fn switching_label(lang: Lang, name: &str) -> String {
     core_with(lang, keys::MODES_SWITCHING, &[("mode", &name)])
 }
 
+/// 操作ロックの下の文の1行の高さ。
+const NOTE_LINE: f32 = 16.;
+
 /// 操作ロック。ロック中は機器や VST の構成を変えられない（停止・緊急ミュートは使える）。説明はツールチップに出す。
 fn protect(modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
     let armed = modes.armed;
@@ -201,9 +204,15 @@ fn protect(modes: &LiveModes, lang: Lang, send: OnCommand) -> impl IntoElement {
         .flex_col()
         .gap_1()
         .child(button)
-        .when_some(below, |this, text| {
-            this.child(div().text_xs().text_color(color::muted()).child(text))
-        })
+        // 文が無いときも1行ぶん空けておき、ロックのたびに下のボタンを動かさない（DESIGN 2.7）。
+        .child(
+            div()
+                .min_h(px(NOTE_LINE))
+                .line_height(px(NOTE_LINE))
+                .text_xs()
+                .text_color(color::muted())
+                .children(below),
+        )
 }
 
 fn refresh(lang: Lang, send: OnCommand) -> impl IntoElement {
