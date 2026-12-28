@@ -17,7 +17,7 @@ Check the current status on the band at the top of the screen. From the left, th
 
 The audio path shows the microphone and output names joined by an arrow (microphone name → output name). When it does not fit, the end is left off. The full path appears when you hover. While audio is stopped, the band shows the path that the next start will use, dimmed.
 
-Audio is stopped right after launch and after you switch uses. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. Hovering over “Stop” shows “Stop Auralyn’s audio”. Stopping does not quit the app. When the notification area icon is available, closing the window with × hides Auralyn there, and the audio keeps running. To quit, choose “Quit Auralyn” from the notification area icon.
+Audio is stopped right after launch and after you switch uses. While audio is stopped, the button says “Start audio”. While audio is running, it says “Stop”. Hovering over “Stop” shows “Stop Auralyn’s audio”. Stopping does not quit the app. When the notification area icon is available, closing the window with × hides Auralyn there, and the audio keeps running. To quit, choose “Quit Auralyn” from the notification area icon. The next launch restores the window’s place and size, moving it into view if your displays have changed.
 
 The headphones button opens “Voice Check”. The preset chip shows the current preset's name, and pressing it opens the list to switch. The chip keeps the same width whatever the name. While controls are locked, the band shows a “Locked” chip. When a VST is muted, the band shows a “VST muted” chip. Press it to open that VST.
 

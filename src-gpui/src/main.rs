@@ -59,6 +59,7 @@ mod visuals_file;
 mod voice;
 mod vst;
 mod vst_folders;
+mod window_file;
 mod workspace;
 
 use std::path::PathBuf;
@@ -140,13 +141,23 @@ fn main() {
             });
             color::set_theme(theme, cx);
             // 動きを減らす設定は gpui-base が init で読み（`apply_system_reduce_motion`）、起動中の変更は view の tick が読み直す。
+            let min_size = size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT));
+            let (bounds, display_id) =
+                match window_file::open_at(window_file::load(&config_dir).as_ref(), min_size, cx) {
+                    Some((bounds, display)) => (bounds, Some(display)),
+                    None => (
+                        WindowBounds::Windowed(Bounds::centered(
+                            None,
+                            size(px(1024.), px(768.)),
+                            cx,
+                        )),
+                        None,
+                    ),
+                };
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1024.), px(768.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
+                window_bounds: Some(bounds),
+                display_id,
+                window_min_size: Some(min_size),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Auralyn".into()),
                     ..Default::default()

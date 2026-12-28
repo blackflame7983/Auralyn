@@ -111,7 +111,7 @@ mod imp {
     };
     use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AllowSetForegroundWindow, ShowWindow, ASFW_ANY, SW_HIDE, SW_SHOW,
+        AllowSetForegroundWindow, IsIconic, ShowWindow, ASFW_ANY, SW_HIDE, SW_SHOW,
     };
 
     /// 先に起動した側が持つ「窓を前に出して」の合図（自動で戻るイベント）。あとから起動した側が立てる。
@@ -171,6 +171,18 @@ mod imp {
                 if shown { SW_SHOW } else { SW_HIDE },
             );
         }
+    }
+
+    /// 窓を最小化しているか。取っ手が取れなければ、していないものとして扱う。
+    pub fn is_minimized(window: &gpui_kit::Window) -> bool {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return false;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return false;
+        };
+        // SAFETY: `handle` は GPUI がいま持っている生きた窓のもので、状態を読むだけ。
+        unsafe { IsIconic(handle.hwnd.get() as windows_sys::Win32::Foundation::HWND) != 0 }
     }
 
     /// 窓のタイトルバーを暗い色にするか（テーマに合わせる）。Windows 10 の古い版などで断られても何もしない。
@@ -433,10 +445,14 @@ mod imp {
         true
     }
 
+    pub fn is_minimized(_window: &gpui_kit::Window) -> bool {
+        false
+    }
+
     pub fn set_dark_title(_window: &gpui_kit::Window, _dark: bool) {}
 }
 
-pub use imp::{claim, set_dark_title, set_shown, Desktop};
+pub use imp::{claim, is_minimized, set_dark_title, set_shown, Desktop};
 
 impl Desktop {
     /// いまの組（登録できたかによらない）。
