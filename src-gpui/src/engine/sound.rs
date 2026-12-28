@@ -611,6 +611,8 @@ pub(super) fn reading(snapshot: Snapshot) -> Option<Measurement> {
         progress: snapshot.progress,
         quality: snapshot.quality.iter().map(|q| Quality::parse(q)).collect(),
         previous: snapshot.previous_available,
+        rms: snapshot.rms,
+        recommended: snapshot.recommended_mix,
     })
 }
 

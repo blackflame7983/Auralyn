@@ -253,6 +253,11 @@ pub mod keys {
     pub const MEASURE_IDLE: &str = "measurement.idle";
     pub const MEASURE_CAPTURING: &str = "measurement.capturing";
     pub const MEASURE_REVIEW: &str = "measurement.review";
+    pub const MEASURE_FINDING_LIGHT: &str = "measurement.finding.light";
+    pub const MEASURE_FINDING_MEDIUM: &str = "measurement.finding.medium";
+    pub const MEASURE_FINDING_STRONG: &str = "measurement.finding.strong";
+    pub const MEASURE_FINDING_STRONGEST: &str = "measurement.finding.strongest";
+    pub const MEASURE_FINDING_VENUE: &str = "measurement.finding.venue";
     pub const MEASURE_APPROVED: &str = "measurement.approved";
     pub const MEASURE_INVALID: &str = "measurement.invalid";
     pub const MEASURE_STALE: &str = "measurement.stale";
@@ -1075,7 +1080,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1060] = [
+    pub static ALL: [&str; 1065] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1479,6 +1484,11 @@ pub mod keys {
         MEASURE_IDLE,
         MEASURE_CAPTURING,
         MEASURE_REVIEW,
+        MEASURE_FINDING_LIGHT,
+        MEASURE_FINDING_MEDIUM,
+        MEASURE_FINDING_STRONG,
+        MEASURE_FINDING_STRONGEST,
+        MEASURE_FINDING_VENUE,
         MEASURE_APPROVED,
         MEASURE_INVALID,
         MEASURE_STALE,
