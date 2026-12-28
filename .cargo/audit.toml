@@ -1,0 +1,6 @@
+# cargo audit の例外。advisory の ID ごとに登録し、まとめて無視しない。
+# 根拠・担当・期限・外す条件は docs/DEPENDENCY_MAINTENANCE.md の「RustSec の例外」に書く。
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0724", # zbus 5 系。Linux 用の推移依存だけで、Windows 版の依存に入らない。期限 2027-01-31
+]
