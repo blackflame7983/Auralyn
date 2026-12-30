@@ -10,7 +10,6 @@ use auralyn_ui_model::connect::{
 };
 use auralyn_ui_model::guided_connect::{ManualStart, PendingApp};
 use auralyn_ui_model::mix;
-use auralyn_ui_model::music::cable_capture_name;
 use auralyn_ui_model::session::Phase;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -945,19 +944,19 @@ impl ConnectPage {
             ))
             .when(!shared, |this| {
                 // 声を VB-CABLE へ送るときは、受け側のアプリで選ぶ名前を出す（対の分かる機器だけ）。
-                let receiver = self
-                    .chosen_output(cx)
-                    .filter(|_| !music)
-                    .and_then(|output| cable_capture_name(&output.name));
+                let receiver = self.chosen_output(cx).and_then(|output| {
+                    connect::receiver_input(self.chosen_purpose(cx), app, &host, &output.name)
+                });
                 this.child(field(
                     core(lang, keys::OUTPUT),
                     Select::new(&self.output).placeholder(empty),
                 ))
-                .children(
-                    receiver.map(|name| {
-                        note(core_with(lang, keys::CABLE_RECEIVER, &[("name", &name)]))
-                    }),
-                )
+                .children(receiver.map(|name| {
+                    told(
+                        "connect-receiver",
+                        core_with(lang, keys::CABLE_RECEIVER, &[("name", &name)]),
+                    )
+                }))
             })
             .when(shared, |this| {
                 this.child(shift(

@@ -806,11 +806,12 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
 
 /// 選ぶ前に要る1文（操作の前提・効く範囲）。見た目は [`note`] と同じで、読み上げでも読めるように節にする
 /// （文字列だけでは読み上げの節にならない）。
-pub fn told(id: &'static str, text: &'static str) -> impl IntoElement {
+pub fn told(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
+    let text = text.into();
     div()
         .id(id)
         .role(Role::Note)
-        .aria_label(text)
+        .aria_label(text.clone())
         .min_w_0()
         .text_sm()
         .text_color(color::muted())

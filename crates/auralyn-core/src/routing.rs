@@ -438,6 +438,10 @@ mod tests {
             capture("CABLE In 16ch (VB-Audio Virtual Cable)").as_deref(),
             Some("CABLE Output")
         );
+        assert_eq!(
+            capture("CABLE-B In 16ch (VB-Audio Cable B)").as_deref(),
+            Some("CABLE-B Output")
+        );
         // 録音側と、対の分からない機器は推測しない。
         assert_eq!(capture("CABLE Output (VB-Audio Virtual Cable)"), None);
         assert_eq!(

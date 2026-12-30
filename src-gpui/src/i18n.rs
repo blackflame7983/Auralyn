@@ -53,7 +53,6 @@ pub mod keys {
     pub const STATUS_STOPPED_MUSIC: &str = "gpuiShell.statusStoppedMusic";
     pub const CONNECTION_METHOD_HINT: &str = "gpuiShell.connectionMethodHint";
     pub const CABLE_RECEIVER: &str = "gpuiShell.cableReceiver";
-    pub const OBS_GUIDE: &str = "gpuiShell.obsGuide";
     pub const STATUS_RUNNING: &str = "device.engine";
     pub const START: &str = "home.startAudio";
     pub const STARTING: &str = "home.starting";
@@ -1092,7 +1091,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1077] = [
+    pub static ALL: [&str; 1076] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1304,7 +1303,6 @@ pub mod keys {
         STATUS_STOPPED_MUSIC,
         CONNECTION_METHOD_HINT,
         CABLE_RECEIVER,
-        OBS_GUIDE,
         STATUS_RUNNING,
         START,
         STARTING,
