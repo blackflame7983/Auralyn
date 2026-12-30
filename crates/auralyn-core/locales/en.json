@@ -154,6 +154,7 @@
   "failure.start.cannotOpen": "The device couldn’t be opened. Check its connection and close other apps that are using it.",
   "failure.start.unsupported": "This device can’t use the selected sample rate or buffer size. Change it on the Connection page.",
   "failure.start.denied": "Access to the device was denied. Check the Windows microphone permission and whether another app is using the device.",
+  "failure.start.openMicrophoneSettings": "Open Windows microphone settings",
   "failure.start.noInput": "No sound is arriving from the input device. Check its connection.",
   "failure.start.app": "Sound from the selected app couldn’t be captured. Select the app again.",
   "failure.start.engineSilent": "The audio engine didn’t respond. Wait a moment, then start again.",

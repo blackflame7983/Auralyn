@@ -135,9 +135,25 @@ const PLATFORM: &[(StartFailure, &[&str])] = &[
     ),
 ];
 
+/// 保存した接続のファイルを読めないときの文。ファイルの拒否を、機器の拒否と取り違えないように付ける。
+const SAVED_UNREADABLE: &str = "保存した接続を読めません: ";
+
+/// 保存した接続のファイルを読めないことを伝える文。
+pub fn saved_unreadable(error: &str) -> String {
+    format!("{SAVED_UNREADABLE}{error}")
+}
+
+/// Windows のマイクの許可を確かめると直ることがあるか。出力側で拒否されたと分かるときは除く。
+pub fn may_need_microphone_access(raw: &str) -> bool {
+    StartFailure::of(raw) == StartFailure::Denied && !raw.contains("Output Stream")
+}
+
 impl StartFailure {
     /// エンジンの文から見分ける。
     pub fn of(raw: &str) -> Self {
+        if raw.starts_with(SAVED_UNREADABLE) {
+            return Self::Other;
+        }
         if NAMED.iter().any(|start| raw.contains(start)) {
             return Self::NotFound;
         }
@@ -292,6 +308,28 @@ mod tests {
         ] {
             let raw = format!("Input Stream Build Failed: {inner}");
             assert_eq!(StartFailure::of(&raw), kind, "{raw}");
+        }
+    }
+
+    #[test]
+    fn microphone_settings_are_offered_only_for_a_denied_input() {
+        for raw in [
+            "Input Stream Build Failed: バックエンドエラー (Original: Access is denied.)",
+            "マイクのアクセスが許可されていません。(0x80070005)",
+            // 機器の能力を調べる段階では、どちら側かが文に無い。
+            "アクセスが拒否されました。 (0x80070005)",
+        ] {
+            assert!(may_need_microphone_access(raw), "{raw}");
+        }
+        let file = saved_unreadable("アクセスが拒否されました。 (os error 5)");
+        assert_eq!(StartFailure::of(&file), StartFailure::Other);
+        for raw in [
+            file.as_str(),
+            "Output Stream play() failed: Access is denied. (0x80070005)",
+            "Input device not found: Access Denied",
+            "Stream Build Failed",
+        ] {
+            assert!(!may_need_microphone_access(raw), "{raw}");
         }
     }
 

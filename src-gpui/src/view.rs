@@ -88,7 +88,7 @@ use auralyn_ui_model::session::{
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
-use auralyn_ui_model::start_failure::StartFailure;
+use auralyn_ui_model::start_failure::{may_need_microphone_access, StartFailure};
 
 mod safety;
 
@@ -149,7 +149,12 @@ enum Recovery {
     Stability,
     /// ミュートを入れられなかった。使い道を切り替える画面にも出し、切り替えたあとで頼み直す。
     Mute,
+    /// 機器の使用を拒否された。Windows のマイクの許可の画面を開く操作を添える。
+    MicrophoneSettings,
 }
+
+/// Windows の「プライバシーとセキュリティ」のマイク。
+const MICROPHONE_SETTINGS: &str = "ms-settings:privacy-microphone";
 
 pub struct MainView {
     engine: Engine,
@@ -1197,10 +1202,10 @@ impl MainView {
                 self.first_run = false;
                 self.recovery = None;
                 self.prep.audio_changed();
-                // 流れ始めたので、途切れたお知らせは古い。
+                // 流れ始めたので、途切れた・拒否されたお知らせは古い。
                 if matches!(
                     self.message.as_ref().and_then(|m| m.recovery.as_ref()),
-                    Some(Recovery::Resume)
+                    Some(Recovery::Resume | Recovery::MicrophoneSettings)
                 ) {
                     self.message = None;
                 }
@@ -1309,6 +1314,9 @@ impl MainView {
                 self.fail(SessionEvent::StartFailed, start_failure(cause), raw);
                 if let Some(shown) = &mut self.message {
                     shown.connect = cause.fixed_in_connect();
+                    if may_need_microphone_access(&message) {
+                        shown.recovery = Some(Recovery::MicrophoneSettings);
+                    }
                 }
                 self.reread_mix();
                 if self.music {
@@ -4468,6 +4476,14 @@ fn message_banner(
                                             })
                                     }),
                                 Recovery::Mute => this,
+                                Recovery::MicrophoneSettings => this.child(
+                                    Button::new("message-microphone-settings")
+                                        .label(core(lang, keys::OPEN_MICROPHONE_SETTINGS))
+                                        .icon(IconName::ExternalLink)
+                                        .outline()
+                                        .xsmall()
+                                        .on_click(|_, _, cx| cx.open_url(MICROPHONE_SETTINGS)),
+                                ),
                                 Recovery::Resume => this.when(can_start, |this| {
                                     let entity = entity.clone();
                                     this.child(

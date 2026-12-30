@@ -154,6 +154,7 @@
   "failure.start.cannotOpen": "機器を開けません。接続を確かめ、その機器を使っているほかのアプリを閉じてください。",
   "failure.start.unsupported": "この機器では、選んだサンプルレートかバッファを使えません。接続の画面で変えてください。",
   "failure.start.denied": "機器の使用が拒否されました。Windows のマイクの許可と、ほかのアプリが使っていないかを確かめてください。",
+  "failure.start.openMicrophoneSettings": "Windows のマイク設定を開く",
   "failure.start.noInput": "入力機器から音が届きません。機器の接続を確かめてください。",
   "failure.start.app": "選んだアプリの音を取り込めません。アプリを選び直してください。",
   "failure.start.engineSilent": "音声エンジンが応答しませんでした。少し待ってから、もう一度開始してください。",

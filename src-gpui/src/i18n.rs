@@ -61,6 +61,7 @@ pub mod keys {
     pub const START_CANNOT_OPEN: &str = "failure.start.cannotOpen";
     pub const START_UNSUPPORTED: &str = "failure.start.unsupported";
     pub const START_DENIED: &str = "failure.start.denied";
+    pub const OPEN_MICROPHONE_SETTINGS: &str = "failure.start.openMicrophoneSettings";
     pub const START_NO_INPUT: &str = "failure.start.noInput";
     pub const START_APP: &str = "failure.start.app";
     pub const START_ENGINE_SILENT: &str = "failure.start.engineSilent";
@@ -1091,7 +1092,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1076] = [
+    pub static ALL: [&str; 1077] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1311,6 +1312,7 @@ pub mod keys {
         START_CANNOT_OPEN,
         START_UNSUPPORTED,
         START_DENIED,
+        OPEN_MICROPHONE_SETTINGS,
         START_NO_INPUT,
         START_APP,
         START_ENGINE_SILENT,
