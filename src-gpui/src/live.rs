@@ -18,7 +18,7 @@ use gpui_kit::*;
 use crate::control::{Button, Checkbox, Select};
 use crate::engine::Command;
 use crate::i18n::{core, keys, Lang};
-use crate::part::{action, note, percent, with_hint, Card, Level, OnCommand};
+use crate::part::{action, note, percent, told, with_hint, Card, Level, OnCommand};
 
 type Names = SelectState<Vec<SharedString>>;
 
@@ -304,75 +304,76 @@ impl LivePanel {
                 )
                 .when_some(draft, |this, draft| {
                     let monitor_muted = draft.monitor_muted;
-                    this.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(div().text_sm().child(core(lang, keys::LIVE_DEVICE)))
-                            .child(Select::new(&self.device).disabled(saving)),
-                    )
-                    .child(with_hint(
-                        "live-split-hint",
-                        lang,
-                        core(lang, keys::LIVE_SPLIT_KEPT),
-                        Checkbox::new("live-split")
-                            .checked(draft.split)
-                            .disabled(saving || draft.device_id.is_none())
-                            .label(core(lang, keys::LIVE_SPLIT))
-                            .on_click(self.on_change(Change::Split)),
-                    ))
-                    .when(draft.split, |this| {
-                        this.child(note(core(lang, keys::LIVE_SPLIT_SCOPE)))
-                    })
-                    .child(trim(
-                        lang,
-                        keys::LIVE_MONITOR_TRIM,
-                        &self.monitor_trim,
-                        saving,
-                    ))
-                    .child(trim(
-                        lang,
-                        keys::LIVE_BROADCAST_TRIM,
-                        &self.broadcast_trim,
-                        saving,
-                    ))
-                    .child(
-                        Checkbox::new("live-monitor-muted")
-                            .checked(monitor_muted)
-                            .disabled(saving)
-                            .label(core(lang, keys::LIVE_MONITOR_MUTED))
-                            .on_click(self.on_change(Change::MonitorMuted)),
-                    )
-                    .child(
-                        Checkbox::new("live-confirm")
-                            .checked(confirmed)
-                            .disabled(saving)
-                            .label(core(lang, keys::LIVE_CONFIRM))
-                            .on_click({
-                                let confirmed = self.confirmed.clone();
-                                move |checked, window, _| {
-                                    confirmed.set(*checked);
-                                    window.refresh();
-                                }
-                            }),
-                    )
-                    .child(action(
-                        "live-save-reason",
-                        Button::new("live-save")
-                            .label(core(lang, keys::LIVE_SAVE))
-                            .primary()
-                            .disabled(!can_save || saving)
-                            .on_click({
-                                let saving = self.saving.clone();
-                                move |_, window, cx| {
-                                    saving.set(true);
-                                    send(Command::LiveOutput(Some(draft.clone())), cx);
-                                    window.refresh();
-                                }
-                            }),
-                        save_reason.map(|key| core(lang, key)),
-                    ))
+                    this.child(told("live-needs", core(lang, keys::LIVE_NEEDS)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().text_sm().child(core(lang, keys::LIVE_DEVICE)))
+                                .child(Select::new(&self.device).disabled(saving)),
+                        )
+                        .child(with_hint(
+                            "live-split-hint",
+                            lang,
+                            core(lang, keys::LIVE_SPLIT_KEPT),
+                            Checkbox::new("live-split")
+                                .checked(draft.split)
+                                .disabled(saving || draft.device_id.is_none())
+                                .label(core(lang, keys::LIVE_SPLIT))
+                                .on_click(self.on_change(Change::Split)),
+                        ))
+                        .when(draft.split, |this| {
+                            this.child(note(core(lang, keys::LIVE_SPLIT_SCOPE)))
+                        })
+                        .child(trim(
+                            lang,
+                            keys::LIVE_MONITOR_TRIM,
+                            &self.monitor_trim,
+                            saving,
+                        ))
+                        .child(trim(
+                            lang,
+                            keys::LIVE_BROADCAST_TRIM,
+                            &self.broadcast_trim,
+                            saving,
+                        ))
+                        .child(
+                            Checkbox::new("live-monitor-muted")
+                                .checked(monitor_muted)
+                                .disabled(saving)
+                                .label(core(lang, keys::LIVE_MONITOR_MUTED))
+                                .on_click(self.on_change(Change::MonitorMuted)),
+                        )
+                        .child(
+                            Checkbox::new("live-confirm")
+                                .checked(confirmed)
+                                .disabled(saving)
+                                .label(core(lang, keys::LIVE_CONFIRM))
+                                .on_click({
+                                    let confirmed = self.confirmed.clone();
+                                    move |checked, window, _| {
+                                        confirmed.set(*checked);
+                                        window.refresh();
+                                    }
+                                }),
+                        )
+                        .child(action(
+                            "live-save-reason",
+                            Button::new("live-save")
+                                .label(core(lang, keys::LIVE_SAVE))
+                                .primary()
+                                .disabled(!can_save || saving)
+                                .on_click({
+                                    let saving = self.saving.clone();
+                                    move |_, window, cx| {
+                                        saving.set(true);
+                                        send(Command::LiveOutput(Some(draft.clone())), cx);
+                                        window.refresh();
+                                    }
+                                }),
+                            save_reason.map(|key| core(lang, key)),
+                        ))
                 }),
         )
         .icon(IconName::Radio)

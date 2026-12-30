@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::control::{Button, Checkbox, Input};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, choices, note};
+use crate::part::{card, choices, note, told};
 use crate::scene_file;
 
 const STRATEGIES: [(Strategy, &str); 3] = [
@@ -164,6 +164,7 @@ impl ScenePanel {
             .flex()
             .flex_col()
             .gap_2()
+            .child(told("scene-lead", core(lang, keys::SCENE_LEAD)))
             .child(choices(
                 "scene-strategy",
                 lang,
@@ -288,8 +289,6 @@ impl ScenePanel {
                 };
                 this.child(note(core(lang, key)))
             });
-        card(core(lang, keys::SCENE_TITLE), div(), body)
-            .icon(IconName::Layers)
-            .hint(lang, core(lang, keys::SCENE_LEAD))
+        card(core(lang, keys::SCENE_TITLE), div(), body).icon(IconName::Layers)
     }
 }

@@ -22,7 +22,7 @@ use crate::color;
 use crate::control::{Button, Select};
 use crate::engine::StartWith;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{failed, hint, note, shift, with_hint, Fold, Unfold};
+use crate::part::{failed, note, shift, told, with_hint, Fold, Unfold};
 
 type Choices = SelectState<Vec<SharedString>>;
 /// 機器の選択欄。機器の多い環境でも探せるよう、名前で絞り込める（#990）。値は名前で引くので、絞り込んでも選んだ機器はずれない。
@@ -1368,6 +1368,7 @@ fn render_signal(
         core_with(lang, keys::CHANNEL_HEARD, &[("pairs", &names)])
     };
     let suggestion = heard.and_then(|heard| channel_signal::suggestion(heard, current));
+    let use_pair = |pair| core_with(lang, keys::CHANNEL_USE, &[("pair", &mix::pair_label(pair))]);
     div()
         .flex()
         .flex_col()
@@ -1405,23 +1406,25 @@ fn render_signal(
                     )
                     .child(
                         Button::new("connect-use-pair")
-                            .label(core_with(
-                                lang,
-                                keys::CHANNEL_USE,
-                                &[("pair", &mix::pair_label(pair))],
+                            .label(use_pair(pair))
+                            // Tab で移っただけでも、音声を始め直すことが聞こえるようにする（部品に説明を付ける口が無い）。
+                            .accessibility_label(format!(
+                                "{} · {}",
+                                use_pair(pair),
+                                core(lang, keys::CHANNEL_USE_HINT)
                             ))
                             .icon(IconName::RefreshCw)
                             .small()
                             .disabled(restart.as_ref().is_some_and(|restart| restart.blocked))
                             .on_click(move |_, window, cx| on_use_pair(pair, window, cx)),
                     )
-                    .child(hint(
-                        "connect-use-pair-hint",
-                        lang,
-                        core(lang, keys::CHANNEL_USE_HINT),
-                    ))
                     .children(restart.map(|restart| note(restart.text))),
             )
+            // 押すと音声を始め直すことは、ⓘ に入れず文で出す。長いので、幅いっぱいで折り返せるよう行を分ける。
+            .child(told(
+                "connect-use-pair-note",
+                core(lang, keys::CHANNEL_USE_HINT),
+            ))
         })
 }
 

@@ -370,6 +370,7 @@ pub mod keys {
     pub const HOTKEY_FAILED_MUSIC: &str = "gpuiShell.hotkeyFailedMusic";
     pub const LIVE_TITLE: &str = "liveOutput.title";
     pub const LIVE_SCOPE: &str = "liveOutput.scope";
+    pub const LIVE_NEEDS: &str = "liveOutput.needs";
     pub const LIVE_REFRESH: &str = "liveOutput.refresh";
     pub const STATE_LOADING: &str = "gpuiShell.stateLoading";
     pub const LIVE_DEVICE: &str = "liveOutput.device";
@@ -470,6 +471,7 @@ pub mod keys {
     pub const MODES_SWITCHING: &str = "liveBar.switching";
     pub const MODES_PARTIAL: &str = "liveOutput.partial";
     pub const MODES_HINT: &str = "gpuiShell.modesHint";
+    pub const MODES_GAP: &str = "gpuiShell.modesGap";
     pub const MODES_TRANSACTION_RUNNING: &str = "gpuiShell.modesSwitching";
     pub const MODES_TRANSACTION_FAILED: &str = "liveTransaction.failed";
     pub const MODES_RECOVER: &str = "liveTransaction.recover";
@@ -801,7 +803,6 @@ pub mod keys {
     pub const USAGE_SWITCH_DEVICES: &str = "purpose.switchDevices";
     pub const MUSIC_PLAYBACK: &str = "music.playback";
     pub const MUSIC_PRESET_LABEL: &str = "music.presetLabel";
-    pub const MUSIC_SOUND_HINT: &str = "music.soundHint";
     pub const MUSIC_COMPARE_ON: &str = "music.compareOn";
     pub const MUSIC_PRESET_RESTORE: &str = "music.presetRestore";
     pub const MUSIC_PRESET_RESTORING: &str = "music.presetRestoring";
@@ -1080,7 +1081,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1065] = [
+    pub static ALL: [&str; 1066] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1600,6 +1601,7 @@ pub mod keys {
         HOTKEY_FAILED_MUSIC,
         LIVE_TITLE,
         LIVE_SCOPE,
+        LIVE_NEEDS,
         LIVE_REFRESH,
         STATE_LOADING,
         LIVE_DEVICE,
@@ -1700,6 +1702,7 @@ pub mod keys {
         MODES_SWITCHING,
         MODES_PARTIAL,
         MODES_HINT,
+        MODES_GAP,
         MODES_TRANSACTION_RUNNING,
         MODES_TRANSACTION_FAILED,
         MODES_RECOVER,
@@ -1921,7 +1924,6 @@ pub mod keys {
         USAGE_SWITCH_DEVICES,
         MUSIC_PLAYBACK,
         MUSIC_PRESET_LABEL,
-        MUSIC_SOUND_HINT,
         MUSIC_COMPARE_ON,
         MUSIC_PRESET_RESTORE,
         MUSIC_PRESET_RESTORING,

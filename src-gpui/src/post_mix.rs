@@ -16,7 +16,7 @@ use crate::color;
 use crate::control::{Button, Switch};
 use crate::engine::{Command, PostAction, Slot, Witness};
 use crate::i18n::{core, keys, Lang};
-use crate::part::{card, note, unread, Card, Fold, OnCommand};
+use crate::part::{card, note, told, unread, Card, Fold, OnCommand};
 use crate::vst::{self, Catalog, Gains, Look, Ops};
 
 const OPS: Ops = Ops {
@@ -146,7 +146,6 @@ impl PostMixPanel {
                 unread("post-unread", lang, self.read_failed.clone(), retry),
             )
             .icon(IconName::SlidersHorizontal)
-            .hint(lang, core(lang, keys::POST_SCOPE))
             .into_any_element();
         };
         let block = post.enable_block(mix_active == Some(true), audio_running);
@@ -178,6 +177,7 @@ impl PostMixPanel {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .child(told("post-scope", core(lang, keys::POST_SCOPE)))
                 .child(
                     div()
                         .flex()
@@ -300,7 +300,6 @@ impl PostMixPanel {
                 ),
         )
         .icon(IconName::SlidersHorizontal)
-        .hint(lang, core(lang, keys::POST_SCOPE))
         // 畳んでいても、掛けているかは見出しの横で分かる。
         .summary(core(
             lang,
