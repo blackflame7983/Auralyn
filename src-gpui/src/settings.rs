@@ -25,7 +25,9 @@ use crate::color;
 use crate::control::{Button, Switch};
 use crate::engine::Command;
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, noted, paragraphs, segment, segment_of, with_hint, Fold, OnCommand};
+use crate::part::{
+    card, note, noted, paragraphs, segment, segment_of, told, with_hint, Fold, OnCommand,
+};
 
 const LANGS: [(Lang, &str); 2] = [(Lang::Ja, "日本語"), (Lang::En, "English")];
 
@@ -172,7 +174,7 @@ pub fn visuals(
             .checked(enabled)
             .accessibility_label(core(lang, keys::VISUALS_TITLE))
             .on_click(move |on, window, cx| on_toggle(*on, window, cx)),
-        note(core(lang, keys::VISUALS_NOTE)),
+        told("visuals-note", core(lang, keys::VISUALS_NOTE)),
     )
     .icon(IconName::Sparkles)
 }

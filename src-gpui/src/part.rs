@@ -804,6 +804,19 @@ pub fn note(text: impl Into<SharedString>) -> impl IntoElement {
         .child(text.into())
 }
 
+/// 選ぶ前に要る1文（操作の前提・効く範囲）。見た目は [`note`] と同じで、読み上げでも読めるように節にする
+/// （文字列だけでは読み上げの節にならない）。
+pub fn told(id: &'static str, text: &'static str) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Note)
+        .aria_label(text)
+        .min_w_0()
+        .text_sm()
+        .text_color(color::muted())
+        .child(text)
+}
+
 /// 失敗の1行。本文は表示言語の決まった文にし、`raw`（エンジンや OS の原文。訳さない）は ⓘ の奥に置く（#833）。
 /// 原文を本文へつなげると、英語の表示でも日本語が出る。読み上げにも本文だけを載せる。
 pub fn failed(

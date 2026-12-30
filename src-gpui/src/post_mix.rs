@@ -16,7 +16,7 @@ use crate::color;
 use crate::control::{Button, Switch};
 use crate::engine::{Command, PostAction, Slot, Witness};
 use crate::i18n::{core, keys, Lang};
-use crate::part::{card, note, unread, Card, Fold, OnCommand};
+use crate::part::{card, note, told, unread, Card, Fold, OnCommand};
 use crate::vst::{self, Catalog, Gains, Look, Ops};
 
 const OPS: Ops = Ops {
@@ -177,7 +177,7 @@ impl PostMixPanel {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(note(core(lang, keys::POST_SCOPE)))
+                .child(told("post-scope", core(lang, keys::POST_SCOPE)))
                 .child(
                     div()
                         .flex()

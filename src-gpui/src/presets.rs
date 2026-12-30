@@ -19,7 +19,7 @@ use crate::color;
 use crate::control::{Button, Checkbox, Input};
 use crate::engine::{Command, ProfileFile};
 use crate::i18n::{core, core_with, keys, Lang};
-use crate::part::{card, note, open_file, save_as, OnCommand};
+use crate::part::{card, note, open_file, save_as, told, OnCommand};
 
 /// 行の中で確かめている操作。窓は出さず、行の操作の場所に「はい／キャンセル」を出す。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -259,6 +259,11 @@ impl PresetsPanel {
                 .flex_col()
                 .gap_3()
                 .child(status)
+                // 切り替えると音が途切れることは、押す前に見えるようにする（退避から戻すときも途切れる）。
+                .when(
+                    !self.music && (!shown.is_empty() || backup.is_some()),
+                    |this| this.child(told("presets-gap", core(lang, keys::MODES_GAP))),
+                )
                 .child(
                     div()
                         .flex()
@@ -269,10 +274,6 @@ impl PresetsPanel {
                             this.child(note(core(lang, keys::SETUPS_EMPTY)))
                         }),
                 )
-                // 切り替えると音が途切れることは、押す前に見えるようにする。
-                .when(!self.music && !shown.is_empty(), |this| {
-                    this.child(note(core(lang, keys::MODES_GAP)))
-                })
                 .child(self.render_save(lang, cx, send.clone()))
                 .child(
                     div()

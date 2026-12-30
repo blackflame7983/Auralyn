@@ -20,7 +20,7 @@ use crate::control::{Button, Checkbox, Input, Select, Switch};
 use crate::engine::{Command, MixAction};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::part::{
-    action, card, note, percent, unread, with_hint, Card, Fold, Level, Muting, OnCommand,
+    action, card, note, percent, told, unread, with_hint, Card, Fold, Level, Muting, OnCommand,
 };
 use crate::prep::{Goto, OnGoto};
 
@@ -527,7 +527,7 @@ impl MixPanel {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(note(core(lang, keys::MIX_LEAD)))
+                .child(told("mix-lead", core(lang, keys::MIX_LEAD)))
                 .when(output_ready == Some(false), |this| {
                     this.child(warning(core(lang, keys::MIX_NEED_OUTPUT).to_owned()))
                         .child(
