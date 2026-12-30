@@ -24,7 +24,7 @@ use crate::i18n::{core, core_with, keys, Lang};
 use crate::obs_changes::Changes;
 use crate::obs_link::{ObsLink, Order, Reply, Setup, SetupDone};
 use crate::obs_timing::TimingPanel;
-use crate::part::{card, note, with_hint};
+use crate::part::{card, note, told, with_hint};
 
 /// 画面からの OBS の命令の送り口（`MainView` が受けて描き直す）。
 pub type OnOrder = Rc<dyn Fn(Order, &mut App)>;
@@ -321,7 +321,7 @@ impl ObsPanel {
                 .gap_3()
                 // つなぐ前に OBS 側で要ること。つながったら用は済んでいる。
                 .when(state != State::Connected, |this| {
-                    this.child(note(core(lang, keys::OBS_SERVER)))
+                    this.child(told("obs-server", core(lang, keys::OBS_SERVER)))
                 })
                 .child(
                     div()

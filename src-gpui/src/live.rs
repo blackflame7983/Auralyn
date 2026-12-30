@@ -18,7 +18,7 @@ use gpui_kit::*;
 use crate::control::{Button, Checkbox, Select};
 use crate::engine::Command;
 use crate::i18n::{core, keys, Lang};
-use crate::part::{action, note, percent, with_hint, Card, Level, OnCommand};
+use crate::part::{action, note, percent, told, with_hint, Card, Level, OnCommand};
 
 type Names = SelectState<Vec<SharedString>>;
 
@@ -304,7 +304,7 @@ impl LivePanel {
                 )
                 .when_some(draft, |this, draft| {
                     let monitor_muted = draft.monitor_muted;
-                    this.child(note(core(lang, keys::LIVE_NEEDS)))
+                    this.child(told("live-needs", core(lang, keys::LIVE_NEEDS)))
                         .child(
                             div()
                                 .flex()
