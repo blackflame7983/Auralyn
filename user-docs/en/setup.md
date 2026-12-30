@@ -2,20 +2,24 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings", "Advanced settings", "System"]
+uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Start with this setup", "Switch to this setup", "Apply changes", "Start audio on launch", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings", "Advanced settings", "System"]
 ---
 
 ## What to do first {#first-steps}
 
-When Auralyn starts, it opens the use you last chose. Audio stays stopped, so press “Start audio” on the top band when you want to listen or send sound. On a first start with no saved settings, it opens the voice use.
+When Auralyn starts, it opens the use you last chose. If audio is stopped, press “Start audio” on the top band. Audio starts by itself only if “Start audio on launch” is on in the music listening settings and Auralyn finds the same devices as last time. On a first start with no saved settings, it opens the voice use.
 
 If earlier settings exist and the use is unknown, Auralyn shows “Choose where to use your previous settings. The originals will be kept.” Choose “Music listening” or “Voice (streaming, calls)” once. Audio stays stopped after you choose.
 
 ### For streaming and calls {#first-steps-voice}
 
-1. When you start Auralyn for the first time, Home shows “Setup”. “Listen to music” is listed first under “What will you use it for?”. Choosing a streaming or calls use switches to the voice screens at once. Check the microphone and output, and press “Save settings and start”. To change devices later, open “Connection” on the left.
-2. If the status on the top band says “Running”, audio is on. If it is stopped, press “Start audio” on the top band.
-3. In OBS, the audio input capture meter moving with your voice means it arrived. In a calling app, check its input meter. With “Hear my own voice”, check by hearing your voice.
+1. Choose your microphone and output. If you have no saved connection, choose them in “Setup” on Home and press “Save settings and start”. To change them later, choose them in “Connection” on the left and press “Start audio”, or “Apply changes” while audio is running.
+
+   In “Setup”, “Listen to music” is listed first under “What will you use it for?”. Choosing a streaming or calls use switches to the voice screens at once.
+2. Check that the status on the top band says “Running”. If audio is stopped and you are not changing devices, “Start audio” on the top band starts your saved connection.
+3. Check that your voice arrives by watching the input meter in OBS or your calling app. With “Hear my own voice”, check by listening.
+
+   In OBS, the audio input capture meter moving with your voice means it arrived.
 
 If it does not arrive, see [Others cannot hear you](./troubleshooting.md#not-received).
 
@@ -23,10 +27,15 @@ If it does not arrive, see [Others cannot hear you](./troubleshooting.md#not-rec
 
 If you use Voicemeeter Banana's main virtual input, follow the [VAIO steps](#banana-vaio) below. For a virtual cable or another playback input, follow these steps.
 
-1. On first launch, choose “Listen to music”, listed first in “Setup”. Choosing it switches to the music screens at once. Select the playback input and the device you listen on, such as your headphones.
-2. Follow the hint to check your player's output. For example, if Auralyn's input is CABLE Output, send your player to CABLE Input. Choose a different output for Auralyn to keep sound from feeding back into the same cable.
-3. Lower the volume on your listening device, then press “Save settings and start”. When the top band says “Running”, play a song.
-4. Check that the “Playback source” bar moves and you can hear the music. After adding a VST, press “Bypass VST” to hear the difference. To change devices later, open “Connection” under “Settings”.
+1. Choose the playback input and the output you listen on. If you have no saved connection, use “Setup” on Home. To change them later, use “Connection” under “Settings”. Set your player's output to the device that feeds that input. Choose a different output for Auralyn, because sending sound back into the same virtual cable causes feedback.
+
+   In “Setup”, choose “Listen to music”, listed first. Choosing it switches to the music screens at once. For example, if Auralyn's input is CABLE Output, send your player to CABLE Input.
+2. Lower the volume on your listening device, then press “Save settings and start” in “Setup”, or “Start with this setup” in “Connection” (“Switch to this setup” while audio is running). Check that the status on the top band says “Running”.
+
+   If audio is stopped and you are not changing devices, “Start audio” on the top band starts your saved connection.
+3. Play a song, and check that the “Playback source” bar moves and you can hear the music.
+
+   After adding a VST, press “Bypass VST” to hear the difference.
 
 If Auralyn blocks a loop through the same virtual cable, change the output in “Connection” under “Settings”. Check for feedback paths yourself if you renamed a device or use an external mixer.
 

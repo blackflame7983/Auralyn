@@ -2841,11 +2841,13 @@ impl MainView {
                     .into_any_element()
                 }
             }
-            Section::Help => crate::part::columns(
-                settings::trouble(lang, self.music, self.desktop.borrow().tray_error.is_none()),
-                settings::glossary(lang, self.music.then_some(&self.terms_fold)),
-            )
-            .into_any_element(),
+            Section::Help => crate::part::stack()
+                .child(crate::part::across(settings::first_steps(lang, self.music)))
+                .child(crate::part::columns(
+                    settings::trouble(lang, self.music, self.desktop.borrow().tray_error.is_none()),
+                    settings::glossary(lang, self.music.then_some(&self.terms_fold)),
+                ))
+                .into_any_element(),
         }
     }
 

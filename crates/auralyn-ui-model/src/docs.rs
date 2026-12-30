@@ -145,6 +145,32 @@ pub fn glossary(source: &str) -> Vec<Term> {
     terms
 }
 
+/// 「はじめの設定」のくわしい手順。`links.json` の help.setup と同じ。
+pub const SETUP: &str = "setup#first-steps";
+
+/// `user-docs/{ja,en}/setup.md` の「まず何をするか」から、この使い道の番号付きの手順を取り出す。
+/// 1つの手順は `1. ` から順に始まる1行で書く。字下げした補足はサイトで読む。
+pub fn first_steps(source: &str, music: bool) -> Vec<String> {
+    let anchor = if music {
+        "{#first-steps-music}"
+    } else {
+        "{#first-steps-voice}"
+    };
+    let section = source
+        .lines()
+        .skip_while(|line| !(line.starts_with('#') && line.ends_with(anchor)))
+        .skip(1)
+        .take_while(|line| !line.starts_with('#'));
+    let mut steps = Vec::new();
+    for line in section {
+        let next = format!("{}. ", steps.len() + 1);
+        if let Some(text) = line.strip_prefix(&next).filter(|text| !text.is_empty()) {
+            steps.push(text.to_owned());
+        }
+    }
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,13 +213,43 @@ mod tests {
         for target in Guide::ALL
             .map(Guide::target)
             .into_iter()
-            .chain([APPEARANCE])
+            .chain([APPEARANCE, SETUP])
         {
             assert!(links.contains(&format!(": \"{target}\"")), "{target}");
         }
         for term in glossary(include_str!("../../../user-docs/ja/glossary.md")) {
             let target = format!("glossary#{}", term.anchor);
             assert!(links.contains(&format!(": \"{target}\"")), "{target}");
+        }
+    }
+
+    #[test]
+    fn first_steps_take_the_numbered_lines_of_one_use() {
+        let source = "### 声 {#first-steps-voice}\n\n前置き。\n\n1. 選ぶ。\n\n   補足。\n   2. 字下げした番号。\n2. 始める。\n\n### 音楽 {#first-steps-music}\n\n1. 流す。\n\n## 次 {#next}\n\n1. 別の手順。\n";
+        assert_eq!(first_steps(source, false), ["選ぶ。", "始める。"]);
+        assert_eq!(first_steps(source, true), ["流す。"]);
+        let crlf = source.replace('\n', "\r\n");
+        assert_eq!(first_steps(&crlf, false), ["選ぶ。", "始める。"]);
+        // 番号が飛ぶ・重なる・空の行は手順にしない（原稿の試験が数の不足として見つける）。
+        let broken =
+            "### 声 {#first-steps-voice}\n\n0. 零。\n1. 選ぶ。\n1. 重複。\n3. 飛び。\n2. \n";
+        assert_eq!(first_steps(broken, false), ["選ぶ。"]);
+    }
+
+    #[test]
+    fn setup_guide_has_three_first_steps_for_each_use_and_language() {
+        for source in [
+            include_str!("../../../user-docs/ja/setup.md"),
+            include_str!("../../../user-docs/en/setup.md"),
+        ] {
+            for music in [false, true] {
+                let steps = first_steps(source, music);
+                assert_eq!(steps.len(), 3, "{steps:?}");
+                // アプリは文字のまま出すので、リンクなどの記法を入れない。
+                for step in steps {
+                    assert!(!step.contains(['[', '*', '`']), "{step}");
+                }
+            }
         }
     }
 
