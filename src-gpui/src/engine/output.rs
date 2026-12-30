@@ -199,6 +199,11 @@ impl Control {
     }
 
     pub(super) fn change_mute(&mut self, active: bool) -> anyhow::Result<()> {
+        // 入れるのに失敗しても、頼まれたことは控えに残す（次に始めるときに、効くまで始めない）。
+        if active {
+            self.levels.muted = true;
+            self.levels_dirty = true;
+        }
         self.host.set_global_mute(active)?;
         self.levels.muted = active;
         self.levels_dirty = true;

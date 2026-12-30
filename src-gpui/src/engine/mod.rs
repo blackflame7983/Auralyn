@@ -1315,12 +1315,14 @@ impl Control {
                     }
                 }
                 control.recover();
+                // ミュートの送信に失敗すると子が替わることがある。効いたのを確かめてから、並びが戻っているかを見る。
+                control.apply_urgent_mute();
+                control.ensure_mute()?;
                 if control.child_gone() || control.needs_refill() {
                     anyhow::bail!(
                         "Failed to restore VST plugins after engine recycle (original: {first_err})"
                     );
                 }
-                control.apply_urgent_mute();
                 recycled = true;
                 Ok(())
             },
