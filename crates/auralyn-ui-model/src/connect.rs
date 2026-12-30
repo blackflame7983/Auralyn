@@ -395,9 +395,21 @@ pub struct Picks {
     output: Choice,
     /// 入力を手で選んだか（`false` は自動で選んだもの）。
     by_hand: bool,
+    /// 欄を手で変えたときの使い道。まだ始めていなければ、一覧を読み直してもその使い道の選択を保つ。
+    edited: Option<Purpose>,
 }
 
 impl Picks {
+    /// 使い道 `purpose` の欄を手で変えた。
+    pub fn edited(&mut self, purpose: Purpose) {
+        self.edited = Some(purpose);
+    }
+
+    /// まだ始めていない接続の選択を、一覧の読み直しで替えないか。
+    pub fn keeps(&self, purpose: Purpose, saved: Option<&Saved>) -> bool {
+        keeps_unsaved(purpose, saved) || (saved.is_none() && self.edited == Some(purpose))
+    }
+
     /// 入力の欄を手で選んだ。
     pub fn input_picked(&mut self) {
         self.by_hand = true;
@@ -463,6 +475,7 @@ impl Picks {
         if !keep || (!host.is_empty() && !self.same_host(host)) {
             *self = Self {
                 host: (!host.is_empty()).then(|| host.to_owned()),
+                edited: self.edited.filter(|_| keep),
                 ..Self::default()
             };
         }
@@ -1038,6 +1051,8 @@ pub fn same_connection(start: &StartWith, saved: &Saved) -> bool {
 /// 詳細設定で、始める前に選ぶ欄。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
+    /// 接続方式。ほかの欄の候補は方式で決まる。
+    Method,
     /// 入力と出力を兼ねる機器（ASIO）。
     Device,
     InputPair,
@@ -1051,6 +1066,8 @@ pub enum Field {
 /// 詳細設定に出ている欄の組と、欄ごとに選び終えているか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fields {
+    /// 接続方式をまだ選んでいない。
+    Method,
     /// 入力と出力が同じ機器（ASIO）。
     Shared {
         device: bool,
@@ -1071,6 +1088,7 @@ impl Fields {
     /// 選び終えていない欄。画面に並ぶ順。
     pub fn missing(self) -> Vec<Field> {
         let missing = match self {
+            Fields::Method => vec![(Field::Method, false)],
             // 入力のチャンネルの候補は機器で決まるので、機器を先に伝える。
             Fields::Shared { device: false, .. } => vec![(Field::Device, false)],
             Fields::Shared { pair, .. } => vec![(Field::InputPair, pair)],
@@ -1139,6 +1157,7 @@ mod tests {
         assert_eq!(devices(true, false), [Field::Output]);
 
         let shared = |device, pair| Fields::Shared { device, pair }.missing();
+        assert_eq!(Fields::Method.missing(), [Field::Method]);
         assert_eq!(shared(false, false), [Field::Device]);
         assert_eq!(shared(false, true), [Field::Device]);
         assert_eq!(shared(true, false), [Field::InputPair]);
@@ -1550,6 +1569,50 @@ mod tests {
             picks.refresh(false, &devices, "WASAPI", Purpose::Voice, None),
             (Some(1), Some(0))
         );
+    }
+
+    #[test]
+    fn hand_picked_unsaved_voice_survives_a_refresh() {
+        // 既定が無いマイクを手で選び、始める前に一覧を読み直した。
+        let devices = [
+            device("WASAPI", "Mic", true, false),
+            device("WASAPI", "Speaker", false, true),
+        ];
+        let voice = Purpose::Voice;
+        let mut picks = Picks::default();
+        assert!(!picks.keeps(voice, None));
+        assert_eq!(
+            picks.refresh(false, &devices, "WASAPI", voice, None),
+            (None, Some(0))
+        );
+        picks.edited(voice);
+        picks.input_picked();
+        for _ in 0..2 {
+            picks.sync(&devices, Some("Mic"), Some("Speaker"));
+            assert!(picks.keeps(voice, None));
+            assert_eq!(
+                picks.refresh(true, &devices, "WASAPI", voice, None),
+                (Some(0), Some(0))
+            );
+        }
+        // 消えたら、別の機器に替えない。
+        picks.sync(&devices, Some("Mic"), Some("Speaker"));
+        let other = [device("WASAPI", "Other", true, true), devices[1].clone()];
+        assert_eq!(
+            picks.refresh(true, &other, "WASAPI", voice, None),
+            (None, Some(0))
+        );
+        // 手で替えた方式も保つ。
+        picks.refresh(true, &list(), "ASIO", voice, None);
+        assert!(picks.keeps(voice, None));
+        assert_eq!(picks.host_row(&hosts(&list()), None), Some(0));
+        // 音楽で選んだものは声へ持ち込まない。始めた接続があれば、それを入れ直す。
+        assert!(!picks.keeps(voice, Some(&Saved::default())));
+        picks.edited(MUSIC);
+        assert!(!picks.keeps(voice, None));
+        picks.edited(voice);
+        picks.refresh(false, &devices, "WASAPI", voice, None);
+        assert!(!picks.keeps(voice, None));
     }
 
     #[test]
