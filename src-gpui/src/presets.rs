@@ -797,7 +797,10 @@ impl PresetsPanel {
         let typed = self.name.read(cx).value();
         let rename_issue = self.rows.borrow().renaming.as_ref().and_then(|from| {
             let input = self.rename.read(cx).value();
-            profile::rename_name(&input, from, &self.entries).err()
+            // 空の理由は「名前を入れると保存できます」で、下の欄の話になるので出さない。
+            profile::rename_name(&input, from, &self.entries)
+                .err()
+                .filter(|issue| *issue != NameIssue::Empty)
         });
         // 名前を変えている行の理由を先に出す（下の欄は空のことが多いので）。
         let issue = rename_issue

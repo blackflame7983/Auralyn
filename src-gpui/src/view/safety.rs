@@ -8,7 +8,7 @@ use gpui_kit::component::Selectable as _;
 impl MainView {
     pub(super) fn render_mute(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
-        let muted = self.muted;
+        let muted = self.mute.shown();
         // 使い道の切り替え中は解除できない。
         let held = muted && matches!(self.change, Switch::Waiting(_));
         let muted_ring = muted.then(|| BoxShadow {
@@ -158,7 +158,11 @@ impl MainView {
 
     /// 「大きすぎ」を、「大きな音を抑える」を開く札にするか。状態の読み直しに失敗している間は、前に読めた OFF で決めない。
     fn offers_peak(&self, cx: &App) -> bool {
-        let tag = meter::output_tag(self.muted, self.output_gain.value(cx) == 0.0, &self.output);
+        let tag = meter::output_tag(
+            self.mute.shown(),
+            self.output_gain.value(cx) == 0.0,
+            &self.output,
+        );
         meter::offers_peak_control(tag, self.sound.peak_reading())
     }
 
@@ -173,10 +177,10 @@ impl MainView {
         let lang = self.lang;
         let stopped = self.output.state() == MeterState::Stopped;
         let volume_zero = self.output_gain.value(cx) == 0.0;
-        let tag = meter::output_tag(self.muted, volume_zero, &self.output);
+        let tag = meter::output_tag(self.mute.shown(), volume_zero, &self.output);
         let offers_peak = self.offers_peak(cx);
         // 札の字と、ツールチップ・読み上げの文。札の字は読み上げの文に含める。
-        let restore = meter::output_restore(self.muted, volume_zero).map(|restore| {
+        let restore = meter::output_restore(self.mute.shown(), volume_zero).map(|restore| {
             let (label, hint) = match restore {
                 OutputRestore::Unmute => (keys::UNMUTE, keys::UNMUTE),
                 OutputRestore::UnmuteKeepingZero => (keys::UNMUTE, keys::UNMUTE_KEEPS_ZERO),

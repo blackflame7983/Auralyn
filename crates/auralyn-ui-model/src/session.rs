@@ -98,6 +98,66 @@ pub enum CompareBlocker {
     NoVst,
 }
 
+/// 緊急ミュートの表示。エンジンが確かめた状態と、急ぎで頼んで先に出した「ミュート中」を分けて持つ。
+#[derive(Clone, Copy, Debug)]
+pub struct Mute {
+    confirmed: bool,
+    /// 急ぎで頼んだ。解除の知らせか失敗が届くまで残す。
+    urgent: bool,
+    shown: bool,
+}
+
+/// 緊急ミュートを押したときにすること。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MutePress {
+    Urgent,
+    Set(bool),
+    Ignore,
+}
+
+impl Mute {
+    pub fn new(confirmed: bool) -> Self {
+        Self {
+            confirmed,
+            urgent: false,
+            shown: confirmed,
+        }
+    }
+
+    pub fn shown(self) -> bool {
+        self.shown
+    }
+
+    pub fn request_urgent(&mut self) {
+        self.urgent = true;
+        self.shown = true;
+    }
+
+    /// エンジンの知らせ。
+    pub fn answered(&mut self, muted: bool) {
+        self.confirmed = muted;
+        self.shown = muted;
+        self.urgent &= muted;
+    }
+
+    /// ミュートを入れられなかった。前に確かめたミュートは残っているので、確かめた状態へ戻す。
+    pub fn refused(&mut self) {
+        self.urgent = false;
+        self.shown = self.confirmed;
+    }
+
+    /// `busy` は、使い道の切り替えかバッファの試しの再起動の途中。急ぎで入れたあとの連打を、解除に替えない。
+    pub fn press(self, busy: bool) -> MutePress {
+        if !self.shown && busy {
+            MutePress::Urgent
+        } else if self.shown && self.urgent && (busy || !self.confirmed) {
+            MutePress::Ignore
+        } else {
+            MutePress::Set(!self.shown)
+        }
+    }
+}
+
 /// 画面から比較を `bypass` にできない理由。`passing` は通している VST の数（並びを読み終えていなければ `None`）。
 pub fn compare_unavailable(
     bypass: bool,
@@ -138,6 +198,37 @@ mod tests {
         assert_eq!(elapsed_label(59), "0:00:59");
         assert_eq!(elapsed_label(3_661), "1:01:01");
         assert_eq!(elapsed_label(36_000), "10:00:00");
+    }
+
+    #[test]
+    fn pressing_an_urgent_mute_again_never_releases_it() {
+        let mut mute = Mute::new(false);
+        assert_eq!(mute.press(false), MutePress::Set(true));
+        assert_eq!(mute.press(true), MutePress::Urgent);
+        mute.request_urgent();
+        assert!(mute.shown());
+        assert_eq!(mute.press(true), MutePress::Ignore);
+        // 途中が終わっても、知らせが届くまでは解除しない。
+        assert_eq!(mute.press(false), MutePress::Ignore);
+        mute.answered(true);
+        assert_eq!(mute.press(true), MutePress::Ignore);
+        assert_eq!(mute.press(false), MutePress::Set(false));
+        mute.answered(false);
+        assert_eq!(mute.press(true), MutePress::Urgent);
+    }
+
+    #[test]
+    fn a_refused_mute_returns_to_the_confirmed_state() {
+        let mut mute = Mute::new(false);
+        mute.request_urgent();
+        mute.refused();
+        assert!(!mute.shown());
+        assert_eq!(mute.press(true), MutePress::Urgent);
+        // 先の要求が効いていれば、後の失敗で「ミュート中」を消さない。
+        mute.answered(true);
+        mute.refused();
+        assert!(mute.shown());
+        assert_eq!(mute.press(false), MutePress::Set(false));
     }
 
     #[test]

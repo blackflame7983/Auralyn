@@ -426,7 +426,7 @@ impl ObsPanel {
                     this.child(crate::part::failed(
                         "obs-unavailable",
                         lang,
-                        core(lang, keys::OBS_FAILED),
+                        core(lang, keys::OBS_UNAVAILABLE),
                         Some(message),
                     ))
                 })

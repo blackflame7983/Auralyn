@@ -615,6 +615,7 @@ pub mod keys {
     pub const OBS_SAVED_UNREADABLE: &str = "obs.credentialsUnavailable";
     pub const OBS_STATE_FAILED: &str = "gpuiShell.obsStateFailed";
     pub const OBS_STATE_UNKNOWN: &str = "gpuiShell.obsStateUnknown";
+    pub const OBS_UNAVAILABLE: &str = "gpuiShell.obsUnavailable";
     pub const OBS_CHECKING: &str = "settings.ObsConnectionSettings.288";
     pub const OBS_CONNECTING: &str = "settings.ObsConnectionSettings.289";
     pub const OBS_CONNECT: &str = "settings.ObsConnectionSettings.290";
@@ -1087,7 +1088,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1072] = [
+    pub static ALL: [&str; 1073] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1269,6 +1270,7 @@ pub mod keys {
         OBS_SAVED_UNREADABLE,
         OBS_STATE_FAILED,
         OBS_STATE_UNKNOWN,
+        OBS_UNAVAILABLE,
         OBS_CHECKING,
         OBS_CONNECTING,
         OBS_CONNECT,
