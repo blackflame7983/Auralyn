@@ -69,6 +69,8 @@ pub struct ConnectPage {
     pub purpose: Entity<Choices>,
     /// 「はじめての設定」で選んだ使い道の引き継ぎ。
     pub handoff: Handoff,
+    /// 「かんたん」から頼み、結果を待っている開始。
+    guided: Option<StartWith>,
     /// 入力にするアプリと、その原音の出力先。アプリを選び直したら出力先を入れ直す（`MainView` が購読する）。
     pub app: Entity<Choices>,
     pub route: Entity<Choices>,
@@ -122,6 +124,7 @@ impl ConnectPage {
             source: choices(cx),
             purpose: choices(cx),
             handoff: Handoff::default(),
+            guided: None,
             app: choices(cx),
             route: choices(cx),
             apps: Vec::new(),
@@ -157,9 +160,39 @@ impl ConnectPage {
     }
 
     /// 「かんたん」で始めた。引き継いだ下書きを捨て、始まったあとに届く一覧で、始めた接続を欄に入れ直す。
-    pub fn start_from_guided(&mut self) {
+    pub fn start_from_guided(&mut self, start: &StartWith) {
         self.handoff.start_from_guided();
+        self.guided = Some(start.clone());
         self.pending_app.forget();
+    }
+
+    /// 「かんたん」から頼んだ開始の結果を待っているか。
+    pub fn awaits_guided(&self) -> bool {
+        self.guided.is_some()
+    }
+
+    /// 読めない VST を除いて、「かんたん」の開始を送り直した。
+    pub fn retry_from_guided(&mut self, start: &StartWith) {
+        self.handoff.retry_from_guided();
+        self.guided = Some(start.clone());
+    }
+
+    /// 接続 `running` で始まった。「かんたん」で頼んだ接続と違えば、始め直しに失敗して元へ戻ったもの。
+    pub fn started(&mut self, running: Option<&Saved>) {
+        let Some(start) = self.guided.take() else {
+            return;
+        };
+        if running.is_some_and(|running| connect::same_connection(&start, running)) {
+            self.handoff.started();
+        } else {
+            self.handoff.start_failed();
+        }
+    }
+
+    /// 開始に失敗した。
+    pub fn start_failed(&mut self) {
+        self.guided = None;
+        self.handoff.start_failed();
     }
 
     /// かんたんで選んだつなぎ方を引き継ぐ。決まっている項目だけを入れ、決まらない項目は選ばずに残す。

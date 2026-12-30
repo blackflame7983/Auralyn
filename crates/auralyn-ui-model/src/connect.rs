@@ -294,16 +294,27 @@ impl Handoff {
         };
     }
 
-    /// 音声が始まった。このあと届く一覧には、始めた接続が保存されている。
+    /// 読めない VST を除いて、「かんたん」の開始を送り直した。断られたあとに手で変えた選択は保つ。
+    pub fn retry_from_guided(&mut self) {
+        if self.start == SetupStart::Idle {
+            self.start = SetupStart::Requested;
+        }
+    }
+
+    /// 頼んだ接続で始まった。このあと届く一覧には、始めた接続が保存されている。
     pub fn started(&mut self) {
         if self.start == SetupStart::Requested {
             self.start = SetupStart::Pending;
         }
     }
 
-    /// 開始に失敗した。接続の画面の選択は変えない。
+    /// 開始に失敗した（始め直しに失敗して元の接続へ戻ったときも）。接続の画面の選択は変えない。
+    /// 待つ間に手で変えた選択は下書きとして残し、次の一覧で上書きしない。
     pub fn start_failed(&mut self) {
-        self.start = SetupStart::Idle;
+        self.start = match self.start {
+            SetupStart::Edited | SetupStart::Draft => SetupStart::Draft,
+            SetupStart::Idle | SetupStart::Requested | SetupStart::Pending => SetupStart::Idle,
+        };
     }
 
     /// 接続の画面で、使い道のほかの選択を手で変えた。
@@ -1708,6 +1719,26 @@ mod tests {
             assert_eq!(handoff.arrive(Some(&new)), Arrival::Keep);
             assert!(handoff.keeps_draft());
         }
+        // 待つ間に手で変えたら、開始に失敗しても、変えた内容を保つ。
+        let mut edited = Handoff::default();
+        edited.start_from_guided();
+        edited.edited();
+        edited.start_failed();
+        for _ in 0..2 {
+            edited.arrive(Some(&old));
+            assert!(edited.keeps_draft());
+        }
+        // 読めない VST で断られて送り直しても、始まったら採用する。断られたあとに変えた内容は保つ。
+        let mut retried = Handoff::default();
+        retried.start_from_guided();
+        retried.start_failed();
+        retried.retry_from_guided();
+        retried.started();
+        assert_eq!(retried.arrive(Some(&new)), Arrival::Adopt);
+        edited.retry_from_guided();
+        edited.started();
+        edited.arrive(Some(&new));
+        assert!(edited.keeps_draft());
         // ほかの開始は採用に変えない。
         let mut idle = Handoff::default();
         idle.started();

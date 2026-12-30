@@ -158,6 +158,14 @@ enum Recovery {
 /// Windows の「プライバシーとセキュリティ」のマイク。
 const MICROPHONE_SETTINGS: &str = "ms-settings:privacy-microphone";
 
+/// 読めていない VST があって断られた開始。
+struct MissingStart {
+    /// `None` は保存した入出力。
+    start: Option<StartWith>,
+    /// 「かんたん」から頼んだか。
+    guided: bool,
+}
+
 pub struct MainView {
     engine: Engine,
     desktop: Rc<RefCell<Desktop>>,
@@ -165,8 +173,8 @@ pub struct MainView {
     /// 初回セットアップで使い道（音楽・声）を切り替えたときに、切替先へ引き継ぐ選択。
     setup_goal: Option<auralyn_ui_model::setup::Goal>,
     next_draft: Option<auralyn_ui_model::connect::Saved>,
-    /// 読めていない VST があって断られた開始（内側の `None` は保存した入出力）。除いて始めるときに送り直す。
-    missing_start: Option<Option<StartWith>>,
+    /// 読めていない VST があって断られた開始。除いて始めるときに送り直す。
+    missing_start: Option<MissingStart>,
     lang: Lang,
     page: Page,
     /// 画面を開いた回数。変わるたびに中身を不透明度だけで短く出し（`part::fade`）、送り位置を先頭へ戻す（`turn_page`）。
@@ -1075,6 +1083,7 @@ impl MainView {
     fn apply(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {
         match notice {
             Notice::MissingPlugins(start) => {
+                let guided = self.connect.awaits_guided();
                 self.advance(SessionEvent::StartFailed);
                 let key = if self.music {
                     keys::WORKSPACE_MISSING_MUSIC
@@ -1082,7 +1091,10 @@ impl MainView {
                     keys::WORKSPACE_MISSING
                 };
                 self.say(core(self.lang, key).to_owned());
-                self.missing_start = Some(start.map(|start| *start));
+                self.missing_start = Some(MissingStart {
+                    start: start.map(|start| *start),
+                    guided,
+                });
                 if let Some(message) = &mut self.message {
                     message.allow_missing = true;
                 }
@@ -1189,7 +1201,7 @@ impl MainView {
                 sample_rate,
             } => {
                 self.next_draft = None;
-                self.connect.handoff.started();
+                self.connect.started(connection.as_ref());
                 self.missing_start = None;
                 if self.message.as_ref().is_some_and(|m| m.allow_missing) {
                     self.message = None;
@@ -1591,7 +1603,7 @@ impl MainView {
             self.restarting = false;
         }
         if event == SessionEvent::StartFailed {
-            self.connect.handoff.start_failed();
+            self.connect.start_failed();
             self.connect_assist.start_failed();
         }
         // 手で始めた・止めた・はじめての設定のあとは、自動では始めない。
@@ -3030,7 +3042,7 @@ impl MainView {
                     return;
                 };
                 self.connect_side.guided_used();
-                self.connect.start_from_guided();
+                self.connect.start_from_guided(&start);
                 self.connect_assist.starting(&start);
                 self.connect_assist.on_route_changed();
                 if self.phase == Phase::Running {
@@ -3651,9 +3663,12 @@ impl MainView {
         if !self.start_phase().can_start() {
             return;
         }
-        let Some(start) = self.missing_start.take() else {
+        let Some(MissingStart { start, guided }) = self.missing_start.take() else {
             return;
         };
+        if let Some(start) = start.as_ref().filter(|_| guided) {
+            self.connect.retry_from_guided(start);
+        }
         self.advance(SessionEvent::StartRequested);
         self.message = None;
         self.engine.send(Command::StartAllowMissing(start));
