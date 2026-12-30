@@ -2971,6 +2971,7 @@ impl MainView {
         }
     }
 
+    /// 通過確認をやめる。減衰が解けて音が上がるので、ミュートのときはミュートを送ったあとに呼ぶ（#1134）。
     fn interrupt_pass_through_now(&mut self) {
         if self.connect_assist.pass_through_active() {
             self.connect_assist.interrupt_pass_through();
@@ -3435,11 +3436,13 @@ impl MainView {
 
     /// 画面からの命令。候補を探し始めたら、終わるまで探し直しのボタンを止める。
     fn send(&mut self, command: Command) {
-        if matches!(
-            command,
-            Command::SetOutputGain(_) | Command::SetMute(true) | Command::Stop
-        ) {
-            self.interrupt_pass_through_now();
+        match command {
+            // エンジンが新しい音量と一緒に取り消す。先に取り消すと、前の音量へ上がる（#1134）。
+            Command::SetOutputGain(_) if self.connect_assist.pass_through_active() => {
+                self.connect_assist.interrupt_pass_through();
+            }
+            Command::Stop => self.interrupt_pass_through_now(),
+            _ => {}
         }
         if matches!(
             command,
@@ -3675,8 +3678,8 @@ impl MainView {
 
     /// 長い命令の途中でも効く緊急ミュート。結果を待たずに表示を合わせる（続けて押しても解除にならない）。
     fn urgent_mute(&mut self) {
-        self.interrupt_pass_through_now();
         self.engine.request_urgent_mute();
+        self.interrupt_pass_through_now();
         self.mute.request_urgent();
     }
 
@@ -3702,10 +3705,10 @@ impl MainView {
         match self.mute.press(busy) {
             MutePress::Urgent => self.urgent_mute(),
             MutePress::Set(next) => {
+                self.engine.send(Command::SetMute(next));
                 if next {
                     self.interrupt_pass_through_now();
                 }
-                self.engine.send(Command::SetMute(next));
             }
             MutePress::Ignore => {}
         }
@@ -3729,10 +3732,10 @@ impl MainView {
             A::MuteToggle => self.press_emergency(),
             A::MuteOn | A::MuteOff => {
                 let on = action == A::MuteOn;
+                self.engine.send(Command::SetMute(on));
                 if on {
                     self.interrupt_pass_through_now();
                 }
-                self.engine.send(Command::SetMute(on));
             }
             A::BypassToggle | A::BypassOn | A::BypassOff => {
                 let bypass = match action {

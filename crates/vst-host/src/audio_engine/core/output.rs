@@ -901,13 +901,20 @@ mod tests {
     const FRAMES: usize = 128;
 
     fn callback(audio_cons: <Arc<HeapRb<f32>> as Split>::Cons) -> OutputCallback {
+        let (_, consumer) = HeapRb::<AudioThreadMessage>::new(32).split();
+        callback_with(audio_cons, consumer)
+    }
+
+    fn callback_with(
+        audio_cons: <Arc<HeapRb<f32>> as Split>::Cons,
+        consumer: <Arc<HeapRb<AudioThreadMessage>> as Split>::Cons,
+    ) -> OutputCallback {
         let (callback_processors, _returned) = callback_owner(CallbackProcessors {
             reverb: Reverb::new(Default::default(), RATE).unwrap(),
             processors: std::array::from_fn(|_| None::<VstProcessor>),
             pending_retire: std::array::from_fn(|_| None),
             pending_rejected: DeferredDrop::new(),
         });
-        let (_, consumer) = HeapRb::<AudioThreadMessage>::new(32).split();
         let (retire_prod, _) = HeapRb::<DisposedProcessor>::new(32).split();
         let (level_prod, _) = HeapRb::<MeterBlock>::new(32).split();
         let (loudness_prod, _) = HeapRb::<LoudnessReading>::new(64).split();
@@ -995,6 +1002,49 @@ mod tests {
             loudness_prod,
             callback_diagnostics: Arc::default(),
         }
+    }
+
+    /// 通過確認の途中で出力音量を下げたら、前の音量へ上がらずに新しい音量へ移る（#1134）。
+    #[test]
+    fn lowering_the_volume_during_a_pass_through_test_does_not_return_to_the_old_one() {
+        const LOWERED: f32 = 0.2;
+        // 音量は指数で近づくので、減衰が解けきる時点で少しだけ残る。0.5 dB まで許す（前の音量は +14 dB）。
+        const TOLERANCE: f32 = 1.059;
+        let (mut input, audio_cons) = HeapRb::<f32>::new(4096).split();
+        let (mut messages, consumer) = HeapRb::<AudioThreadMessage>::new(32).split();
+        let mut callback = Box::new(callback_with(audio_cons, consumer));
+        let control = callback.pass_through_control.clone();
+        assert!(control.start(1, 0, 10));
+        let mut data = vec![0.0f32; FRAMES * 2];
+        let mut block = |callback: &mut OutputCallback| {
+            assert_eq!(input.push_slice(&[0.5; FRAMES * 2]), FRAMES * 2);
+            callback.process(
+                &mut data,
+                OutputCallbackContext {
+                    info: None,
+                    stop_fade: None,
+                },
+            );
+            data.iter().fold(0.0f32, |max, v| max.max(v.abs())) / 0.5
+        };
+        let mut level = 1.0;
+        for _ in 0..16 {
+            level = block(&mut callback);
+        }
+        assert!(level < 0.07, "減衰していない: {level}");
+        // エンジンと同じ順：音量を予約してから、減衰を解く。
+        assert!(messages
+            .try_push(AudioThreadMessage::SetOutputGain {
+                value: LOWERED,
+                revision: 1,
+            })
+            .is_ok());
+        control.invalidate_on_user_action();
+        for _ in 0..32 {
+            level = block(&mut callback);
+            assert!(level <= LOWERED * TOLERANCE, "下げた音量を超えた: {level}");
+        }
+        assert!((level - LOWERED).abs() < 0.001, "{level}");
     }
 
     #[test]

@@ -955,8 +955,10 @@ impl Engine {
                 }
             }
             Command::SetOutputGain { value } => {
+                // 音量を先に予約する。逆だと、通過確認の減衰が解けてから新しい音量が届くまで、前の音量へ上がる。
+                let changed = self.request_output_gain(value);
                 self.invalidate_pass_through_test();
-                match self.request_output_gain(value) {
+                match changed {
                     Ok(()) => self.send_response(Response::Success),
                     Err(e) => self.send_error(e.to_string()),
                 }
