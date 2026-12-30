@@ -980,6 +980,8 @@
   "gpuiShell.connectAdvanced": "Quality and latency",
   "gpuiShell.obsChangesCard": "OBS settings",
   "gpuiShell.reasonLocked": "Unavailable while locked",
+  "gpuiShell.volumeFailed": "The volume change didn't go through. The value shown may differ from the actual volume.",
+  "gpuiShell.volumeRetry": "Send volume again",
   "gpuiShell.muteFailed": "Auralyn may not be muted. Use mute in your streaming or call app first.",
   "gpuiShell.muteFailedMusic": "Auralyn may not be muted. Pause the player or mute the output device first.",
   "gpuiShell.reasonNoVst": "Turn on a VST to use this",

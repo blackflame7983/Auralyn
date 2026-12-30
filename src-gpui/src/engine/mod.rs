@@ -19,6 +19,7 @@ use auralyn_ui_model::peak::{Limit, Lookahead, Peak};
 use auralyn_ui_model::profile::{import_name, Entry as ProfileEntry, ImportIssue};
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::Hold;
+use auralyn_ui_model::session::{Side, Unapplied};
 use auralyn_ui_model::sound::{Change, DeEsser, NoiseMode, Preset, Reverb, Singing, Sound};
 use auralyn_ui_model::start_failure::{saved_unreadable, StartFailure};
 use auralyn_ui_model::voice_check::{
@@ -436,6 +437,10 @@ pub enum Notice {
     /// 子の異常・ストリームの異常。音声は止まっている。
     StreamError(String),
     Muted(bool),
+    /// 失敗していた音量を反映できた。
+    VolumeApplied(Side),
+    /// 音量を反映できなかった（向きと、エンジンの文）。
+    VolumeFailed(Side, String),
     Bypassed(bool),
     /// VST の並び（上から音が通る順）。変わるたびに全体を送る。
     Rack(Vec<Slot>),
@@ -983,6 +988,8 @@ struct Control {
     bypassed: bool,
     protected: bool,
     levels_dirty: bool,
+    /// 反映できていない音量。
+    unapplied: Unapplied,
     /// 画面がチャンネルの信号を見ている。開始のたびに送り直す。
     channel_scan: bool,
     /// 試聴のセッション（`voice.rs`）。
@@ -1106,6 +1113,7 @@ impl Control {
             bypassed: false,
             protected: false,
             levels_dirty: false,
+            unapplied: Unapplied::default(),
             channel_scan: false,
             urgent_mute,
             playing: false,
@@ -1904,8 +1912,14 @@ impl Control {
                 }
                 ("set_global_bypass", result)
             }
-            Command::SetInputGain(value) => ("set_input_gain", self.change_input(value)),
-            Command::SetOutputGain(value) => ("set_output_gain", self.change_output(value)),
+            Command::SetInputGain(value) => {
+                let result = self.change_input(value);
+                return self.volume_changed(Side::Input, result);
+            }
+            Command::SetOutputGain(value) => {
+                let result = self.change_output(value);
+                return self.volume_changed(Side::Output, result);
+            }
             Command::ScanPlugins => return self.scan(),
             Command::RetryPluginScan(ref path) => return self.retry_scan(path),
             Command::AddPlugin(ref candidate) => {
@@ -2910,6 +2924,33 @@ mod tests {
         assert!(control.levels.muted && control.levels_dirty);
         assert!(control.host.global_muted());
         assert!(muted_notice(&received));
+    }
+
+    #[test]
+    fn a_volume_success_is_told_only_after_a_failure_of_the_same_side() {
+        let root = Root::new("volume");
+        let (mut control, received) = control(&root, false);
+        let mut told = |side, ok: bool| {
+            let result = if ok {
+                Ok(())
+            } else {
+                Err(anyhow::anyhow!("timeout"))
+            };
+            control.volume_changed(side, result);
+            received
+                .try_iter()
+                .map(|notice| match notice {
+                    Notice::VolumeFailed(side, _) => (side, false),
+                    Notice::VolumeApplied(side) => (side, true),
+                    _ => panic!("音量のほかの知らせが届いた"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(told(Side::Output, true), []);
+        assert_eq!(told(Side::Output, false), [(Side::Output, false)]);
+        assert_eq!(told(Side::Input, true), []);
+        assert_eq!(told(Side::Output, true), [(Side::Output, true)]);
+        assert_eq!(told(Side::Output, true), []);
     }
 
     #[test]

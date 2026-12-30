@@ -164,6 +164,17 @@ impl Control {
         Ok(())
     }
 
+    /// 音量の変更の結果を知らせる。成功は、前に失敗していたときだけ（動かすたびに知らせない）。
+    pub(super) fn volume_changed(&mut self, side: Side, result: anyhow::Result<()>) {
+        let failed_before = self.unapplied.set(side, result.is_err());
+        let notice = match result {
+            Err(e) => Notice::VolumeFailed(side, e.to_string()),
+            Ok(()) if failed_before => Notice::VolumeApplied(side),
+            Ok(()) => return,
+        };
+        let _ = self.notices.send(notice);
+    }
+
     /// エンジン側のミュートを控えと画面に合わせる（[`sync_host_mute`]）。
     pub(super) fn adopt_host_mute(&mut self) {
         if sync_host_mute(&mut self.levels, self.host.global_muted()) {

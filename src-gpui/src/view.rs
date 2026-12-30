@@ -83,7 +83,7 @@ use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Engines, Exit};
 use auralyn_ui_model::session::{
     compare_is_over, compare_unavailable, elapsed_label, CompareBlocker, Event as SessionEvent,
-    Mute, MutePress, Phase,
+    Mute, MutePress, Phase, Side, Unapplied,
 };
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
@@ -151,6 +151,8 @@ enum Recovery {
     Mute,
     /// 機器の使用を拒否された。Windows のマイクの許可の画面を開く操作を添える。
     MicrophoneSettings,
+    /// 音量を反映できなかった。画面の値を送り直す操作を添える。
+    Volume(Unapplied),
 }
 
 /// Windows の「プライバシーとセキュリティ」のマイク。
@@ -370,14 +372,12 @@ impl MainView {
         output_gain.set(levels.output * 100.0, window, cx);
         cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-            this.engine.send(Command::SetInputGain(value.end() / 100.0));
+            this.send_volume(Side::Input, value.end());
         })
         .detach();
         cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-            this.interrupt_pass_through_now();
-            this.engine
-                .send(Command::SetOutputGain(value.end() / 100.0));
+            this.send_volume(Side::Output, value.end());
         })
         .detach();
         let mut connect = ConnectPage::new(lang, window, cx);
@@ -1342,6 +1342,8 @@ impl MainView {
                 self.first_run = true;
                 self.advance(SessionEvent::NoSavedConfig);
             }
+            Notice::VolumeFailed(side, message) => self.volume_failed(side, &message),
+            Notice::VolumeApplied(side) => self.volume_applied(side),
             Notice::Muted(muted) => {
                 self.mute.answered(muted);
                 // 効いたので、入れられなかったという案内は古い。
@@ -1639,6 +1641,69 @@ impl MainView {
             allow_missing: false,
             recovery: None,
         });
+    }
+
+    /// 音量（%）を送る。
+    fn send_volume(&mut self, side: Side, percent: f32) {
+        let value = percent / 100.0;
+        self.send(match side {
+            Side::Input => Command::SetInputGain(value),
+            Side::Output => Command::SetOutputGain(value),
+        });
+    }
+
+    /// 反映できていない音量（お知らせを出している間だけ）。
+    fn unapplied(&self) -> Option<Unapplied> {
+        match self.message.as_ref()?.recovery {
+            Some(Recovery::Volume(volumes)) => Some(volumes),
+            _ => None,
+        }
+    }
+
+    /// 音量を反映できなかった。緊急ミュートの失敗と音声の停止の案内は、先に要るので置き換えない。
+    fn volume_failed(&mut self, side: Side, raw: &str) {
+        log::warn!("音量を反映できません（{side:?}）: {raw}");
+        self.presets.forget_done();
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| matches!(m.recovery, Some(Recovery::Mute | Recovery::Resume)))
+        {
+            return;
+        }
+        let mut volumes = self.unapplied().unwrap_or_default();
+        volumes.set(side, true);
+        self.say_failed(core(self.lang, keys::VOLUME_FAILED), raw);
+        if let Some(shown) = &mut self.message {
+            shown.recovery = Some(Recovery::Volume(volumes));
+        }
+    }
+
+    /// 失敗していた音量を反映できた。残りが無ければお知らせを消す。
+    fn volume_applied(&mut self, side: Side) {
+        let Some(mut volumes) = self.unapplied() else {
+            return;
+        };
+        volumes.set(side, false);
+        if volumes.is_empty() {
+            self.message = None;
+        } else if let Some(shown) = &mut self.message {
+            shown.recovery = Some(Recovery::Volume(volumes));
+            // 原文は最後の失敗のもので、直った側のことがある。
+            shown.detail = None;
+        }
+    }
+
+    /// 反映できていない音量に、画面の値を送り直す。結果が届くまで、お知らせは残す。
+    fn resend_volumes(&mut self, cx: &App) {
+        for side in self.unapplied().unwrap_or_default().sides() {
+            let level = match side {
+                Side::Input => &self.input_gain,
+                Side::Output => &self.output_gain,
+            };
+            let shown = level.value(cx);
+            self.send_volume(side, shown);
+        }
     }
 
     /// 帯の下にお知らせを出す（前のものは置き換える）。
@@ -3670,10 +3735,9 @@ impl MainView {
             A::GainUp | A::GainDown => {
                 let current = self.output_gain.value(cx) / 100.0;
                 let next = shortcuts::gain_step(current, action == A::GainUp);
-                self.interrupt_pass_through_now();
                 // 押した操作なので、動かしている間でもつまみを動かす（次の押下はこの値から数える）。
                 self.output_gain.set(next * 100.0, window, cx);
-                self.engine.send(Command::SetOutputGain(next));
+                self.send_volume(Side::Output, next * 100.0);
             }
             A::NoiseToggle => self.engine.send(Command::ToggleNoise),
             // 切り替えられるかはエンジンが読み直した状態で決め、断られたら上の帯に出す。
@@ -4476,6 +4540,20 @@ fn message_banner(
                                             })
                                     }),
                                 Recovery::Mute => this,
+                                Recovery::Volume(_) => this.child({
+                                    let entity = entity.clone();
+                                    Button::new("message-resend-volume")
+                                        .label(core(lang, keys::VOLUME_RETRY))
+                                        .icon(IconName::RefreshCw)
+                                        .outline()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                this.resend_volumes(cx);
+                                                cx.notify();
+                                            })
+                                        })
+                                }),
                                 Recovery::MicrophoneSettings => this.child(
                                     Button::new("message-microphone-settings")
                                         .label(core(lang, keys::OPEN_MICROPHONE_SETTINGS))

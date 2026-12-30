@@ -98,6 +98,42 @@ pub enum CompareBlocker {
     NoVst,
 }
 
+/// 音量の向き。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Input,
+    Output,
+}
+
+/// 反映できていない音量。入力と出力を別に覚え、片方が直っても、もう片方の案内を残す。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unapplied {
+    input: bool,
+    output: bool,
+}
+
+impl Unapplied {
+    /// 失敗した（`true`）・反映できた（`false`）。それまでの状態を返す。
+    pub fn set(&mut self, side: Side, failed: bool) -> bool {
+        let slot = match side {
+            Side::Input => &mut self.input,
+            Side::Output => &mut self.output,
+        };
+        std::mem::replace(slot, failed)
+    }
+
+    /// 送り直す音量。
+    pub fn sides(self) -> impl Iterator<Item = Side> {
+        [(Side::Input, self.input), (Side::Output, self.output)]
+            .into_iter()
+            .filter_map(|(side, failed)| failed.then_some(side))
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+}
+
 /// 緊急ミュートの表示。エンジンが確かめた状態と、急ぎで頼んで先に出した「ミュート中」を分けて持つ。
 #[derive(Clone, Copy, Debug)]
 pub struct Mute {
@@ -191,6 +227,23 @@ pub fn compare_blocker(bypass: bool, running: bool, locked: bool) -> Option<Comp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_volume_failure_stays_until_that_side_is_applied() {
+        let mut volumes = Unapplied::default();
+        assert!(volumes.is_empty());
+        assert!(!volumes.set(Side::Input, true));
+        assert!(!volumes.set(Side::Output, true));
+        assert!(volumes.set(Side::Output, true));
+        assert_eq!(
+            volumes.sides().collect::<Vec<_>>(),
+            [Side::Input, Side::Output]
+        );
+        assert!(volumes.set(Side::Output, false));
+        assert_eq!(volumes.sides().collect::<Vec<_>>(), [Side::Input]);
+        assert!(volumes.set(Side::Input, false));
+        assert!(volumes.is_empty() && !volumes.set(Side::Input, false));
+    }
 
     #[test]
     fn elapsed_label_keeps_hours() {
