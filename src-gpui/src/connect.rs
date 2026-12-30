@@ -1032,9 +1032,9 @@ impl ConnectPage {
                     .children(
                         if looped {
                             Some(core(lang, keys::REASON_CABLE_LOOP).to_owned())
-                        } else if unchosen && music {
-                            Some(missing_text(lang, &self.missing_fields(cx), running))
-                        } else if unchosen && !running {
+                        } else if unchosen && (music || running) {
+                            Some(missing_text(lang, music, &self.missing_fields(cx), running))
+                        } else if unchosen {
                             Some(core(lang, keys::FIRST_START_HINT).to_owned())
                         } else if blocker == Some(RestartBlocker::Unchanged) && !trial_active {
                             Some(core(lang, keys::REASON_UNCHANGED).to_owned())
@@ -1270,8 +1270,8 @@ impl ConnectPage {
     }
 }
 
-/// 選ぶ欄の名前と、選ぶとできること（音楽鑑賞の詳細設定）。
-fn missing_text(lang: Lang, missing: &[Field], running: bool) -> String {
+/// 選ぶ欄の名前と、選ぶとできること。`music` で入力の欄の呼び名が変わる。
+fn missing_text(lang: Lang, music: bool, missing: &[Field], running: bool) -> String {
     let names: Vec<&str> = missing
         .iter()
         .map(|field| {
@@ -1280,7 +1280,8 @@ fn missing_text(lang: Lang, missing: &[Field], running: bool) -> String {
                 match field {
                     Field::Device => keys::DEVICE,
                     Field::InputPair => keys::CHANNEL_TITLE,
-                    Field::Source => keys::SOURCE_HEADING,
+                    Field::Source if music => keys::SOURCE_HEADING,
+                    Field::Source => keys::MICROPHONE,
                     Field::App => keys::APP,
                     Field::AppRaw => keys::APP_RAW,
                     Field::Output => keys::OUTPUT,

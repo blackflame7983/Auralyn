@@ -4,7 +4,7 @@
 //! 周波数とバッファの候補は、機器が知らせた範囲で絞る。
 
 use crate::session::Phase;
-use crate::setup::Choice;
+use crate::setup::{is_playback_input, Choice};
 use crate::shortcuts::Action;
 
 /// エンジンが見つけた機器。
@@ -810,7 +810,7 @@ pub fn of_host<'a>(devices: &'a [Device], host: &str, is_input: bool) -> Vec<&'a
         .collect()
 }
 
-/// 最初に選ぶ機器（`choices` の中の位置）：保存した ID、同じ名前、既定の機器、先頭の順。
+/// 最初に選ぶ機器（`choices` の中の位置）：保存した ID、同じ名前、`default_device` の順。
 /// 保存した設定は、同じ接続方式のときだけ使う。
 pub fn initial_device(choices: &[&Device], saved: Option<&Saved>, is_input: bool) -> Option<usize> {
     let saved = saved.filter(|saved| choices.first().is_some_and(|d| d.host == saved.host));
@@ -822,8 +822,19 @@ pub fn initial_device(choices: &[&Device], saved: Option<&Saved>, is_input: bool
     let find = |matches: &dyn Fn(&Device) -> bool| choices.iter().position(|d| matches(d));
     id.and_then(|id| find(&|d| d.id.as_deref() == Some(id)))
         .or_else(|| name.and_then(|name| find(&|d| d.name == name)))
-        .or_else(|| find(&|d| d.is_default))
-        .or(if choices.is_empty() { None } else { Some(0) })
+        .or_else(|| default_device(choices, is_input))
+}
+
+/// 覚えた機器が無いときに選ぶもの。OS の既定が1つに決まるときだけ選び、無ければほかの候補で補わない。
+/// 既定の入力が再生音の取り込みなら、マイクのつもりで選んだことにしない。
+/// ASIO には OS の既定が無く、候補はドライバーなので先頭を選ぶ。
+fn default_device(choices: &[&Device], is_input: bool) -> Option<usize> {
+    if shares_device(&choices.first()?.host) {
+        return Some(choices.iter().position(|d| d.is_default).unwrap_or(0));
+    }
+    let mut defaults = (0..choices.len()).filter(|&row| choices[row].is_default);
+    let row = defaults.next().filter(|_| defaults.next().is_none())?;
+    (!is_input || !is_playback_input(&choices[row].name)).then_some(row)
 }
 
 /// 候補の推薦と、前回の送出先への復帰を区別する。ID があれば名前だけでは復帰しない。
@@ -1605,6 +1616,32 @@ mod tests {
         };
         assert_eq!(initial_device(&inputs, Some(&by_name), true), Some(1));
         assert_eq!(initial_device(&inputs, None, true), Some(1));
+    }
+
+    #[test]
+    fn unsaved_devices_follow_only_a_clear_system_default() {
+        let pick = |devices: &[Device], is_input| {
+            initial_device(&devices.iter().collect::<Vec<_>>(), None, is_input)
+        };
+        for is_input in [true, false] {
+            let row = |name, is_default| device("WASAPI", name, is_input, is_default);
+            assert_eq!(pick(&[row("A", false), row("B", true)], is_input), Some(1));
+            // 既定が無い・1つに決まらないときは、先頭で補わない。
+            assert_eq!(pick(&[row("A", false)], is_input), None);
+            assert_eq!(pick(&[row("A", true), row("B", true)], is_input), None);
+            assert_eq!(pick(&[], is_input), None);
+            // ASIO には OS の既定が無いので、先頭のドライバーを選ぶ。
+            assert_eq!(
+                pick(&[device("ASIO", "A", is_input, false)], is_input),
+                Some(0)
+            );
+        }
+        // 既定の入力が再生音の取り込みなら選ばず、ほかのマイクでも補わない。
+        let mic = device("WASAPI", "Mic", true, false);
+        for name in ["ステレオ ミキサー", "Stereo Mix", "CABLE Output"] {
+            let playback = device("WASAPI", name, true, true);
+            assert_eq!(pick(&[mic.clone(), playback], true), None, "{name}");
+        }
     }
 
     #[test]
