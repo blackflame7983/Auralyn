@@ -6,6 +6,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use auralyn_ui_model::docs::Guide;
 use auralyn_ui_model::number;
 use auralyn_ui_model::obs::{
     self, Invalid, Reach, State, Target, Verdict, DEFAULT_HOST, DEFAULT_PORT, RECHECK_MS,
@@ -330,6 +331,18 @@ impl ObsPanel {
                 .when(state != State::Connected, |this| {
                     this.child(told("obs-server", core(lang, keys::OBS_SERVER)))
                 })
+                .child(
+                    div().flex().child(
+                        crate::settings::web_link(
+                            "obs-guide",
+                            lang,
+                            core(lang, keys::OBS_GUIDE),
+                            None,
+                            Guide::Obs.target(),
+                        )
+                        .link(),
+                    ),
+                )
                 .child(
                     div()
                         .flex()

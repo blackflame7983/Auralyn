@@ -50,6 +50,10 @@ pub mod keys {
     pub const STOP_NAMED: &str = "band.stopNamed";
     pub const STATUS_UNCONFIGURED: &str = "shell.unconfigured";
     pub const STATUS_STOPPED: &str = "shell.stopped";
+    pub const STATUS_STOPPED_MUSIC: &str = "gpuiShell.statusStoppedMusic";
+    pub const CONNECTION_METHOD_HINT: &str = "gpuiShell.connectionMethodHint";
+    pub const CABLE_RECEIVER: &str = "gpuiShell.cableReceiver";
+    pub const OBS_GUIDE: &str = "gpuiShell.obsGuide";
     pub const STATUS_RUNNING: &str = "device.engine";
     pub const START: &str = "home.startAudio";
     pub const STARTING: &str = "home.starting";
@@ -1088,7 +1092,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1073] = [
+    pub static ALL: [&str; 1077] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1297,6 +1301,10 @@ pub mod keys {
         STOP_NAMED,
         STATUS_UNCONFIGURED,
         STATUS_STOPPED,
+        STATUS_STOPPED_MUSIC,
+        CONNECTION_METHOD_HINT,
+        CABLE_RECEIVER,
+        OBS_GUIDE,
         STATUS_RUNNING,
         START,
         STARTING,

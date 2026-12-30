@@ -14,7 +14,9 @@ use crate::session::Phase;
 /// 届かない状態がこの時間続いたときだけ出す（曲の合間の無音では出さない）。
 pub const SOURCE_HINT_AFTER: Duration = Duration::from_secs(5);
 
-pub use auralyn_core::routing::{cable_loops, cable_playback_name, without_rate};
+pub use auralyn_core::routing::{
+    cable_capture_name, cable_loops, cable_playback_name, without_rate,
+};
 
 /// 再生元から届かない状態がどれだけ続いたか。
 #[derive(Clone, Copy, Debug, Default)]

@@ -968,7 +968,7 @@ fn doc_link(
 
 /// 押すとブラウザで公式サイトを開くボタン。アプリの外へ出ることを、押す前に印・ツールチップ・読み上げで伝える。
 /// `about` は、同じ `label`（「詳しく」）が並ぶときに、読み上げで行き先を見分ける名前。
-fn web_link(
+pub(crate) fn web_link(
     id: impl Into<ElementId>,
     lang: Lang,
     label: &'static str,
