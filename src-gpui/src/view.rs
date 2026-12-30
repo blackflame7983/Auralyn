@@ -151,6 +151,15 @@ enum Recovery {
     Mute,
     /// 機器の使用を拒否された。Windows のマイクの許可の画面を開く操作を添える。
     MicrophoneSettings,
+    /// 音量を反映できなかった。画面の値を送り直す操作を添える。
+    Volume(Side),
+}
+
+/// 音量の向き。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Input,
+    Output,
 }
 
 /// Windows の「プライバシーとセキュリティ」のマイク。
@@ -368,16 +377,16 @@ impl MainView {
         // 既定位置（目印・ダブルクリック・↶ で戻る先）は常に 100% に保ち、保存済みの値だけを初期位置に反映する。
         input_gain.set(levels.input * 100.0, window, cx);
         output_gain.set(levels.output * 100.0, window, cx);
-        cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, _| {
+        cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, cx| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-            this.engine.send(Command::SetInputGain(value.end() / 100.0));
+            this.send_volume(Side::Input, value.end());
+            cx.notify();
         })
         .detach();
-        cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, _| {
+        cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, cx| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-            this.interrupt_pass_through_now();
-            this.engine
-                .send(Command::SetOutputGain(value.end() / 100.0));
+            this.send_volume(Side::Output, value.end());
+            cx.notify();
         })
         .detach();
         let mut connect = ConnectPage::new(lang, window, cx);
@@ -1567,6 +1576,19 @@ impl MainView {
                     return self.mute_failed(&message);
                 }
                 self.presets.forget_done();
+                let side = match command {
+                    crate::engine::INPUT_GAIN => Some(Side::Input),
+                    crate::engine::OUTPUT_GAIN => Some(Side::Output),
+                    _ => None,
+                };
+                // 音量は操作ロック中も変えられるので、失敗をロックのせいにしない。
+                if let Some(side) = side {
+                    self.say_failed(core(self.lang, keys::VOLUME_FAILED), &message);
+                    if let Some(shown) = &mut self.message {
+                        shown.recovery = Some(Recovery::Volume(side));
+                    }
+                    return;
+                }
                 // ミュートの解除はロック中でもできるので、失敗をロックのせいにしない。
                 let key = if self.modes.armed() && command != crate::engine::MUTE_OFF {
                     keys::MODES_LOCKED
@@ -1638,6 +1660,21 @@ impl MainView {
             connect: event == SessionEvent::StartFailed,
             allow_missing: false,
             recovery: None,
+        });
+    }
+
+    /// 音量（%）を送る。同じ音量の失敗のお知らせは、送り直すので消す（また失敗すれば出る）。
+    fn send_volume(&mut self, side: Side, percent: f32) {
+        if matches!(
+            self.message.as_ref().and_then(|m| m.recovery.as_ref()),
+            Some(Recovery::Volume(failed)) if *failed == side
+        ) {
+            self.message = None;
+        }
+        let value = percent / 100.0;
+        self.send(match side {
+            Side::Input => Command::SetInputGain(value),
+            Side::Output => Command::SetOutputGain(value),
         });
     }
 
@@ -3670,10 +3707,9 @@ impl MainView {
             A::GainUp | A::GainDown => {
                 let current = self.output_gain.value(cx) / 100.0;
                 let next = shortcuts::gain_step(current, action == A::GainUp);
-                self.interrupt_pass_through_now();
                 // 押した操作なので、動かしている間でもつまみを動かす（次の押下はこの値から数える）。
                 self.output_gain.set(next * 100.0, window, cx);
-                self.engine.send(Command::SetOutputGain(next));
+                self.send_volume(Side::Output, next * 100.0);
             }
             A::NoiseToggle => self.engine.send(Command::ToggleNoise),
             // 切り替えられるかはエンジンが読み直した状態で決め、断られたら上の帯に出す。
@@ -4476,6 +4512,25 @@ fn message_banner(
                                             })
                                     }),
                                 Recovery::Mute => this,
+                                Recovery::Volume(side) => this.child({
+                                    let entity = entity.clone();
+                                    Button::new("message-resend-volume")
+                                        .label(core(lang, keys::VOLUME_RETRY))
+                                        .icon(IconName::RefreshCw)
+                                        .outline()
+                                        .xsmall()
+                                        .on_click(move |_, _, cx| {
+                                            entity.update(cx, |this, cx| {
+                                                let level = match side {
+                                                    Side::Input => &this.input_gain,
+                                                    Side::Output => &this.output_gain,
+                                                };
+                                                let shown = level.value(cx);
+                                                this.send_volume(side, shown);
+                                                cx.notify();
+                                            })
+                                        })
+                                }),
                                 Recovery::MicrophoneSettings => this.child(
                                     Button::new("message-microphone-settings")
                                         .label(core(lang, keys::OPEN_MICROPHONE_SETTINGS))

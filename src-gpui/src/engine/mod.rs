@@ -886,6 +886,10 @@ impl Engine {
 pub const MUTE_ON: &str = "set_global_mute_on";
 /// ミュートの解除に失敗したときの名前。
 pub const MUTE_OFF: &str = "set_global_mute";
+/// 入力の音量を反映できなかったときの名前。
+pub const INPUT_GAIN: &str = "set_input_gain";
+/// 出力の音量を反映できなかったときの名前。
+pub const OUTPUT_GAIN: &str = "set_output_gain";
 
 /// 中核の出来事の受け口（`auralyn_core::event::EventSink`）。名前・本文・順序はそのまま。
 /// reader などのスレッドから同期で呼ばれるので、待たずに戻る。
@@ -1904,8 +1908,8 @@ impl Control {
                 }
                 ("set_global_bypass", result)
             }
-            Command::SetInputGain(value) => ("set_input_gain", self.change_input(value)),
-            Command::SetOutputGain(value) => ("set_output_gain", self.change_output(value)),
+            Command::SetInputGain(value) => (INPUT_GAIN, self.change_input(value)),
+            Command::SetOutputGain(value) => (OUTPUT_GAIN, self.change_output(value)),
             Command::ScanPlugins => return self.scan(),
             Command::RetryPluginScan(ref path) => return self.retry_scan(path),
             Command::AddPlugin(ref candidate) => {

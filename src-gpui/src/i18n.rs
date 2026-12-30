@@ -860,6 +860,8 @@ pub mod keys {
     pub const REASON_TIMING_TRACK: &str = "gpuiShell.reasonTimingTrack";
     pub const REASON_TIMING_NOTE: &str = "gpuiShell.reasonTimingNote";
     pub const REASON_TIMING_TARGET: &str = "gpuiShell.reasonTimingTarget";
+    pub const VOLUME_FAILED: &str = "gpuiShell.volumeFailed";
+    pub const VOLUME_RETRY: &str = "gpuiShell.volumeRetry";
     pub const MUTE_FAILED: &str = "gpuiShell.muteFailed";
     pub const MUTE_FAILED_MUSIC: &str = "gpuiShell.muteFailedMusic";
     pub const REASON_NO_VST: &str = "gpuiShell.reasonNoVst";
@@ -1092,7 +1094,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1077] = [
+    pub static ALL: [&str; 1079] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1172,6 +1174,8 @@ pub mod keys {
         REASON_TIMING_TRACK,
         REASON_TIMING_NOTE,
         REASON_TIMING_TARGET,
+        VOLUME_FAILED,
+        VOLUME_RETRY,
         MUTE_FAILED,
         MUTE_FAILED_MUSIC,
         REASON_NO_VST,

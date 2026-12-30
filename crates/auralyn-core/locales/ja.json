@@ -980,6 +980,8 @@
   "gpuiShell.connectAdvanced": "音質・遅延",
   "gpuiShell.obsChangesCard": "OBSの設定",
   "gpuiShell.reasonLocked": "ロック中は使えません",
+  "gpuiShell.volumeFailed": "音量の変更を反映できませんでした。画面の値と実際の音量が違うことがあります。",
+  "gpuiShell.volumeRetry": "音量をもう一度送る",
   "gpuiShell.muteFailed": "ミュートできていないおそれがあります。先に配信・通話アプリ側のミュートを使ってください。",
   "gpuiShell.muteFailedMusic": "ミュートできていないおそれがあります。先に再生アプリを止めるか、出力機器側で消音してください。",
   "gpuiShell.reasonNoVst": "VSTをONにすると使えます",
