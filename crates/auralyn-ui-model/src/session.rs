@@ -122,6 +122,17 @@ impl Unapplied {
         std::mem::replace(slot, failed)
     }
 
+    /// 出力音量が 0% だと分かっているか。`shown_zero` は画面の値が 0%。
+    /// 反映できていなければ、実際には音が出ることがあるので、0% と案内しない。
+    pub fn output_is_zero(self, shown_zero: bool) -> bool {
+        shown_zero && !self.output
+    }
+
+    /// 出力音量を反映できていないか。
+    pub fn output(self) -> bool {
+        self.output
+    }
+
     /// 送り直す音量。
     pub fn sides(self) -> impl Iterator<Item = Side> {
         [(Side::Input, self.input), (Side::Output, self.output)]
@@ -227,6 +238,18 @@ pub fn compare_blocker(bypass: bool, running: bool, locked: bool) -> Option<Comp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unapplied_output_volume_is_not_called_zero() {
+        let mut volumes = Unapplied::default();
+        assert!(volumes.output_is_zero(true));
+        assert!(!volumes.output_is_zero(false));
+        volumes.set(Side::Output, true);
+        assert!(!volumes.output_is_zero(true));
+        volumes.set(Side::Output, false);
+        volumes.set(Side::Input, true);
+        assert!(volumes.output_is_zero(true));
+    }
 
     #[test]
     fn each_volume_failure_stays_until_that_side_is_applied() {

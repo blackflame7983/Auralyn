@@ -156,13 +156,15 @@ impl MainView {
             })
     }
 
+    /// 出力音量が 0% か（反映できていない 0% は含めない）。
+    pub(super) fn output_is_zero(&self, cx: &App) -> bool {
+        self.unapplied
+            .output_is_zero(self.output_gain.value(cx) <= 0.0)
+    }
+
     /// 「大きすぎ」を、「大きな音を抑える」を開く札にするか。状態の読み直しに失敗している間は、前に読めた OFF で決めない。
     fn offers_peak(&self, cx: &App) -> bool {
-        let tag = meter::output_tag(
-            self.mute.shown(),
-            self.output_gain.value(cx) == 0.0,
-            &self.output,
-        );
+        let tag = meter::output_tag(self.mute.shown(), self.output_is_zero(cx), &self.output);
         meter::offers_peak_control(tag, self.sound.peak_reading())
     }
 
@@ -176,12 +178,16 @@ impl MainView {
     fn render_output(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let stopped = self.output.state() == MeterState::Stopped;
-        let volume_zero = self.output_gain.value(cx) == 0.0;
+        let volume_zero = self.output_is_zero(cx);
         let tag = meter::output_tag(self.mute.shown(), volume_zero, &self.output);
         let offers_peak = self.offers_peak(cx);
         // 札の字と、ツールチップ・読み上げの文。札の字は読み上げの文に含める。
         let restore = meter::output_restore(self.mute.shown(), volume_zero).map(|restore| {
             let (label, hint) = match restore {
+                // 反映できていない音量は、解除したときにどの大きさで鳴るか分からない。
+                OutputRestore::Unmute if self.unapplied.output() => {
+                    (keys::UNMUTE, keys::UNMUTE_UNAPPLIED)
+                }
                 OutputRestore::Unmute => (keys::UNMUTE, keys::UNMUTE),
                 OutputRestore::UnmuteKeepingZero => (keys::UNMUTE, keys::UNMUTE_KEEPS_ZERO),
                 OutputRestore::ResetVolume => (keys::RESET_FROM_ZERO, keys::RESET_FROM_ZERO),

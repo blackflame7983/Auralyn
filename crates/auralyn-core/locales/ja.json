@@ -927,6 +927,7 @@
   "gpuiShell.setupsRestored": "直前の状態に戻しました",
   "gpuiShell.unmute": "ミュートを解除",
   "gpuiShell.unmuteKeepsZero": "ミュートを解除（出力音量は 0% のまま）",
+  "gpuiShell.unmuteUnapplied": "ミュートを解除（出力音量はまだ反映できていません）",
   "gpuiShell.resetFromZero": "音量 0%：100% に戻す",
   "gpuiShell.themeGamingBody": "黒に近い地に、マゼンタを差し色にします。",
   "gpuiShell.copySampleRate": "周波数",
