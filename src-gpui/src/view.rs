@@ -88,7 +88,7 @@ use auralyn_ui_model::session::{
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
-use auralyn_ui_model::start_failure::StartFailure;
+use auralyn_ui_model::start_failure::{may_need_microphone_access, StartFailure};
 
 mod safety;
 
@@ -1202,10 +1202,10 @@ impl MainView {
                 self.first_run = false;
                 self.recovery = None;
                 self.prep.audio_changed();
-                // 流れ始めたので、途切れたお知らせは古い。
+                // 流れ始めたので、途切れた・拒否されたお知らせは古い。
                 if matches!(
                     self.message.as_ref().and_then(|m| m.recovery.as_ref()),
-                    Some(Recovery::Resume)
+                    Some(Recovery::Resume | Recovery::MicrophoneSettings)
                 ) {
                     self.message = None;
                 }
@@ -1314,7 +1314,7 @@ impl MainView {
                 self.fail(SessionEvent::StartFailed, start_failure(cause), raw);
                 if let Some(shown) = &mut self.message {
                     shown.connect = cause.fixed_in_connect();
-                    if cause == StartFailure::Denied {
+                    if may_need_microphone_access(&message) {
                         shown.recovery = Some(Recovery::MicrophoneSettings);
                     }
                 }

@@ -20,7 +20,7 @@ use auralyn_ui_model::profile::{import_name, Entry as ProfileEntry, ImportIssue}
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::Hold;
 use auralyn_ui_model::sound::{Change, DeEsser, NoiseMode, Preset, Reverb, Singing, Sound};
-use auralyn_ui_model::start_failure::StartFailure;
+use auralyn_ui_model::start_failure::{saved_unreadable, StartFailure};
 use auralyn_ui_model::voice_check::{
     Device as ListenDevice, Envelope, Listening, Playback, Recording, Source as VoiceSource,
     State as VoiceState, MAX_MS,
@@ -1126,7 +1126,7 @@ impl Control {
         let ready = match self.host.read_saved_audio_config() {
             Ok(Some(_)) => Notice::Ready,
             Ok(None) => Notice::Unconfigured,
-            Err(e) => Notice::NotStarted(e.to_string()),
+            Err(e) => Notice::NotStarted(saved_unreadable(&e.to_string())),
         };
         let _ = self.notices.send(ready);
         let mut flush = Instant::now();
@@ -1346,7 +1346,9 @@ impl Control {
                 return;
             }
             Err(e) => {
-                let _ = self.notices.send(Notice::NotStarted(e.to_string()));
+                let _ = self
+                    .notices
+                    .send(Notice::NotStarted(saved_unreadable(&e.to_string())));
                 return;
             }
         };
