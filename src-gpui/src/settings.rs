@@ -899,6 +899,38 @@ fn row(lang: Lang, name: &'static str, value: String) -> impl IntoElement {
         .child(div().min_w_0().child(value))
 }
 
+/// はじめの設定の手順（`user-docs` の原稿から作る）。日英 × 声・音楽。
+static FIRST_STEPS: LazyLock<[[Vec<String>; 2]; 2]> = LazyLock::new(|| {
+    [
+        include_str!("../../user-docs/ja/setup.md"),
+        include_str!("../../user-docs/en/setup.md"),
+    ]
+    .map(|source| [false, true].map(|music| docs::first_steps(source, music)))
+});
+
+/// はじめの設定：使い道に合う番号付きの手順。
+pub fn first_steps(lang: Lang, music: bool) -> impl IntoElement {
+    let steps = &FIRST_STEPS[usize::from(lang == Lang::En)][usize::from(music)];
+    card(
+        core(lang, keys::HELP_START),
+        div(),
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(steps.iter().enumerate().map(|(i, step)| {
+                let text = format!("{}. {step}", i + 1);
+                div()
+                    .id(("help-step", i))
+                    .role(Role::Note)
+                    .aria_label(text.clone())
+                    .text_sm()
+                    .child(text)
+            })),
+    )
+    .icon(IconName::ListChecks)
+}
+
 /// 困ったとき：症状ごとに次の1手と、ドキュメントの該当箇所へのリンク。
 /// `tray` は通知領域のアイコンがあるか。
 pub fn trouble(lang: Lang, music: bool, tray: bool) -> impl IntoElement {

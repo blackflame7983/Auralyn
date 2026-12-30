@@ -145,6 +145,26 @@ pub fn glossary(source: &str) -> Vec<Term> {
     terms
 }
 
+/// `user-docs/{ja,en}/setup.md` の「まず何をするか」から、この使い道の番号付きの手順を取り出す。
+/// 各手順の最初の段落だけを使い、字下げした補足はサイトで読む。
+pub fn first_steps(source: &str, music: bool) -> Vec<String> {
+    let anchor = if music {
+        "{#first-steps-music}"
+    } else {
+        "{#first-steps-voice}"
+    };
+    source
+        .lines()
+        .skip_while(|line| !(line.starts_with('#') && line.ends_with(anchor)))
+        .skip(1)
+        .take_while(|line| !line.starts_with('#'))
+        .filter_map(|line| {
+            let (number, text) = line.split_once(". ")?;
+            number.parse::<u8>().ok().map(|_| text.to_owned())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,6 +214,30 @@ mod tests {
         for term in glossary(include_str!("../../../user-docs/ja/glossary.md")) {
             let target = format!("glossary#{}", term.anchor);
             assert!(links.contains(&format!(": \"{target}\"")), "{target}");
+        }
+    }
+
+    #[test]
+    fn first_steps_take_the_numbered_lines_of_one_use() {
+        let source = "### 声 {#first-steps-voice}\n\n前置き。\n\n1. 選ぶ。\n\n   補足 2. です。\n2. 始める。\n\n### 音楽 {#first-steps-music}\n\n1. 流す。\n\n## 次 {#next}\n\n1. 別の手順。\n";
+        assert_eq!(first_steps(source, false), ["選ぶ。", "始める。"]);
+        assert_eq!(first_steps(source, true), ["流す。"]);
+    }
+
+    #[test]
+    fn setup_guide_has_three_first_steps_for_each_use_and_language() {
+        for source in [
+            include_str!("../../../user-docs/ja/setup.md"),
+            include_str!("../../../user-docs/en/setup.md"),
+        ] {
+            for music in [false, true] {
+                let steps = first_steps(source, music);
+                assert_eq!(steps.len(), 3, "{steps:?}");
+                // アプリは文字のまま出すので、リンクなどの記法を入れない。
+                for step in steps {
+                    assert!(!step.contains(['[', '*', '`']), "{step}");
+                }
+            }
         }
     }
 

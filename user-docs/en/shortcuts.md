@@ -2,12 +2,12 @@
 title: "Hotkeys"
 description: "Learn the available keyboard actions and assignment precautions."
 order: 9
-uiLabels: ["Help", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign", "Switch to streaming & calls", "System"]
+uiLabels: ["Help", "Getting started", "Troubleshooting", "Settings", "Glossary", "Hotkeys", "Keys in the app", "Emergency mute (toggle)", "Bypass VST (toggle)", "Emergency mute (on)", "Emergency mute (off)", "Bypass VST (start)", "Bypass VST (end)", "Increase output volume by 1%", "Decrease output volume by 1%", "Toggle noise reduction", "Change", "Not set", "Choose from a list", "Assign", "Switch to streaming & calls", "System"]
 ---
 
 ## Open help {#help}
 
-Press F1, or use “Help” at the bottom of the left rail. F1 also works when an input field has focus. Help has “Troubleshooting”, with checks for each symptom, and the “Glossary”. For listening to music, the “Glossary” lists only words related to music and is folded by default. For voice, view current assignments in “Hotkeys” in “Settings”.
+Press F1, or use “Help” at the bottom of the left rail. F1 also works when an input field has focus. Help has “Getting started” with the first steps, “Troubleshooting” with checks for each symptom, and the “Glossary”. For listening to music, the “Glossary” lists only words related to music and is folded by default. For voice, view current assignments in “Hotkeys” in “Settings”.
 
 ## Keys in the app {#app-keys}
 
