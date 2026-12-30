@@ -150,6 +150,7 @@ impl Control {
         anyhow::ensure!(valid_gain(value), "出力音量は0〜200%で指定してください");
         // 受付後の反映確認だけ失敗する場合もある。下げた音量を次の開始で戻さない。
         if let Err(error) = self.host.set_output_gain(value) {
+            self.output_at_start = value <= self.levels.output;
             if value < self.levels.output {
                 self.host.set_start_output_gain(value)?;
                 self.levels.output = value;
@@ -173,6 +174,13 @@ impl Control {
             Ok(()) => return,
         };
         let _ = self.notices.send(notice);
+    }
+
+    /// 始め直せた。次の開始で送る値にしてあった出力音量は、もう効いている。
+    pub(super) fn output_started(&mut self) {
+        if self.unapplied.output() && self.output_at_start {
+            self.volume_changed(Side::Output, Ok(()));
+        }
     }
 
     /// エンジン側のミュートを控えと画面に合わせる（[`sync_host_mute`]）。

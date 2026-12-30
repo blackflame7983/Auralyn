@@ -990,6 +990,8 @@ struct Control {
     levels_dirty: bool,
     /// 反映できていない音量。
     unapplied: Unapplied,
+    /// 反映できていない出力音量を、次の開始で送る値にしてある。
+    output_at_start: bool,
     /// 画面がチャンネルの信号を見ている。開始のたびに送り直す。
     channel_scan: bool,
     /// 試聴のセッション（`voice.rs`）。
@@ -1114,6 +1116,7 @@ impl Control {
             protected: false,
             levels_dirty: false,
             unapplied: Unapplied::default(),
+            output_at_start: false,
             channel_scan: false,
             urgent_mute,
             playing: false,
@@ -1335,6 +1338,9 @@ impl Control {
                 Ok(())
             },
         );
+        if outcome.is_ok() {
+            self.output_started();
+        }
         if outcome.is_ok() && config.host.eq_ignore_ascii_case("asio") {
             self.asio_used_in_child = true;
         }
@@ -2951,6 +2957,28 @@ mod tests {
         assert_eq!(told(Side::Input, true), []);
         assert_eq!(told(Side::Output, true), [(Side::Output, true)]);
         assert_eq!(told(Side::Output, true), []);
+    }
+
+    /// 下げた音量は次の開始で効くので、案内を消す。上げた音量は元の値で始まるので、残す。
+    #[test]
+    fn starting_applies_only_a_lowered_output_volume() {
+        let root = Root::new("volume-start");
+        // 途中の切り替えがある間は、音量の変更は断られる。
+        let (mut control, received) = control(&root, true);
+        let mut fail_then_start = |value| {
+            let result = control.change_output(value);
+            assert!(result.is_err());
+            control.volume_changed(Side::Output, result);
+            received.drain();
+            control.output_started();
+            received
+                .try_iter()
+                .any(|notice| matches!(notice, Notice::VolumeApplied(Side::Output)))
+        };
+        assert!(!fail_then_start(1.5));
+        assert!(fail_then_start(0.0));
+        control.output_started();
+        assert!(received.is_empty());
     }
 
     #[test]
