@@ -1189,6 +1189,7 @@ impl MainView {
                 sample_rate,
             } => {
                 self.next_draft = None;
+                self.connect.handoff.started();
                 self.missing_start = None;
                 if self.message.as_ref().is_some_and(|m| m.allow_missing) {
                     self.message = None;
@@ -1498,14 +1499,15 @@ impl MainView {
                 self.live.set_devices(&devices, self.lang, window, cx);
                 self.connect.remembered = remembered;
                 self.connect.running = saved.clone();
-                let saved = self
+                let draft = self
                     .next_draft
                     .clone()
-                    .filter(|draft| draft.purpose == self.engine.workspace.purpose)
-                    .or(saved);
+                    .filter(|draft| draft.purpose == self.engine.workspace.purpose);
+                let unstarted = draft.is_some();
+                let saved = draft.or(saved);
                 self.from_app = saved.as_ref().is_some_and(|s| s.app.is_some());
                 self.connect
-                    .set_devices(devices.clone(), saved, self.lang, window, cx);
+                    .set_devices(devices.clone(), saved, unstarted, self.lang, window, cx);
                 let voice = self.connect.chosen(cx).and_then(|(input, _)| input.id);
                 self.mix
                     .set_devices(&devices, voice.as_deref(), self.lang, window, cx);
@@ -3028,7 +3030,7 @@ impl MainView {
                     return;
                 };
                 self.connect_side.guided_used();
-                self.connect.discard_draft();
+                self.connect.start_from_guided();
                 self.connect_assist.starting(&start);
                 self.connect_assist.on_route_changed();
                 if self.phase == Phase::Running {
