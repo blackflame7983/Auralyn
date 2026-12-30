@@ -899,7 +899,7 @@ fn row(lang: Lang, name: &'static str, value: String) -> impl IntoElement {
         .child(div().min_w_0().child(value))
 }
 
-/// はじめの設定の手順（`user-docs` の原稿から作る）。日英 × 声・音楽。
+/// はじめの設定の手順（`user-docs` の原稿から作る。アプリ側に別の説明を書かない）。日英 × 声・音楽。
 static FIRST_STEPS: LazyLock<[[Vec<String>; 2]; 2]> = LazyLock::new(|| {
     [
         include_str!("../../user-docs/ja/setup.md"),
@@ -911,10 +911,20 @@ static FIRST_STEPS: LazyLock<[[Vec<String>; 2]; 2]> = LazyLock::new(|| {
 /// はじめの設定：使い道に合う番号付きの手順。
 pub fn first_steps(lang: Lang, music: bool) -> impl IntoElement {
     let steps = &FIRST_STEPS[usize::from(lang == Lang::En)][usize::from(music)];
+    let title = core(lang, keys::HELP_START);
     card(
-        core(lang, keys::HELP_START),
-        div(),
+        title,
+        doc_link(
+            "help-start".to_owned(),
+            core(lang, keys::HELP_MORE),
+            Some(title),
+            docs::SETUP,
+            lang,
+        ),
         div()
+            .id("help-steps")
+            .role(Role::List)
+            .aria_label(title)
             .flex()
             .flex_col()
             .gap_2()
@@ -922,7 +932,7 @@ pub fn first_steps(lang: Lang, music: bool) -> impl IntoElement {
                 let text = format!("{}. {step}", i + 1);
                 div()
                     .id(("help-step", i))
-                    .role(Role::Note)
+                    .role(Role::ListItem)
                     .aria_label(text.clone())
                     .text_sm()
                     .child(text)
