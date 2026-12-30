@@ -515,6 +515,7 @@ pub mod keys {
     pub const RESET_TO_100: &str = "gpuiShell.resetTo100";
     pub const UNMUTE: &str = "gpuiShell.unmute";
     pub const UNMUTE_KEEPS_ZERO: &str = "gpuiShell.unmuteKeepsZero";
+    pub const UNMUTE_UNAPPLIED: &str = "gpuiShell.unmuteUnapplied";
     pub const RESET_FROM_ZERO: &str = "gpuiShell.resetFromZero";
     pub const RESET_NAMED: &str = "gpuiShell.resetNamed";
     pub const TYPE_VALUE: &str = "gpuiShell.typeValue";
@@ -1050,6 +1051,7 @@ pub mod keys {
     pub const MUSIC_MAP_NEXT_START_AUDIO: &str = "music.mapNextStartAudio";
     pub const MUSIC_MAP_NEXT_MUTED: &str = "music.mapNextMuted";
     pub const MUSIC_MAP_NEXT_GAIN_ZERO: &str = "music.mapNextGainZero";
+    pub const MUSIC_MAP_NEXT_UNAPPLIED: &str = "music.mapNextUnapplied";
     pub const MUSIC_MAP_NEXT_BYPASSED: &str = "music.mapNextBypassed";
     pub const MUSIC_MAP_NEXT_SILENT_PROBE: &str = "music.mapNextSilentProbe";
     pub const MUSIC_MAP_NEXT_SILENT: &str = "music.mapNextSilent";
@@ -1095,7 +1097,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1080] = [
+    pub static ALL: [&str; 1082] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1769,6 +1771,7 @@ pub mod keys {
         RESET_TO_100,
         UNMUTE,
         UNMUTE_KEEPS_ZERO,
+        UNMUTE_UNAPPLIED,
         RESET_FROM_ZERO,
         STOP_SHORT,
         RAIL_HELP,
@@ -2133,6 +2136,7 @@ pub mod keys {
         MUSIC_MAP_NEXT_START_AUDIO,
         MUSIC_MAP_NEXT_MUTED,
         MUSIC_MAP_NEXT_GAIN_ZERO,
+        MUSIC_MAP_NEXT_UNAPPLIED,
         MUSIC_MAP_NEXT_BYPASSED,
         MUSIC_MAP_NEXT_SILENT_PROBE,
         MUSIC_MAP_NEXT_SILENT,

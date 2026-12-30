@@ -152,7 +152,7 @@ enum Recovery {
     /// 機器の使用を拒否された。Windows のマイクの許可の画面を開く操作を添える。
     MicrophoneSettings,
     /// 音量を反映できなかった。画面の値を送り直す操作を添える。
-    Volume(Unapplied),
+    Volume,
 }
 
 /// Windows の「プライバシーとセキュリティ」のマイク。
@@ -168,6 +168,8 @@ pub struct MainView {
     /// 読めていない VST があって断られた開始（内側の `None` は保存した入出力）。除いて始めるときに送り直す。
     /// 送り直すか閉じるまでは、「かんたん」から頼んだ開始の結果をまだ待っている。
     missing_start: Option<Option<StartWith>>,
+    /// 反映できていない音量。お知らせを閉じても、反映できるまで覚える。
+    unapplied: Unapplied,
     lang: Lang,
     page: Page,
     /// 画面を開いた回数。変わるたびに中身を不透明度だけで短く出し（`part::fade`）、送り位置を先頭へ戻す（`turn_page`）。
@@ -653,6 +655,7 @@ impl MainView {
             setup_goal: None,
             next_draft: None,
             missing_start: None,
+            unapplied: Unapplied::default(),
             lang,
             page: Page::Home,
             page_epoch: 0,
@@ -1656,17 +1659,10 @@ impl MainView {
         });
     }
 
-    /// 反映できていない音量（お知らせを出している間だけ）。
-    fn unapplied(&self) -> Option<Unapplied> {
-        match self.message.as_ref()?.recovery {
-            Some(Recovery::Volume(volumes)) => Some(volumes),
-            _ => None,
-        }
-    }
-
     /// 音量を反映できなかった。緊急ミュートの失敗と音声の停止の案内は、先に要るので置き換えない。
     fn volume_failed(&mut self, side: Side, raw: &str) {
         log::warn!("音量を反映できません（{side:?}）: {raw}");
+        self.unapplied.set(side, true);
         self.presets.forget_done();
         if self
             .message
@@ -1675,24 +1671,25 @@ impl MainView {
         {
             return;
         }
-        let mut volumes = self.unapplied().unwrap_or_default();
-        volumes.set(side, true);
         self.say_failed(core(self.lang, keys::VOLUME_FAILED), raw);
         if let Some(shown) = &mut self.message {
-            shown.recovery = Some(Recovery::Volume(volumes));
+            shown.recovery = Some(Recovery::Volume);
         }
     }
 
     /// 失敗していた音量を反映できた。残りが無ければお知らせを消す。
     fn volume_applied(&mut self, side: Side) {
-        let Some(mut volumes) = self.unapplied() else {
+        self.unapplied.set(side, false);
+        let Some(shown) = self
+            .message
+            .as_mut()
+            .filter(|m| matches!(m.recovery, Some(Recovery::Volume)))
+        else {
             return;
         };
-        volumes.set(side, false);
-        if volumes.is_empty() {
+        if self.unapplied.is_empty() {
             self.message = None;
-        } else if let Some(shown) = &mut self.message {
-            shown.recovery = Some(Recovery::Volume(volumes));
+        } else {
             // 原文は最後の失敗のもので、直った側のことがある。
             shown.detail = None;
         }
@@ -1700,7 +1697,7 @@ impl MainView {
 
     /// 反映できていない音量に、画面の値を送り直す。結果が届くまで、お知らせは残す。
     fn resend_volumes(&mut self, cx: &App) {
-        for side in self.unapplied().unwrap_or_default().sides() {
+        for side in self.unapplied.sides() {
             let level = match side {
                 Side::Input => &self.input_gain,
                 Side::Output => &self.output_gain,
@@ -3002,6 +2999,7 @@ impl MainView {
             running: self.phase == Phase::Running,
             muted: self.mute.shown(),
             output_gain_positive: self.output_gain.value(cx) > 0.0,
+            output_unapplied: self.unapplied.output(),
             input: self.input_signal(),
             can_probe_asio: self.phase == Phase::Running && self.asio_pair.is_some(),
             trial_active: self.buffer_trial.is_freezing_lkg(),
@@ -3274,7 +3272,7 @@ impl MainView {
         let output_id = saved
             .and_then(|s| s.output_id.as_deref())
             .map(|id| EndpointId::from_device_id(id, Some(&host)));
-        let output_gain_zero = self.output_gain.value(cx) <= 0.0;
+        let output_gain_zero = self.output_is_zero(cx);
         let compare_bypassed = self.bypassed && running;
         let active_vst_count = self.vst.counts().map(|(passing, _)| passing);
         let pass_through_answer = self.connect_assist.pass_through_answer();
@@ -3336,6 +3334,7 @@ impl MainView {
             live_output_meter: self.processed.state() == MeterState::Live,
             muted: self.mute.shown(),
             output_gain_zero,
+            output_unapplied: self.unapplied.output(),
             compare_bypassed,
             active_vst_count,
             can_probe_asio: vctx.can_probe_asio && !trial_busy,
@@ -4554,7 +4553,7 @@ fn message_banner(
                                             })
                                     }),
                                 Recovery::Mute => this,
-                                Recovery::Volume(_) => this.child({
+                                Recovery::Volume => this.child({
                                     let entity = entity.clone();
                                     Button::new("message-resend-volume")
                                         .label(core(lang, keys::VOLUME_RETRY))

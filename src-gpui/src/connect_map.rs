@@ -445,7 +445,8 @@ fn next_step_icon(kind: NextStepKind) -> IconName {
         | NextStepKind::DoublePlaybackSuspected
         | NextStepKind::NotPassingThrough
         | NextStepKind::Muted
-        | NextStepKind::OutputGainZero => IconName::TriangleAlert,
+        | NextStepKind::OutputGainZero
+        | NextStepKind::OutputUnapplied => IconName::TriangleAlert,
         NextStepKind::PassThroughTesting
         | NextStepKind::ChannelProbeRunning
         | NextStepKind::ChooseRoute
@@ -470,7 +471,8 @@ fn next_step_color(kind: NextStepKind) -> Hsla {
         | NextStepKind::DoublePlaybackSuspected
         | NextStepKind::NotPassingThrough
         | NextStepKind::Muted
-        | NextStepKind::OutputGainZero => color::warning(),
+        | NextStepKind::OutputGainZero
+        | NextStepKind::OutputUnapplied => color::warning(),
         NextStepKind::PassThroughTesting
         | NextStepKind::ChannelProbeRunning
         | NextStepKind::ChooseRoute
@@ -505,6 +507,7 @@ fn next_step_text(lang: Lang, kind: NextStepKind) -> &'static str {
         NextStepKind::StartAudio => core(lang, keys::MUSIC_MAP_NEXT_START_AUDIO),
         NextStepKind::Muted => core(lang, keys::MUSIC_MAP_NEXT_MUTED),
         NextStepKind::OutputGainZero => core(lang, keys::MUSIC_MAP_NEXT_GAIN_ZERO),
+        NextStepKind::OutputUnapplied => core(lang, keys::MUSIC_MAP_NEXT_UNAPPLIED),
         NextStepKind::CompareBypassed => core(lang, keys::MUSIC_MAP_NEXT_BYPASSED),
         NextStepKind::InputSilentProbe => core(lang, keys::MUSIC_MAP_NEXT_SILENT_PROBE),
         NextStepKind::InputSilent => core(lang, keys::MUSIC_MAP_NEXT_SILENT),
@@ -682,6 +685,7 @@ mod tests {
             NextStepKind::StartAudio,
             NextStepKind::Muted,
             NextStepKind::OutputGainZero,
+            NextStepKind::OutputUnapplied,
             NextStepKind::CompareBypassed,
             NextStepKind::InputSilentProbe,
             NextStepKind::InputSilent,

@@ -81,6 +81,8 @@ pub struct VerifyContext {
     pub running: bool,
     pub muted: bool,
     pub output_gain_positive: bool,
+    /// 出力音量を反映できていない。始められない理由を 0% とは言わない。
+    pub output_unapplied: bool,
     pub input: InputSignalState,
     pub can_probe_asio: bool,
     pub trial_active: bool,
@@ -96,6 +98,8 @@ pub enum VerifyBlocker {
     Verifying,
     Muted,
     OutputZero,
+    /// 画面の値は 0% だが、まだ反映できていない。
+    OutputUnapplied,
     Silent,
     /// 音がまだ届いていないか、測れていない。
     Unmeasured,
@@ -118,7 +122,11 @@ impl VerifyContext {
         } else if self.muted {
             Some(VerifyBlocker::Muted)
         } else if !self.output_gain_positive {
-            Some(VerifyBlocker::OutputZero)
+            Some(if self.output_unapplied {
+                VerifyBlocker::OutputUnapplied
+            } else {
+                VerifyBlocker::OutputZero
+            })
         } else {
             match self.input {
                 InputSignalState::Present => None,
@@ -1178,6 +1186,7 @@ fn blocked_text(lang: Lang, blocker: VerifyBlocker) -> String {
         VerifyBlocker::Verifying => keys::MUSIC_TRIAL_VERIFYING,
         VerifyBlocker::Muted => keys::MUSIC_MAP_NEXT_MUTED,
         VerifyBlocker::OutputZero => keys::MUSIC_MAP_NEXT_GAIN_ZERO,
+        VerifyBlocker::OutputUnapplied => keys::MUSIC_MAP_NEXT_UNAPPLIED,
         VerifyBlocker::Silent => keys::MUSIC_LKG_SILENT,
         VerifyBlocker::Unmeasured => keys::MUSIC_MAP_NEXT_AWAITING,
     };
@@ -1549,6 +1558,7 @@ mod tests {
             running: true,
             muted: false,
             output_gain_positive: true,
+            output_unapplied: false,
             input: InputSignalState::Present,
             can_probe_asio: true,
             trial_active: false,
@@ -1578,6 +1588,7 @@ mod tests {
             running: true,
             muted: false,
             output_gain_positive: true,
+            output_unapplied: false,
             input: InputSignalState::Present,
             can_probe_asio: true,
             trial_active: false,
@@ -1591,6 +1602,22 @@ mod tests {
             running: false,
             ..trial
         };
+        let zero = VerifyContext {
+            output_gain_positive: false,
+            ..ok
+        };
+        let unapplied = VerifyContext {
+            output_unapplied: true,
+            ..zero
+        };
+        assert_eq!(
+            zero.pass_through_blocker(false),
+            Some(VerifyBlocker::OutputZero)
+        );
+        assert_eq!(
+            unapplied.pass_through_blocker(false),
+            Some(VerifyBlocker::OutputUnapplied)
+        );
         assert_eq!(ok.pass_through_blocker(false), None);
         assert_eq!(
             ok.pass_through_blocker(true),
