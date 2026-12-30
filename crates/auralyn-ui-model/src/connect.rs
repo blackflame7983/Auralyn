@@ -259,6 +259,8 @@ pub struct Handoff {
 enum SetupStart {
     #[default]
     Idle,
+    /// 「かんたん」で始め、結果を待っている。前の接続が保存されているので、届いた一覧はまだ採用しない。
+    Requested,
     /// 始めた。保存した接続が届いたら、接続の画面の選択に採用する。
     Pending,
     /// 始めたあとに、接続の画面の選択を手で変えた。届いても上書きしない。
@@ -284,14 +286,33 @@ impl Handoff {
         self.start = SetupStart::Pending;
     }
 
-    /// 開始に失敗した。接続の画面の選択は変えない。
+    /// 「かんたん」から開始を頼んだ。引き継ぎと下書きは終え、始まったら（`started`）次の一覧で採用する。
+    pub fn start_from_guided(&mut self) {
+        *self = Self {
+            start: SetupStart::Requested,
+            ..Self::default()
+        };
+    }
+
+    /// 頼んだ接続で始まった。このあと届く一覧には、始めた接続が保存されている。
+    pub fn started(&mut self) {
+        if self.start == SetupStart::Requested {
+            self.start = SetupStart::Pending;
+        }
+    }
+
+    /// 開始に失敗した（始め直しに失敗して元の接続へ戻ったときも）。接続の画面の選択は変えない。
+    /// 待つ間に手で変えた選択は下書きとして残し、次の一覧で上書きしない。
     pub fn start_failed(&mut self) {
-        self.start = SetupStart::Idle;
+        self.start = match self.start {
+            SetupStart::Edited | SetupStart::Draft => SetupStart::Draft,
+            SetupStart::Idle | SetupStart::Requested | SetupStart::Pending => SetupStart::Idle,
+        };
     }
 
     /// 接続の画面で、使い道のほかの選択を手で変えた。
     pub fn edited(&mut self) {
-        if self.start == SetupStart::Pending {
+        if matches!(self.start, SetupStart::Requested | SetupStart::Pending) {
             self.start = SetupStart::Edited;
         }
     }
@@ -310,7 +331,7 @@ impl Handoff {
             return Arrival::Refresh;
         }
         match self.start {
-            SetupStart::Idle | SetupStart::Draft => Arrival::Refresh,
+            SetupStart::Idle | SetupStart::Requested | SetupStart::Draft => Arrival::Refresh,
             SetupStart::Pending => {
                 *self = Self::default();
                 Arrival::Adopt
@@ -406,8 +427,10 @@ impl Picks {
     }
 
     /// まだ始めていない接続の選択を、一覧の読み直しで替えないか。
-    pub fn keeps(&self, purpose: Purpose, saved: Option<&Saved>) -> bool {
-        keeps_unsaved(purpose, saved) || (saved.is_none() && self.edited == Some(purpose))
+    /// `unstarted` は、`saved` が使い道の切り替えで引き継いだ、まだ始めていない接続か。手で直したら、それで上書きしない。
+    pub fn keeps(&self, purpose: Purpose, saved: Option<&Saved>, unstarted: bool) -> bool {
+        keeps_unsaved(purpose, saved)
+            || ((saved.is_none() || unstarted) && self.edited == Some(purpose))
     }
 
     /// 入力の欄を手で選んだ。
@@ -1580,7 +1603,7 @@ mod tests {
         ];
         let voice = Purpose::Voice;
         let mut picks = Picks::default();
-        assert!(!picks.keeps(voice, None));
+        assert!(!picks.keeps(voice, None, false));
         assert_eq!(
             picks.refresh(false, &devices, "WASAPI", voice, None),
             (None, Some(0))
@@ -1589,7 +1612,7 @@ mod tests {
         picks.input_picked();
         for _ in 0..2 {
             picks.sync(&devices, Some("Mic"), Some("Speaker"));
-            assert!(picks.keeps(voice, None));
+            assert!(picks.keeps(voice, None, false));
             assert_eq!(
                 picks.refresh(true, &devices, "WASAPI", voice, None),
                 (Some(0), Some(0))
@@ -1604,15 +1627,104 @@ mod tests {
         );
         // 手で替えた方式も保つ。
         picks.refresh(true, &list(), "ASIO", voice, None);
-        assert!(picks.keeps(voice, None));
+        assert!(picks.keeps(voice, None, false));
         assert_eq!(picks.host_row(&hosts(&list()), None), Some(0));
         // 音楽で選んだものは声へ持ち込まない。始めた接続があれば、それを入れ直す。
-        assert!(!picks.keeps(voice, Some(&Saved::default())));
+        assert!(!picks.keeps(voice, Some(&Saved::default()), false));
         picks.edited(MUSIC);
-        assert!(!picks.keeps(voice, None));
+        assert!(!picks.keeps(voice, None, false));
         picks.edited(voice);
         picks.refresh(false, &devices, "WASAPI", voice, None);
-        assert!(!picks.keeps(voice, None));
+        assert!(!picks.keeps(voice, None, false));
+    }
+
+    #[test]
+    fn edits_to_a_carried_over_connection_survive_lists_until_it_starts() {
+        let devices = [
+            device("WASAPI", "Cable", true, false),
+            device("WASAPI", "Speaker", false, true),
+            device("WASAPI", "Headphones", false, false),
+        ];
+        let draft = Saved {
+            host: "WASAPI".into(),
+            input: Some("Cable".into()),
+            output: Some("Speaker".into()),
+            sample_rate: Some(48_000),
+            purpose: MUSIC,
+            ..Saved::default()
+        };
+        let mut picks = Picks::default();
+        // 切り替えた先で最初に届いた一覧は、引き継いだ接続を欄へ入れる。
+        assert!(!picks.keeps(MUSIC, Some(&draft), true));
+        assert_eq!(
+            picks.refresh(false, &devices, "WASAPI", MUSIC, Some(&draft)),
+            (Some(0), Some(0))
+        );
+        // 出力先と周波数を直した。開始に失敗して読み直しても、直した内容を保つ。
+        picks.edited(MUSIC);
+        for _ in 0..2 {
+            picks.sync(&devices, Some("Cable"), Some("Headphones"));
+            let keep = picks.keeps(MUSIC, Some(&draft), true);
+            assert!(keep);
+            assert_eq!(
+                picks.values(keep, "WASAPI", (Some(44_100), None), Some(&draft)),
+                (Some(44_100), None)
+            );
+            assert_eq!(
+                picks.refresh(keep, &devices, "WASAPI", MUSIC, Some(&draft)),
+                (Some(0), Some(1))
+            );
+        }
+        // 始まったあとは、始めた接続を入れ直す。
+        assert!(!picks.keeps(MUSIC, Some(&draft), false));
+    }
+
+    #[test]
+    fn a_guided_start_is_adopted_only_after_it_starts() {
+        let old = Saved::default();
+        let new = Saved {
+            purpose: MUSIC,
+            ..Saved::default()
+        };
+        let mut handoff = Handoff::default();
+        handoff.drafted();
+        handoff.start_from_guided();
+        assert!(!handoff.keeps_draft());
+        // 始まる前に届いた一覧は、前の接続なので採用しない。
+        assert_eq!(handoff.arrive(Some(&old)), Arrival::Refresh);
+        handoff.started();
+        assert_eq!(handoff.arrive(Some(&new)), Arrival::Adopt);
+        assert_eq!(handoff.arrive(Some(&new)), Arrival::Refresh);
+        // 失敗したら採用しない。
+        handoff.start_from_guided();
+        handoff.start_failed();
+        handoff.started();
+        assert_eq!(handoff.arrive(Some(&old)), Arrival::Refresh);
+        // 待つ間・始まったあとに手で変えたら、変えた内容を保つ。
+        for started_first in [false, true] {
+            let mut handoff = Handoff::default();
+            handoff.start_from_guided();
+            if started_first {
+                handoff.started();
+            }
+            handoff.edited();
+            handoff.started();
+            assert_eq!(handoff.arrive(Some(&new)), Arrival::Keep);
+            assert!(handoff.keeps_draft());
+        }
+        // 待つ間に手で変えたら、開始に失敗しても、変えた内容を保つ。
+        let mut edited = Handoff::default();
+        edited.start_from_guided();
+        edited.edited();
+        edited.start_failed();
+        for _ in 0..2 {
+            edited.arrive(Some(&old));
+            assert!(edited.keeps_draft());
+        }
+        // ほかの開始は採用に変えない。
+        let mut idle = Handoff::default();
+        idle.started();
+        assert_eq!(idle.arrive(Some(&new)), Arrival::Refresh);
     }
 
     #[test]

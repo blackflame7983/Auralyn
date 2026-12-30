@@ -166,6 +166,7 @@ pub struct MainView {
     setup_goal: Option<auralyn_ui_model::setup::Goal>,
     next_draft: Option<auralyn_ui_model::connect::Saved>,
     /// 読めていない VST があって断られた開始（内側の `None` は保存した入出力）。除いて始めるときに送り直す。
+    /// 送り直すか閉じるまでは、「かんたん」から頼んだ開始の結果をまだ待っている。
     missing_start: Option<Option<StartWith>>,
     lang: Lang,
     page: Page,
@@ -1075,6 +1076,7 @@ impl MainView {
     fn apply(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {
         match notice {
             Notice::MissingPlugins(start) => {
+                self.missing_start = Some(start.map(|start| *start));
                 self.advance(SessionEvent::StartFailed);
                 let key = if self.music {
                     keys::WORKSPACE_MISSING_MUSIC
@@ -1082,7 +1084,6 @@ impl MainView {
                     keys::WORKSPACE_MISSING
                 };
                 self.say(core(self.lang, key).to_owned());
-                self.missing_start = Some(start.map(|start| *start));
                 if let Some(message) = &mut self.message {
                     message.allow_missing = true;
                 }
@@ -1189,6 +1190,7 @@ impl MainView {
                 sample_rate,
             } => {
                 self.next_draft = None;
+                self.connect.started(connection.as_ref());
                 self.missing_start = None;
                 if self.message.as_ref().is_some_and(|m| m.allow_missing) {
                     self.message = None;
@@ -1294,6 +1296,7 @@ impl MainView {
                 exit.with_vst = !self.bypassed && self.vst.passing_count() > 0;
                 self.applying_preset = false;
                 self.audio_stopped();
+                self.drop_guided_start();
                 self.recovery = Some(exit);
                 self.open(Page::Home);
             }
@@ -1307,6 +1310,7 @@ impl MainView {
             }
             // 開始・停止に失敗したときも、ホストがミックス後の VST を止めて捨てていることがあるので読み直す。
             Notice::NotStarted(message) => {
+                self.missing_start = None;
                 self.restarting = false;
                 log::warn!("音声を開始できません: {message}");
                 let cause = StartFailure::of(&message);
@@ -1498,14 +1502,15 @@ impl MainView {
                 self.live.set_devices(&devices, self.lang, window, cx);
                 self.connect.remembered = remembered;
                 self.connect.running = saved.clone();
-                let saved = self
+                let draft = self
                     .next_draft
                     .clone()
-                    .filter(|draft| draft.purpose == self.engine.workspace.purpose)
-                    .or(saved);
+                    .filter(|draft| draft.purpose == self.engine.workspace.purpose);
+                let unstarted = draft.is_some();
+                let saved = draft.or(saved);
                 self.from_app = saved.as_ref().is_some_and(|s| s.app.is_some());
                 self.connect
-                    .set_devices(devices.clone(), saved, self.lang, window, cx);
+                    .set_devices(devices.clone(), saved, unstarted, self.lang, window, cx);
                 let voice = self.connect.chosen(cx).and_then(|(input, _)| input.id);
                 self.mix
                     .set_devices(&devices, voice.as_deref(), self.lang, window, cx);
@@ -1588,9 +1593,8 @@ impl MainView {
         ) {
             self.restarting = false;
         }
-        if event == SessionEvent::StartFailed {
-            self.connect.handoff.start_failed();
-            self.connect_assist.start_failed();
+        if event == SessionEvent::StartFailed && self.missing_start.is_none() {
+            self.drop_guided_start();
         }
         // 手で始めた・止めた・はじめての設定のあとは、自動では始めない。
         if matches!(
@@ -1762,7 +1766,15 @@ impl MainView {
     /// お知らせを利用者が閉じた。そのお知らせから始める操作も取り下げる。
     fn close_message(&mut self) {
         self.message = None;
-        self.missing_start = None;
+        if self.missing_start.take().is_some() {
+            self.drop_guided_start();
+        }
+    }
+
+    /// 「かんたん」から頼んだ開始の結果を、もう待たない（失敗した・取り下げた・エンジンが落ちた）。
+    fn drop_guided_start(&mut self) {
+        self.connect.start_failed();
+        self.connect_assist.start_failed();
     }
 
     /// プリセットの名前を変えた・消したら、そのショートカットも付け替える・外す（変わらなければ保存しない）。
@@ -3028,7 +3040,7 @@ impl MainView {
                     return;
                 };
                 self.connect_side.guided_used();
-                self.connect.discard_draft();
+                self.connect.start_from_guided(&start);
                 self.connect_assist.starting(&start);
                 self.connect_assist.on_route_changed();
                 if self.phase == Phase::Running {

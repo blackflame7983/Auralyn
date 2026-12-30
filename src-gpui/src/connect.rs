@@ -38,6 +38,8 @@ pub struct ConnectPage {
     /// 機器の一覧を読めたか（帯のボタンが、保存した機器の有無を判断できるか）。
     devices_state: DevicesState,
     saved: Option<Saved>,
+    /// `saved` が、使い道の切り替えで引き継いだ、まだ始めていない接続か。
+    unstarted: bool,
     lang: Lang,
     /// 選んでいる方式と機器の覚え書き。まだ始めていない音楽では、一覧を読み直しても選択を替えない。
     pub picks: Picks,
@@ -67,6 +69,8 @@ pub struct ConnectPage {
     pub purpose: Entity<Choices>,
     /// 「はじめての設定」で選んだ使い道の引き継ぎ。
     pub handoff: Handoff,
+    /// 「かんたん」から頼み、結果を待っている開始。
+    guided: Option<StartWith>,
     /// 入力にするアプリと、その原音の出力先。アプリを選び直したら出力先を入れ直す（`MainView` が購読する）。
     pub app: Entity<Choices>,
     pub route: Entity<Choices>,
@@ -100,6 +104,7 @@ impl ConnectPage {
             devices: Vec::new(),
             devices_state: DevicesState::default(),
             saved: None,
+            unstarted: false,
             lang,
             picks: Picks::default(),
             host: choices(cx),
@@ -119,6 +124,7 @@ impl ConnectPage {
             source: choices(cx),
             purpose: choices(cx),
             handoff: Handoff::default(),
+            guided: None,
             app: choices(cx),
             route: choices(cx),
             apps: Vec::new(),
@@ -153,10 +159,29 @@ impl ConnectPage {
         self.pending_app.forget();
     }
 
-    /// 引き継いだ下書きを捨てる。次に届く一覧で、始めた接続を欄に入れ直す。
-    pub fn discard_draft(&mut self) {
-        self.handoff = Handoff::default();
+    /// 「かんたん」で始めた。引き継いだ下書きを捨て、始まったあとに届く一覧で、始めた接続を欄に入れ直す。
+    pub fn start_from_guided(&mut self, start: &StartWith) {
+        self.handoff.start_from_guided();
+        self.guided = Some(start.clone());
         self.pending_app.forget();
+    }
+
+    /// 接続 `running` で始まった。「かんたん」で頼んだ接続と違えば、始め直しに失敗して元へ戻ったもの。
+    pub fn started(&mut self, running: Option<&Saved>) {
+        let Some(start) = self.guided.take() else {
+            return;
+        };
+        if running.is_some_and(|running| connect::same_connection(&start, running)) {
+            self.handoff.started();
+        } else {
+            self.handoff.start_failed();
+        }
+    }
+
+    /// 開始に失敗した。
+    pub fn start_failed(&mut self) {
+        self.guided = None;
+        self.handoff.start_failed();
     }
 
     /// かんたんで選んだつなぎ方を引き継ぐ。決まっている項目だけを入れ、決まらない項目は選ばずに残す。
@@ -244,10 +269,12 @@ impl ConnectPage {
             .is_some_and(|route| connect::can_resume(&self.devices, route))
     }
 
+    /// `unstarted` は、`saved` が使い道の切り替えで引き継いだ、まだ始めていない接続か。
     pub fn set_devices(
         &mut self,
         devices: Vec<Device>,
         saved: Option<Saved>,
+        unstarted: bool,
         lang: Lang,
         window: &mut Window,
         cx: &mut App,
@@ -257,7 +284,8 @@ impl ConnectPage {
             self.forget_source(window, cx);
         }
         let purpose = self.next_purpose(saved.as_ref(), cx);
-        let keep = self.handoff.keeps_draft() || self.picks.keeps(purpose, saved.as_ref());
+        let keep =
+            self.handoff.keeps_draft() || self.picks.keeps(purpose, saved.as_ref(), unstarted);
         let hosts = connect::hosts(&devices);
         let selected = if keep {
             self.sync_picks(cx);
@@ -268,6 +296,7 @@ impl ConnectPage {
         self.devices = devices;
         self.devices_state = DevicesState::Ready;
         self.saved = saved;
+        self.unstarted = unstarted;
         self.lang = lang;
         let names = hosts.into_iter().map(SharedString::from).collect();
         set(&self.host, names, selected, window, cx);
@@ -278,7 +307,7 @@ impl ConnectPage {
     pub fn fill(&mut self, window: &mut Window, cx: &mut App) {
         let saved = self.saved.clone();
         let purpose = self.next_purpose(saved.as_ref(), cx);
-        let keep = self.picks.keeps(purpose, saved.as_ref());
+        let keep = self.picks.keeps(purpose, saved.as_ref(), self.unstarted);
         // 方式を替えたら前の方式の機器は要らない。同じ方式を選び直したときだけ、今の選択を取り込む。
         if keep && self.picks.same_host(&self.host_name(cx)) {
             self.sync_picks(cx);
@@ -432,7 +461,14 @@ impl ConnectPage {
         self.handoff = Handoff::default();
         // 選んでいた入力元・アプリを外し、残した接続から選び直す。
         self.forget_source(window, cx);
-        self.set_devices(self.devices.clone(), Some(saved), self.lang, window, cx);
+        self.set_devices(
+            self.devices.clone(),
+            Some(saved),
+            false,
+            self.lang,
+            window,
+            cx,
+        );
     }
 
     /// 入力にアプリの音声を選んでいるか。
