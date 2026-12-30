@@ -287,6 +287,13 @@ impl ObsPanel {
         };
         let request = request.ok();
         let status = match state {
+            // 状態を読む相手が動いていない。「未接続」とは言わない。
+            State::Checking if self.unavailable.is_some() => {
+                core(lang, keys::OBS_STATE_UNKNOWN).to_string()
+            }
+            State::Disconnected if matches!(self.error, Some((true, _))) => {
+                core(lang, keys::OBS_STATE_FAILED).to_string()
+            }
             State::Checking => core(lang, keys::OBS_CHECKING).to_string(),
             State::Connecting => core(lang, keys::OBS_CONNECTING).to_string(),
             State::Disconnected => core(lang, keys::OBS_DISCONNECTED).to_string(),
@@ -419,7 +426,7 @@ impl ObsPanel {
                     this.child(crate::part::failed(
                         "obs-unavailable",
                         lang,
-                        core(lang, keys::OBS_FAILED),
+                        core(lang, keys::OBS_UNAVAILABLE),
                         Some(message),
                     ))
                 })

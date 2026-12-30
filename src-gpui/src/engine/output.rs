@@ -182,13 +182,28 @@ impl Control {
         // 落ちた子には送らない（送ると子を起こす）。同じ要求の `SetMute(true)` が順番どおりに届く。
         if !self.child_gone() {
             if let Err(e) = self.host.set_global_mute(true) {
+                // 効いていないので「ミュート中」とは知らせない。結果は、このあとの `SetMute(true)` が知らせる。
                 log::warn!("緊急ミュートを反映できません: {e}");
+                return;
             }
         }
         let _ = self.notices.send(Notice::Muted(true));
     }
 
+    /// 控えがミュートなのにエンジンに効いていなければ（急ぎの送信に失敗したとき）、送り直す。
+    pub(super) fn ensure_mute(&mut self) -> anyhow::Result<()> {
+        if self.levels.muted && !self.host.global_muted() {
+            self.host.set_global_mute(true)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn change_mute(&mut self, active: bool) -> anyhow::Result<()> {
+        // 入れるのに失敗しても、頼まれたことは控えに残す（次に始めるときに、効くまで始めない）。
+        if active {
+            self.levels.muted = true;
+            self.levels_dirty = true;
+        }
         self.host.set_global_mute(active)?;
         self.levels.muted = active;
         self.levels_dirty = true;

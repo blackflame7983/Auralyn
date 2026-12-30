@@ -81,7 +81,10 @@ use auralyn_ui_model::peak::{self, Limit};
 use auralyn_ui_model::preparation::Usage;
 use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Engines, Exit};
-use auralyn_ui_model::session::{compare_blocker, elapsed_label, Event as SessionEvent, Phase};
+use auralyn_ui_model::session::{
+    compare_is_over, compare_unavailable, elapsed_label, CompareBlocker, Event as SessionEvent,
+    Mute, MutePress, Phase,
+};
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
 use auralyn_ui_model::sound::{Change, Knob};
@@ -144,6 +147,8 @@ enum Recovery {
     Resume,
     /// 直近の遅着・音切れ警告が出た。「改善案を見る」で、設定の接続の「音切れの改善」へ移る。
     Stability,
+    /// ミュートを入れられなかった。使い道を切り替える画面にも出し、切り替えたあとで頼み直す。
+    Mute,
 }
 
 pub struct MainView {
@@ -177,7 +182,7 @@ pub struct MainView {
     /// オーロラと波形の演出を出す（`visuals_file`）。音楽鑑賞のホームだけに効く。
     visuals_enabled: bool,
     phase: Phase,
-    muted: bool,
+    mute: Mute,
     bypassed: bool,
     input_name: Option<String>,
     output_name: Option<String>,
@@ -655,7 +660,7 @@ impl MainView {
             effect_part: EffectPart::default(),
             visuals_enabled: crate::visuals_file::load(&config_dir),
             phase: Phase::LAUNCH,
-            muted: levels.muted,
+            mute: Mute::new(levels.muted),
             bypassed: false,
             input_name: None,
             output_name: None,
@@ -910,7 +915,7 @@ impl MainView {
                 let should_save_flowing = self.connect_assist.tick(AssistTick {
                     now,
                     running: self.phase == Phase::Running,
-                    muted: self.muted,
+                    muted: self.mute.shown(),
                     output_gain_positive: self.output_gain.value(cx) > 0.0,
                     fresh_peaks,
                     window_hidden: false,
@@ -930,7 +935,7 @@ impl MainView {
                     let completed = self.buffer_trial.tick(
                         TrialTickInput {
                             running: self.phase == Phase::Running,
-                            muted: self.muted,
+                            muted: self.mute.shown(),
                             output_gain_positive: self.output_gain.value(cx) > 0.0,
                             window_hidden: false,
                             fresh_peaks,
@@ -962,7 +967,7 @@ impl MainView {
             self.connect_assist.tick(AssistTick {
                 now: Instant::now(),
                 running: self.phase == Phase::Running,
-                muted: self.muted,
+                muted: self.mute.shown(),
                 output_gain_positive: self.output_gain.value(cx) > 0.0,
                 fresh_peaks: None,
                 window_hidden: true,
@@ -972,7 +977,7 @@ impl MainView {
                 self.buffer_trial.tick(
                     TrialTickInput {
                         running: self.phase == Phase::Running,
-                        muted: self.muted,
+                        muted: self.mute.shown(),
                         output_gain_positive: self.output_gain.value(cx) > 0.0,
                         window_hidden: true,
                         fresh_peaks: None,
@@ -1028,7 +1033,7 @@ impl MainView {
         self.aurora.update(
             self.visuals_enabled,
             self.phase.running(),
-            self.muted || self.processed.state() != MeterState::Live,
+            self.mute.shown() || self.processed.state() != MeterState::Live,
             self.processed.smoothed(),
             dt,
             reduce_motion,
@@ -1090,6 +1095,11 @@ impl MainView {
                         SessionEvent::StartFailed
                     });
                 }
+                // 効いていないミュートの案内は、切り替えの失敗で消さない（画面が替わらないので、失敗は見て分かる）。
+                if self.mute_alert().is_some() {
+                    log::warn!("使い道を切り替えられません（ミュートの案内を残す）");
+                    return;
+                }
                 let text = match failure {
                     SwitchFailure::Busy => format!(
                         "{} {}",
@@ -1110,7 +1120,8 @@ impl MainView {
             }
             Notice::Changed(workspace) => {
                 // 切り替えの終わり際に押した緊急ミュートは、古いエンジンが受け取る前に閉じることがある。
-                let muted = self.muted;
+                // 入れられなかったミュートも、新しいエンジンで頼み直す（失敗すれば、また知らせる）。
+                let muted = self.mute.shown() || self.mute_alert().is_some();
                 let setup_goal = self.setup_goal.take();
                 let engine = Engine::open(self.config_dir.clone(), workspace);
                 let draft = self.change.finish();
@@ -1211,6 +1222,8 @@ impl MainView {
                 self.send(Command::ListDevices);
                 self.reread_peak();
                 self.reread_mix();
+                // 止まっている間に 0 件になった比較は、ここで終える。
+                self.end_idle_compare();
             }
             Notice::BufferTrialStarted { trial_id, result } => {
                 self.trial_answered(trial_id, result.as_ref().err());
@@ -1322,7 +1335,11 @@ impl MainView {
                 self.advance(SessionEvent::NoSavedConfig);
             }
             Notice::Muted(muted) => {
-                self.muted = muted;
+                self.mute.answered(muted);
+                // 効いたので、入れられなかったという案内は古い。
+                if muted && self.mute_alert().is_some() {
+                    self.message = None;
+                }
                 if muted {
                     self.connect_assist.interrupt_pass_through();
                 }
@@ -1332,6 +1349,8 @@ impl MainView {
                     self.buffer_trial.on_conditions_changed();
                 }
                 self.bypassed = bypassed;
+                // 0 件になった知らせのあとで、比較が始まることがある。
+                self.end_idle_compare();
                 // 診断情報の「加工で増える遅延」は VST を外すと変わるので、出している間は読み直す。
                 if self.page == Page::Settings && self.settings_section == Section::System {
                     self.engine.send(Command::ReadStats);
@@ -1348,6 +1367,7 @@ impl MainView {
                     }
                 }
                 self.resort_catalog(window, cx);
+                self.end_idle_compare();
             }
             Notice::Sound(sound) => self.sound.set(sound, window, cx),
             Notice::Peak {
@@ -1535,8 +1555,12 @@ impl MainView {
                 if command == "apply_profile" {
                     self.applying_preset = false;
                 }
+                if command == crate::engine::MUTE_ON {
+                    return self.mute_failed(&message);
+                }
                 self.presets.forget_done();
-                let key = if self.modes.armed() {
+                // ミュートの解除はロック中でもできるので、失敗をロックのせいにしない。
+                let key = if self.modes.armed() && command != crate::engine::MUTE_OFF {
                     keys::MODES_LOCKED
                 } else {
                     keys::ACTION_FAILED
@@ -1625,6 +1649,40 @@ impl MainView {
         self.say(text);
         if let Some(message) = &mut self.message {
             message.detail = Some(crate::obs_text::original(self.lang, raw));
+        }
+    }
+
+    /// 入れられなかったミュートの案内（出している間だけ）。
+    fn mute_alert(&self) -> Option<&Message> {
+        self.message
+            .as_ref()
+            .filter(|m| matches!(m.recovery, Some(Recovery::Mute)))
+    }
+
+    /// 比べる VST が無くなったら、比較を終える（外したままだと、次に ON にした VST が効かない）。
+    fn end_idle_compare(&self) {
+        let running = self.phase == Phase::Running;
+        if compare_is_over(self.bypassed, running, self.passing()) {
+            self.engine.send(Command::SetBypass(false));
+        }
+    }
+
+    /// ミュートを入れられなかった。急ぎで入れたときは先に「ミュート中」と出しているので、それも取り消す
+    /// （もう一度押すと、解除ではなくミュートを頼む）。前の要求が効いていれば「ミュート中」のまま、失敗だけを知らせる。
+    fn mute_failed(&mut self, raw: &str) {
+        self.mute.refused();
+        if self.mute.shown() {
+            return self.say_failed(core(self.lang, keys::ACTION_FAILED), raw);
+        }
+        let key = if self.music {
+            keys::MUTE_FAILED_MUSIC
+        } else {
+            keys::MUTE_FAILED
+        };
+        self.say_failed(core(self.lang, key), raw);
+        if let Some(message) = &mut self.message {
+            message.connect = true;
+            message.recovery = Some(Recovery::Mute);
         }
     }
 
@@ -2855,7 +2913,7 @@ impl MainView {
     fn verify_context(&self, cx: &App) -> VerifyContext {
         VerifyContext {
             running: self.phase == Phase::Running,
-            muted: self.muted,
+            muted: self.mute.shown(),
             output_gain_positive: self.output_gain.value(cx) > 0.0,
             input: self.input_signal(),
             can_probe_asio: self.phase == Phase::Running && self.asio_pair.is_some(),
@@ -3095,7 +3153,7 @@ impl MainView {
                 }
             }
             settings::TrialAction::IsolateVst => {
-                if self.phase == Phase::Running && !self.bypassed && !self.modes.armed() {
+                if !self.bypassed && self.compare_unavailable(true).is_none() {
                     self.send(Command::SetBypass(true));
                 }
             }
@@ -3147,7 +3205,7 @@ impl MainView {
             output_id: output_id.clone(),
             output_name: output_name.clone(),
             running,
-            muted: self.muted,
+            muted: self.mute.shown(),
             output_gain_zero,
             compare_bypassed,
             active_vst_count,
@@ -3189,7 +3247,7 @@ impl MainView {
             output_device_issue,
             live_input_meter: self.input.state() == MeterState::Live,
             live_output_meter: self.processed.state() == MeterState::Live,
-            muted: self.muted,
+            muted: self.mute.shown(),
             output_gain_zero,
             compare_bypassed,
             active_vst_count,
@@ -3529,38 +3587,48 @@ impl MainView {
         self.engine.save_before_quit();
     }
 
-    fn toggle_mute(&mut self) {
-        let next = !self.muted;
-        if next {
-            self.interrupt_pass_through_now();
-        }
-        self.engine.send(Command::SetMute(next));
-    }
-
     /// 長い命令の途中でも効く緊急ミュート。結果を待たずに表示を合わせる（続けて押しても解除にならない）。
     fn urgent_mute(&mut self) {
         self.interrupt_pass_through_now();
         self.engine.request_urgent_mute();
-        self.muted = true;
+        self.mute.request_urgent();
     }
 
-    /// 緊急ミュートのボタン。使い道の切り替えやバッファ試行の再起動中では入れる操作を急ぎで送る（H6）。
+    /// 通している VST の数（並びを読み終えていなければ `None`）。
+    fn passing(&self) -> Option<usize> {
+        self.vst.counts().map(|(passing, _)| passing)
+    }
+
+    /// 比較を `bypass` にできない理由。
+    fn compare_unavailable(&self, bypass: bool) -> Option<CompareBlocker> {
+        let running = self.phase == Phase::Running;
+        compare_unavailable(bypass, running, self.modes.armed(), self.passing())
+    }
+
+    /// 緊急ミュートのボタンと、切り替えるショートカット。使い道の切り替えやバッファ試行の再起動中では、
+    /// 入れる操作を急ぎで送る（H6）。続けて押しても解除にしない（[`Mute::press`]）。
     fn press_emergency(&mut self) {
-        if !self.muted && self.buffer_trial.is_transitioning() {
-            self.urgent_mute();
+        let waiting = matches!(self.change, Switch::Waiting(_));
+        if waiting && self.mute.shown() {
             return;
         }
-        match (self.muted, &self.change) {
-            (false, Switch::Confirm(_) | Switch::Waiting(_)) => self.urgent_mute(),
-            (true, Switch::Waiting(_)) => {}
-            _ => self.toggle_mute(),
+        let busy = !matches!(self.change, Switch::Idle) || self.buffer_trial.is_transitioning();
+        match self.mute.press(busy) {
+            MutePress::Urgent => self.urgent_mute(),
+            MutePress::Set(next) => {
+                if next {
+                    self.interrupt_pass_through_now();
+                }
+                self.engine.send(Command::SetMute(next));
+            }
+            MutePress::Ignore => {}
         }
     }
 
     /// グローバルショートカットの操作（動き）。比較は音声が動いているときだけ切り替え、ロック中は戻すことだけできる。
     fn shortcut(&mut self, action: shortcuts::Action, window: &mut Window, cx: &mut App) {
         use shortcuts::Action as A;
-        if !switch_allows(&self.change, &action, self.muted) {
+        if !switch_allows(&self.change, &action, self.mute.shown()) {
             return;
         }
         // 切り替え中に通るのはミュートを入れる操作だけ。
@@ -3572,7 +3640,7 @@ impl MainView {
             return;
         }
         match action {
-            A::MuteToggle => self.toggle_mute(),
+            A::MuteToggle => self.press_emergency(),
             A::MuteOn | A::MuteOff => {
                 let on = action == A::MuteOn;
                 if on {
@@ -3587,7 +3655,7 @@ impl MainView {
                     _ => !self.bypassed,
                 };
                 let running = self.phase == Phase::Running;
-                if running && compare_blocker(bypass, running, self.modes.armed()).is_none() {
+                if running && self.compare_unavailable(bypass).is_none() {
                     self.engine.send(Command::SetBypass(bypass));
                 }
             }
@@ -3698,6 +3766,22 @@ impl Render for MainView {
                 .p_8()
                 // 確認と切り替えの間も、緊急ミュートは押せる場所に残す。
                 .child(div().w(px(SAFETY_COLUMN_WIDTH)).child(self.render_mute(cx)))
+                // この間は帯の下のお知らせが出ないので、入れられなかったミュートの案内だけはここに出す。
+                .when_some(self.mute_alert(), |this, alert| {
+                    this.child(
+                        div()
+                            .id("change-mute-alert")
+                            .role(Role::Alert)
+                            .aria_label(alert.text.clone())
+                            .max_w(color::width("column-max"))
+                            .child(crate::part::failed(
+                                "change-mute-failed",
+                                lang,
+                                alert.text.clone(),
+                                alert.detail.as_deref(),
+                            )),
+                    )
+                })
                 .child(label)
                 .child(core(
                     lang,
@@ -3797,13 +3881,10 @@ impl Render for MainView {
             )
         });
         // 周波数の札（「 [44/48/96 kHz]」）は帯に収まらず機器名が切れるので外す。
-        let route_of = |input: &str, output: &str| -> SharedString {
-            format!(
-                "{} → {}",
-                auralyn_ui_model::music::without_rate(input),
-                auralyn_ui_model::music::without_rate(output)
-            )
-            .into()
+        let route_of = |input: &str, output: &str| {
+            [input, output].map(|name| {
+                SharedString::from(auralyn_ui_model::music::without_rate(name).to_string())
+            })
         };
         // 止まっている間は、開始で使う保存した経路を出す（流れている経路と見分けて薄くする）。
         let route = if self.phase.running() {
@@ -4385,6 +4466,7 @@ fn message_banner(
                                                 })
                                             })
                                     }),
+                                Recovery::Mute => this,
                                 Recovery::Resume => this.when(can_start, |this| {
                                     let entity = entity.clone();
                                     this.child(

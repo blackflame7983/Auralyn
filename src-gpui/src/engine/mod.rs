@@ -882,6 +882,11 @@ impl Engine {
     }
 }
 
+/// ミュートを入れるのに失敗したときの `Notice::Failed` の名前。解除の失敗と分け、別の手段を先に案内する。
+pub const MUTE_ON: &str = "set_global_mute_on";
+/// ミュートの解除に失敗したときの名前。
+pub const MUTE_OFF: &str = "set_global_mute";
+
 /// 中核の出来事の受け口（`auralyn_core::event::EventSink`）。名前・本文・順序はそのまま。
 /// reader などのスレッドから同期で呼ばれるので、待たずに戻る。
 struct Sink {
@@ -1250,6 +1255,10 @@ impl Control {
         persist: bool,
         allow_recycle: bool,
     ) -> (anyhow::Result<vst_host_lib::audio::AudioConfig>, bool) {
+        // 頼まれたミュートが効いていないまま、音を出し始めない。
+        if let Err(e) = self.ensure_mute() {
+            return (Err(e), false);
+        }
         let had_existing_engine = self.host.get_state().is_running && !self.child_gone();
         let armed = self
             .host
@@ -1306,12 +1315,14 @@ impl Control {
                     }
                 }
                 control.recover();
+                // ミュートの送信に失敗すると子が替わることがある。効いたのを確かめてから、並びが戻っているかを見る。
+                control.apply_urgent_mute();
+                control.ensure_mute()?;
                 if control.child_gone() || control.needs_refill() {
                     anyhow::bail!(
                         "Failed to restore VST plugins after engine recycle (original: {first_err})"
                     );
                 }
-                control.apply_urgent_mute();
                 recycled = true;
                 Ok(())
             },
@@ -1880,7 +1891,10 @@ impl Control {
                 // `Stop` しても `active_trial` は解除しない（直後の `leave` で未確定構成を保存しないため）。
                 return self.stop();
             }
-            Command::SetMute(active) => ("set_global_mute", self.change_mute(active)),
+            Command::SetMute(active) => {
+                let name = if active { MUTE_ON } else { MUTE_OFF };
+                (name, self.change_mute(active))
+            }
             Command::SetBypass(active) => {
                 let result = self.host.set_global_bypass(active);
                 if result.is_ok() {

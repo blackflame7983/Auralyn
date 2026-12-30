@@ -2,14 +2,13 @@
 
 use super::*;
 use auralyn_ui_model::meter::OutputRestore;
-use auralyn_ui_model::session::CompareBlocker;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::Selectable as _;
 
 impl MainView {
     pub(super) fn render_mute(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
-        let muted = self.muted;
+        let muted = self.mute.shown();
         // 使い道の切り替え中は解除できない。
         let held = muted && matches!(self.change, Switch::Waiting(_));
         let muted_ring = muted.then(|| BoxShadow {
@@ -62,7 +61,22 @@ impl MainView {
                 this.press_emergency();
                 cx.notify();
             }))
-            .child(core(lang, keys::EMERGENCY))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    // 声はマイクを、音楽は再生音を止める。
+                    .child(
+                        Icon::new(if self.music {
+                            IconName::VolumeX
+                        } else {
+                            IconName::MicOff
+                        })
+                        .small(),
+                    )
+                    .child(core(lang, keys::EMERGENCY)),
+            )
             .when(muted, |this| {
                 this.child(
                     div()
@@ -144,7 +158,11 @@ impl MainView {
 
     /// 「大きすぎ」を、「大きな音を抑える」を開く札にするか。状態の読み直しに失敗している間は、前に読めた OFF で決めない。
     fn offers_peak(&self, cx: &App) -> bool {
-        let tag = meter::output_tag(self.muted, self.output_gain.value(cx) == 0.0, &self.output);
+        let tag = meter::output_tag(
+            self.mute.shown(),
+            self.output_gain.value(cx) == 0.0,
+            &self.output,
+        );
         meter::offers_peak_control(tag, self.sound.peak_reading())
     }
 
@@ -159,10 +177,10 @@ impl MainView {
         let lang = self.lang;
         let stopped = self.output.state() == MeterState::Stopped;
         let volume_zero = self.output_gain.value(cx) == 0.0;
-        let tag = meter::output_tag(self.muted, volume_zero, &self.output);
+        let tag = meter::output_tag(self.mute.shown(), volume_zero, &self.output);
         let offers_peak = self.offers_peak(cx);
         // 札の字と、ツールチップ・読み上げの文。札の字は読み上げの文に含める。
-        let restore = meter::output_restore(self.muted, volume_zero).map(|restore| {
+        let restore = meter::output_restore(self.mute.shown(), volume_zero).map(|restore| {
             let (label, hint) = match restore {
                 OutputRestore::Unmute => (keys::UNMUTE, keys::UNMUTE),
                 OutputRestore::UnmuteKeepingZero => (keys::UNMUTE, keys::UNMUTE_KEEPS_ZERO),
@@ -304,10 +322,12 @@ impl MainView {
     fn render_compare(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lang = self.lang;
         let bypassed = self.bypassed;
-        let blocker = compare_blocker(!bypassed, self.phase == Phase::Running, self.modes.armed())
+        let blocker = self
+            .compare_unavailable(!bypassed)
             .map(|blocker| match blocker {
                 CompareBlocker::Stopped => keys::REASON_START_AUDIO,
                 CompareBlocker::Locked => keys::REASON_LOCKED,
+                CompareBlocker::NoVst => keys::REASON_NO_VST,
             });
         div()
             .flex()
@@ -356,7 +376,10 @@ impl MainView {
             .child(self.render_mute(cx))
             .child(self.render_input(cx))
             .child(self.render_output(cx))
-            .child(self.render_compare(cx))
+            // 初回の設定を終えるまでは、比べるものが無い。
+            .when(!self.first_run || self.bypassed, |this| {
+                this.child(self.render_compare(cx))
+            })
             // 「操作をロック」（本番保護）は配信・通話向けのため、音楽鑑賞ではロック中でない限り出さない。
             .when(!self.music || self.modes.armed(), |this| {
                 this.children(self.modes.render_lock(lang, {
@@ -543,6 +566,7 @@ mod tests {
                 keys::COMPARE_ON,
                 keys::REASON_START_AUDIO,
                 keys::REASON_LOCKED,
+                keys::REASON_NO_VST,
             ] {
                 let text = core(lang, key);
                 // 行の終わりには、次の行へ送った語（日本語は、行頭に置けない字と送った2字まで）の空きが残りうる。
