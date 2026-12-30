@@ -2971,6 +2971,14 @@ impl MainView {
         }
     }
 
+    /// 出力音量の変更とミュートでは、エンジンが通過確認を取り消す。
+    /// 画面から先に取り消すと、新しい音量やミュートが届くまで音が上がるので、画面の通過確認だけを終える（#1134）。
+    fn end_pass_through_view(&mut self) {
+        if self.connect_assist.pass_through_active() {
+            self.connect_assist.interrupt_pass_through();
+        }
+    }
+
     fn interrupt_pass_through_now(&mut self) {
         if self.connect_assist.pass_through_active() {
             self.connect_assist.interrupt_pass_through();
@@ -3435,11 +3443,10 @@ impl MainView {
 
     /// 画面からの命令。候補を探し始めたら、終わるまで探し直しのボタンを止める。
     fn send(&mut self, command: Command) {
-        if matches!(
-            command,
-            Command::SetOutputGain(_) | Command::SetMute(true) | Command::Stop
-        ) {
-            self.interrupt_pass_through_now();
+        match command {
+            Command::SetOutputGain(_) | Command::SetMute(true) => self.end_pass_through_view(),
+            Command::Stop => self.interrupt_pass_through_now(),
+            _ => {}
         }
         if matches!(
             command,
@@ -3675,7 +3682,7 @@ impl MainView {
 
     /// 長い命令の途中でも効く緊急ミュート。結果を待たずに表示を合わせる（続けて押しても解除にならない）。
     fn urgent_mute(&mut self) {
-        self.interrupt_pass_through_now();
+        self.end_pass_through_view();
         self.engine.request_urgent_mute();
         self.mute.request_urgent();
     }
@@ -3703,7 +3710,7 @@ impl MainView {
             MutePress::Urgent => self.urgent_mute(),
             MutePress::Set(next) => {
                 if next {
-                    self.interrupt_pass_through_now();
+                    self.end_pass_through_view();
                 }
                 self.engine.send(Command::SetMute(next));
             }
@@ -3730,7 +3737,7 @@ impl MainView {
             A::MuteOn | A::MuteOff => {
                 let on = action == A::MuteOn;
                 if on {
-                    self.interrupt_pass_through_now();
+                    self.end_pass_through_view();
                 }
                 self.engine.send(Command::SetMute(on));
             }

@@ -1451,6 +1451,14 @@ impl Control {
         state.config.filter(|_| state.is_running)
     }
 
+    fn cancel_pass_through(&mut self) {
+        if self.host.get_state().is_running && !self.child_gone() {
+            if let Err(e) = self.host.cancel_pass_through_test() {
+                log::warn!("通過確認テストを解除できません: {e}");
+            }
+        }
+    }
+
     /// 画面は開始中で結果を待っているので、断るときも開始の失敗として返す。
     fn not_running(&mut self) {
         self.started(Err(anyhow::anyhow!("音声が動いていません")), None, None)
@@ -1885,14 +1893,7 @@ impl Control {
                     .send(Notice::PassThroughStarted { test_id, result });
                 return;
             }
-            Command::CancelPassThroughTest => {
-                if self.host.get_state().is_running && !self.child_gone() {
-                    if let Err(e) = self.host.cancel_pass_through_test() {
-                        log::warn!("通過確認テストを解除できません: {e}");
-                    }
-                }
-                return;
-            }
+            Command::CancelPassThroughTest => return self.cancel_pass_through(),
             Command::UseInputPair(pair) => return self.use_input_pair(pair),
             Command::Restart(ref start) => return self.restart_with(start.clone()),
             Command::StartBufferTrial {
@@ -1924,6 +1925,10 @@ impl Control {
             }
             Command::SetOutputGain(value) => {
                 let result = self.change_output(value);
+                // 通過確認は、音量が届いたエンジンが取り消す。届かなかったら、ここで取り消す。
+                if result.is_err() {
+                    self.cancel_pass_through();
+                }
                 return self.volume_changed(Side::Output, result);
             }
             Command::ScanPlugins => return self.scan(),
