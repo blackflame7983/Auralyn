@@ -149,7 +149,12 @@ enum Recovery {
     Stability,
     /// ミュートを入れられなかった。使い道を切り替える画面にも出し、切り替えたあとで頼み直す。
     Mute,
+    /// 機器の使用を拒否された。Windows のマイクの許可の画面を開く操作を添える。
+    MicrophoneSettings,
 }
+
+/// Windows の「プライバシーとセキュリティ」のマイク。
+const MICROPHONE_SETTINGS: &str = "ms-settings:privacy-microphone";
 
 pub struct MainView {
     engine: Engine,
@@ -1309,6 +1314,9 @@ impl MainView {
                 self.fail(SessionEvent::StartFailed, start_failure(cause), raw);
                 if let Some(shown) = &mut self.message {
                     shown.connect = cause.fixed_in_connect();
+                    if cause == StartFailure::Denied {
+                        shown.recovery = Some(Recovery::MicrophoneSettings);
+                    }
                 }
                 self.reread_mix();
                 if self.music {
@@ -4468,6 +4476,14 @@ fn message_banner(
                                             })
                                     }),
                                 Recovery::Mute => this,
+                                Recovery::MicrophoneSettings => this.child(
+                                    Button::new("message-microphone-settings")
+                                        .label(core(lang, keys::OPEN_MICROPHONE_SETTINGS))
+                                        .icon(IconName::ExternalLink)
+                                        .outline()
+                                        .xsmall()
+                                        .on_click(|_, _, cx| cx.open_url(MICROPHONE_SETTINGS)),
+                                ),
                                 Recovery::Resume => this.when(can_start, |this| {
                                     let entity = entity.clone();
                                     this.child(
