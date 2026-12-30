@@ -190,6 +190,14 @@ impl Control {
         let _ = self.notices.send(Notice::Muted(true));
     }
 
+    /// 控えがミュートなのにエンジンに効いていなければ（急ぎの送信に失敗したとき）、送り直す。
+    pub(super) fn ensure_mute(&mut self) -> anyhow::Result<()> {
+        if self.levels.muted && !self.host.global_muted() {
+            self.host.set_global_mute(true)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn change_mute(&mut self, active: bool) -> anyhow::Result<()> {
         self.host.set_global_mute(active)?;
         self.levels.muted = active;

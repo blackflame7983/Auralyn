@@ -1255,6 +1255,10 @@ impl Control {
         persist: bool,
         allow_recycle: bool,
     ) -> (anyhow::Result<vst_host_lib::audio::AudioConfig>, bool) {
+        // 頼まれたミュートが効いていないまま、音を出し始めない。
+        if let Err(e) = self.ensure_mute() {
+            return (Err(e), false);
+        }
         let had_existing_engine = self.host.get_state().is_running && !self.child_gone();
         let armed = self
             .host
