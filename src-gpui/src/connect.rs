@@ -772,9 +772,14 @@ impl ConnectPage {
         })
     }
 
+    /// 機器はあるのに、接続方式を選んでいないか（保存した方式が一覧から消えたとき）。
+    fn lacks_method(&self, cx: &App) -> bool {
+        self.host_name(cx).is_empty() && !self.devices.is_empty()
+    }
+
     fn missing_fields(&self, cx: &App) -> Vec<Field> {
         let output = self.chosen_output(cx).is_some();
-        if self.host_name(cx).is_empty() && !self.devices.is_empty() {
+        if self.lacks_method(cx) {
             Fields::Method
         } else if self.uses_app(cx) {
             Fields::App {
@@ -1030,7 +1035,7 @@ impl ConnectPage {
                             Some(core(lang, keys::REASON_CABLE_LOOP).to_owned())
                         } else if unchosen && running && locked {
                             Some(core(lang, keys::REASON_LOCKED).to_owned())
-                        } else if unchosen && (music || running) {
+                        } else if unchosen && (music || running || self.lacks_method(cx)) {
                             Some(missing_text(
                                 lang,
                                 self.chosen_purpose(cx),
