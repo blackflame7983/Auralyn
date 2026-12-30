@@ -469,7 +469,10 @@ fn choose_next_step(
     if ctx.output_unapplied {
         return MapNextStep {
             kind: NextStepKind::OutputUnapplied,
-            action: None,
+            // 画面の値が 0% でなければ通過確認は始められる。入口がここだけのときに消さない。
+            action: ctx
+                .can_start_pass_through
+                .then_some(MapNodeAction::RunPassThroughTest),
         };
     }
     if ctx.output_gain_zero {
@@ -1350,11 +1353,20 @@ mod tests {
         // 出力音量を反映できていない間は、「音は流れています」とも 0% とも言わない。ミュート中の案内は先に出す。
         let mut unapplied_ctx = base_ctx();
         unapplied_ctx.output_unapplied = true;
+        unapplied_ctx.can_start_pass_through = false;
         let eval4 = evaluate_active_route(&sample_snapshot(), &base_active_input());
         let map4 = build_connection_map(&eval4, &unapplied_ctx);
         assert_eq!(map4.summary.home_mode, HomeMapMode::Hidden);
         assert_eq!(map4.summary.next_step.kind, NextStepKind::OutputUnapplied);
         assert_eq!(map4.summary.next_step.action, None);
+        // 通過確認を始められるなら、その入口は残す。
+        unapplied_ctx.can_start_pass_through = true;
+        let map4 = build_connection_map(&eval4, &unapplied_ctx);
+        assert_eq!(map4.summary.next_step.kind, NextStepKind::OutputUnapplied);
+        assert_eq!(
+            map4.summary.next_step.action,
+            Some(MapNodeAction::RunPassThroughTest)
+        );
         unapplied_ctx.muted = true;
         let map5 = build_connection_map(&eval2, &unapplied_ctx);
         assert_eq!(map5.summary.next_step.kind, NextStepKind::Muted);
