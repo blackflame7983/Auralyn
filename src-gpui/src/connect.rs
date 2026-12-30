@@ -1368,6 +1368,7 @@ fn render_signal(
         core_with(lang, keys::CHANNEL_HEARD, &[("pairs", &names)])
     };
     let suggestion = heard.and_then(|heard| channel_signal::suggestion(heard, current));
+    let use_pair = |pair| core_with(lang, keys::CHANNEL_USE, &[("pair", &mix::pair_label(pair))]);
     div()
         .flex()
         .flex_col()
@@ -1405,10 +1406,12 @@ fn render_signal(
                     )
                     .child(
                         Button::new("connect-use-pair")
-                            .label(core_with(
-                                lang,
-                                keys::CHANNEL_USE,
-                                &[("pair", &mix::pair_label(pair))],
+                            .label(use_pair(pair))
+                            // Tab で移っただけでも、音声を始め直すことが聞こえるようにする（部品に説明を付ける口が無い）。
+                            .accessibility_label(format!(
+                                "{} · {}",
+                                use_pair(pair),
+                                core(lang, keys::CHANNEL_USE_HINT)
                             ))
                             .icon(IconName::RefreshCw)
                             .small()
