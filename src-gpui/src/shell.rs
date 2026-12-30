@@ -317,6 +317,7 @@ pub struct Band {
     pub primary: bool,
     /// 経過時間の欄を出すか（配信・通話では常設し、音楽鑑賞では省いて経路を広く見せる）。
     pub show_elapsed: bool,
+    pub music: bool,
     pub elapsed: Option<SharedString>,
     pub preset: PresetChip,
     pub badges: Vec<SharedString>,
@@ -338,6 +339,7 @@ pub fn band(
         phase,
         primary,
         show_elapsed,
+        music,
         elapsed,
         preset,
         badges,
@@ -356,7 +358,7 @@ pub fn band(
         .px_3()
         .border_b_1()
         .border_color(color::border())
-        .child(status_chip(phase, lang))
+        .child(status_chip(phase, music, lang))
         .when(show_elapsed, |this| {
             this.child(
                 div()
@@ -567,12 +569,13 @@ fn badge(text: SharedString) -> impl IntoElement {
         .child(text)
 }
 
-/// 音声の状態の呼び名。帯の札と、音楽鑑賞のホームの舞台が使う。
-pub fn status_label(phase: Phase, lang: Lang) -> &'static str {
+/// 帯の札の、音声の状態の呼び名。音楽鑑賞では「音声」を付けずに停止を呼ぶ（DESIGN の用語の表）。
+fn status_label(phase: Phase, music: bool, lang: Lang) -> &'static str {
     core(
         lang,
         match phase {
             Phase::Unconfigured => keys::STATUS_UNCONFIGURED,
+            Phase::Stopped if music => keys::STATUS_STOPPED_MUSIC,
             Phase::Stopped => keys::STATUS_STOPPED,
             Phase::Launching => keys::LAUNCHING,
             Phase::Starting => keys::STARTING,
@@ -583,14 +586,14 @@ pub fn status_label(phase: Phase, lang: Lang) -> &'static str {
 }
 
 /// 状態の札。動いているかを、色の点と文字の両方で示す。
-fn status_chip(phase: Phase, lang: Lang) -> impl IntoElement {
+fn status_chip(phase: Phase, music: bool, lang: Lang) -> impl IntoElement {
     let dot = match phase {
         Phase::Running => color::success(),
         // 設定済みで止まっているのが、配信者にとって危ない状態。未設定は故障ではないので中立にする（DESIGN 6）。
         Phase::Stopped => color::meter_danger(),
         _ => color::muted(),
     };
-    let text = status_label(phase, lang);
+    let text = status_label(phase, music, lang);
     div()
         .id("status")
         .role(Role::Status)

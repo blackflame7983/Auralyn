@@ -58,6 +58,14 @@ pub fn cable_playback_name(input: &str) -> Option<String> {
     cable_family(input, "Output").map(|family| format!("CABLE{family} Input"))
 }
 
+/// 出力先が VB-CABLE の再生側（CABLE Input）のとき、受け側のアプリが入力に選ぶ録音側（CABLE Output）。
+pub fn cable_capture_name(output: &str) -> Option<String> {
+    ["Input", "In 16ch"]
+        .iter()
+        .find_map(|side| cable_family(output, side))
+        .map(|family| format!("CABLE{family} Output"))
+}
+
 /// 再生元の録音側と出力先が同じ VB-CABLE か（音が回り続ける）。名前で分かる組だけを判定する。
 pub fn cable_loops(input: &str, output: &str) -> bool {
     cable_family(input, "Output").is_some_and(|family| {
@@ -413,6 +421,34 @@ mod tests {
             without_rate("CABLE Output [48kHz] "),
             "CABLE Output [48kHz] "
         );
+    }
+
+    #[test]
+    fn a_cable_output_device_names_the_side_the_receiver_picks() {
+        let capture = |name| cable_capture_name(name);
+        assert_eq!(
+            capture("CABLE Input (VB-Audio Virtual Cable)").as_deref(),
+            Some("CABLE Output")
+        );
+        assert_eq!(
+            capture("CABLE-A Input (VB-Audio Cable A)").as_deref(),
+            Some("CABLE-A Output")
+        );
+        assert_eq!(
+            capture("CABLE In 16ch (VB-Audio Virtual Cable)").as_deref(),
+            Some("CABLE Output")
+        );
+        assert_eq!(
+            capture("CABLE-B In 16ch (VB-Audio Cable B)").as_deref(),
+            Some("CABLE-B Output")
+        );
+        // 録音側と、対の分からない機器は推測しない。
+        assert_eq!(capture("CABLE Output (VB-Audio Virtual Cable)"), None);
+        assert_eq!(
+            capture("VoiceMeeter Input (VB-Audio VoiceMeeter VAIO)"),
+            None
+        );
+        assert_eq!(capture("Speakers (Realtek(R) Audio)"), None);
     }
 
     #[test]

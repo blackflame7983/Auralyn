@@ -3937,6 +3937,7 @@ impl Render for MainView {
                     self.phase == Phase::Stopped
                 },
                 show_elapsed: !self.music,
+                music: self.music,
                 elapsed: self
                     .elapsed_shown
                     .map(|seconds| elapsed_label(seconds).into()),

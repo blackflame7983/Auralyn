@@ -892,8 +892,10 @@ impl ConnectPage {
                         ),
                 )
             })
-            .child(field(
+            .child(field_hint(
+                lang,
                 core(lang, keys::CONNECTION_METHOD),
+                Some(keys::CONNECTION_METHOD_HINT),
                 Select::new(&self.host).placeholder(empty),
             ))
             .map(|this| {
@@ -941,10 +943,20 @@ impl ConnectPage {
                 }),
             ))
             .when(!shared, |this| {
+                // 声を VB-CABLE へ送るときは、受け側のアプリで選ぶ名前を出す（対の分かる機器だけ）。
+                let receiver = self.chosen_output(cx).and_then(|output| {
+                    connect::receiver_input(self.chosen_purpose(cx), app, &host, &output.name)
+                });
                 this.child(field(
                     core(lang, keys::OUTPUT),
                     Select::new(&self.output).placeholder(empty),
                 ))
+                .children(receiver.map(|name| {
+                    told(
+                        "connect-receiver",
+                        core_with(lang, keys::CABLE_RECEIVER, &[("name", &name)]),
+                    )
+                }))
             })
             .when(shared, |this| {
                 this.child(shift(

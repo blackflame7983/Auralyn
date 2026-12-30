@@ -750,6 +750,18 @@ pub fn running_asio_pair(
 const ASIO: &str = "ASIO";
 const WASAPI: &str = "WASAPI";
 
+/// 声を仮想ケーブルへ送るとき、受け側のアプリで選ぶ入力の名前。マイクの声を WASAPI で送るときだけ案内する。
+pub fn receiver_input(
+    purpose: Purpose,
+    app_source: bool,
+    host: &str,
+    output: &str,
+) -> Option<String> {
+    (purpose == Purpose::Voice && !app_source && host == WASAPI)
+        .then(|| crate::music::cable_capture_name(output))
+        .flatten()
+}
+
 /// WASAPI の共有モードは、Windows のサウンド設定と同じ周波数でないと開始できない。
 pub fn uses_system_rate(host: &str) -> bool {
     host == WASAPI
@@ -1087,6 +1099,20 @@ pub fn restart_blocker(unchanged: bool, locked: bool) -> Option<RestartBlocker> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_microphone_sent_to_a_known_cable_names_the_receiver_input() {
+        let cable = "CABLE Input (VB-Audio Virtual Cable)";
+        let input = |purpose, app, host, output| receiver_input(purpose, app, host, output);
+        assert_eq!(
+            input(Purpose::Voice, false, WASAPI, cable).as_deref(),
+            Some("CABLE Output")
+        );
+        assert_eq!(input(Purpose::Music, false, WASAPI, cable), None);
+        assert_eq!(input(Purpose::Voice, true, WASAPI, cable), None);
+        assert_eq!(input(Purpose::Voice, false, ASIO, cable), None);
+        assert_eq!(input(Purpose::Voice, false, WASAPI, "Speakers"), None);
+    }
+
     #[test]
     fn only_the_fields_left_to_choose_are_named() {
         let app = |app, raw, output| Fields::App { app, raw, output }.missing();
