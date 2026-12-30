@@ -50,7 +50,7 @@ Zodのメジャーoverride、Jimpの旧版への変更、Rust変更、署名付�
 
 同日の限定更新で tauri-plugin-updater を 2.14.1 とし、その依存 zip を 9.2.1 に更新。rustls-webpki を 0.103.16、webpki-root-certs を 1.0.10 に更新した。再監査は脆弱性 5 件から 0 件となり成功した。さらに Tokio を 1.49.0 から修正版 1.51.6 へ限定更新し、最終監査は脆弱性 0 件・警告 5 件（保守停止 4、glib の unsound 1）で成功した。残る proc-macro-error / glib / zbus_names / zvariant / zvariant_derive は Windows 向けの実依存木に含まれないことを `cargo tree --locked --target x86_64-pc-windows-msvc` で確認した。Linux 側上流の GTK / zbus 更新が必要なため今回の Windows 修正へ混ぜない。例外や ignore は追加していない。これらは監査時点の結果である。
 
-2026-12-30 の更新：`zbus` を 5.13.2 から 5.19.2、`zvariant` を 5.15.1 から 5.15.2 にし、RUSTSEC-2026-0740 と RUSTSEC-2026-0741（どちらも 2026-12-29 付）を直した。どちらも Windows 版の依存に入らず、`cargo tree --locked --target x86_64-pc-windows-msvc --workspace -e all` の出力は更新の前後で同じ。`cargo update` は `windows-sys` などの選択も変えるので、その部分は元に戻した。例外は足していない。
+2026-12-30 の更新：`zbus` を 5.13.2 から 5.19.2、`zvariant` を 5.15.1 から 5.15.2 にし、RUSTSEC-2026-0740 と RUSTSEC-2026-0741（どちらも 2026-12-29 付）を直した。どちらも Windows 版の依存に入らず、`cargo tree --locked --target x86_64-pc-windows-msvc --workspace -e all` の出力は更新の前後で同じ。`cargo update` は `windows-sys` などの選択も変えるので、その部分は元に戻した。例外は足していない。更新後の `cargo audit`（0.22.2）は脆弱性 0 件、終了コード 0。保守停止・unsound・yanked の警告は残る（今回の対象外）。
 
 ### RustSec の例外
 
@@ -60,10 +60,10 @@ Zodのメジャーoverride、Jimpの旧版への変更、Rust変更、署名付�
 | --- | --- |
 | 対象 | [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724)（`zbus` 5 系、いまは 5.19.2。中程度、2026-12-26 付）。知らないヘッダー項目を持つメッセージを受けると、D-Bus の接続からの読み取りが止まり、呼び出しに応答できなくなる |
 | 影響の根拠 | Windows 版の依存に入っていない。`cargo tree --locked --target x86_64-pc-windows-msvc -i zbus --workspace` が何も出さないことを 2026-12-28 に確認した |
-| 理由 | 直っている版は 6.9.0 以上だけ。`zbus` 5 系を求める Linux・FreeBSD 用の部品のうち、`accesskit_unix` は最新版 0.24.2 でも `^5.19` を求める |
+| 理由 | 登録した 2026-12-28 の時点では、直っている版は 6.9.0 以上だけだった。その後 5 系の 5.19.1 以上も直った版に加わり、いまの 5.19.2 は対象外 |
 | 担当 | リポジトリの所有者（[#1118](https://github.com/blackflame7983/Auralyn/issues/1118)） |
 | 期限 | 2027-01-31。それまでに外せないときは、上の `cargo tree` で確かめ直し、期限を決め直して記録する |
-| 外す条件 | 上流が `zbus` 6.9 以上へ移り、GPUI Kit の版で使えるようになったとき |
+| 外す条件 | `zbus` が直った版になったとき。2026-12-30 の更新で満たし、例外が無くても `cargo audit` は終了コード 0。`.cargo/audit.toml` に残る登録は、別の変更で外す |
 
 ## npm の観測
 
