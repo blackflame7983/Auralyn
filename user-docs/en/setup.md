@@ -2,7 +2,7 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings", "Advanced settings", "System"]
+uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Start with this setup", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings", "Advanced settings", "System"]
 ---
 
 ## What to do first {#first-steps}
@@ -13,10 +13,10 @@ If earlier settings exist and the use is unknown, Auralyn shows “Choose where 
 
 ### For streaming and calls {#first-steps-voice}
 
-1. Choose your microphone and output. The first time, use “Setup” on Home. After that, use “Connection” on the left.
+1. Choose your microphone and output, then start audio with the button on that same screen. The first time, use “Setup” on Home. After that, use “Connection” on the left.
 
    In “Setup”, “Listen to music” is listed first under “What will you use it for?”. Choosing a streaming or calls use switches to the voice screens at once. Check the microphone and output, and press “Save settings and start”.
-2. Check that the status on the top band says “Running”. If audio is stopped, press “Start audio” on the top band.
+2. Check that the status on the top band says “Running”. If you are not changing devices, “Start audio” on the top band starts your previous connection.
 3. Check that your voice arrives by watching the input meter in OBS or your calling app. With “Hear my own voice”, check by listening.
 
    In OBS, the audio input capture meter moving with your voice means it arrived.
@@ -30,9 +30,9 @@ If you use Voicemeeter Banana's main virtual input, follow the [VAIO steps](#ban
 1. Choose the playback input and the output you listen on. The first time, use “Setup” on Home. After that, use “Connection” under “Settings”. Set your player's output to the device that feeds that input.
 
    In “Setup”, choose “Listen to music”, listed first. Choosing it switches to the music screens at once. For example, if Auralyn's input is CABLE Output, send your player to CABLE Input. Choose a different output for Auralyn to keep sound from feeding back into the same cable.
-2. Lower the volume on your listening device, start audio, and check that the status on the top band says “Running”. If audio is stopped, press “Start audio” on the top band.
+2. Lower the volume on your listening device, then start audio with the button on the screen where you chose the devices. Check that the status on the top band says “Running”. If you are not changing devices, “Start audio” on the top band starts your previous connection.
 
-   In “Setup”, press “Save settings and start”.
+   Press “Save settings and start” in “Setup”, or “Start with this setup” in “Connection”.
 3. Play a song, and check that the “Playback source” bar moves and you can hear the music.
 
    After adding a VST, press “Bypass VST” to hear the difference.
