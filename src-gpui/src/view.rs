@@ -83,7 +83,7 @@ use auralyn_ui_model::rack::{self, Candidate};
 use auralyn_ui_model::recovery::{Choice, Engines, Exit};
 use auralyn_ui_model::session::{
     compare_is_over, compare_unavailable, elapsed_label, CompareBlocker, Event as SessionEvent,
-    Mute, MutePress, Phase,
+    Mute, MutePress, Phase, Side, Unapplied,
 };
 use auralyn_ui_model::settings::Section;
 use auralyn_ui_model::shortcuts;
@@ -152,14 +152,7 @@ enum Recovery {
     /// 機器の使用を拒否された。Windows のマイクの許可の画面を開く操作を添える。
     MicrophoneSettings,
     /// 音量を反映できなかった。画面の値を送り直す操作を添える。
-    Volume(Side),
-}
-
-/// 音量の向き。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Input,
-    Output,
+    Volume(Unapplied),
 }
 
 /// Windows の「プライバシーとセキュリティ」のマイク。
@@ -377,16 +370,14 @@ impl MainView {
         // 既定位置（目印・ダブルクリック・↶ で戻る先）は常に 100% に保ち、保存済みの値だけを初期位置に反映する。
         input_gain.set(levels.input * 100.0, window, cx);
         output_gain.set(levels.output * 100.0, window, cx);
-        cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, cx| {
+        cx.subscribe(input_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             this.send_volume(Side::Input, value.end());
-            cx.notify();
         })
         .detach();
-        cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, cx| {
+        cx.subscribe(output_gain.state(), |this, _, event: &SliderEvent, _| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
             this.send_volume(Side::Output, value.end());
-            cx.notify();
         })
         .detach();
         let mut connect = ConnectPage::new(lang, window, cx);
@@ -1351,6 +1342,8 @@ impl MainView {
                 self.first_run = true;
                 self.advance(SessionEvent::NoSavedConfig);
             }
+            Notice::VolumeFailed(side, message) => self.volume_failed(side, &message),
+            Notice::VolumeApplied(side) => self.volume_applied(side),
             Notice::Muted(muted) => {
                 self.mute.answered(muted);
                 // 効いたので、入れられなかったという案内は古い。
@@ -1576,19 +1569,6 @@ impl MainView {
                     return self.mute_failed(&message);
                 }
                 self.presets.forget_done();
-                let side = match command {
-                    crate::engine::INPUT_GAIN => Some(Side::Input),
-                    crate::engine::OUTPUT_GAIN => Some(Side::Output),
-                    _ => None,
-                };
-                // 音量は操作ロック中も変えられるので、失敗をロックのせいにしない。
-                if let Some(side) = side {
-                    self.say_failed(core(self.lang, keys::VOLUME_FAILED), &message);
-                    if let Some(shown) = &mut self.message {
-                        shown.recovery = Some(Recovery::Volume(side));
-                    }
-                    return;
-                }
                 // ミュートの解除はロック中でもできるので、失敗をロックのせいにしない。
                 let key = if self.modes.armed() && command != crate::engine::MUTE_OFF {
                     keys::MODES_LOCKED
@@ -1663,19 +1643,65 @@ impl MainView {
         });
     }
 
-    /// 音量（%）を送る。同じ音量の失敗のお知らせは、送り直すので消す（また失敗すれば出る）。
+    /// 音量（%）を送る。
     fn send_volume(&mut self, side: Side, percent: f32) {
-        if matches!(
-            self.message.as_ref().and_then(|m| m.recovery.as_ref()),
-            Some(Recovery::Volume(failed)) if *failed == side
-        ) {
-            self.message = None;
-        }
         let value = percent / 100.0;
         self.send(match side {
             Side::Input => Command::SetInputGain(value),
             Side::Output => Command::SetOutputGain(value),
         });
+    }
+
+    /// 反映できていない音量（お知らせを出している間だけ）。
+    fn unapplied(&self) -> Option<Unapplied> {
+        match self.message.as_ref()?.recovery {
+            Some(Recovery::Volume(volumes)) => Some(volumes),
+            _ => None,
+        }
+    }
+
+    /// 音量を反映できなかった。緊急ミュートの失敗と音声の停止の案内は、先に要るので置き換えない。
+    fn volume_failed(&mut self, side: Side, raw: &str) {
+        log::warn!("音量を反映できません（{side:?}）: {raw}");
+        if self
+            .message
+            .as_ref()
+            .is_some_and(|m| matches!(m.recovery, Some(Recovery::Mute | Recovery::Resume)))
+        {
+            return;
+        }
+        self.presets.forget_done();
+        let mut volumes = self.unapplied().unwrap_or_default();
+        volumes.set(side, true);
+        self.say_failed(core(self.lang, keys::VOLUME_FAILED), raw);
+        if let Some(shown) = &mut self.message {
+            shown.recovery = Some(Recovery::Volume(volumes));
+        }
+    }
+
+    /// 失敗していた音量を反映できた。残りが無ければお知らせを消す。
+    fn volume_applied(&mut self, side: Side) {
+        let Some(mut volumes) = self.unapplied() else {
+            return;
+        };
+        volumes.set(side, false);
+        if volumes.is_empty() {
+            self.message = None;
+        } else if let Some(shown) = &mut self.message {
+            shown.recovery = Some(Recovery::Volume(volumes));
+        }
+    }
+
+    /// 反映できていない音量に、画面の値を送り直す。結果が届くまで、お知らせは残す。
+    fn resend_volumes(&mut self, cx: &App) {
+        for side in self.unapplied().unwrap_or_default().sides() {
+            let level = match side {
+                Side::Input => &self.input_gain,
+                Side::Output => &self.output_gain,
+            };
+            let shown = level.value(cx);
+            self.send_volume(side, shown);
+        }
     }
 
     /// 帯の下にお知らせを出す（前のものは置き換える）。
@@ -4512,7 +4538,7 @@ fn message_banner(
                                             })
                                     }),
                                 Recovery::Mute => this,
-                                Recovery::Volume(side) => this.child({
+                                Recovery::Volume(_) => this.child({
                                     let entity = entity.clone();
                                     Button::new("message-resend-volume")
                                         .label(core(lang, keys::VOLUME_RETRY))
@@ -4521,12 +4547,7 @@ fn message_banner(
                                         .xsmall()
                                         .on_click(move |_, _, cx| {
                                             entity.update(cx, |this, cx| {
-                                                let level = match side {
-                                                    Side::Input => &this.input_gain,
-                                                    Side::Output => &this.output_gain,
-                                                };
-                                                let shown = level.value(cx);
-                                                this.send_volume(side, shown);
+                                                this.resend_volumes(cx);
                                                 cx.notify();
                                             })
                                         })
