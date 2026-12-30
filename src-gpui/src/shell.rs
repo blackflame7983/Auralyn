@@ -447,7 +447,10 @@ pub fn band(
                 .when(primary, |this| this.primary())
                 .when(!primary, |this| this.outline())
                 .when(phase == Phase::Running, |this| {
-                    this.accessibility_label(core(lang, keys::STOP_NAMED))
+                    // 音を止める操作なので、危険の色の枠線で見分ける（DESIGN 5.2）。確認は挟まない。
+                    this.danger()
+                        .border_color(color::stop_border())
+                        .accessibility_label(core(lang, keys::STOP_NAMED))
                         .tooltip(core(lang, keys::STOP))
                 })
                 .loading(phase.busy())
