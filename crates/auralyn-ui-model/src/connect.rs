@@ -294,13 +294,6 @@ impl Handoff {
         };
     }
 
-    /// 読めない VST を除いて、「かんたん」の開始を送り直した。断られたあとに手で変えた選択は保つ。
-    pub fn retry_from_guided(&mut self) {
-        if self.start == SetupStart::Idle {
-            self.start = SetupStart::Requested;
-        }
-    }
-
     /// 頼んだ接続で始まった。このあと届く一覧には、始めた接続が保存されている。
     pub fn started(&mut self) {
         if self.start == SetupStart::Requested {
@@ -1728,17 +1721,6 @@ mod tests {
             edited.arrive(Some(&old));
             assert!(edited.keeps_draft());
         }
-        // 読めない VST で断られて送り直しても、始まったら採用する。断られたあとに変えた内容は保つ。
-        let mut retried = Handoff::default();
-        retried.start_from_guided();
-        retried.start_failed();
-        retried.retry_from_guided();
-        retried.started();
-        assert_eq!(retried.arrive(Some(&new)), Arrival::Adopt);
-        edited.retry_from_guided();
-        edited.started();
-        edited.arrive(Some(&new));
-        assert!(edited.keeps_draft());
         // ほかの開始は採用に変えない。
         let mut idle = Handoff::default();
         idle.started();

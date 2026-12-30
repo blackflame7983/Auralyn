@@ -158,14 +158,6 @@ enum Recovery {
 /// Windows の「プライバシーとセキュリティ」のマイク。
 const MICROPHONE_SETTINGS: &str = "ms-settings:privacy-microphone";
 
-/// 読めていない VST があって断られた開始。
-struct MissingStart {
-    /// `None` は保存した入出力。
-    start: Option<StartWith>,
-    /// 「かんたん」から頼んだか。
-    guided: bool,
-}
-
 pub struct MainView {
     engine: Engine,
     desktop: Rc<RefCell<Desktop>>,
@@ -173,8 +165,9 @@ pub struct MainView {
     /// 初回セットアップで使い道（音楽・声）を切り替えたときに、切替先へ引き継ぐ選択。
     setup_goal: Option<auralyn_ui_model::setup::Goal>,
     next_draft: Option<auralyn_ui_model::connect::Saved>,
-    /// 読めていない VST があって断られた開始。除いて始めるときに送り直す。
-    missing_start: Option<MissingStart>,
+    /// 読めていない VST があって断られた開始（内側の `None` は保存した入出力）。除いて始めるときに送り直す。
+    /// 送り直すか閉じるまでは、「かんたん」から頼んだ開始の結果をまだ待っている。
+    missing_start: Option<Option<StartWith>>,
     lang: Lang,
     page: Page,
     /// 画面を開いた回数。変わるたびに中身を不透明度だけで短く出し（`part::fade`）、送り位置を先頭へ戻す（`turn_page`）。
@@ -1083,7 +1076,7 @@ impl MainView {
     fn apply(&mut self, notice: Notice, window: &mut Window, cx: &mut Context<Self>) {
         match notice {
             Notice::MissingPlugins(start) => {
-                let guided = self.connect.awaits_guided();
+                self.missing_start = Some(start.map(|start| *start));
                 self.advance(SessionEvent::StartFailed);
                 let key = if self.music {
                     keys::WORKSPACE_MISSING_MUSIC
@@ -1091,10 +1084,6 @@ impl MainView {
                     keys::WORKSPACE_MISSING
                 };
                 self.say(core(self.lang, key).to_owned());
-                self.missing_start = Some(MissingStart {
-                    start: start.map(|start| *start),
-                    guided,
-                });
                 if let Some(message) = &mut self.message {
                     message.allow_missing = true;
                 }
@@ -1307,6 +1296,7 @@ impl MainView {
                 exit.with_vst = !self.bypassed && self.vst.passing_count() > 0;
                 self.applying_preset = false;
                 self.audio_stopped();
+                self.drop_guided_start();
                 self.recovery = Some(exit);
                 self.open(Page::Home);
             }
@@ -1320,6 +1310,7 @@ impl MainView {
             }
             // 開始・停止に失敗したときも、ホストがミックス後の VST を止めて捨てていることがあるので読み直す。
             Notice::NotStarted(message) => {
+                self.missing_start = None;
                 self.restarting = false;
                 log::warn!("音声を開始できません: {message}");
                 let cause = StartFailure::of(&message);
@@ -1602,9 +1593,8 @@ impl MainView {
         ) {
             self.restarting = false;
         }
-        if event == SessionEvent::StartFailed {
-            self.connect.start_failed();
-            self.connect_assist.start_failed();
+        if event == SessionEvent::StartFailed && self.missing_start.is_none() {
+            self.drop_guided_start();
         }
         // 手で始めた・止めた・はじめての設定のあとは、自動では始めない。
         if matches!(
@@ -1776,7 +1766,15 @@ impl MainView {
     /// お知らせを利用者が閉じた。そのお知らせから始める操作も取り下げる。
     fn close_message(&mut self) {
         self.message = None;
-        self.missing_start = None;
+        if self.missing_start.take().is_some() {
+            self.drop_guided_start();
+        }
+    }
+
+    /// 「かんたん」から頼んだ開始の結果を、もう待たない（失敗した・取り下げた・エンジンが落ちた）。
+    fn drop_guided_start(&mut self) {
+        self.connect.start_failed();
+        self.connect_assist.start_failed();
     }
 
     /// プリセットの名前を変えた・消したら、そのショートカットも付け替える・外す（変わらなければ保存しない）。
@@ -3663,12 +3661,9 @@ impl MainView {
         if !self.start_phase().can_start() {
             return;
         }
-        let Some(MissingStart { start, guided }) = self.missing_start.take() else {
+        let Some(start) = self.missing_start.take() else {
             return;
         };
-        if let Some(start) = start.as_ref().filter(|_| guided) {
-            self.connect.retry_from_guided(start);
-        }
         self.advance(SessionEvent::StartRequested);
         self.message = None;
         self.engine.send(Command::StartAllowMissing(start));

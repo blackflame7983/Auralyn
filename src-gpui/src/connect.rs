@@ -166,17 +166,6 @@ impl ConnectPage {
         self.pending_app.forget();
     }
 
-    /// 「かんたん」から頼んだ開始の結果を待っているか。
-    pub fn awaits_guided(&self) -> bool {
-        self.guided.is_some()
-    }
-
-    /// 読めない VST を除いて、「かんたん」の開始を送り直した。
-    pub fn retry_from_guided(&mut self, start: &StartWith) {
-        self.handoff.retry_from_guided();
-        self.guided = Some(start.clone());
-    }
-
     /// 接続 `running` で始まった。「かんたん」で頼んだ接続と違えば、始め直しに失敗して元へ戻ったもの。
     pub fn started(&mut self, running: Option<&Saved>) {
         let Some(start) = self.guided.take() else {
