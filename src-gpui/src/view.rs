@@ -1663,6 +1663,7 @@ impl MainView {
     /// 音量を反映できなかった。緊急ミュートの失敗と音声の停止の案内は、先に要るので置き換えない。
     fn volume_failed(&mut self, side: Side, raw: &str) {
         log::warn!("音量を反映できません（{side:?}）: {raw}");
+        self.presets.forget_done();
         if self
             .message
             .as_ref()
@@ -1670,7 +1671,6 @@ impl MainView {
         {
             return;
         }
-        self.presets.forget_done();
         let mut volumes = self.unapplied().unwrap_or_default();
         volumes.set(side, true);
         self.say_failed(core(self.lang, keys::VOLUME_FAILED), raw);
@@ -1689,6 +1689,8 @@ impl MainView {
             self.message = None;
         } else if let Some(shown) = &mut self.message {
             shown.recovery = Some(Recovery::Volume(volumes));
+            // 原文は最後の失敗のもので、直った側のことがある。
+            shown.detail = None;
         }
     }
 
