@@ -217,6 +217,13 @@ pub fn track() -> Hsla {
 pub fn destructive_text() -> Hsla {
     token("destructive-text")
 }
+/// 帯の「停止」の枠。gpui-component の危険の枠（不透明度 40%）は、地との差が 3:1 に届かない。
+pub fn stop_border() -> Hsla {
+    stop_border_in(theme())
+}
+fn stop_border_in(theme: Theme) -> Hsla {
+    token_in("destructive-text", theme).opacity(0.6)
+}
 /// 緊急ミュート中の塗り。`destructive` は塗り専用（DESIGN.md 5.1）。
 pub fn destructive_soft() -> Hsla {
     destructive_soft_in(theme())
@@ -414,6 +421,15 @@ mod tests {
                 }
                 check("note", super::token_in("muted-foreground", theme), surface);
             }
+        }
+    }
+
+    #[test]
+    fn the_stop_border_stands_off_the_band() {
+        for theme in Theme::ALL {
+            let band = super::token_in("background", theme);
+            let ratio = contrast(band.blend(super::stop_border_in(theme)), band);
+            assert!(ratio >= 3.0, "{theme:?}: {ratio:.2}");
         }
     }
 
