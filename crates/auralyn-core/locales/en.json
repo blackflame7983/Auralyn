@@ -864,7 +864,7 @@
   "gpuiShell.guideObs": "Connecting to OBS",
   "gpuiShell.guideCall": "Connecting to call apps",
   "gpuiShell.modesHint": "Save the VSTs, noise reduction and voice shaping together under a name, and press a row to switch. The microphone, volume and mute stay as they are. If a switch fails, audio may stay muted for safety.",
-  "gpuiShell.modesGap": "If a preset also switches VSTs, sound cuts out briefly when you switch while audio runs.",
+  "gpuiShell.modesGap": "If a preset also switches VSTs, audio goes silent until the switch is done.",
   "gpuiShell.modesSwitching": "Switching.",
   "gpuiShell.modesLocked": "This can't be done while operations are locked. Press \"Lock controls\" in the right column to unlock, then try again.",
   "gpuiShell.themeSaveFailed": "The theme changed for this session, but could not be saved. It may reset when you reopen the app.",
