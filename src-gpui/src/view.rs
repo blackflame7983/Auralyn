@@ -391,7 +391,7 @@ impl MainView {
         }
         for state in connect.detail_choices() {
             cx.subscribe(state, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
-                this.connect.edited();
+                this.connect.edited(cx);
                 cx.notify();
             })
             .detach();
@@ -465,7 +465,7 @@ impl MainView {
             &connect.host,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.app_edited();
+                this.connect.app_edited(cx);
                 this.connect.fill(window, cx);
                 cx.notify();
             },
@@ -485,7 +485,7 @@ impl MainView {
             &connect.source,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.app_edited();
+                this.connect.app_edited(cx);
                 this.connect.devices_changed(window, cx);
                 // アプリの音声を選んだら、一覧をすぐ読む。
                 if this.connect.uses_app(cx) {
@@ -499,7 +499,7 @@ impl MainView {
             &connect.app,
             window,
             |this, _, _: &SelectEvent<Vec<SharedString>>, window, cx| {
-                this.connect.app_edited();
+                this.connect.app_edited(cx);
                 this.connect.app_changed(window, cx);
                 cx.notify();
             },
@@ -508,7 +508,7 @@ impl MainView {
         cx.subscribe(
             &connect.route,
             |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
-                this.connect.app_edited();
+                this.connect.app_edited(cx);
                 cx.notify();
             },
         )
@@ -518,7 +518,7 @@ impl MainView {
                 state,
                 window,
                 move |this, _, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
-                    this.connect.edited();
+                    this.connect.edited(cx);
                     if is_input {
                         this.connect.picks.input_picked();
                     }

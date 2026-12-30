@@ -142,13 +142,14 @@ impl ConnectPage {
     }
 
     /// 使い道のほかの欄を手で変えた。
-    pub fn edited(&mut self) {
+    pub fn edited(&mut self, cx: &App) {
         self.handoff.edited();
+        self.picks.edited(self.chosen_purpose(cx));
     }
 
     /// 接続方式・入力元・アプリ・原音の出力先を手で変えた。引き継いで待っていたアプリは、もう入れない。
-    pub fn app_edited(&mut self) {
-        self.edited();
+    pub fn app_edited(&mut self, cx: &App) {
+        self.edited(cx);
         self.pending_app.forget();
     }
 
@@ -256,7 +257,7 @@ impl ConnectPage {
             self.forget_source(window, cx);
         }
         let purpose = self.next_purpose(saved.as_ref(), cx);
-        let keep = self.handoff.keeps_draft() || connect::keeps_unsaved(purpose, saved.as_ref());
+        let keep = self.handoff.keeps_draft() || self.picks.keeps(purpose, saved.as_ref());
         let hosts = connect::hosts(&devices);
         let selected = if keep {
             self.sync_picks(cx);
@@ -277,7 +278,7 @@ impl ConnectPage {
     pub fn fill(&mut self, window: &mut Window, cx: &mut App) {
         let saved = self.saved.clone();
         let purpose = self.next_purpose(saved.as_ref(), cx);
-        let keep = connect::keeps_unsaved(purpose, saved.as_ref());
+        let keep = self.picks.keeps(purpose, saved.as_ref());
         // 方式を替えたら前の方式の機器は要らない。同じ方式を選び直したときだけ、今の選択を取り込む。
         if keep && self.picks.same_host(&self.host_name(cx)) {
             self.sync_picks(cx);
@@ -771,9 +772,16 @@ impl ConnectPage {
         })
     }
 
+    /// 機器はあるのに、接続方式を選んでいないか（保存した方式が一覧から消えたとき）。
+    fn lacks_method(&self, cx: &App) -> bool {
+        self.host_name(cx).is_empty() && !self.devices.is_empty()
+    }
+
     fn missing_fields(&self, cx: &App) -> Vec<Field> {
         let output = self.chosen_output(cx).is_some();
-        if self.uses_app(cx) {
+        if self.lacks_method(cx) {
+            Fields::Method
+        } else if self.uses_app(cx) {
             Fields::App {
                 app: self.chosen_app(cx).is_some(),
                 raw: self.app_source(cx).is_some(),
@@ -928,14 +936,7 @@ impl ConnectPage {
                             )
                         } else {
                             field(
-                                core(
-                                    lang,
-                                    if self.chosen_purpose(cx) == Purpose::Music {
-                                        keys::SOURCE_HEADING
-                                    } else {
-                                        keys::MICROPHONE
-                                    },
-                                ),
+                                core(lang, input_label(self.chosen_purpose(cx))),
                                 Select::new(&self.input).placeholder(empty),
                             )
                         })
@@ -1032,9 +1033,16 @@ impl ConnectPage {
                     .children(
                         if looped {
                             Some(core(lang, keys::REASON_CABLE_LOOP).to_owned())
-                        } else if unchosen && music {
-                            Some(missing_text(lang, &self.missing_fields(cx), running))
-                        } else if unchosen && !running {
+                        } else if unchosen && running && locked {
+                            Some(core(lang, keys::REASON_LOCKED).to_owned())
+                        } else if unchosen && (music || running || self.lacks_method(cx)) {
+                            Some(missing_text(
+                                lang,
+                                self.chosen_purpose(cx),
+                                &self.missing_fields(cx),
+                                running,
+                            ))
+                        } else if unchosen {
                             Some(core(lang, keys::FIRST_START_HINT).to_owned())
                         } else if blocker == Some(RestartBlocker::Unchanged) && !trial_active {
                             Some(core(lang, keys::REASON_UNCHANGED).to_owned())
@@ -1270,17 +1278,26 @@ impl ConnectPage {
     }
 }
 
-/// 選ぶ欄の名前と、選ぶとできること（音楽鑑賞の詳細設定）。
-fn missing_text(lang: Lang, missing: &[Field], running: bool) -> String {
+/// 入力の機器を選ぶ欄の名前。
+fn input_label(purpose: Purpose) -> &'static str {
+    match purpose {
+        Purpose::Music => keys::SOURCE_HEADING,
+        Purpose::Voice => keys::MICROPHONE,
+    }
+}
+
+/// 選ぶ欄の名前と、選ぶとできること。
+fn missing_text(lang: Lang, purpose: Purpose, missing: &[Field], running: bool) -> String {
     let names: Vec<&str> = missing
         .iter()
         .map(|field| {
             core(
                 lang,
                 match field {
+                    Field::Method => keys::CONNECTION_METHOD,
                     Field::Device => keys::DEVICE,
                     Field::InputPair => keys::CHANNEL_TITLE,
-                    Field::Source => keys::SOURCE_HEADING,
+                    Field::Source => input_label(purpose),
                     Field::App => keys::APP,
                     Field::AppRaw => keys::APP_RAW,
                     Field::Output => keys::OUTPUT,

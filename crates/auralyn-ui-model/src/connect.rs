@@ -4,7 +4,7 @@
 //! 周波数とバッファの候補は、機器が知らせた範囲で絞る。
 
 use crate::session::Phase;
-use crate::setup::Choice;
+use crate::setup::{is_playback_input, Choice};
 use crate::shortcuts::Action;
 
 /// エンジンが見つけた機器。
@@ -395,9 +395,21 @@ pub struct Picks {
     output: Choice,
     /// 入力を手で選んだか（`false` は自動で選んだもの）。
     by_hand: bool,
+    /// 欄を手で変えたときの使い道。まだ始めていなければ、一覧を読み直してもその使い道の選択を保つ。
+    edited: Option<Purpose>,
 }
 
 impl Picks {
+    /// 使い道 `purpose` の欄を手で変えた。
+    pub fn edited(&mut self, purpose: Purpose) {
+        self.edited = Some(purpose);
+    }
+
+    /// まだ始めていない接続の選択を、一覧の読み直しで替えないか。
+    pub fn keeps(&self, purpose: Purpose, saved: Option<&Saved>) -> bool {
+        keeps_unsaved(purpose, saved) || (saved.is_none() && self.edited == Some(purpose))
+    }
+
     /// 入力の欄を手で選んだ。
     pub fn input_picked(&mut self) {
         self.by_hand = true;
@@ -463,6 +475,7 @@ impl Picks {
         if !keep || (!host.is_empty() && !self.same_host(host)) {
             *self = Self {
                 host: (!host.is_empty()).then(|| host.to_owned()),
+                edited: self.edited.filter(|_| keep),
                 ..Self::default()
             };
         }
@@ -810,7 +823,7 @@ pub fn of_host<'a>(devices: &'a [Device], host: &str, is_input: bool) -> Vec<&'a
         .collect()
 }
 
-/// 最初に選ぶ機器（`choices` の中の位置）：保存した ID、同じ名前、既定の機器、先頭の順。
+/// 最初に選ぶ機器（`choices` の中の位置）：保存した ID、同じ名前、`default_device` の順。
 /// 保存した設定は、同じ接続方式のときだけ使う。
 pub fn initial_device(choices: &[&Device], saved: Option<&Saved>, is_input: bool) -> Option<usize> {
     let saved = saved.filter(|saved| choices.first().is_some_and(|d| d.host == saved.host));
@@ -822,8 +835,19 @@ pub fn initial_device(choices: &[&Device], saved: Option<&Saved>, is_input: bool
     let find = |matches: &dyn Fn(&Device) -> bool| choices.iter().position(|d| matches(d));
     id.and_then(|id| find(&|d| d.id.as_deref() == Some(id)))
         .or_else(|| name.and_then(|name| find(&|d| d.name == name)))
-        .or_else(|| find(&|d| d.is_default))
-        .or(if choices.is_empty() { None } else { Some(0) })
+        .or_else(|| default_device(choices, is_input))
+}
+
+/// 覚えた機器が無いときに選ぶもの。OS の既定が1つに決まるときだけ選び、無ければほかの候補で補わない。
+/// 既定の入力が再生音の取り込みなら、マイクのつもりで選んだことにしない。
+/// ASIO には OS の既定が無く、候補はドライバーなので先頭を選ぶ。
+fn default_device(choices: &[&Device], is_input: bool) -> Option<usize> {
+    if shares_device(&choices.first()?.host) {
+        return Some(choices.iter().position(|d| d.is_default).unwrap_or(0));
+    }
+    let mut defaults = (0..choices.len()).filter(|&row| choices[row].is_default);
+    let row = defaults.next().filter(|_| defaults.next().is_none())?;
+    (!is_input || !is_playback_input(&choices[row].name)).then_some(row)
 }
 
 /// 候補の推薦と、前回の送出先への復帰を区別する。ID があれば名前だけでは復帰しない。
@@ -1027,6 +1051,8 @@ pub fn same_connection(start: &StartWith, saved: &Saved) -> bool {
 /// 詳細設定で、始める前に選ぶ欄。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
+    /// 接続方式。ほかの欄の候補は方式で決まる。
+    Method,
     /// 入力と出力を兼ねる機器（ASIO）。
     Device,
     InputPair,
@@ -1040,6 +1066,8 @@ pub enum Field {
 /// 詳細設定に出ている欄の組と、欄ごとに選び終えているか。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fields {
+    /// 接続方式をまだ選んでいない。
+    Method,
     /// 入力と出力が同じ機器（ASIO）。
     Shared {
         device: bool,
@@ -1060,6 +1088,7 @@ impl Fields {
     /// 選び終えていない欄。画面に並ぶ順。
     pub fn missing(self) -> Vec<Field> {
         let missing = match self {
+            Fields::Method => vec![(Field::Method, false)],
             // 入力のチャンネルの候補は機器で決まるので、機器を先に伝える。
             Fields::Shared { device: false, .. } => vec![(Field::Device, false)],
             Fields::Shared { pair, .. } => vec![(Field::InputPair, pair)],
@@ -1128,6 +1157,7 @@ mod tests {
         assert_eq!(devices(true, false), [Field::Output]);
 
         let shared = |device, pair| Fields::Shared { device, pair }.missing();
+        assert_eq!(Fields::Method.missing(), [Field::Method]);
         assert_eq!(shared(false, false), [Field::Device]);
         assert_eq!(shared(false, true), [Field::Device]);
         assert_eq!(shared(true, false), [Field::InputPair]);
@@ -1542,6 +1572,50 @@ mod tests {
     }
 
     #[test]
+    fn hand_picked_unsaved_voice_survives_a_refresh() {
+        // 既定が無いマイクを手で選び、始める前に一覧を読み直した。
+        let devices = [
+            device("WASAPI", "Mic", true, false),
+            device("WASAPI", "Speaker", false, true),
+        ];
+        let voice = Purpose::Voice;
+        let mut picks = Picks::default();
+        assert!(!picks.keeps(voice, None));
+        assert_eq!(
+            picks.refresh(false, &devices, "WASAPI", voice, None),
+            (None, Some(0))
+        );
+        picks.edited(voice);
+        picks.input_picked();
+        for _ in 0..2 {
+            picks.sync(&devices, Some("Mic"), Some("Speaker"));
+            assert!(picks.keeps(voice, None));
+            assert_eq!(
+                picks.refresh(true, &devices, "WASAPI", voice, None),
+                (Some(0), Some(0))
+            );
+        }
+        // 消えたら、別の機器に替えない。
+        picks.sync(&devices, Some("Mic"), Some("Speaker"));
+        let other = [device("WASAPI", "Other", true, true), devices[1].clone()];
+        assert_eq!(
+            picks.refresh(true, &other, "WASAPI", voice, None),
+            (None, Some(0))
+        );
+        // 手で替えた方式も保つ。
+        picks.refresh(true, &list(), "ASIO", voice, None);
+        assert!(picks.keeps(voice, None));
+        assert_eq!(picks.host_row(&hosts(&list()), None), Some(0));
+        // 音楽で選んだものは声へ持ち込まない。始めた接続があれば、それを入れ直す。
+        assert!(!picks.keeps(voice, Some(&Saved::default())));
+        picks.edited(MUSIC);
+        assert!(!picks.keeps(voice, None));
+        picks.edited(voice);
+        picks.refresh(false, &devices, "WASAPI", voice, None);
+        assert!(!picks.keeps(voice, None));
+    }
+
+    #[test]
     fn hosts_keep_first_seen_order_without_duplicates() {
         assert_eq!(hosts(&list()), ["ASIO", "WASAPI"]);
     }
@@ -1605,6 +1679,32 @@ mod tests {
         };
         assert_eq!(initial_device(&inputs, Some(&by_name), true), Some(1));
         assert_eq!(initial_device(&inputs, None, true), Some(1));
+    }
+
+    #[test]
+    fn unsaved_devices_follow_only_a_clear_system_default() {
+        let pick = |devices: &[Device], is_input| {
+            initial_device(&devices.iter().collect::<Vec<_>>(), None, is_input)
+        };
+        for is_input in [true, false] {
+            let row = |name, is_default| device("WASAPI", name, is_input, is_default);
+            assert_eq!(pick(&[row("A", false), row("B", true)], is_input), Some(1));
+            // 既定が無い・1つに決まらないときは、先頭で補わない。
+            assert_eq!(pick(&[row("A", false)], is_input), None);
+            assert_eq!(pick(&[row("A", true), row("B", true)], is_input), None);
+            assert_eq!(pick(&[], is_input), None);
+            // ASIO には OS の既定が無いので、先頭のドライバーを選ぶ。
+            assert_eq!(
+                pick(&[device("ASIO", "A", is_input, false)], is_input),
+                Some(0)
+            );
+        }
+        // 既定の入力が再生音の取り込みなら選ばず、ほかのマイクでも補わない。
+        let mic = device("WASAPI", "Mic", true, false);
+        for name in ["ステレオ ミキサー", "Stereo Mix", "CABLE Output"] {
+            let playback = device("WASAPI", name, true, true);
+            assert_eq!(pick(&[mic.clone(), playback], true), None, "{name}");
+        }
     }
 
     #[test]
