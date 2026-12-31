@@ -4194,20 +4194,20 @@ impl Render for MainView {
                             .flex()
                             .children(subnav)
                             .child(crate::part::page(
-                            &self.page_scroll,
-                            page_label,
-                            crate::part::stack()
-                                .children(tabs)
-                                .children(path)
-                                .child(crate::part::fade(
-                                ElementId::NamedInteger("page".into(), self.page_epoch),
-                                crate::part::stack()
-                                    .children(page_title.map(crate::part::page_title))
-                                    .map(|this| {
-                                        match self.page {
-                                            Page::Home => this
-                                                .when_some(self.recovery.as_ref(), |this, exit| {
-                                                    this.child(
+                                &self.page_scroll,
+                                page_label,
+                                crate::part::stack().children(tabs).children(path).child(
+                                    crate::part::fade(
+                                        ElementId::NamedInteger("page".into(), self.page_epoch),
+                                        crate::part::stack()
+                                            .children(page_title.map(crate::part::page_title))
+                                            .map(|this| {
+                                                match self.page {
+                                                    Page::Home => this
+                                                        .when_some(
+                                                            self.recovery.as_ref(),
+                                                            |this, exit| {
+                                                                this.child(
                                                         div().max_w(color::width("content")).child(
                                                             recovery::render(
                                                                 exit,
@@ -4233,9 +4233,10 @@ impl Render for MainView {
                                                             ),
                                                         ),
                                                     )
-                                                })
-                                                .when(self.first_run, |this| {
-                                                    this.child(
+                                                            },
+                                                        )
+                                                        .when(self.first_run, |this| {
+                                                            this.child(
                                                         div().max_w(color::width("content")).child(
                                                             self.setup.render(
                                                                 lang,
@@ -4259,21 +4260,26 @@ impl Render for MainView {
                                                             ),
                                                         ),
                                                     )
-                                                })
-                                                // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
-                                                // 声の通り道は2列の上に全幅で置き、各段の名前と値を省かずに出す（監査 S2）。
-                                                .when(!self.first_run && !self.music, |this| {
-                                                    this.child(crate::part::across(
-                                                        self.render_voice_path(
-                                                            lang,
-                                                            entity.clone(),
-                                                        ),
-                                                    ))
-                                                })
-                                                // 音楽鑑賞は、オーロラの舞台を2列の上に全幅で置く。
-                                                // 正常時・停止中はホームに接続マップを出さず、実配線異常時だけ最小限の警告帯を出す。
-                                                .when(!self.first_run && self.music, |this| {
-                                                    this.child(crate::part::across(
+                                                        })
+                                                        // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
+                                                        // 声の通り道は2列の上に全幅で置き、各段の名前と値を省かずに出す（監査 S2）。
+                                                        .when(
+                                                            !self.first_run && !self.music,
+                                                            |this| {
+                                                                this.child(crate::part::across(
+                                                                    self.render_voice_path(
+                                                                        lang,
+                                                                        entity.clone(),
+                                                                    ),
+                                                                ))
+                                                            },
+                                                        )
+                                                        // 音楽鑑賞は、オーロラの舞台を2列の上に全幅で置く。
+                                                        // 正常時・停止中はホームに接続マップを出さず、実配線異常時だけ最小限の警告帯を出す。
+                                                        .when(
+                                                            !self.first_run && self.music,
+                                                            |this| {
+                                                                this.child(crate::part::across(
                                                         self.render_music_stage(
                                                             lang,
                                                             entity.clone(),
@@ -4283,9 +4289,10 @@ impl Render for MainView {
                                                     .children(
                                                         self.render_home_connection_map(lang, cx),
                                                     )
-                                                })
-                                                .when(!self.first_run, |this| {
-                                                    this.child(crate::part::columns(
+                                                            },
+                                                        )
+                                                        .when(!self.first_run, |this| {
+                                                            this.child(crate::part::columns(
                                         crate::part::stack()
                                             .children(
                                                 (!self.music)
@@ -4386,45 +4393,51 @@ impl Render for MainView {
                                                 )
                                             }),
                                     ))
-                                                }),
-                                            // 音楽鑑賞の版は、システムのタブの末尾にだけ出す。
-                                            Page::Settings => this
-                                                .child(
-                                                    self.render_section(lang, send, on_order, cx),
-                                                )
-                                                .when(!self.music, |this| {
-                                                    this.child(settings::version(lang))
-                                                }),
-                                            Page::Vst => {
-                                                this.child(self.render_rack(lang, true, send, cx))
-                                            }
-                                            // 音楽鑑賞のエフェクト：音の通り道（`path`）の下に、選んだ子を1つ出す。
-                                            Page::Sound if self.music => {
-                                                this.child(match self.shown_part() {
-                                                    Some(part) => {
-                                                        self.render_sound_part(part, lang, send, cx)
+                                                        }),
+                                                    // 音楽鑑賞の版は、システムのタブの末尾にだけ出す。
+                                                    Page::Settings => this
+                                                        .child(self.render_section(
+                                                            lang, send, on_order, cx,
+                                                        ))
+                                                        .when(!self.music, |this| {
+                                                            this.child(settings::version(lang))
+                                                        }),
+                                                    Page::Vst => this.child(
+                                                        self.render_rack(lang, true, send, cx),
+                                                    ),
+                                                    // 音楽鑑賞のエフェクト：音の通り道（`path`）の下に、選んだ子を1つ出す。
+                                                    Page::Sound if self.music => {
+                                                        this.child(match self.shown_part() {
+                                                            Some(part) => self.render_sound_part(
+                                                                part, lang, send, cx,
+                                                            ),
+                                                            None => self
+                                                                .render_rack(lang, false, send, cx),
+                                                        })
                                                     }
-                                                    None => self.render_rack(lang, false, send, cx),
-                                                })
-                                            }
-                                            Page::Sound => this.child(self.render_sound_part(
-                                                self.sound_part,
-                                                lang,
-                                                send,
-                                                cx,
-                                            )),
-                                            Page::Connect => this
-                                                .child(self.render_change_purpose(lang, cx))
-                                                .child(crate::part::columns(
-                                                    self.render_connect_form(lang, cx),
-                                                    div().child(self.live.render(lang, send)),
-                                                )),
-                                        }
-                                    }),
+                                                    Page::Sound => {
+                                                        this.child(self.render_sound_part(
+                                                            self.sound_part,
+                                                            lang,
+                                                            send,
+                                                            cx,
+                                                        ))
+                                                    }
+                                                    Page::Connect => this
+                                                        .child(self.render_change_purpose(lang, cx))
+                                                        .child(crate::part::columns(
+                                                            self.render_connect_form(lang, cx),
+                                                            div().child(
+                                                                self.live.render(lang, send),
+                                                            ),
+                                                        )),
+                                                }
+                                            }),
+                                    ),
+                                ),
+                                // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
+                                banner,
                             )),
-                            // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
-                            banner,
-                        )),
                     ),
             )
             .child(self.render_safety_column(cx));
