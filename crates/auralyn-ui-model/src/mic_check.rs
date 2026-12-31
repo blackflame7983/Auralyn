@@ -64,6 +64,7 @@ impl Check {
         if self.done.is_some() {
             return;
         }
+        let rms = if rms.is_finite() { rms } else { 0.0 };
         self.first.get_or_insert(now);
         if rms >= VOICE {
             self.run = self.run.saturating_add(1);
@@ -138,7 +139,7 @@ mod tests {
             let (mut check, now) = feed(levels);
             assert_eq!(check.stage(now + LISTEN), Stage::Done(Outcome::Weak));
         }
-        for levels in [&[0.0; 20], &[f32::NAN; 20]] {
+        for levels in [&[0.0; 20], &[f32::NAN; 20], &[f32::INFINITY; 20]] {
             let (mut check, now) = feed(levels);
             assert_eq!(check.stage(now + LISTEN), Stage::Done(Outcome::Silent));
         }
@@ -147,7 +148,10 @@ mod tests {
     #[test]
     fn a_microphone_that_never_answers_fails() {
         let (mut check, now) = feed(&[]);
-        assert_eq!(check.stage(now), Stage::Opening);
+        assert_eq!(
+            check.stage(now + OPEN - Duration::from_millis(1)),
+            Stage::Opening
+        );
         assert_eq!(check.stage(now + OPEN), Stage::Done(Outcome::Failed));
         // 終わったあとに届いた音量で、結果を変えない。
         for _ in 0..5 {
@@ -176,5 +180,17 @@ mod tests {
             check.stage(opened + LISTEN - Duration::from_millis(1)),
             Stage::Listening { heard: false }
         );
+        assert_eq!(check.stage(opened + LISTEN), Stage::Done(Outcome::Silent));
+        // 終わったあとに読めなくなっても、結果を変えない。
+        check.fail();
+        assert_eq!(check.stage(opened + LISTEN), Stage::Done(Outcome::Silent));
+    }
+
+    #[test]
+    fn the_thresholds_themselves_count() {
+        let (mut check, now) = feed(&[VOICE; 3]);
+        assert_eq!(check.stage(now), Stage::Listening { heard: true });
+        let (mut check, now) = feed(&[FAINT]);
+        assert_eq!(check.stage(now + LISTEN), Stage::Done(Outcome::Weak));
     }
 }

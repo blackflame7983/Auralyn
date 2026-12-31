@@ -74,6 +74,14 @@ impl Session {
     }
 }
 
+/// 同じマイクか。一覧を読み直すと変わりうる項目（既定の印・周波数など）は見ない。
+fn same(a: &Device, b: &Device) -> bool {
+    match (&a.id, &b.id) {
+        (Some(a), Some(b)) => a == b,
+        _ => a.name == b.name,
+    }
+}
+
 #[derive(Default)]
 pub struct MicPanel(Option<Session>);
 
@@ -86,9 +94,11 @@ impl MicPanel {
         }
     }
 
-    /// マイクを閉じ、結果も消す。
+    /// マイクを閉じ、結果も消す。閉じるのは短い時間だけ待つ（音声を始める前にも呼ぶ）。
     pub fn close(&mut self) {
-        self.0 = None;
+        if let Some(open) = self.0.take().and_then(|session| session.open) {
+            open.close();
+        }
     }
 
     /// 描画の周期ごとに進める。確認している間にマイクを替えたら、替えたマイクで始め直す。
@@ -97,11 +107,11 @@ impl MicPanel {
         let Some(session) = &mut self.0 else {
             return false;
         };
-        if selected == Some(&session.device) {
+        if selected.is_some_and(|device| same(device, &session.device)) {
             return session.tick(now);
         }
         let running = session.open.is_some();
-        // 前のマイクを閉じてから、次を開く。
+        // 次のマイクは、前のマイクが閉じてから開く（`MicCheck` が順番を守る）。
         self.0 = None;
         if running {
             self.0 = selected.map(|device| Session::start(device.clone(), now));

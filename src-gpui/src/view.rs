@@ -393,7 +393,11 @@ impl MainView {
         for state in [&setup.input, &setup.output] {
             cx.subscribe(
                 state,
-                |_, _, _: &SelectEvent<SearchableVec<SharedString>>, cx| cx.notify(),
+                |this, _, _: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                    // 前のマイクの結果を、替えたマイクのものとして描かない。
+                    this.tick_mic(cx);
+                    cx.notify();
+                },
             )
             .detach();
         }
@@ -767,12 +771,7 @@ impl MainView {
             changed = true;
         }
         changed |= self.obs.poll(window, cx);
-        // セットアップが見えていて、まだ開始していない間だけマイクを開く。
-        let setup_shown = self.first_run
-            && self.page == Page::Home
-            && !self.hidden.get()
-            && self.start_phase().can_start();
-        changed |= self.setup.tick_mic(setup_shown, cx);
+        changed |= self.tick_mic(cx);
         let elapsed = self.running_since.map(|since| since.elapsed().as_secs());
         if elapsed != self.elapsed_shown {
             self.elapsed_shown = elapsed;
@@ -1613,6 +1612,10 @@ impl MainView {
                 | SessionEvent::NoSavedConfig
         ) {
             self.auto_start_attempted = true;
+        }
+        // どの入口から始めても、エンジンがマイクを開く前に、確認のマイクを閉じる。
+        if event == SessionEvent::StartRequested {
+            self.setup.close_mic();
         }
         let was_running = self.phase.running();
         self.phase = self.phase.next(event);
@@ -3616,6 +3619,16 @@ impl MainView {
         true
     }
 
+    /// 「マイクを確認」を進める。セットアップが見えていて、開始も切り替えもしていない間だけマイクを開く。
+    fn tick_mic(&mut self, cx: &App) -> bool {
+        let shown = self.first_run
+            && self.page == Page::Home
+            && !self.hidden.get()
+            && matches!(self.change, Switch::Idle)
+            && self.start_phase().can_start();
+        self.setup.tick_mic(shown, cx)
+    }
+
     /// セットアップのカードの操作。
     fn setup_action(&mut self, action: SetupAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
@@ -3628,6 +3641,7 @@ impl MainView {
                     matches!(self.change, Switch::Idle),
                 ) {
                     if self.change.start_immediately() {
+                        self.setup.close_mic();
                         self.setup_goal = Some(goal);
                         self.engine.send(Command::Leave(target));
                     }
@@ -3644,8 +3658,6 @@ impl MainView {
                     {
                         self.engine.send(command);
                     }
-                    // 音声を開く前に、確認のマイクを閉じる。
-                    self.setup.close_mic();
                     if self.start_phase().can_start() {
                         self.connect.handoff.start_from_setup();
                     }
