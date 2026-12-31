@@ -16,6 +16,7 @@ pub mod live_modes;
 pub mod live_output;
 pub mod measurement;
 pub mod meter;
+pub mod mic_check;
 pub mod mix;
 pub mod music;
 pub mod number;

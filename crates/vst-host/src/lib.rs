@@ -156,6 +156,7 @@ pub mod environment_diag;
 pub mod input_source;
 pub mod ipc;
 mod json_file;
+pub mod mic_check;
 pub mod obs;
 pub mod obs_credentials;
 pub mod obs_setup;

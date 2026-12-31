@@ -2,7 +2,7 @@
 title: "First setup"
 description: "Choose how you will use it and your devices, then check the path to the receiving app."
 order: 2
-uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Start with this setup", "Switch to this setup", "Apply changes", "Start audio on launch", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings", "Advanced settings", "System"]
+uiLabels: ["Setup", "What will you use it for?", "Save settings and start", "Start with this setup", "Switch to this setup", "Apply changes", "Start audio on launch", "Connection", "Running", "Start audio", "Hear my own voice", "Listen to music", "Playback source", "Bypass VST", "Input purpose", "Stream with OBS", "Calls (Discord, etc.)", "Choose ASIO in Connection", "Input channels", "Return routing", "Return to matching channels (Insert)", "Choose a microphone", "Check microphone", "Check again", "Choose an output device", "Check the connection", "Music listening", "Voice (streaming, calls)", "Switch to music listening", "Switch to streaming & calls", "Cancel", "Choose where to use your previous settings. The originals will be kept.", "This saves the current settings and stops audio. Check your devices and volume before starting again.", "Check your devices and volume before starting audio.", "Settings", "Advanced settings", "System"]
 ---
 
 ## What to do first {#first-steps}
@@ -67,7 +67,10 @@ For ASIO, choose a use first, then press “Choose ASIO in Connection”. For vo
 ## Choose a microphone {#microphone}
 
 1. Under “Choose a microphone”, select the microphone that will capture your voice.
-2. Choose ASIO devices on the Connection page. Check the input and output channel pairs there too.
+2. Press “Check microphone” and speak in your normal voice. If the bar moves, sound is reaching that microphone. The check stops after up to 15 seconds and never records or plays audio. You can start without it.
+
+   If you choose a different microphone during the check, it continues with the new one. If nothing is detected, check the mute switch on the microphone and the device you selected, then press “Check again”. Also check that Windows allows apps to access the microphone.
+3. Choose ASIO devices on the Connection page. Check the input and output channel pairs there too.
 
 ## Choose an output {#output}
 

@@ -25,6 +25,7 @@ mod limiter;
 mod live;
 mod locale_file;
 mod measure;
+mod mic_check;
 mod mix;
 mod modes;
 mod obs;

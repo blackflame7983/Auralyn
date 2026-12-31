@@ -23,6 +23,7 @@ flowchart TB
     dev["音声機器・仮想ケーブル<br/>WASAPI / ASIO"]
     postvst["配信ミックス用のプロセス<br/>audio_engine --post-mix-worker<br/>ミックス後の VST"]
     devscan["機器の一覧のプロセス<br/>audio_engine --scan"]
+    miccheck["マイクの確認のプロセス<br/>audio_engine --mic-check（音量だけを読む）"]
     vstscan["VST の走査のプロセス<br/>plugin_scanner（VST ごとに起動）"]
 
     files[("設定フォルダ<br/>workspaces/・gpui_*.json など")]
@@ -34,6 +35,8 @@ flowchart TB
     main <-->|"音声：共有メモリ"| postvst
     main -->|"起動して stdout の JSON を読む"| devscan
     scan -->|"起動して stdout の JSON を読む"| vstscan
+    ui -->|"起動して stdout の JSON を読む"| miccheck
+    dev -->|"音声（確認の間だけ）"| miccheck
     app --> files
     dev -.->|"音声（利用者が OBS で選ぶ）"| obs
     obslink <-->|"WebSocket（制御と確認。音声は通さない）"| obs
@@ -42,6 +45,7 @@ flowchart TB
 ## プロセスの境界
 
 - VST の DLL を読むのは `audio_engine` と `plugin_scanner` だけ。落ちても固まっても、画面のプロセスは残る。
+- セットアップの「マイクを確認」は、画面が `mic_check.rs` から確認ごとに `audio_engine --mic-check` を起動し、止めるときはプロセスごと終わらせる。渡すのは音量だけで、音は渡さない。
 - `audio_engine` と `plugin_scanner` は、画面の実行ファイルと同じフォルダーから起動する（`audio.rs` の `spawn_engine_process`、`vst_host/scanner.rs` の `get_scanner_path`）。
 - 配信ミックス用のプロセスは、ミックス後の VST を使うときだけ動く。音声は固定長の共有メモリで `audio_engine` と直接やり取りし、画面のプロセスを通さない（`audio_engine/post_mix/transport.rs`）。
 - エンジンのプロセスは Windows の Job に入れ、画面のプロセスが終わったら残さない（`audio/engine_life.rs`）。

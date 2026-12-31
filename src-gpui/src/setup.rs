@@ -1,6 +1,8 @@
 //! ホームの「はじめての設定」：まだ一度も開始していないときだけ出す。使い道を選ぶと、入力（マイク、音楽なら再生の音）と出力先を勧めて、そのまま開始できる。
 //! 勧め方は `auralyn-ui-model` の `setup`。ここでは WASAPI だけを扱い、ASIO などは接続の画面へ案内する。
 
+use std::time::Instant;
+
 use auralyn_ui_model::connect::{self, Device};
 use auralyn_ui_model::setup::{self, Choice, Goal, MusicGuide, MusicLost, StartNeed};
 use gpui_kit::assets::IconName;
@@ -13,6 +15,7 @@ use gpui_kit::*;
 use crate::connect::{devices, Devices};
 use crate::control::{Button, Select};
 use crate::i18n::{core, core_with, keys, Lang};
+use crate::mic_check::MicPanel;
 use crate::part::{card, note};
 
 pub struct SetupPanel {
@@ -27,6 +30,7 @@ pub struct SetupPanel {
     /// 選び直したら開始のボタンを描き直す（`MainView` が購読する）。
     pub input: Entity<Devices>,
     pub output: Entity<Devices>,
+    mic: MicPanel,
 }
 
 impl SetupPanel {
@@ -40,6 +44,7 @@ impl SetupPanel {
             output_choice: Choice::default(),
             input: devices(window, cx),
             output: devices(window, cx),
+            mic: MicPanel::default(),
         }
     }
 
@@ -113,6 +118,37 @@ impl SetupPanel {
         ))
     }
 
+    /// 確かめられるマイク（音楽の入力はマイクではないので `None`）。
+    fn microphone(&self, cx: &App) -> Option<&Device> {
+        if self.goal == Goal::Music {
+            return None;
+        }
+        self.inputs
+            .get(selected_row(&self.input, &self.inputs, cx)?)
+    }
+
+    pub fn press_mic_check(&mut self, cx: &App) {
+        let microphone = self.microphone(cx).cloned();
+        self.mic.press(microphone, Instant::now());
+    }
+
+    pub fn close_mic(&mut self) {
+        self.mic.close();
+    }
+
+    /// 描画の周期ごとに呼ぶ。`shown` はセットアップが見えていて、開始もしていない間。描き直すなら `true`。
+    pub fn tick_mic(&mut self, shown: bool, cx: &App) -> bool {
+        if !self.mic.active() {
+            return false;
+        }
+        if !shown {
+            self.mic.close();
+            return true;
+        }
+        let microphone = self.microphone(cx).cloned();
+        self.mic.tick(microphone.as_ref(), Instant::now())
+    }
+
     /// 音楽を聴くとき、開始の前に伝える音のつなぎ方。消えた機器があれば、その案内を先に出す。
     fn music_note(&self, lang: Lang, cx: &App) -> String {
         let selected =
@@ -152,6 +188,7 @@ impl SetupPanel {
         on_goal: impl Fn(Goal, &mut Window, &mut App) + 'static,
         on_start: impl Fn(&mut Window, &mut App) + 'static,
         on_connect: impl Fn(&mut Window, &mut App) + 'static,
+        on_mic: impl Fn(&mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         let goal = self.goal;
         let ready = stopped && self.chosen(cx).is_some();
@@ -184,6 +221,10 @@ impl SetupPanel {
                     },
                     Select::new(&self.input).placeholder(device_placeholder(lang, &self.inputs)),
                 ))
+                .when(goal != Goal::Music, |this| {
+                    let ready = stopped && self.microphone(cx).is_some();
+                    this.child(self.mic.render(lang, ready, on_mic))
+                })
                 .child(field(
                     lang,
                     keys::SETUP_OUTPUT,

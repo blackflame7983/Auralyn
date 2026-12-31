@@ -767,6 +767,12 @@ impl MainView {
             changed = true;
         }
         changed |= self.obs.poll(window, cx);
+        // セットアップが見えていて、まだ開始していない間だけマイクを開く。
+        let setup_shown = self.first_run
+            && self.page == Page::Home
+            && !self.hidden.get()
+            && self.start_phase().can_start();
+        changed |= self.setup.tick_mic(setup_shown, cx);
         let elapsed = self.running_since.map(|since| since.elapsed().as_secs());
         if elapsed != self.elapsed_shown {
             self.elapsed_shown = elapsed;
@@ -4195,6 +4201,8 @@ impl Render for MainView {
                                                             {
                                                                 this.engine.send(command);
                                                             }
+                                                            // 音声を開く前に、確認のマイクを閉じる。
+                                                            this.setup.close_mic();
                                                             if this.start_phase().can_start() {
                                                                 this.connect.handoff.start_from_setup();
                                                             }
@@ -4219,6 +4227,15 @@ impl Render for MainView {
                                                         // ASIO は詳細設定で選ぶ。
                                                         this.show_manual_side();
                                                         this.open(Page::Connect);
+                                                        cx.notify();
+                                                    })
+                                                }
+                                            },
+                                            {
+                                                let entity = entity.clone();
+                                                move |_, cx| {
+                                                    entity.update(cx, |this, cx| {
+                                                        this.setup.press_mic_check(cx);
                                                         cx.notify();
                                                     })
                                                 }
