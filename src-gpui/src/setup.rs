@@ -1,6 +1,7 @@
 //! ホームの「はじめての設定」：まだ一度も開始していないときだけ出す。使い道を選ぶと、入力（マイク、音楽なら再生の音）と出力先を勧めて、そのまま開始できる。
 //! 勧め方は `auralyn-ui-model` の `setup`。ここでは WASAPI だけを扱い、ASIO などは接続の画面へ案内する。
 
+use std::rc::Rc;
 use std::time::Instant;
 
 use auralyn_ui_model::connect::{self, Device};
@@ -17,6 +18,16 @@ use crate::control::{Button, Select};
 use crate::i18n::{core, core_with, keys, Lang};
 use crate::mic_check::MicPanel;
 use crate::part::{card, note};
+
+/// カードの操作。
+#[derive(Clone, Copy, Debug)]
+pub enum Action {
+    Goal(Goal),
+    CheckMic,
+    Start,
+    /// 接続の画面を開く。
+    Connect,
+}
 
 pub struct SetupPanel {
     goal: Goal,
@@ -179,17 +190,24 @@ impl SetupPanel {
         core(lang, key).to_string()
     }
 
-    /// `stopped` は開始できる状態か。`on_goal` は使い道を選んだとき、`on_start` は開始、`on_connect` は接続の画面を開く。
+    /// `stopped` は開始できる状態か。操作は `on_action` へ渡す。
     pub fn render(
         &self,
         lang: Lang,
         stopped: bool,
         cx: &App,
-        on_goal: impl Fn(Goal, &mut Window, &mut App) + 'static,
-        on_start: impl Fn(&mut Window, &mut App) + 'static,
-        on_connect: impl Fn(&mut Window, &mut App) + 'static,
-        on_mic: impl Fn(&mut Window, &mut App) + 'static,
+        on_action: impl Fn(Action, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
+        let on_action = Rc::new(on_action);
+        let act = |action| {
+            let on_action = on_action.clone();
+            move |window: &mut Window, cx: &mut App| on_action(action, window, cx)
+        };
+        let on_goal = {
+            let on_action = on_action.clone();
+            move |goal, window: &mut Window, cx: &mut App| on_action(Action::Goal(goal), window, cx)
+        };
+        let (on_start, on_connect) = (act(Action::Start), act(Action::Connect));
         let goal = self.goal;
         let ready = stopped && self.chosen(cx).is_some();
         card(
@@ -223,7 +241,7 @@ impl SetupPanel {
                 ))
                 .when(goal != Goal::Music, |this| {
                     let ready = stopped && self.microphone(cx).is_some();
-                    this.child(self.mic.render(lang, ready, on_mic))
+                    this.child(self.mic.render(lang, ready, act(Action::CheckMic)))
                 })
                 .child(field(
                     lang,
