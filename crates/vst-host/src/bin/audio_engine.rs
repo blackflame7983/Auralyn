@@ -58,6 +58,11 @@ fn main() {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     }
 
+    // マイクの音量を読むだけの子（#351）。優先度の引き上げも VST の準備も要らない。
+    if vst_host_lib::mic_check::run_worker_if_asked() {
+        return;
+    }
+
     // [CRITICAL] Initialize COM as STA (Single-Threaded Apartment) immediately.
     // VSTGUI on Windows requires STA for proper GDI+/Drag-n-Drop functionality.
     // Must be done before ANY other crate (like winit/cpal) implicitly initializes COM.

@@ -451,6 +451,16 @@ pub mod keys {
     pub const POST_RELOAD: &str = "postMix.reload";
     pub const SETUP_TITLE: &str = "wizard.title";
     pub const SETUP_LEAD: &str = "gpuiShell.setupLead";
+    pub const MIC_CHECK_START: &str = "gpuiShell.micCheckStart";
+    pub const MIC_CHECK_STOP: &str = "gpuiShell.micCheckStop";
+    pub const MIC_CHECK_AGAIN: &str = "gpuiShell.micCheckAgain";
+    pub const MIC_CHECK_LEAD: &str = "gpuiShell.micCheckLead";
+    pub const MIC_CHECK_OPENING: &str = "gpuiShell.micCheckOpening";
+    pub const MIC_CHECK_SPEAK: &str = "gpuiShell.micCheckSpeak";
+    pub const MIC_CHECK_HEARD: &str = "gpuiShell.micCheckHeard";
+    pub const MIC_CHECK_WEAK: &str = "gpuiShell.micCheckWeak";
+    pub const MIC_CHECK_SILENT: &str = "gpuiShell.micCheckSilent";
+    pub const MIC_CHECK_FAILED: &str = "gpuiShell.micCheckFailed";
     pub const SETUP_GOAL: &str = "wizard.chooseGoal";
     pub const SETUP_GOAL_OBS: &str = "wizard.obs";
     pub const SETUP_GOAL_CHAT: &str = "wizard.chat";
@@ -1097,7 +1107,7 @@ pub mod keys {
     pub const MUSIC_TRIAL_WARNING_BANNER: &str = "music.trialWarningBanner";
     pub const MUSIC_TRIAL_OPEN_SUGGESTIONS: &str = "music.trialOpenSuggestions";
     #[cfg(test)]
-    pub static ALL: [&str; 1082] = [
+    pub static ALL: [&str; 1092] = [
         WORKSPACE_DEVICES,
         WORKSPACE_IMPORT,
         WORKSPACE_ERROR,
@@ -1707,6 +1717,16 @@ pub mod keys {
         POST_RELOAD,
         SETUP_TITLE,
         SETUP_LEAD,
+        MIC_CHECK_START,
+        MIC_CHECK_STOP,
+        MIC_CHECK_AGAIN,
+        MIC_CHECK_LEAD,
+        MIC_CHECK_OPENING,
+        MIC_CHECK_SPEAK,
+        MIC_CHECK_HEARD,
+        MIC_CHECK_WEAK,
+        MIC_CHECK_SILENT,
+        MIC_CHECK_FAILED,
         SETUP_GOAL,
         SETUP_GOAL_OBS,
         SETUP_GOAL_CHAT,

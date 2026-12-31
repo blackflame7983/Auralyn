@@ -54,7 +54,7 @@ use crate::presets::PresetsPanel;
 use crate::recovery;
 use crate::scenes::ScenePanel;
 use crate::settings;
-use crate::setup::SetupPanel;
+use crate::setup::{Action as SetupAction, SetupPanel};
 use crate::shell::{self, Page};
 use crate::sound::{EffectPart, Part, SoundPage};
 use crate::theme_file;
@@ -393,7 +393,11 @@ impl MainView {
         for state in [&setup.input, &setup.output] {
             cx.subscribe(
                 state,
-                |_, _, _: &SelectEvent<SearchableVec<SharedString>>, cx| cx.notify(),
+                |this, _, _: &SelectEvent<SearchableVec<SharedString>>, cx| {
+                    // 前のマイクの結果を、替えたマイクのものとして描かない。
+                    this.tick_mic(cx);
+                    cx.notify();
+                },
             )
             .detach();
         }
@@ -767,6 +771,7 @@ impl MainView {
             changed = true;
         }
         changed |= self.obs.poll(window, cx);
+        changed |= self.tick_mic(cx);
         let elapsed = self.running_since.map(|since| since.elapsed().as_secs());
         if elapsed != self.elapsed_shown {
             self.elapsed_shown = elapsed;
@@ -1607,6 +1612,10 @@ impl MainView {
                 | SessionEvent::NoSavedConfig
         ) {
             self.auto_start_attempted = true;
+        }
+        // どの入口から始めても、エンジンがマイクを開く前に、確認のマイクを閉じる。
+        if event == SessionEvent::StartRequested {
+            self.setup.close_mic();
         }
         let was_running = self.phase.running();
         self.phase = self.phase.next(event);
@@ -3610,6 +3619,70 @@ impl MainView {
         true
     }
 
+    /// 「マイクを確認」を進める。セットアップが見えていて、開始も切り替えもしていない間だけマイクを開く。
+    fn tick_mic(&mut self, cx: &App) -> bool {
+        let shown = self.first_run
+            && self.page == Page::Home
+            && !self.hidden.get()
+            && matches!(self.change, Switch::Idle)
+            && self.start_phase().can_start();
+        self.setup.tick_mic(shown, cx)
+    }
+
+    /// セットアップのカードの操作。
+    fn setup_action(&mut self, action: SetupAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            SetupAction::Goal(goal) => {
+                if let Some(target) = auralyn_ui_model::setup::should_switch_workspace(
+                    self.first_run,
+                    self.engine.workspace.purpose,
+                    goal,
+                    self.start_phase().can_start(),
+                    matches!(self.change, Switch::Idle),
+                ) {
+                    if self.change.start_immediately() {
+                        self.setup.close_mic();
+                        self.setup_goal = Some(goal);
+                        self.engine.send(Command::Leave(target));
+                    }
+                } else {
+                    self.setup.set_goal(goal, window, cx);
+                    self.connect.handoff.pick(goal.purpose());
+                }
+            }
+            SetupAction::Start => {
+                if let Some((input, output)) = self.setup.chosen(cx) {
+                    let goal = self.setup.goal();
+                    if let Some(command) = Usage::of_goal(goal)
+                        .and_then(|usage| self.prep.act(crate::prep::Action::Usage(usage)))
+                    {
+                        self.engine.send(command);
+                    }
+                    if self.start_phase().can_start() {
+                        self.connect.handoff.start_from_setup();
+                    }
+                    self.start_with(StartWith {
+                        input: Input::Device(input),
+                        purpose: goal.purpose(),
+                        output,
+                        sample_rate: None,
+                        buffer_size: None,
+                        routing: SYSTEM_ROUTING,
+                    });
+                }
+            }
+            SetupAction::Connect => {
+                self.connect.follow_setup_link(window, cx);
+                // ASIO は詳細設定で選ぶ。
+                self.show_manual_side();
+                self.open(Page::Connect);
+            }
+            SetupAction::CheckMic => {
+                self.setup.press_mic_check(cx);
+            }
+        }
+    }
+
     fn start_with(&mut self, start: StartWith) {
         if !self.start_phase().can_start() {
             return;
@@ -4127,122 +4200,111 @@ impl Render for MainView {
                     .flex_col()
                     .child(band)
                     .child(
-                        div().flex_1().min_h_0().flex().children(subnav).child(
-                            crate::part::page(&self.page_scroll, page_label, crate::part::stack().children(tabs).children(path).child(crate::part::fade(
-                                    ElementId::NamedInteger("page".into(), self.page_epoch),
-                                    crate::part::stack().children(page_title.map(crate::part::page_title)).map(|this| {
-                                        match self.page {
-                                Page::Home => this
-                                    .when_some(self.recovery.as_ref(), |this, exit| {
-                                        this.child(div().max_w(color::width("content")).child(recovery::render(
-                                            exit,
-                                            lang,
-                                            self.music,
-                                            recovery::wait_reason(self.start_phase()),
-                                            {
-                                                let entity = entity.clone();
-                                                move |choice, _, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.recover(choice);
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            },
-                                        )))
-                                    })
-                                    .when(self.first_run, |this| {
-                                        this.child(div().max_w(color::width("content")).child(self.setup.render(
-                                            lang,
-                                            self.start_phase().can_start(),
-                                            cx,
-                                            {
-                                                let entity = entity.clone();
-                                                move |goal, window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        if let Some(target) = auralyn_ui_model::setup::should_switch_workspace(
-                                                            this.first_run,
-                                                            this.engine.workspace.purpose,
-                                                            goal,
-                                                            this.start_phase().can_start(),
-                                                            matches!(this.change, Switch::Idle),
-                                                        ) {
-                                                            if this.change.start_immediately() {
-                                                                this.setup_goal = Some(goal);
-                                                                this.engine.send(Command::Leave(target));
-                                                            }
-                                                        } else {
-                                                            this.setup.set_goal(goal, window, cx);
-                                                            this.connect.handoff.pick(goal.purpose());
-                                                        }
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            },
-                                            {
-                                                let entity = entity.clone();
-                                                move |_, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        if let Some((input, output)) =
-                                                            this.setup.chosen(cx)
-                                                        {
-                                                            let goal = this.setup.goal();
-                                                            if let Some(command) =
-                                                                Usage::of_goal(goal).and_then(|usage| {
-                                                                    this.prep.act(
-                                                                        crate::prep::Action::Usage(usage),
-                                                                    )
-                                                                })
-                                                            {
-                                                                this.engine.send(command);
-                                                            }
-                                                            if this.start_phase().can_start() {
-                                                                this.connect.handoff.start_from_setup();
-                                                            }
-                                                            this.start_with(StartWith {
-                                                                input: Input::Device(input),
-                                                                purpose: goal.purpose(),
-                                                                output,
-                                                                sample_rate: None,
-                                                                buffer_size: None,
-                                                                routing: SYSTEM_ROUTING,
-                                                            });
-                                                        }
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            },
-                                            {
-                                                let entity = entity.clone();
-                                                move |window, cx| {
-                                                    entity.update(cx, |this, cx| {
-                                                        this.connect.follow_setup_link(window, cx);
-                                                        // ASIO は詳細設定で選ぶ。
-                                                        this.show_manual_side();
-                                                        this.open(Page::Connect);
-                                                        cx.notify();
-                                                    })
-                                                }
-                                            },
-                                        )))
-                                    })
-                                    // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
-                                    // 声の通り道は2列の上に全幅で置き、各段の名前と値を省かずに出す（監査 S2）。
-                                    .when(!self.first_run && !self.music, |this| {
-                                        this.child(crate::part::across(
-                                            self.render_voice_path(lang, entity.clone()),
-                                        ))
-                                    })
-                                    // 音楽鑑賞は、オーロラの舞台を2列の上に全幅で置く。
-                                    // 正常時・停止中はホームに接続マップを出さず、実配線異常時だけ最小限の警告帯を出す。
-                                    .when(!self.first_run && self.music, |this| {
-                                        this.child(crate::part::across(self.render_music_stage(
-                                            lang,
-                                            entity.clone(),
-                                            cx,
-                                        )))
-                                        .children(self.render_home_connection_map(lang, cx))
-                                    })
-                                    .when(!self.first_run, |this| this.child(crate::part::columns(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .children(subnav)
+                            .child(crate::part::page(
+                                &self.page_scroll,
+                                page_label,
+                                crate::part::stack().children(tabs).children(path).child(
+                                    crate::part::fade(
+                                        ElementId::NamedInteger("page".into(), self.page_epoch),
+                                        crate::part::stack()
+                                            .children(page_title.map(crate::part::page_title))
+                                            .map(|this| {
+                                                match self.page {
+                                                    Page::Home => this
+                                                        .when_some(
+                                                            self.recovery.as_ref(),
+                                                            |this, exit| {
+                                                                this.child(
+                                                        div().max_w(color::width("content")).child(
+                                                            recovery::render(
+                                                                exit,
+                                                                lang,
+                                                                self.music,
+                                                                recovery::wait_reason(
+                                                                    self.start_phase(),
+                                                                ),
+                                                                {
+                                                                    let entity = entity.clone();
+                                                                    move |choice, _, cx| {
+                                                                        entity.update(
+                                                                            cx,
+                                                                            |this, cx| {
+                                                                                this.recover(
+                                                                                    choice,
+                                                                                );
+                                                                                cx.notify();
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                },
+                                                            ),
+                                                        ),
+                                                    )
+                                                            },
+                                                        )
+                                                        .when(self.first_run, |this| {
+                                                            this.child(
+                                                        div().max_w(color::width("content")).child(
+                                                            self.setup.render(
+                                                                lang,
+                                                                self.start_phase().can_start(),
+                                                                cx,
+                                                                {
+                                                                    let entity = entity.clone();
+                                                                    move |action, window, cx| {
+                                                                        entity.update(
+                                                                            cx,
+                                                                            |this, cx| {
+                                                                                this.setup_action(
+                                                                                    action, window,
+                                                                                    cx,
+                                                                                );
+                                                                                cx.notify();
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                },
+                                                            ),
+                                                        ),
+                                                    )
+                                                        })
+                                                        // 初めての起動（保存した設定が無い）は、セットアップだけを出す。音づくりや配信のカードは、始めてから出す。
+                                                        // 声の通り道は2列の上に全幅で置き、各段の名前と値を省かずに出す（監査 S2）。
+                                                        .when(
+                                                            !self.first_run && !self.music,
+                                                            |this| {
+                                                                this.child(crate::part::across(
+                                                                    self.render_voice_path(
+                                                                        lang,
+                                                                        entity.clone(),
+                                                                    ),
+                                                                ))
+                                                            },
+                                                        )
+                                                        // 音楽鑑賞は、オーロラの舞台を2列の上に全幅で置く。
+                                                        // 正常時・停止中はホームに接続マップを出さず、実配線異常時だけ最小限の警告帯を出す。
+                                                        .when(
+                                                            !self.first_run && self.music,
+                                                            |this| {
+                                                                this.child(crate::part::across(
+                                                        self.render_music_stage(
+                                                            lang,
+                                                            entity.clone(),
+                                                            cx,
+                                                        ),
+                                                    ))
+                                                    .children(
+                                                        self.render_home_connection_map(lang, cx),
+                                                    )
+                                                            },
+                                                        )
+                                                        .when(!self.first_run, |this| {
+                                                            this.child(crate::part::columns(
                                         crate::part::stack()
                                             .children(
                                                 (!self.music)
@@ -4342,37 +4404,52 @@ impl Render for MainView {
                                                     ),
                                                 )
                                             }),
-                                    ))),
-                                // 音楽鑑賞の版は、システムのタブの末尾にだけ出す。
-                                Page::Settings => this
-                                    .child(self.render_section(lang, send, on_order, cx))
-                                    .when(!self.music, |this| this.child(settings::version(lang))),
-                                Page::Vst => this.child(self.render_rack(lang, true, send, cx)),
-                                // 音楽鑑賞のエフェクト：音の通り道（`path`）の下に、選んだ子を1つ出す。
-                                Page::Sound if self.music => this
-                                    .child(match self.shown_part() {
-                                        Some(part) => self.render_sound_part(part, lang, send, cx),
-                                        None => self.render_rack(lang, false, send, cx),
-                                    }),
-                                Page::Sound => this.child(self.render_sound_part(
-                                    self.sound_part,
-                                    lang,
-                                    send,
-                                    cx,
-                                )),
-                                Page::Connect => this
-                                    .child(self.render_change_purpose(lang, cx))
-                                    .child(crate::part::columns(
-                                        self.render_connect_form(lang, cx),
-                                        div().child(self.live.render(lang, send)),
-                                    )),
-                            }
-                                    }),
-                                )),
+                                    ))
+                                                        }),
+                                                    // 音楽鑑賞の版は、システムのタブの末尾にだけ出す。
+                                                    Page::Settings => this
+                                                        .child(self.render_section(
+                                                            lang, send, on_order, cx,
+                                                        ))
+                                                        .when(!self.music, |this| {
+                                                            this.child(settings::version(lang))
+                                                        }),
+                                                    Page::Vst => this.child(
+                                                        self.render_rack(lang, true, send, cx),
+                                                    ),
+                                                    // 音楽鑑賞のエフェクト：音の通り道（`path`）の下に、選んだ子を1つ出す。
+                                                    Page::Sound if self.music => {
+                                                        this.child(match self.shown_part() {
+                                                            Some(part) => self.render_sound_part(
+                                                                part, lang, send, cx,
+                                                            ),
+                                                            None => self
+                                                                .render_rack(lang, false, send, cx),
+                                                        })
+                                                    }
+                                                    Page::Sound => {
+                                                        this.child(self.render_sound_part(
+                                                            self.sound_part,
+                                                            lang,
+                                                            send,
+                                                            cx,
+                                                        ))
+                                                    }
+                                                    Page::Connect => this
+                                                        .child(self.render_change_purpose(lang, cx))
+                                                        .child(crate::part::columns(
+                                                            self.render_connect_form(lang, cx),
+                                                            div().child(
+                                                                self.live.render(lang, send),
+                                                            ),
+                                                        )),
+                                                }
+                                            }),
+                                    ),
+                                ),
                                 // お知らせはページを押し下げず、ページの上に浮く面として重ねる（監査 S4）。
                                 banner,
-                            ),
-                        ),
+                            )),
                     ),
             )
             .child(self.render_safety_column(cx));
