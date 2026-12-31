@@ -56,14 +56,11 @@ Zodのメジャーoverride、Jimpの旧版への変更、Rust変更、署名付�
 
 例外は `.cargo/audit.toml` に ID ごとに登録し、ここに根拠と期限を書く。CI もこのファイルを読む。例外にした脆弱性は、Windows 版の依存に入ってきても監査では失敗しない。見直しのときは、下の `cargo tree` で確かめる。
 
-| 項目 | 内容 |
-| --- | --- |
-| 対象 | [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724)（`zbus` 5 系、いまは 5.19.2。中程度、2026-12-26 付）。知らないヘッダー項目を持つメッセージを受けると、D-Bus の接続からの読み取りが止まり、呼び出しに応答できなくなる |
-| 影響の根拠 | Windows 版の依存に入っていない。`cargo tree --locked --target x86_64-pc-windows-msvc -i zbus --workspace` が何も出さないことを 2026-12-28 に確認した |
-| 理由 | 登録した 2026-12-28 の時点では、直っている版は 6.9.0 以上だけだった。その後 5 系の 5.19.1 以上も直った版に加わり、いまの 5.19.2 は対象外 |
-| 担当 | リポジトリの所有者（[#1118](https://github.com/blackflame7983/Auralyn/issues/1118)） |
-| 期限 | 2027-01-31。それまでに外せないときは、上の `cargo tree` で確かめ直し、期限を決め直して記録する |
-| 外す条件 | `zbus` が直った版になったとき。2026-12-30 の更新で満たし、例外が無くても `cargo audit` は終了コード 0。`.cargo/audit.toml` に残る登録は、別の変更で外す |
+今の例外は 0 件。
+
+例外を足すときは、対象の ID、影響の根拠（`cargo tree --locked --target x86_64-pc-windows-msvc -i <crate> --workspace` の結果）、理由、担当、期限、外す条件をここに書く。
+
+外した例外：RUSTSEC-2026-0724（`zbus` 5 系。2026-12-28 登録、2026-12-31 解除）。`zbus` 5.19.2 が直った版に入ったため（[#1118](https://github.com/blackflame7983/Auralyn/issues/1118)）。
 
 ## npm の観測
 
